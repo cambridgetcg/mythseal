@@ -3,9 +3,8 @@
 **Status: plan only.** Written 2026-10-11 from `main` **`8afbabc`** on branch
 `docs/release-next-plan`. Nothing in this document has been deployed, migrated
 or provisioned. The last recorded public release is still **v0.5.1**
-([HOSTING.md](HOSTING.md)). This plan creates no hosted resource and grants no
-new authority: every step marked **OWNER** needs the owner's own decision and
-credentials. **Revised 2026-10-11** after an independent review. The checks
+([HOSTING.md](HOSTING.md)). Every step marked **OWNER** needs the owner's own
+decision and credentials. **Revised 2026-10-11** after an independent review. The checks
 added for the revision are listed in §13.
 
 **Revised again 2026-10-11 for Q1**, on branch `q1/local-commands` at
