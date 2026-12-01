@@ -1,0 +1,215 @@
+/** Live PostgreSQL 17 integration & concurrency race verifier for PostgresAuthoritativeLedger.
+ * Requires loopback TEST_DATABASE_URL pointing at disposable database mythseal_test (after migrations). */
+import assert from 'node:assert/strict';
+import pg from 'pg';
+import { privateKeyToAccount } from 'viem/accounts';
+import { PostgresAuthoritativeLedger } from '../server/ledger-postgres.mjs';
+
+const { Pool } = pg;
+
+function assertLoopbackTestDb(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('TEST_DATABASE_URL must be a valid loopback PostgreSQL URL for mythseal_test.');
+  }
+  const okHost = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
+  if (!['postgres:', 'postgresql:'].includes(parsed.protocol) || !okHost || parsed.pathname !== '/mythseal_test' || parsed.search || parsed.hash) {
+    throw new Error('Refusing non-loopback or non-mythseal_test TEST_DATABASE_URL.');
+  }
+}
+
+function seededRng(seed = 11) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 0x100000000;
+  };
+}
+
+async function run() {
+  const url = process.env.TEST_DATABASE_URL || '';
+  assertLoopbackTestDb(url);
+
+  const pool = new Pool({ connectionString: url, max: 8 });
+  const sellerId = 'de73b050-00b6-4f47-966c-1ed9e4100001';
+  const buyer1Id = 'de73b050-00b6-4f47-966c-1ed9e4100002';
+  const buyer2Id = 'de73b050-00b6-4f47-966c-1ed9e4100003';
+  const editionId = 'pg-race-wukong-v1';
+
+  try {
+    await pool.query(
+      `INSERT INTO auth.users(id, email)
+       VALUES ($1, 'seller@test.local'), ($2, 'buyer1@test.local'), ($3, 'buyer2@test.local')
+       ON CONFLICT (id) DO NOTHING`,
+      [sellerId, buyer1Id, buyer2Id],
+    );
+
+    const ledger = new PostgresAuthoritativeLedger({
+      pool,
+      useGameApiRole: true,
+      chainId: 84532,
+      nowFn: () => new Date('2026-12-01T22:10:00Z'),
+    });
+
+    await ledger.registerEdition({
+      editionId,
+      templateId: 'wukong',
+      artManifestUri: 'ipfs://bafybeipgracewukongmanifest',
+      imageUri: 'ipfs://bafybeipgracewukongimage',
+      cap: 1,
+    });
+
+    // 1. Starter grants + idempotent replay + conflict detection.
+    const s1 = await ledger.grantStarterRoster({ actorId: sellerId, idempotencyKey: 'init-s', startingCoins: 100 });
+    const s1Replay = await ledger.grantStarterRoster({ actorId: sellerId, idempotencyKey: 'init-s', startingCoins: 100 });
+    assert.deepEqual(s1Replay, s1);
+    await assert.rejects(
+      () => ledger.grantStarterRoster({ actorId: sellerId, idempotencyKey: 'init-s', startingCoins: 999 }),
+      err => err.code === 'IDEMPOTENCY_CONFLICT' && err.status === 409,
+    );
+    await ledger.grantStarterRoster({ actorId: buyer1Id, idempotencyKey: 'init-b1', startingCoins: 400 });
+    await ledger.grantStarterRoster({ actorId: buyer2Id, idempotencyKey: 'init-b2', startingCoins: 400 });
+
+    // 2. Grant earned wukong copy, play full authoritative 4-round battle in Postgres, verify XP.
+    const earned = await ledger.grantEarnedAsset({
+      actorId: sellerId,
+      templateId: 'wukong',
+      origin: 'pg-test-clear',
+      idempotencyKey: 'grant-wk',
+    });
+    const sellerDeck = [s1.activeDeckAssetIds[0], earned.assetId, ...s1.activeDeckAssetIds.slice(2)];
+    const m = await ledger.startMatch({
+      actorId: sellerId,
+      deckAssetIds: sellerDeck,
+      idempotencyKey: 'pg-match-start',
+      rng: () => 0.99,
+    });
+    const orderedHand = ['wukong', ...m.playerHand.filter(c => c !== 'wukong')];
+    const rng = seededRng(19);
+    let st = { status: 'playing' };
+    for (let r = 0; r < 4 && st.status === 'playing'; r++) {
+      st = await ledger.submitTurn({
+        actorId: sellerId,
+        matchId: m.matchId,
+        move: { cardId: orderedHand[r], pills: 2, fury: false },
+        idempotencyKey: `pg-turn-${r}`,
+        rng,
+      });
+    }
+    const settlement = await ledger.settleMatch({
+      actorId: sellerId,
+      matchId: m.matchId,
+      idempotencyKey: 'pg-settle',
+    });
+    const trainedXp = settlement.awardedAssets.find(a => a.id === earned.assetId)?.xp ?? 0;
+    assert.ok(trainedXp > 0, 'Expected trained XP > 0 after Postgres-settled battle');
+
+    // 3. Concurrent dual-buyer race on the SAME P2P listing: exactly ONE wins, coins conserved!
+    const listing = await ledger.createTradeListing({
+      actorId: sellerId,
+      assetId: earned.assetId,
+      priceCoins: 250,
+      idempotencyKey: 'pg-list-1',
+    });
+    const openBefore = await ledger.listOpenListings();
+    assert.ok(openBefore.some(l => l.listingId === listing.listingId && l.card.xp === trainedXp));
+
+    const preCoinsTotal =
+      (await ledger.getAccountSnapshot(sellerId)).coins +
+      (await ledger.getAccountSnapshot(buyer1Id)).coins +
+      (await ledger.getAccountSnapshot(buyer2Id)).coins;
+
+    const raceResults = await Promise.allSettled([
+      ledger.fillTradeListing({ actorId: buyer1Id, listingId: listing.listingId, idempotencyKey: 'b1-buy' }),
+      ledger.fillTradeListing({ actorId: buyer2Id, listingId: listing.listingId, idempotencyKey: 'b2-buy' }),
+    ]);
+    const fulfilled = raceResults.filter(r => r.status === 'fulfilled');
+    const rejected = raceResults.filter(r => r.status === 'rejected');
+    assert.equal(fulfilled.length, 1, 'Exactly one buyer must win concurrent listing race');
+    assert.equal(rejected.length, 1, 'Second concurrent buyer must be rejected');
+    assert.equal(rejected[0].reason.code, 'LISTING_NOT_OPEN');
+    assert.equal(fulfilled[0].value.preservedXp, trainedXp);
+
+    const postCoinsTotal =
+      (await ledger.getAccountSnapshot(sellerId)).coins +
+      (await ledger.getAccountSnapshot(buyer1Id)).coins +
+      (await ledger.getAccountSnapshot(buyer2Id)).coins;
+    assert.equal(postCoinsTotal, preCoinsTotal, 'Total earned coins must be strictly conserved across race');
+
+    // 4. Real cryptographic SIWE linking + concurrent edition seal cap=1 race!
+    const w1 = privateKeyToAccount('0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d');
+    const w2 = privateKeyToAccount('0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a');
+    for (const [acctId, wallet] of [
+      [buyer1Id, w1],
+      [buyer2Id, w2],
+    ]) {
+      const ch = await ledger.issueWalletLinkChallenge({
+        actorId: acctId,
+        address: wallet.address,
+        domain: 'mythseal.com',
+        uri: 'https://mythseal.com/api/v1/ledger/wallet/link',
+      });
+      const sig = await wallet.signMessage({ message: ch.message });
+      await ledger.confirmWalletLink({ actorId: acctId, nonce: ch.nonce, message: ch.message, signature: sig });
+    }
+
+    const wkB1 = await ledger.grantEarnedAsset({
+      actorId: buyer1Id,
+      templateId: 'wukong',
+      origin: 'pg-seal-test',
+      idempotencyKey: 'wk-b1',
+    });
+    const wkB2 = await ledger.grantEarnedAsset({
+      actorId: buyer2Id,
+      templateId: 'wukong',
+      origin: 'pg-seal-test',
+      idempotencyKey: 'wk-b2',
+    });
+
+    const sealRace = await Promise.allSettled([
+      ledger.requestSealToCollectible({
+        actorId: buyer1Id,
+        assetId: wkB1.assetId,
+        editionId,
+        recipientWallet: w1.address,
+        initialMetadataUri: 'ipfs://bafybeisealb1/metadata.json',
+        idempotencyKey: 'seal-b1',
+      }),
+      ledger.requestSealToCollectible({
+        actorId: buyer2Id,
+        assetId: wkB2.assetId,
+        editionId,
+        recipientWallet: w2.address,
+        initialMetadataUri: 'ipfs://bafybeisealb2/metadata.json',
+        idempotencyKey: 'seal-b2',
+      }),
+    ]);
+    const sealOk = sealRace.filter(r => r.status === 'fulfilled');
+    const sealFail = sealRace.filter(r => r.status === 'rejected');
+    assert.equal(sealOk.length, 1, 'Exactly one player must win cap=1 concurrent seal race');
+    assert.equal(sealFail.length, 1);
+    assert.equal(sealFail[0].reason.code, 'EDITION_CAP_REACHED');
+
+    console.log(
+      `READY: PostgresAuthoritativeLedger verified (battleXP=${trainedXp}, dualBuyerRace=1win/1conflict, cap1SealRace=1win/1capReached, coinsConserved=${postCoinsTotal})`,
+    );
+  } finally {
+    // Clean up test rows in reverse FK order.
+    await pool.query('DELETE FROM game_ledger.seal_outbox WHERE edition_id = $1', [editionId]);
+    await pool.query('DELETE FROM game_ledger.collectible_assets WHERE edition_id = $1', [editionId]);
+    await pool.query('DELETE FROM game_ledger.collectible_editions WHERE edition_id = $1', [editionId]);
+    await pool.query('DELETE FROM game_ledger.trade_listings WHERE seller_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
+    await pool.query('DELETE FROM game_ledger.growth_events WHERE match_id IN (SELECT match_id FROM game_ledger.matches WHERE actor_id = ANY($1::uuid[]))', [[sellerId, buyer1Id, buyer2Id]]);
+    await pool.query('DELETE FROM game_ledger.currency_entries WHERE account_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
+    await pool.query('DELETE FROM game_ledger.command_receipts WHERE actor_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
+    await pool.query('DELETE FROM auth.users WHERE id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
+    await pool.end();
+  }
+}
+
+run().catch(err => {
+  console.error(err);
+  process.exit(1);
+});
