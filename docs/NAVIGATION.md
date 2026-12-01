@@ -3,6 +3,68 @@
 Implemented locally on 2026-09-22 as an independent M4 presentation slice. This
 document describes the browser interface; it is not a deployment receipt.
 
+## Browser compatibility correction · 2026-10-15 (round 2)
+
+This note supersedes the F1 paragraph of the earlier 2026-10-15 correction,
+without rewriting that dated record. Ordinary storage writes leave dialogs
+open: a restarted battle keeps its encounter-ID refusal, a codex acquisition
+repaints the existing detail, and a care quota/fence refusal keeps its close
+control. Saving the retained deck editor after keeping a battle succeeds
+when its slot and chosen copies are unchanged; battle progress is unrelated.
+
+Confirmations bind their own displayed entities under the writer lock. A
+completed cloud/import/recovery restore expires old tokens and closes stale
+confirmations; live quests/codex panels may repaint in place. A recovery-record
+write by itself does not establish completion. Cross-tab completion notices
+and detected immutable UID reassignment invalidate the old journey, with
+deduplication when storage/notice delivery is delayed. See the
+[current modal audit](LOCAL-COMMANDS.md#entity-guards-after-browser-review--2026-10-15-round-2)
+for exact targets and the notification limits.
+
+All pre-existing browser smoke assertions are restored unchanged, including
+inheritance donor refresh/cancel and save-durability S13's retained quest panel.
+S14/S15 add the F5 late-read and F1 same/cross-tab wrong-card regressions.
+The F4 refused-push and F5 file-generation fixes remain unchanged. Actual
+checks and supplied browser evidence are in the newer
+[validation record](VALIDATION.md#browser-compatibility-correction--2026-10-15-round-2).
+
+## Review corrections · 2026-10-15
+
+Local, uncommitted fixes from `998b614` on `r1/astra-review-fixes`; no deployment.
+These notes supersede the older dated descriptions below without rewriting
+their verification records.
+
+- **Confirmations follow the journey they showed (F1).** A completed cloud,
+  file or recovery restore invalidates open dialogs and card/deck drafts.
+  A storage-event or visibility reload closes stale dialogs too; the card
+  passport keeps its existing duplicate-upgrade receipt behavior for ordinary
+  updates, but a changed recovery record invalidates it after a restore.
+  Import/recovery dialogs already writing retain their hold until their own
+  outcome. The 2026-10-13 statement that a cloud restore leaves other dialogs
+  open is superseded. A mutation waiting for the writer lock checks the
+  captured view before spending or changing a copy; if it differs, the dialog
+  closes with「旅程或卡牌資料已更新，這次操作未有執行；請重新查看並確認。」
+  Buyback stays bound to the painted market row, and a deck draft keeps the
+  profile it was created against; a modal-only read cannot silently rebind them.
+  A completed write does not reopen its dismissed passport or close a newer
+  dialog. The [modal audit](LOCAL-COMMANDS.md#review-corrections-and-modal-audit--2026-10-15)
+  describes the guarded actions and stricter browser requirement.
+- **Refused history pushes (F4).** `nav-stack.mjs` retains its known forward
+  entries when `pushState` throws; only a successful push truncates them.
+  After either Back or × closed a dialog, a refused reopening push can reuse
+  the retained entry, so the next Back closes the dialog. The supplied
+  verifiers observed this under WebKit's rapid-history-call limit; this
+  correction does not claim that every browser will permit a new entry.
+- **Each file pick owns its result (F5).** Re-picking, cancelling, closing,
+  or replacing the import dialog invalidates the previous generation.
+  After `file.text()` resolves, a stale valid file opens/replaces nothing and
+  a stale invalid file neither closes the newer confirmation nor toasts.
+  This makes the older promise “A file that arrives after the dialog was
+  closed opens nothing” hold even when another import has opened meanwhile.
+
+Node regression evidence and browser limits are recorded in
+[VALIDATION](VALIDATION.md#cross-model-review-fixes--2026-10-15).
+
 ## Destinations and return paths
 
 The game shell has five labelled destinations: **洞府**, **遊歷**, **對弈**,
@@ -185,6 +247,41 @@ expedition win offers the next unlocked location, a loss/draw offers the same
 location, and the final location offers a revisit. Arena/practice offer another
 match in the same mode. Adjusting the deck keeps this next-encounter intent.
 Navigation never settles or pays for a completed match a second time.
+
+### The rules dialog's two routes · T1 (2026-10-21)
+
+The rules dialog's 知其道，入其局 (`rules-start`) decides its route when tapped,
+from a fresh read of the profile ([TUTORIAL-T1 §1](TUTORIAL-T1.md#1-the-rules-first-fix)):
+on a **first visit** (the lobby's own predicate: no battle finished, none in
+progress) it closes the dialog, goes to 遊歷 with 霧隱渡口 selected and opens
+its preparation, as 先赴霧隱渡口 does, so a player who reads the rules first
+still meets D3's coached first battle; **otherwise** it opens the 自由切磋
+preparation, as before. The arena page's 開始練習 still opens practice. The
+same route applies from all three origins outside battle: the lobby's
+「初次落子？讀懂弈道」, web 旅程閣's tools row and the store build's
+旅程存檔 panel (both 「弈道 · 遊戲規則」). In battle the dialog keeps
+明白，返回對局.
+
+Back from the ferry preparation: the tap leaves `destination:world>modal:preparation`
+(depth 2). From the lobby or 旅程存檔 the tap pushes one history entry; from
+旅程閣 (`sub-view:account>modal:rules`, also depth 2) it replaces it. Either way
+Back closes the preparation, and the next Back goes home. 稍後出發 leaves the
+player on 遊歷 with focus on the dock's 遊歷 button, and nothing is written
+until 踏上渡口.
+
+Since T1.1 (2026-10-21), 任務手札's 前往 takes the same route on a first visit
+for a task every finished battle counts toward (今日落子, 七日弈緣); 問道五弈's
+still opens 對弈, and after the first finished battle every 前往 leads where it
+did ([TUTORIAL-T1, T1.1](TUTORIAL-T1.md#t11--2026-10-21)). From 洞府
+(`modal:quests`) the tap pushes one entry; from 對弈
+(`destination:arena>modal:quests`) it replaces it.
+
+The dialog has its own kind and Back signature, `modal:rules`, and since T1 two
+modules: 弈道 and 詞彙. Opened from a header resource (金幣, 靈砂, or 執令者 Lv
+on screens 1,051 px and wider), it opens on 詞彙 at that term, focused, under
+WORDS ON THE ROAD / 識其名，知其用。 with 明白了; Back closes it and focus
+returns to the resource. Switching tabs is not a layer. The 初見 hints are page
+text in their slot's place, never a dialog, focus target or Back layer.
 
 ## Implementation boundaries
 
@@ -518,6 +615,121 @@ Limits:
   no insets the tabs spanned x 427–633 and the wallet 432–636 (with 50,000
   coins). They no longer cover any control.
 
+## Short landscape below 701px · 2026-10-15 (pending review)
+
+Local CSS fix on `n2/landscape-short-phones`, from `998b614`; uncommitted,
+pending Claude's review and browser verification. The dated N1 findings above
+remain as measured; this note does not turn them into a passing device check.
+
+- The compact scene and expansion rules now use landscape orientation with
+  `max-height:500px`, including widths below 701px. A separate `max-width:700px`
+  tier keeps the market tabs in one row, with its title available to screen
+  readers, and removes the pack's decorative card to give its purchase copy
+  room. Compact seal/ticket/box panels, one-column merchant pages and smaller
+  arena/volume panels retain 44px controls and the existing list pagers.
+- World and arena retain the landscape tab rail. The chapter's long story prose
+  can scroll within its own grid cell; the travel button occupies a separate
+  cell. This is a narrow-landscape exception to the earlier no-inner-scroll
+  scene layout. Page and battle-table scrolling rules are unchanged.
+- `GAME_URL=http://127.0.0.1:4211/ npm run test:landscape` runs system Chrome,
+  then WebKit. It checks 667×375, 640×360, 568×320, 700×390 and 667×331, first
+  with zero insets, then top/right/bottom/left **0/47/21/47px**. The WX-01 buy
+  button is checked before any scrolling; every module's tabs get nine hit-test
+  points, and primary controls get full bounds, clipping, dock and centre-hit
+  checks. It walks every list page, all three pack sets, the campaign's extra
+  異聞/loaner module, and retained module selection after dock trips. Selected
+  controls hidden through display or visibility fail the check.
+- Negative control, without altering the checkout:
+  `GAME_URL=http://127.0.0.1:4211/ LANDSCAPE_CSS_REF=998b614 node tools/landscape-smoke.mjs`
+  (repeat with `BROWSER=webkit`). This serves the two original stylesheets to
+  the test and must fail at the initial WX-01 purchase-button assertion. That
+  failure has **not** been demonstrated here: no browser reached a page.
+- Local evidence: the 603 Node tests pass. `serve.py --port 4211` could not
+  bind a port in the sandbox; system Chrome aborted with SIGABRT and Playwright
+  WebKit with an abort trap. Neither engine ran layout assertions. Still owed:
+  the new smoke and its negative control in both engines; `test:viewport`,
+  `test:shell`, `test:battle-table`, `test:back` and `test:expansion`; explicit
+  701×390 and 932×430 checks alongside the existing 844×390 regression size;
+  physical phone rotation and real safe areas. No hosting check or deployment.
+
+## Landscape review follow-up · 2026-10-15 (round 3, pending review)
+
+The preceding note records the first sandbox attempt. Claude subsequently ran
+round 2 in system Chrome and Playwright WebKit: the five-size/inset matrix,
+negative control and wider regressions passed as described in
+[VALIDATION](VALIDATION.md#landscape-scenes--2026-10-15-rounds-2-and-3).
+Those results precede the following uncommitted review fixes; they are not a
+browser pass for round 3 or a hosted release.
+
+- **L1:** pending-battle, unrevealed-receipt and activity-supply resume actions
+  now occupy reserved header space in lobby/world/arena/market at short
+  landscape widths of at least 460px. Wallet amounts and header actions remain
+  available, including when a receipt and pending battle coexist. The cards
+  hub and Q0 table retain their existing headers.
+- **L2, L6:** the compact tier also applies at heights up to 340px, including
+  widths above 700px. The four-plus-three market tab wrap wins below 350px.
+  Below 320px the world rail uses the title's space, list pagers sit beside
+  their list, and longer pack descriptions/odds can scroll within their panel.
+- **L7–L10:** regular-pack odds occupy their own column; chapter prose and
+  rewards no longer compete with the travel button and footnote for a row.
+  Activity roster pages place a small portrait beside the name and serial.
+  Quest period counts sit below their names; task actions share a row, and
+  weekly paging gets the full right column while its footnote uses the rail.
+  Story/reward text may scroll within its allocated cell on shallow frames.
+- **L3–L5, L12, L19:** the rewards dialog shares the market ticket layout;
+  lobby deck text gets room after decorative portraits yield. Below 460px,
+  the lobby has a narrow layout with a bounded scroller if its contents cannot
+  fit. This exception preserves access in tiny split-screen windows.
+- **L13, L16–L18:** the smoke adds lobby/arena-path actions, the three resume
+  fixtures, quest pages, reward tickets, roster captions and text geometry.
+  It checks transparent controls and disabled-control footprints too; the
+  campaign loaner fixture is unlocked. Static guards cover both stylesheets
+  and the compact tiers; shell smoke now asserts the former known tab limit.
+
+**Known limit, L11:** the pre-existing WX-01 odds dialog still needs a separate
+table/footer layout change. Claude measured 明白了 covering 下頁 at **568×320
+and 667×331 with 0/47/21/47px insets**, in both engines and at `998b614` too.
+The scene's odds link is checked; the dialog's pagination is not a passing
+landscape claim. Portrait collection/list fit remains RELEASE-NEXT item 18.
+
+Round 3 adds **568×276** to scene/control/resume coverage, with both inset
+sets; full modal and text assertions remain at the five original sizes.
+Optional `LANDSCAPE_SIZE=701x300` / `740x300` / `844x300` / `732x280` exercise
+the old width cliff through scene controls and resume states;
+`390x300` / `320x300` cover the lobby and market-tab fallback without insets.
+All round-3 rendered results, physical devices and live hosting remain
+unverified here. Exact local results and Claude's prior browser evidence are
+kept in [VALIDATION](VALIDATION.md#landscape-scenes--2026-10-15-rounds-2-and-3).
+
+## Landscape browser follow-up · 2026-10-15 (round 4, pending review)
+
+Claude ran round 3 in Chromium and WebKit. The nine regression smokes listed
+in [VALIDATION](VALIDATION.md#landscape-scenes--2026-10-15-round-4) passed, but
+the expanded landscape smoke did not. The soft-assert full run stopped at
+568×276 without insets on the covered loaner stage; subsequent inset cases
+were not reached. The 701×390 and 932×430 runs exposed older faults too.
+
+Four follow-up fixes are uncommitted in `expansion.css`:
+
+- **1 — stage pages below 320px:** lists stretch into the bounded row beside
+  their pager. The inherited `align-self:center` had let the stage list size
+  itself to all its content, so pagination overestimated the available height
+  and the lower stages extended under the dock. Item sizes and paging checks
+  are unchanged; this also covers the campaign loaner path.
+- **2a — activity tabs:** nested expansion-dialog tabs reserve 44px at the
+  right for the close button, including on every roster page.
+- **2b — regular packs at 701×390:** the odds panel occupies column two in
+  short landscape at wider sizes too. This removes the inherited portrait
+  full-row placement without changing the wider tier's text or button sizes.
+- **2c — rewards tickets at 701×390 with insets:** the footer sits beside the
+  ticket, and the decorative seal yields its space to the copy, preventing
+  the footer paragraph from covering the ticket action. The narrower tier
+  keeps its existing compact ticket rules.
+
+The smoke assertions have not been weakened. Local Node/build/content checks
+pass; these latest CSS changes await Claude's rendered rerun. The earlier L11
+odds-dialog limit remains deferred. No engine, save, artwork or hosting change.
+
 ## Save notices on the lobby · 2026-10-12 (D2)
 
 Branch `d2/save-durability`, merging by D2's PR; not deployed. One compact strip
@@ -616,6 +828,9 @@ Run `npm test`, `python3 -m unittest discover -s tests -p '*_test.py'`, and
 `GAME_URL=http://127.0.0.1:4177 npm run test:browser` and `npm run test:viewport`.
 The latter runs the six-size viewport matrix in Chrome and WebKit.
 `npm run test:shell` runs the mobile-shell checks above in both engines.
+`npm run test:guide` runs T1's hint, 詞彙, header and store-build checks
+([TUTORIAL-T1 §7.2](TUTORIAL-T1.md#72-browser)); `npm run test:coach` covers the
+rules-first route.
 
 The added `tools/navigation-smoke.mjs` exercises preparation without mutations,
 exact-copy deck changes and return, pending-match continuity, card detail

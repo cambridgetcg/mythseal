@@ -1,0 +1,164 @@
+name: Android Release (Keychain + WIF)
+
+# Primary zero-static-secrets Android release pipeline (docs/ANDROID-RELEASE.md).
+# - Zero static keys in GitHub Secrets (no upload keystore, no Play service-account JSON).
+# - Runs strictly on ubuntu-24.04 (1x Linux minutes).
+# - Builds and validates a canonical unsigned release AAB for local macOS Keychain signing
+#   via tools/android-key.swift.
+# - Optional keyless GCP Workload Identity Federation (WIF) read-only Play preflight behind
+#   the android-internal environment (internal track only; closed/production promoted by hand).
+on:
+  workflow_dispatch:
+    inputs:
+      wif_preflight:
+        description: Run read-only Google Play internal-track preflight via keyless GCP WIF
+        type: boolean
+        default: false
+  push:
+    tags: ['android-int-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MOBILE_BUILD_OFFSET: ${{ vars.MOBILE_BUILD_OFFSET }}
+  BUNDLETOOL_VERSION: '1.18.3'
+  BUNDLETOOL_SHA256: 'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29'
+
+jobs:
+  build-unsigned-aab:
+    name: Build & Guard Canonical Unsigned Release AAB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history, for the Q1 release fence.
+          fetch-depth: 0
+
+      - name: Check the release fence
+        # Q1's fence (docs/RELEASE-NEXT.md §1): a build without 7a7d03e in its history must never ship.
+        run: git merge-base --is-ancestor 7a7d03e HEAD
+
+      - name: Set up Node 22
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Resolve release metadata
+        id: release
+        run: node tools/android-play-preflight.mjs info
+
+      - name: Set up Temurin JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle (wrapper validation on)
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          validate-wrappers: true
+
+      - name: Verify pinned bundletool
+        run: |
+          mkdir -p "$RUNNER_TEMP/bundletool"
+          JAR="$RUNNER_TEMP/bundletool/bundletool-all-${BUNDLETOOL_VERSION}.jar"
+          curl -fsSL "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar" -o "$JAR"
+          printf '%s  %s\n' "$BUNDLETOOL_SHA256" "$JAR" | sha256sum -c -
+          echo "BUNDLETOOL_JAR=$JAR" >> "$GITHUB_ENV"
+
+      - name: Install pinned tooling
+        run: npm ci
+
+      - name: Run deterministic suites
+        run: npm test
+
+      - name: Build offline guest bundle
+        run: npm run build:native
+
+      - name: Sync Android project
+        run: ./node_modules/.bin/cap sync android
+
+      - name: Build canonical unsigned release AAB
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon bundleRelease \
+            -PmythsealVersionCode="${{ steps.release.outputs.build_number }}" \
+            -PmythsealVersionName="${{ steps.release.outputs.version }}"
+
+      - name: Validate unsigned AAB with bundletool and offline guard
+        run: |
+          AAB="android/app/build/outputs/bundle/release/app-release.aab"
+          java -jar "$BUNDLETOOL_JAR" validate --bundle="$AAB"
+          node tools/android-aab-guard.mjs "$AAB" --expect-unsigned
+          SHA=$(sha256sum "$AAB" | awk '{print $1}')
+          mkdir -p build/android
+          cp "$AAB" build/android/mythseal-android-unsigned.aab
+          printf '%s  mythseal-android-unsigned.aab\n' "$SHA" > build/android/mythseal-android-unsigned.aab.sha256
+          AAB_SHA256="$SHA" \
+            MOBILE_VERSION="${{ steps.release.outputs.version }}" \
+            MOBILE_BUILD_NUMBER="${{ steps.release.outputs.build_number }}" \
+            node tools/android-play-preflight.mjs summary
+
+      - name: Upload canonical unsigned AAB artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mythseal-android-unsigned-${{ steps.release.outputs.build_number }}
+          path: |
+            build/android/mythseal-android-unsigned.aab
+            build/android/mythseal-android-unsigned.aab.sha256
+          retention-days: 7
+          if-no-files-found: error
+
+  play-preflight-wif:
+    name: Keyless WIF Google Play Preflight (Read-Only, Internal Track)
+    runs-on: ubuntu-24.04
+    needs: [build-unsigned-aab]
+    environment: android-internal
+    if: github.event_name == 'workflow_dispatch' && inputs.wif_preflight == true
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify WIF variables (zero static JSON keys)
+        run: |
+          if [ -z "${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}" ] || [ -z "${{ vars.GCP_PLAY_SERVICE_ACCOUNT }}" ]; then
+            echo "::error::Set environment/repository variables GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_PLAY_SERVICE_ACCOUNT before enabling wif_preflight (docs/ANDROID-RELEASE.md). Static JSON keys are never stored in GitHub Secrets."
+            exit 1
+          fi
+
+      - name: Authenticate to Google Cloud via keyless OIDC WIF
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_PLAY_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 600s
+
+      - name: Set up Node 22
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Run read-only Play internal track preflight
+        env:
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: node tools/android-play-preflight.mjs preflight-wif

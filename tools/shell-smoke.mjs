@@ -37,10 +37,10 @@ const IPHONE_LANDSCAPE = [[852, 393], { top: 0, right: 59, bottom: 21, left: 59 
 // above the home indicator leaves the scene 18px less than the same phone had before cover (734×343, 750×340).
 const SAFARI_LANDSCAPES = [[[852, 343], { top: 0, right: 59, bottom: 21, left: 59 }], [[844, 340], { top: 0, right: 47, bottom: 21, left: 47 }],
   [[812, 325], { top: 0, right: 44, bottom: 21, left: 44 }], [[812, 325], { top: 0, right: 50, bottom: 21, left: 50 }]];
-// Below the 701px short-landscape gate (iPhone SE 2/3 and 6–8, an Android phone, a first-generation SE, held sideways):
-// a known limit, recorded and not asserted.
+// Narrow landscape phones keep their scene tabs reachable. test:landscape adds the full size/inset matrix,
+// real tab taps, resume states, primary actions and dialogs.
 const NARROW_LANDSCAPES = [[667, 375], [640, 360], [568, 320]];
-const INPUT_IDS = ['bag-search', 'bag-faction', 'bag-filter', 'bag-sort', 'source-filter', 'training-select', 'experience-sound', 'experience-ambience', 'experience-effects', 'experience-motion', 'experience-pace', 'account-email', 'account-token', 'pill-slider'];
+const INPUT_IDS = ['bag-search', 'bag-faction', 'bag-filter', 'bag-sort', 'source-filter', 'training-select', 'experience-sound', 'experience-ambience', 'experience-effects', 'experience-motion', 'experience-pace', 'guide-hints', 'account-email', 'account-token', 'pill-slider'];
 // A placeholder address for the mocked one-time-code request; it never leaves the page's route handler.
 const FIXTURE_EMAIL = 'shell-smoke@example.com';
 const contexts = new Set(), checks = [], errors = [], records = [], findings = [];
@@ -349,9 +349,9 @@ try {
     passed(`${tag}: ${results.length} screens and modules keep their controls clear of the dock ${JSON.stringify(results[0].dock)}; 來日 at ${JSON.stringify(future)}`);
     await page.context().close(); contexts.delete(page.context());
   }
-  // Known limit (docs/NAVIGATION.md, Limits): below 701px the short-landscape layout does not apply, and some modules
-  // are drawn over their own tab row. Each module of 遊歷, 對弈 and 市集 is opened directly (a dispatched click, since a
-  // covered tab cannot be tapped) and the tabs a centre tap then misses are printed. Recorded, not asserted.
+  // Narrow landscape: every module of 遊歷, 對弈 and 市集 must leave the tab row reachable.
+  // Dispatch each selection so audit mode can still measure all modules after a failure; test:landscape
+  // separately verifies navigation with real taps, safe-area insets and resume-strip fixtures.
   for (const size of NARROW_LANDSCAPES) {
     const page = await pageFor(size), tag = size.join('x'), covered = [];
     for (const name of ['world', 'arena', 'market']) {
@@ -364,8 +364,9 @@ try {
         if (misses.length) covered.push({ module: `${name}/${module}`, missed: `${misses.length}/${modules.length}`, hit: misses[0].hit });
       }
     }
-    records.push({ check: 'narrow-landscape-module-tabs', size: tag, recorded: 'not asserted', covered });
-    console.log(`NOTE ${tag}: known limit below the 701px landscape gate; with these modules open, a centre tap misses their tabs ${JSON.stringify(covered.map(item => `${item.module} ${item.missed}`))}`);
+    records.push({ check: 'narrow-landscape-module-tabs', size: tag, covered });
+    expect(!covered.length, `${tag}: a narrow-landscape module covers its tab row ${JSON.stringify(covered)}`);
+    passed(`${tag}: every narrow-landscape module keeps all tab centres reachable`);
     await page.context().close(); contexts.delete(page.context());
   }
   // 6 · Landscape header row: on the lobby and all three collection tabs (where short landscape lifts the

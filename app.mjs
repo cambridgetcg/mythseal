@@ -12,7 +12,8 @@ import { getInheritanceMaterials, previewInheritance, inheritInstances } from '.
 import { inheritanceMarkup, inheritanceConfirmMarkup, inheritanceResultMarkup } from './inheritance-ui.mjs';
 import { worldMarkup, dailyMarkup, marketMarkup, arenaMarkup, rewardText } from './adventure-ui.mjs';
 import { gameHeaderMarkup, gameDockMarkup, lobbyMarkup } from './navigation-ui.mjs';
-import { mistGateArrivalMarkup, mistGateBattleMarkup, mistGateResonanceMarkup, mistGateResultMarkup, mistGateRevealMarkup } from './mist-gate-ui.mjs';
+import { mistGateArrivalMarkup, mistGateBattleMarkup, mistGateResonanceMarkup, mistGateResultMarkup, mistGateRevealMarkup, mistGateRuleMarkup } from './mist-gate-ui.mjs';
+import { guardianStyle, styleById, aiOptions } from './guardian-style.mjs';
 import { createExperienceController } from './experience.mjs';
 import { battleResourcesMarkup, battleClashMarkup, battleTableMarkup, battleConfrontationMarkup, battleLineupMarkup, revealPairMarkup, battleStatusMarkup, battleHintMarkup, battleCoachMarkup, COACH_SKIP_MARKUP, revealTipMarkup } from './battle-ui.mjs';
 import { createRoundPresentation, paintRoundResources, permittedAnnouncement, createPlanningView, createRevealView } from './battle-presentation.mjs';
@@ -23,10 +24,10 @@ import { restoreSnapshot, fingerprintProfile } from './cloud-save.mjs';
 import { isNativeShell } from './platform.mjs';
 import { createProfileStore, BATTLE_KEY, RECOVERY_KEY, PROFILE_LOCK } from './profile-store.mjs';
 import { previewCommand, commitCommand, readCommandReceipt, duplicateMessage, COMMAND_MESSAGES } from './local-commands.mjs';
-import { createFencedLock, createIndexedDBFence } from './profile-fence.mjs';
+import { createFencedLock, createIndexedDBFence, profileDigest } from './profile-fence.mjs';
 import { commandLedgerJSON, assertLedgerUnchanged } from './command-ledger.mjs';
-import { exportJourney, importJourney, journeySummary, isStandalone, restoreFromMirror } from './platform.mjs';
-import { saveFile, createDurableMirror, createMirrorHold, mirroredStorage } from './native-shell.mjs';
+import { exportText, exportJourney, importJourney, journeySummary, isStandalone, restoreFromMirror } from './platform.mjs';
+import { saveFile, createDurableMirror, createMirrorHold, mirroredStorage, nativeShellKind } from './native-shell.mjs';
 import { createSaveStatus } from './save-status.mjs';
 import { saveToolsMarkup, saveNoticeMarkup, importPickMarkup, importConfirmMarkup, recoveryConfirmMarkup, savesButtonMarkup, savePanelMarkup, SAVE_PANEL_NAME } from './save-ui.mjs';
 import { cardPresentation, printFrameMarkup, printLabel } from './card-presentation.mjs';
@@ -35,11 +36,13 @@ import { wx01OddsMarkup, wx01RedeemMarkup, packReceiptMarkup } from './pack-ui.m
 import { createPackOpeningController } from './pack-opening.mjs';
 import { createMapTravel } from './map-piece.mjs';
 import { createViewportController } from './viewport.mjs';
-import { prepareScene, preparePack } from './scene-adapters.mjs';
+import { prepareScene, preparePack, placeGuideHints, visibleGuideHints } from './scene-adapters.mjs';
 import { prepareDialog } from './scene-dialogs.mjs';
 import { buyWX01Box, acknowledgeWX01Receipt, redeemWX01Print, claimWX01StoryPrint, setLeaderInstance } from './progression.mjs';
 import { BACK, createNavHistory, navLayers, navSignature, backDecision } from './nav-stack.mjs';
 import { attackFormula, costVariants, furyNote, planningHint, revealTip, coachStart, advanceCoach, coachCopy, createCoachMemory } from './battle-teaching.mjs';
+import { createGuideMemory, guideHints, guideScreenKey, hintMarkup, rulesStartRoute, questGoRoute, GUIDE_DIALOG_KINDS } from './first-visit.mjs';
+import { glossaryMarkup, GLOSSARY_IDS } from './glossary.mjs';
 
 const app = document.querySelector('#app');
 const overlay = document.querySelector('#overlay-root');
@@ -78,6 +81,8 @@ const profileLock=()=>fencedLock(true);
 // Every other writer under PROFILE_LOCK: waits briefly, then proceeds as before; its write heals the fence.
 const writerLock=()=>fencedLock(false);
 let profile=loadProfile(), startupReady=false;
+let journeyGeneration=0, replacementNotice=profileDigest(localStorage.getItem(RECOVERY_KEY));
+const observedReplacements=new Set(), receivedReplacementNotices=new Set([replacementNotice]);
 let collectionSet='all', sourceFilter='all', codexStatus='all', selectedPack='wx01', codexDetailId=null;
 const classicsDeck=['kongzi','qingxiao','wukong','guanyu','lindaiyu','shuangli','cangjiao','cuixian'];
 let deckDraftReady=false;
@@ -87,6 +92,9 @@ const worldSelections=new Map(), worldScrollPositions=new Map(), worldPieces=new
 let mapTravel=null;
 let bagView={tab:'cards',layout:'groups',expandedCardId:null,printId:'all',query:'',filter:'all',faction:'all',sort:'recent',editingSlotId:profile.activeDeckId,draftInstanceIds:[],deckName:''},bagGroupReturn=null;
 let match=null, encounter=null, selected=null, pills=0, fury=false, aiMove=null, busy=false, recorded=false, revealPending=false, lastReward=null;
+// O1 (docs/GENTLE-GUARDIAN-O1.md): the style this battle plays, decided once when it starts and kept
+// in its snapshot, so every AI choice and every disclosure reads it until the result has been shown.
+let guardian=null;
 let lastRoundPresentation=null, battleEntering=false;
 let sound=false, toastTimer, lastFocus=null, economyBusy=false;
 let experience, experienceReturn=null, packOpening=null;
@@ -95,6 +103,72 @@ applyExperiencePreferences(experience.getPreferences());
 let recoveryDraft=null;
 // The care.upgrade request captured when the card page was painted; a click commits exactly this.
 let passportQuote=null;
+// Transient view lifetimes and painted data, never saved. Each action selects only
+// its displayed targets for the locked comparison; unrelated progress stays valid.
+let modalProfile=null, modalContent=null, screenProfile=profileView(), deckDraftProfile=null;
+const STALE_CONFIRMATION='旅程或卡牌資料已更新，這次操作未有執行；請重新查看並確認。';
+function profileView() {
+  return {profile,generation:journeyGeneration,active:true};
+}
+function bindScreenProfile() {
+  screenProfile=profileView();
+}
+function bindModalProfile({refresh=false}={}) {
+  if(refresh&&viewIsActive(modalProfile)){modalProfile.profile=profile;return;}
+  if(modalProfile)modalProfile.active=false;
+  modalProfile=profileView();
+}
+function viewIsActive(proof) {
+  const view=proof?.view||proof;
+  return Boolean(view?.active&&view.generation===journeyGeneration);
+}
+function quoteProfile(select,view=modalProfile||screenProfile,{close=false}={}) {
+  return {view,select,expected:JSON.stringify(select(view.profile)),close};
+}
+const instanceState=(p,uid)=>p.instances.find(item=>item.uid===uid)||null;
+const instanceIdentity=item=>item?{uid:item.uid,cardId:item.cardId,printId:item.printId,acquiredAt:item.acquiredAt,origin:item.origin}:null;
+const deckState=(p,id)=>p.deckSlots.find(slot=>slot.id===id)||null;
+const deckSelection=(p,id)=>({slot:deckState(p,id),copies:(deckState(p,id)?.instanceIds||[]).map(uid=>instanceIdentity(instanceState(p,uid)))});
+const battleSelection=p=>({deck:deckSelection(p,p.activeDeckId),levels:(getActiveDeck(p)?.instanceIds||[]).map(uid=>instanceState(p,uid)?.level)});
+function quoteDeck(draft) {
+  const select=p=>({slot:deckState(p,draft.slotId),copies:draft.instanceIds.map(uid=>instanceIdentity(instanceState(p,uid)))});
+  const quote=quoteProfile(select,deckDraftProfile||screenProfile);
+  // The slot belongs to the original editor, the selected copies to the latest
+  // painted choices. Starting a battle does not change either of those entities.
+  quote.expected=JSON.stringify({slot:deckState(quote.view.profile,draft.slotId),copies:draft.instanceIds.map(uid=>instanceIdentity(instanceState(screenProfile.profile,uid)))});
+  return quote;
+}
+function assertProfileView(current,proof) {
+  if(!proof)return;
+  if(viewIsActive(proof)&&(!proof.select||proof.expected===JSON.stringify(proof.select(current))))return;
+  if(proof.close&&modalProfile===(proof.view||proof))closeModal();
+  throw Object.assign(Error(proof.message||STALE_CONFIRMATION),{code:'stale-view'});
+}
+function invalidateProfileViews() {
+  journeyGeneration++;
+  replacementNotice=profileDigest(localStorage.getItem(RECOVERY_KEY));
+  if(modalProfile)modalProfile.active=false;
+  if(screenProfile)screenProfile.active=false;
+  if(deckDraftProfile)deckDraftProfile.active=false;
+  passportQuote=null;deckDraftReady=false;bagView.draftInstanceIds=[];
+  // A restore already being written keeps its hold until its own success/refusal.
+  // These live panels repaint from the new journey; their old action tokens still
+  // expire. Confirmations and editors close, including kind=null sale dialogs.
+  if(overlay.firstElementChild&&!['quests','codex-detail'].includes(modalKind)&&!importDraft?.restoring&&!recoveryDraft?.restoring)closeModal();
+}
+function remappedInstance(before,after) {
+  const copies=p=>[...p.instances,...p.merchantVault.map(row=>row.instance)];
+  const old=new Map(copies(before).map(item=>[item.uid,JSON.stringify(instanceIdentity(item))]));
+  return copies(after).some(item=>old.has(item.uid)&&old.get(item.uid)!==JSON.stringify(instanceIdentity(item)));
+}
+function replacementTransition(before,after) {
+  // Notification deduplication only, never an action guard or a saved lineage.
+  // Independent storage-key delivery may expose the remap before its recovery
+  // record; remember that exact identity transition until its notice arrives.
+  const identities=p=>profileDigest(JSON.stringify([...p.instances,...p.merchantVault.map(row=>row.instance)]
+    .map(instanceIdentity).sort((a,b)=>a.uid.localeCompare(b.uid))));
+  return `${identities(before)}>${identities(after)}`;
+}
 let inheritanceView=null;
 // Navigation drafts never create, settle or replace a persisted encounter.
 let preparation=null, preparationReturn=null, accountReturn='home', modalKind=null, modalOrigin=null;
@@ -104,6 +178,7 @@ const screenScroll=new Map();
 // choke point is the controller itself: in a native shell it is account-offline.mjs's inert
 // one, so every path to the account (navigate, the lobby strips' 雲端旅程 and 旅程閣, a session
 // broadcast, an account action) reaches nothing, wherever it is called from.
+const DESKTOP_SHELL = nativeShellKind() === 'desktop';
 const NATIVE_SHELL = isNativeShell();
 const createAccountController = options => NATIVE_SHELL ? createOfflineAccount() : createAccountClient(options);
 const account = createAccountController({
@@ -120,6 +195,20 @@ const account = createAccountController({
 });
 const accountChannel = !NATIVE_SHELL && typeof BroadcastChannel === 'function' ? new BroadcastChannel('mythseal-account') : null;
 accountChannel?.addEventListener('message', event => {
+  if(event.data?.type==='journey-replaced'){
+    // Only a successful restore emits this. RECOVERY_KEY alone is merely a staged
+    // backup and can also change on a refused restore. No account/network action.
+    if(typeof event.data.notice==='string'){
+      const observed=observedReplacements.delete(event.data.transition);
+      if(!receivedReplacementNotices.has(event.data.notice)&&event.data.notice!==replacementNotice){
+        if(!observed)invalidateProfileViews();
+        reloadLocalJourney();observedReplacements.delete(event.data.transition);
+        replacementNotice=event.data.notice;
+      }
+      receivedReplacementNotices.add(event.data.notice);
+    }
+    return;
+  }
   const state = account.getState();
   if (event.data?.type !== 'session-changed' || (!state.initialized && !state.busy)) return;
   account.invalidateSession();
@@ -141,20 +230,28 @@ function syncExperienceScene() {
   const preparing=modalKind==='preparation'||(modalKind==='experience-settings'&&experienceReturn?.kind==='preparation');
   experience.setScene((screen==='battle'&&isMistGate())||(preparing&&isMistGate(preparation)));
 }
-function syncProfile(next){profile=next;}
-async function transact(change,onSaved){
+function syncProfile(next){
+  // A serial being reassigned proves replacement even before its channel message.
+  // Sales and buybacks move the same identity between owned cards and the vault.
+  if(remappedInstance(profile,next)){
+    observedReplacements.add(replacementTransition(profile,next));invalidateProfileViews();
+  }
+  profile=next;
+}
+async function transact(change,onSaved,view=null){
   const apply=()=>{
     const loaded=loadProfile(), ledger=commandLedgerJSON(loaded);
+    assertProfileView(loaded,view);
     const result=change(loaded), next=result.profile||result;
     // Only commitCommand and restore may change the command ledger.
     assertLedgerUnchanged(ledger,next);
     profileStore.save(next);
     syncProfile(next);account.markLocalChanged();if(onSaved)onSaved(result);return result;
   };
-  // Without Web Locks this fallback is same tab only; not cross-tab serialization.
-  // It keeps today's unwrapped single actions working. Adapter commands, and any new
-  // batch/queue operation, go through commitCommand, which refuses without the lock.
-  const lock=writerLock();
+  // A quoted action must see the previous writer's bytes or refuse. Background writers
+  // keep their existing lenient/same-tab fallback; confirmations require the strict fence.
+  const lock=view?profileLock():writerLock();
+  if(view&&!lock)throw Error('請用支援安全儲存的新版瀏覽器確認操作；本機旅程未有更改。');
   return lock ? lock(apply) : apply();
 }
 async function restoreLocalProfile(snapshot, expectedFingerprint, { isCurrent = () => true } = {}) {
@@ -168,16 +265,20 @@ async function restoreLocalProfile(snapshot, expectedFingerprint, { isCurrent = 
     // refuses an unfinished battle, an unacknowledged WX receipt or a changed journey, checks
     // the replacement (with the replaced lineage's retired command boundary), then keeps a
     // validated recovery copy of the current journey and saves; a refusal changes neither.
+    const before=loadProfile();
     const next = profileStore.restore(restored, { expectedFingerprint, busy: economyBusy, isCurrent, savedAt: new Date().toISOString() });
+    invalidateProfileViews();
     saves.closeRestoreOffer();
     packOpening?.destroy();packOpening=null;
     localStorage.removeItem(BATTLE_KEY);
-    syncProfile(next);passportQuote=null;
+    profile=next;passportQuote=null;
     match=null;encounter=null;selected=null;busy=false;recorded=false;revealPending=false;lastReward=null;lastRoundPresentation=null;battleEntering=false;
     deckDraftReady=false;selectedNode=profile.location||NODES[0].id;
     preparation=null;preparationReturn=null;screenScroll.clear();worldSelections.clear();worldScrollPositions.clear();worldPieces.clear();questTab='daily';
     trainingId=getActiveDeck(profile)?.instanceIds[0]||null;
     bagView={tab:'cards',layout:'groups',expandedCardId:null,printId:'all',query:'',filter:'all',faction:'all',sort:'recent',editingSlotId:profile.activeDeckId,draftInstanceIds:[],deckName:''};bagGroupReturn=null;
+    receivedReplacementNotices.add(replacementNotice);
+    try{accountChannel?.postMessage({type:'journey-replaced',notice:replacementNotice,transition:replacementTransition(before,next)});}catch{}
     return next;
   });
 }
@@ -186,11 +287,11 @@ async function restoreLocalProfile(snapshot, expectedFingerprint, { isCurrent = 
 // it reads the cloud, and leaving does not stop it. onChange redraws only 旅程閣, so off it the
 // screen on show is redrawn here from the restored journey, as those two restores redraw
 // theirs (洞府 then shows the restored coins, without the restore offer this closed). A dialog
-// opened meanwhile stays, since a restore closes only its own, except a preparation: its
-// draft is gone with the replaced journey (D2 integration review round 2, 2026-10-13).
+// opened meanwhile is invalidated by the shared restore, together with its captured
+// profile/UIDs (review fixes, 2026-10-15).
 function restoreCloudJourney(snapshot, expectedFingerprint, options) {
   return restoreLocalProfile(snapshot, expectedFingerprint, options).then(next=>{
-    if(screen!=='account'){if(modalKind==='preparation')closeModal();render();}
+    if(screen!=='account')render();
     return next;
   });
 }
@@ -201,7 +302,8 @@ function recoveryMarkup() {
 }
 // Save safety (docs/LOCAL-COMMANDS.md §11): export, file import through restoreLocalProfile,
 // and the lobby's restore offer and once-only backup prompts.
-let saveNotice=null, importDraft=null, importInput=null;
+let saveNotice=null, importDraft=null, importInput=null, importGeneration=0;
+function invalidateImport() { importGeneration++;if(!importDraft?.restoring)importDraft=null; }
 function lobbySaveNotice() {
   // The resume strip for a WX receipt or an activity has this place first.
   if(profile.wx01.receipt||profile.expansion.fireMountain.run)return '';
@@ -232,7 +334,12 @@ async function exportSave() {
     const result=await exportJourney(loadProfile(),{document});
     if(result.importable){saves.recordExport();if(screen==='account')render();else if(modalKind==='saves-panel')openSavePanel();}
     const unfinished='對局或活動未完時的備份未能還原，完成後請再匯出一次。';
-    toast(result.via==='share'?(result.importable?'已經分享選單送出旅程備份；請確認檔案已存好。':`已送出旅程備份；${unfinished}`):result.importable?'已開始下載旅程備份；請確認檔案已儲存。':`已開始下載旅程備份；${unfinished}`);
+    const notice=result.via==='dialog'
+      ?(result.importable?'已匯出旅程備份。':`已匯出旅程備份；${unfinished}`)
+      :result.via==='share'
+        ?(result.importable?'已經分享選單送出旅程備份；請確認檔案已存好。':`已送出旅程備份；${unfinished}`)
+        :result.importable?'已開始下載旅程備份；請確認檔案已儲存。':`已開始下載旅程備份；${unfinished}`;
+    toast(notice);
   } catch(error) { toast(error.message||'未能匯出旅程備份。'); }
 }
 // The store app's 旅程存檔 (docs/IOS-FIRST-FLIGHT.md): 旅程閣's save tools, which the app does
@@ -242,7 +349,7 @@ async function exportSave() {
 // kept as it was and that the new journey is not written to it, rather than 等候第一次保存.
 function openSavePanel() {
   const copy=mirror?(startupReady&&mirrorHold.held()?{state:'held',at:null,error:null}:mirror.status()):null;
-  modal(savePanelMarkup({status:saves.status(),mirror:copy,recovery:recoveryMarkup(),setAside:mirrorSetAside}),'saves-panel',true,'saves-panel');
+  modal(savePanelMarkup({status:saves.status(),mirror:copy,recovery:recoveryMarkup(),setAside:mirrorSetAside,desktop:DESKTOP_SHELL}),'saves-panel',true,'saves-panel');
 }
 // The store app's launch. A journey this device has just started, because no journey key
 // existed, is what iOS leaves after clearing a WKWebView's storage; if the app's file copy
@@ -275,6 +382,7 @@ const importOpen=()=>modalKind==='import-review'&&Boolean(overlay.firstElementCh
 function pickJourneyFile() {
   if(importDraft?.restoring)return;
   try{const blocked=importBlocked(loadProfile());if(blocked)return toast(blocked);}catch(error){return toast(error.message);}
+  invalidateImport();
   // One input outside #app, so a render while the picker is open cannot detach it.
   if(!importInput){
     importInput=document.createElement('input');
@@ -282,7 +390,7 @@ function pickJourneyFile() {
     importInput.setAttribute('aria-hidden','true');
     importInput.addEventListener('change',()=>{const file=importInput.files?.[0];importInput.value='';if(file)reviewImport(file);});
     // A cancelled picker closes the dialog where the browser says so; elsewhere it stays, with 取消.
-    importInput.addEventListener('cancel',()=>{if(importOpen()&&overlay.querySelector('[data-import-pick]'))closeModal();});
+    importInput.addEventListener('cancel',()=>{invalidateImport();if(importOpen()&&overlay.querySelector('[data-import-pick]'))closeModal();});
     document.body.append(importInput);
   }
   // The dialog opens on this tap, so its history entry is pushed with the tap's activation
@@ -294,10 +402,10 @@ function pickJourneyFile() {
   nav.sync();
   importInput.click();
 }
-async function reviewImport(file) {
+async function reviewImport(file,generation=importGeneration) {
   const result=await importJourney(file);
   // Closed meanwhile (×, Escape, Back): the file opens nothing.
-  if(!importOpen()||importDraft?.restoring)return;
+  if(generation!==importGeneration||!importOpen()||importDraft?.restoring)return;
   const refuse=message=>{closeModal();toast(message);};
   if(!result.ok)return refuse(result.message);
   let current;
@@ -329,15 +437,18 @@ function confirmImport() {
   draft.restoring=true;holdRestore('import-review',true);
   restoreLocalProfile(draft.snapshot,draft.fingerprint).then(()=>{if(importDraft===draft)importDraft=null;saveNotice=null;if(importOpen())closeModal();account.markLocalChanged();render();toast('已由備份還原旅程；原本的本機旅程已留作回復備份。');}).catch(error=>{draft.restoring=false;holdRestore('import-review',false);toast(error.message);});
 }
-async function economy(change,message,after,onSaved){
+async function economy(change,message,after,onSaved,view=modalProfile||screenProfile){
   if(economyBusy)return;economyBusy=true;
-  try{const result=await transact(change,onSaved);render();if(after)after(result);if(message)toast(message);playTone('select');}
-  catch(error){toast(error.message||'未能儲存，請檢查瀏覽器儲存空間。');}
+  try{
+    const result=await transact(change,onSaved,view);
+    syncProfile(loadProfile());render();if(after&&viewIsActive(view))after(result);if(message)toast(message);playTone('select');
+  }
+  catch(error){if(error.code==='stale-view'){try{syncProfile(loadProfile());if((view.view||view)===deckDraftProfile)deckDraftReady=false;render();}catch{}}toast(error.message||'未能儲存，請檢查瀏覽器儲存空間。');}
   finally{economyBusy=false;}
 }
 function persistBattle(){
   if(!match||!encounter||loadProfile().pending?.id!==encounter.id)return;
-  localStorage.setItem(BATTLE_KEY,JSON.stringify({match,encounter,selected,pills,fury,aiMove,revealPending,recorded,lastReward}));
+  localStorage.setItem(BATTLE_KEY,JSON.stringify({match,encounter,selected,pills,fury,aiMove,revealPending,recorded,lastReward,guardian:guardian?.id??null}));
 }
 function clearBattleSnapshot(id){if(read(BATTLE_KEY,null)?.encounter?.id===id)localStorage.removeItem(BATTLE_KEY);}
 function pendingBanner(){
@@ -444,6 +555,35 @@ function battleTableOptions(view,actionsHtml) {
 // or the mark reached and whether ② is owed) is stored, under its own device-local key: never
 // the profile, a battle snapshot or a backup.
 const coachMemory=createCoachMemory({getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)});
+// T1 first-visit hints (docs/TUTORIAL-T1.md §2): each replaces an existing line for a newcomer,
+// is never a layer, and a visit hint is recorded under its own device-local key only once it was
+// painted where the player could read it.
+const guide=createGuideMemory({getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)});
+// A screen placement whose recording waits for the dialog over it to close.
+let guidePending=null;
+const twoFrames=callback=>requestAnimationFrame(()=>requestAnimationFrame(callback));
+/** Places the hints of this visit in `root`; returns the recording check, to run once the
+ * viewport has laid the scene out. */
+function applyGuide(root,channel,key) {
+  if(channel==='dialog'&&!GUIDE_DIALOG_KINDS.includes(key)){guide.leave('dialog');return ()=>{};}
+  if(channel==='screen')guidePending=null;
+  const token=guide.enter(channel,key),ctx={profile,key,selectedNode,coachSeen:coachMemory.seen()};
+  const placed=placeGuideHints(root,guide.select(guideHints(ctx,channel),token).map(hint=>({hint,html:hintMarkup(hint,ctx)})));
+  if(!placed.length)return ()=>{};
+  return ()=>twoFrames(()=>{
+    if(document.visibilityState!=='visible')return;
+    if(channel==='screen'&&app.inert){guidePending={placed,token};return;}
+    guide.shown(visibleGuideHints(placed),token);
+  });
+}
+/** The pending screen placement, checked again once its dialog has closed. */
+function retryGuide() {
+  const pending=guidePending;if(!pending)return;
+  twoFrames(()=>{
+    if(guidePending!==pending||app.inert||document.visibilityState!=='visible')return;
+    guidePending=null;guide.shown(visibleGuideHints(pending.placed),pending.token);
+  });
+}
 // {step,owed} from battle-teaching.mjs, or null. ② is owed to round 2 when round 1 was
 // committed from ①; the memory keeps the state, so a reload resumes the mark it interrupted.
 let coach=null;
@@ -456,7 +596,7 @@ const dialogCoach=()=>coach?.step==='reveal'&&modalKind==='round-result'&&overla
 const coachText=(step,leader=match.initiative)=>coachCopy(step,{leader,commitLabel:commitLabel(),pills:match.player.pills,roundsLeft:RULES.rounds-match.round+1});
 function statusOptions(view) {
   const mist=isMistGate(),copy=view.phase==='planning'&&tableCoach()?coachText(coach.step,view.leader):null;
-  return {eyebrow:`${modeName(encounter?.kind)} · 策略對弈`,ornament:mist?mistGateBattleMarkup({round:view.round,initiative:view.leader}):'',
+  return {eyebrow:`${modeName(encounter?.kind)} · 策略對弈`,ornament:mist?mistGateBattleMarkup({round:view.round,initiative:view.leader,guardian}):'',
     hint:copy?battleCoachMarkup(copy):battleHintMarkup(planningHint(view,{commitLabel:commitLabel()})),coach:copy?.step||null,coachControls:copy?COACH_SKIP_MARKUP:''};
 }
 /** A new first battle starts at its first mark; a resumed one at the mark this device kept for it. */
@@ -529,7 +669,7 @@ function endCoach(outcome) {
   // 跳過 leaves with the mark: keep a keyboard player on the table's selected card.
   if(skipFocused)(app.querySelector('.player-hand [aria-pressed="true"]')||app.querySelector('[data-action="commit"]'))?.focus({preventScroll:true});
 }
-const revealTeachingMarkup=()=>revealTipMarkup(revealTip(createRevealView(match)),{coach:coach?.step==='reveal'?coachCopy('reveal'):null,owed:Boolean(coach?.owed&&match.status==='playing')});
+const revealTeachingMarkup=()=>revealTipMarkup(revealTip(createRevealView(match),aiOptions(guardian)),{coach:coach?.step==='reveal'?coachCopy('reveal'):null,owed:Boolean(coach?.owed&&match.status==='playing')});
 function battleMarkup() {
   const view=planningView();
   return battleTableMarkup(view,battleTableOptions(view,movePanel()));
@@ -589,10 +729,13 @@ function render() {
   const previousMap=app.querySelector('.world-map[data-world]');
   if(previousMap)worldScrollPositions.set(previousMap.dataset.world,previousMap.parentElement.scrollLeft);
   profile=refreshDaily(profile);
+  if(screen==='bag'&&bagView.tab==='decks'&&!deckDraftReady)loadBagDeck(profile.activeDeckId);
+  bindScreenProfile();
   const pages={home:homeMarkup,collection:collectionMarkup,battle:()=>revealPending||match.status==='finished'?roundHoldMarkup():battleMarkup(),world:()=>worldMarkup(profile,selectedNode,{pieceId:worldPieces.get(getWorldForNode(selectedNode).id)}),market:()=>marketMarkup(profile,cardMarkup,selectedPack),arena:()=>arenaMarkup(profile),bag:()=>backpackMarkup(profile,bagView,cardMarkup,{showTabs:false}),account:()=>`<main><button class="text-button game-back" data-action="account-back">← 返回旅途</button>${accountMarkup(account.getState(),profile)}${saveToolsMarkup(saves.status())}${recoveryMarkup()}</main>`};
   const cardsScreen=['bag','collection'].includes(screen);
   app.innerHTML=`<div class="shell game-shell screen-${screen}${screen==='battle'&&isMistGate()?' is-mist-gate':''}">${header()}${screen==='battle'?'':screen==='home'?((profile.wx01.receipt||profile.expansion.fireMountain.run)?pendingBanner():''):pendingBanner()}${cardsScreen?cardsHubTabs():''}${(pages[screen]||homeMarkup)()}${gameDockMarkup(screen)}</div>`;
-  prepareScene(app,{screen});viewport.refresh({key:viewKey(),root:app});fitAttackFormula();
+  const guideCommit=applyGuide(app,'screen',guideScreenKey(screen,bagView.tab));
+  prepareScene(app,{screen});viewport.refresh({key:viewKey(),root:app});guideCommit();fitAttackFormula();
   const currentMap=app.querySelector('.world-map[data-world]');
   if(currentMap){
     currentMap.parentElement.scrollLeft=worldScrollPositions.get(currentMap.dataset.world)||0;
@@ -619,10 +762,12 @@ function playTone(kind='select') {
   experience.cue(kind);
 }
 function closeModal() {
+  if(modalProfile)modalProfile.active=false;modalProfile=null;modalContent=null;passportQuote=null;
+  invalidateImport();
   inheritanceView=null;
   packOpening?.destroy();packOpening=null;
   experience.finishReveal();experienceReturn=null;
-  overlay.innerHTML=''; document.body.style.overflow='';app.inert=false;modalKind=null;
+  overlay.innerHTML=''; document.body.style.overflow='';app.inert=false;modalKind=null;guide.leave('dialog');retryGuide();
   // A preparation-to-battle transition stays in the same soundscape.
   queueMicrotask(syncExperienceScene);
   if(lastFocus?.isConnected) lastFocus.focus({preventScroll:true});
@@ -635,6 +780,9 @@ function closeModal() {
 // first phase is the first style its content ever has: nothing transitions out of
 // the resolved markup (heading, damage line, life ring) into the sealed state.
 function modal(content, className='', dismissible=true, kind=null, stage=null) {
+  if(modalKind==='import-review'&&kind!=='import-review')invalidateImport();
+  bindModalProfile({refresh:Boolean(overlay.firstElementChild)&&modalKind===kind&&modalContent===content});
+  modalContent=content;
   mapTravel?.finish({silent:true});
   if(!kind?.startsWith('inheritance-'))inheritanceView=null;
   packOpening?.destroy();packOpening=null;
@@ -657,10 +805,12 @@ function focusDialogStart() {
 function fitOverlay() {
   const dialog=overlay.querySelector('.modal');if(!dialog)return;
   dialog.classList.add('viewport-dialog');
+  const guideCommit=applyGuide(dialog,'dialog',modalKind);
   if(modalKind==='pack-receipt')preparePack(dialog);
   else prepareDialog(dialog,{kind:modalKind});
   const receiptId=dialog.querySelector('[data-receipt-id]')?.dataset.receiptId;
   viewport.refresh({key:`modal-${modalKind||'dialog'}${receiptId?`-${receiptId}`:''}`,root:overlay});
+  guideCommit();
 }
 function dismissModal() {
   const origin=experienceReturn;
@@ -691,6 +841,7 @@ function experienceSettingsModal() {
     <label class="experience-field"><span>落子音效 <output id="experience-effects-value">${Math.round(p.effects*100)}%</output></span><input id="experience-effects" aria-label="落子音效音量" type="range" min="0" max="1" step="0.05" value="${p.effects}"></label>
     <label class="experience-field"><span>動態</span><select id="experience-motion"><option value="system" ${p.motion==='system'?'selected':''}>跟隨裝置設定</option><option value="reduce" ${p.motion==='reduce'?'selected':''}>減少動態</option></select></label>
     <label class="experience-field"><span>揭曉節奏</span><select id="experience-pace"><option value="normal" ${p.pace==='normal'?'selected':''}>從容揭曉</option><option value="fast" ${p.pace==='fast'?'selected':''}>直接看結果</option></select></label>
+    ${screen==='battle'?'':`<label class="experience-field"><span>初見提點<small>入門期間，重開可再看</small></span><input id="guide-hints" type="checkbox" ${guide.enabled()?'checked':''}></label>`}
     <p class="panel-footnote">設定會記在此裝置。揭曉時亦可直接跳過。</p><div class="modal-actions"><button class="primary" data-action="close-modal">${screen==='battle'?'返回對局':'返回旅途'} →</button></div>`,'experience-settings',true,'experience-settings');
 }
 function questsModal(tab=questTab) {
@@ -727,6 +878,7 @@ function refreshOverlay() {
   const focus=captureFocus(overlay),dialog=overlay.querySelector('.modal'),scroll=dialog.scrollTop,backdropScroll=overlay.firstElementChild.scrollTop;
   if(modalKind==='quests')overlay.querySelector('.quest-content').innerHTML=dailyMarkup(profile,trainingId,questTab);
   if(modalKind==='preparation')overlay.querySelector('.prep-content').innerHTML=preparationContent();
+  bindModalProfile({refresh:true});
   fitOverlay();
   restoreFocus(overlay,focus);
   if(focus&&!overlay.contains(document.activeElement))focusDialogStart();
@@ -760,12 +912,13 @@ function openExpansionRewards() {
   modal(expansionRewardsMarkup(profile,cardMarkup),'expansion-modal',true,'expansion-rewards');
 }
 function claimJourneyGrant(id) {
-  syncProfile(loadProfile());
+  const proof=quoteProfile(p=>p.expansion.grants.find(grant=>grant.id===id)||null);
+  try{const current=loadProfile();assertProfileView(current,proof);syncProfile(current);}catch(error){return toast(error.message);}
   if(profile.wx01.receipt)return showPackReceipt(true);
   const grant=profile.expansion.grants.find(item=>item.id===id);
   if(!grant)return toast('這份獎勵已領取，請重新查看獎勵架。');
   if(grant.kind==='aa')return modal(wx01RedeemMarkup(profile,cardMarkup,{grant}),'',true,'wx01-choice');
-  return economy(p=>claimExpansionGrant(p,{id}),'',()=>showPackReceipt());
+  return economy(p=>claimExpansionGrant(p,{id}),'',()=>showPackReceipt(),null,proof);
 }
 async function launchActivity({route, supply, expectedRunId, expectedStage}={}) {
   if(economyBusy)return;
@@ -774,13 +927,14 @@ async function launchActivity({route, supply, expectedRunId, expectedStage}={}) 
     const result=await transact(p=>{
       const started=supply===undefined?startActivity(p,{route}):advanceActivity(p,{supply,expectedRunId,expectedStage});
       return {...started,nextMatch:createMatch(started.battleOptions)};
-    });
+    },null,quoteProfile(p=>({battle:supply===undefined&&route!=='loaner'?battleSelection(p):null,run:p.expansion.fireMountain.run})));
     enterStartedBattle(result);
   }catch(error){toast(error.message);}
   finally{economyBusy=false;}
 }
 function enterStartedBattle(result) {
   encounter=result.encounter;match=result.nextMatch;recorded=false;lastReward=null;
+  guardian=guardianStyle({encounter,played:profile.stats.played,cleared:profile.cleared});
   closeModal();preparation=null;preparationReturn=null;screen='battle';prepareRound();startCoach({fresh:true});battleEntering=true;render();window.scrollTo({top:0,behavior:'instant'});announce('對局開始。選一張戰卡，再分配仙丹。');playTone('select');
 }
 function preparationContent() {
@@ -788,8 +942,8 @@ function preparationContent() {
   const loaner=preparation.route==='loaner'&&node?.loanerDeck;
   const valid=loaner?validateDeck(loaner).valid:validateInstanceDeck(profile,deck?.instanceIds).valid;
   const cards=loaner?loaner.map(cardId=>({cardId,level:1,printId:undefined})):(deck?.instanceIds||[]).map(uid=>profile.instances.find(i=>i.uid===uid)).filter(Boolean);
-  const mist=isMistGate(preparation);
-  return `${storyArrivalMarkup(node)||(mist?mistGateArrivalMarkup({returning:profile.cleared.includes(node.id)}):`<div class="eyebrow">${modeName(kind)} · 出發前整備</div><h2>${safe(node?.name||modeName(kind))}</h2>`)}<p class="prep-opponent">${safe(node?.enemyName||'山海弈者')} · AI 對手<br>${kind==='expedition'?'四回合 · 此張戰卡的修練加成生效':'四回合 · 使用基礎能力對弈'}</p>${node?`${mist||node.worldId!=='shanhai'?'':`<p>${safe(node.description)}</p>`}<p class="destination-rewards">勝利獎勵 · ${rewardText(node.winReward)}</p>`:''}<div class="prep-deck-heading"><h3>${safe(loaner?'借用同行牌組':deck?.name||'尚未選擇牌組')}</h3>${loaner?`<button class="text-button" data-action="travel" data-id="${node.id}">改用自家牌組 →</button>`:'<button class="text-button" data-action="prep-deck">更換／整備牌組 →</button>'}</div><div class="prep-deck-strip">${cards.map(i=>`<div>${cardMarkup(getCard(i.cardId),{printId:i.printId})}<small>Lv.${i.level}</small></div>`).join('')}</div><p class="panel-footnote">從這八張卡隨機抽四張出戰。${loaner?'借牌固定 Lv.1；戰卡不入藏，亦不獲卡牌 EXP。':kind==='practice'?'自由切磋不獲金幣或卡牌 EXP。':''}</p>${valid?'':'<p class="account-message is-error">先儲存並啟用八張不同角色、總星數不超過 25 的牌組。</p>'}<div class="modal-actions"><button class="secondary" data-action="close-modal">稍後出發</button><button class="primary" data-action="confirm-start" ${valid?'':'disabled'}>${mist?'踏上渡口':'進入對局'} →</button></div>${mist?'<button class="text-button" data-action="experience-settings">聲息與節奏 · 設定</button>':''}`;
+  const mist=isMistGate(preparation),style=guardianStyle({encounter:preparation,played:profile.stats.played,cleared:profile.cleared});
+  return `${storyArrivalMarkup(node)||(mist?mistGateArrivalMarkup({returning:profile.cleared.includes(node.id),guardian:style}):`<div class="eyebrow">${modeName(kind)} · 出發前整備</div><h2>${safe(node?.name||modeName(kind))}</h2>`)}<p class="prep-opponent">${safe(node?.enemyName||'山海弈者')} · AI 對手<br>${style?`${mistGateRuleMarkup(style)}<br>`:''}${kind==='expedition'?'四回合 · 此張戰卡的修練加成生效':'四回合 · 使用基礎能力對弈'}</p>${node?`${mist||node.worldId!=='shanhai'?'':`<p>${safe(node.description)}</p>`}<p class="destination-rewards">勝利獎勵 · ${rewardText(node.winReward)}</p>`:''}<div class="prep-deck-heading"><h3>${safe(loaner?'借用同行牌組':deck?.name||'尚未選擇牌組')}</h3>${loaner?`<button class="text-button" data-action="travel" data-id="${node.id}">改用自家牌組 →</button>`:'<button class="text-button" data-action="prep-deck">更換／整備牌組 →</button>'}</div><div class="prep-deck-strip">${cards.map(i=>`<div>${cardMarkup(getCard(i.cardId),{printId:i.printId})}<small>Lv.${i.level}</small></div>`).join('')}</div><p class="panel-footnote">從這八張卡隨機抽四張出戰。${loaner?'借牌固定 Lv.1；戰卡不入藏，亦不獲卡牌 EXP。':kind==='practice'?'自由切磋不獲金幣或卡牌 EXP。':''}</p>${valid?'':'<p class="account-message is-error">先儲存並啟用八張不同角色、總星數不超過 25 的牌組。</p>'}<div class="modal-actions"><button class="secondary" data-action="close-modal">稍後出發</button><button class="primary" data-action="confirm-start" ${valid?'':'disabled'}>${mist?'踏上渡口':'進入對局'} →</button></div>${mist?'<button class="text-button" data-action="experience-settings">聲息與節奏 · 設定</button>':''}`;
 }
 function prepareEncounter(kind='practice',nodeId=null,route='owned') {
   if(economyBusy)return;
@@ -799,6 +953,15 @@ function prepareEncounter(kind='practice',nodeId=null,route='owned') {
   if(kind==='expedition'&&!isNodeUnlocked(profile,nodeId))return toast('先踏破上一境，方可繼續遊歷。');
   preparation={kind,nodeId,route};
   modal(`<div class="prep-content">${preparationContent()}</div>`,`encounter-prep${isMistGate(preparation)?' is-mist-prep':''}`,true,'preparation');
+}
+/** T1 and T1.1 (docs/TUTORIAL-T1.md §1, T1.1): a first visit's rules or 任務手札 lead to 霧隱渡口's
+ * preparation on 遊歷. navigate() removes the control that was tapped, so focus moves to the
+ * dock's 遊歷 first, and cancelling the preparation returns it there; nothing is written until
+ * 踏上渡口. */
+function openFirstExpedition(nodeId) {
+  selectedNode=nodeId;navigate('world');
+  app.querySelector('.game-dock [data-action="world"]')?.focus({preventScroll:true});
+  return prepareEncounter('expedition',nodeId);
 }
 function openPreparationDeck() {
   if(!preparation)return;
@@ -827,18 +990,26 @@ function prepareNextEncounter({editDeck=false}={}) {
   prepareEncounter(intent.kind,intent.nodeId,route);
   if(editDeck&&modalKind==='preparation')openPreparationDeck();
 }
-// The privacy policy's public address, linked from the rules once it is live. privacy.html is a
-// draft awaiting the owner's approval and is not served yet (docs/IOS-FIRST-FLIGHT.md), so no
-// link is shown until this names the deployed page. An https link opens Safari in the app.
-const PRIVACY_URL=null;
-function rulesModal() {
-  modal(`<div class="eyebrow">THE ART OF THE DUEL</div><h2>入局，先知取捨。</h2><p>每局 12 生命、12 仙丹。從八張牌中隨機抽四張，最多交手四回合。牌用過就不能再出，仙丹也要留給後面。</p>
+// The privacy policy's public address, linked from the rules now that https://mythseal.com/privacy.html
+// is live (v0.5.2 privacy-only deploy, 2026-12-01). An https link opens Safari in the app.
+const PRIVACY_URL='https://mythseal.com/privacy.html';
+/** The rules dialog: 弈道, and since T1 its second module 詞彙 (docs/TUTORIAL-T1.md §3). Opened
+ * at a term (the header resources), it opens on 詞彙 at that term, under its own heading. */
+function rulesModal({term=null}={}) {
+  const battle=screen==='battle',open=!battle&&GLOSSARY_IDS.includes(term)?term:null;
+  const [eyebrow,title]=open?['WORDS ON THE ROAD','識其名，知其用。']:['THE ART OF THE DUEL','入局，先知取捨。'];
+  const [action,label]=battle?['close-modal','明白，返回對局']:open?['close-modal','明白了']:['rules-start','知其道，入其局'];
+  // 弈道 always opens on its own first page, even if the dialog was last left on 詞彙.
+  if(!open)viewport.forget('modal-rules');
+  modal(`<div class="eyebrow">${eyebrow}</div><h2>${title}</h2><p>每局 12 生命、12 仙丹。從八張牌中隨機抽四張，最多交手四回合。牌用過就不能再出，仙丹也要留給後面。</p>
     <div class="rules-grid"><div class="rule"><span class="rule-number">01 / 藏鋒</span><h3>力量 ×（1 ＋ 仙丹）</h3><p>加丹提高攻擊，不直接提高傷害。零丹亦有基礎攻擊，可以試探、留力，甚至以技能取勝。</p></div>
     <div class="rule"><span class="rule-number">02 / 決勝</span><h3>高攻得勝，按傷扣血</h3><p>攻擊相同時，低星卡勝；星數亦相同，先手勝。生命歸零即結束，四回合後剩餘生命較高者勝。</p></div>
     <div class="rule"><span class="rule-number">03 / 共鳴</span><h3>同族同行，天賦甦醒</h3><p>抽出的四張牌中，至少兩張不同角色同族，便啟動該族加成。已出過的卡仍計入共鳴。</p></div>
     <div class="rule"><span class="rule-number">04 / 破局</span><h3>明牌暗丹，交替先後</h3><p>先手先亮卡，仙丹一直保密。雙方輪換先手。怒擊另付 3 丹，贏得該回合時傷害 +2。</p></div></div>
     <div class="rules-note">第一回合：四張牌總星數較高的一方先手，相同則隨機。<br>攻擊預估只包含己方效果；對手的封鎖、減力、減攻可能改變結果。</div>
-    ${PRIVACY_URL?`<p class="rules-privacy"><a href="${PRIVACY_URL}">私隱政策 · Privacy</a></p>`:''}<div class="modal-actions"><button class="primary" data-action="${screen==='battle'?'close-modal':'rules-start'}">${screen==='battle'?'明白，返回對局':'知其道，入其局'} <span>↗</span></button></div>`);
+    ${glossaryMarkup({open})}${PRIVACY_URL?`<p class="rules-privacy"><a href="${PRIVACY_URL}">私隱政策 · Privacy</a></p>`:''}<div class="modal-actions"><button class="primary" data-action="${action}">${label} <span>↗</span></button></div>`,'rules-dialog',true,'rules');
+  // After modal()'s own focusDialogStart frame: open the page that holds the term and focus it.
+  if(open)requestAnimationFrame(()=>viewport.revealElement(overlay.querySelector(`[data-glossary-term="${open}"]`),{focus:true}));
 }
 function detailModal(id, side='player') {
   const c=screen==='battle'?getBattleCard(match,side,id):getCard(id), f=faction(c);
@@ -859,7 +1030,7 @@ function showInstance(reference){
     const item=preferredInstance(reference);if(!item)throw Error('這張卡暫時不在行囊。');
     // Same profile object for the painted cost and the captured request.
     passportQuote=previewCommand(profile,{type:'care.upgrade',uid:item.uid});
-    modal(instanceMarkup(profile,item.uid,cardMarkup),'instance-modal');
+    modal(instanceMarkup(profile,item.uid,cardMarkup),'instance-modal',true,'instance');
   }
   catch(error){passportQuote=null;toast(error.message);}
 }
@@ -874,11 +1045,19 @@ async function runUpgrade(uid){
   }
   const lock=profileLock();
   if(!lock)return toast(COMMAND_MESSAGES['no-lock']);
+  const view=modalProfile;
+  let viewError=null;
+  const guardedLock=callback=>lock(()=>{
+    try{assertProfileView(loadProfile(),view);}
+    catch(error){viewError=error;throw error;}
+    return callback();
+  });
   economyBusy=true;
   const button=overlay.querySelector('[data-action="instance-upgrade"]');
   if(button){button.disabled=true;button.setAttribute('aria-busy','true');}
   try{
-    let result=await commitCommand(quote.request,{store:profileStore,lock});
+    let result=await commitCommand(quote.request,{store:profileStore,lock:guardedLock});
+    if(viewError)throw viewError;
     if(result.status==='unknown'){
       toast(result.message);
       // One lookup of the same request; never resubmit or mint a new ID for it.
@@ -887,13 +1066,14 @@ async function runUpgrade(uid){
       else result={...result,message:lookup.status==='not-committed'?COMMAND_MESSAGES['not-committed']:result.message};
     }
     if(result.status==='committed'){
-      syncProfile(result.profile);
+      syncProfile(loadProfile());
       if(!result.duplicate)account.markLocalChanged();
-      render();showInstance(uid);
+      const follow=modalProfile===view&&viewIsActive(view);
+      render();if(follow)showInstance(uid);
       toast(result.duplicate?duplicateMessage(result.receipt):COMMAND_MESSAGES.committed);playTone('select');
       return;
     }
-    try{syncProfile(loadProfile());render();showInstance(uid);}catch(error){return toast(error.message);}
+    try{syncProfile(loadProfile());render();if(modalProfile===view&&view?.active)showInstance(uid);}catch(error){return toast(error.message);}
     toast(result.message||COMMAND_MESSAGES['write-failed']);
   }catch(error){toast(error.message||COMMAND_MESSAGES['write-failed']);}
   finally{
@@ -933,6 +1113,7 @@ function paintInheritance({open=false}={}) {
   const content=overlay.querySelector('.inheritance-content');if(!content)return;
   const focus=captureFocus(overlay),dialog=overlay.querySelector('.modal'),scroll=dialog.scrollTop,backdropScroll=overlay.firstElementChild.scrollTop;
   modalKind=kind;content.innerHTML=inheritanceContent();fitOverlay();restoreFocus(overlay,focus);
+  bindModalProfile({refresh:true});
   if(!overlay.contains(document.activeElement))focusDialogStart();
   dialog.scrollTop=scroll;overlay.firstElementChild.scrollTop=backdropScroll;
 }
@@ -952,7 +1133,8 @@ function refreshInheritance() {
 function openInheritance(uid) {
   if(economyBusy)return;
   try {
-    syncProfile(loadProfile());getInstance(profile,uid);
+    const current=loadProfile();assertProfileView(current,quoteProfile(p=>instanceState(p,uid)));
+    syncProfile(current);getInstance(profile,uid);
     inheritanceView={targetUid:uid,selectedUids:[],quote:null,phase:'select',notice:''};
     paintInheritance({open:true});
   } catch(error) { toast(error.message); }
@@ -960,7 +1142,9 @@ function openInheritance(uid) {
 function pickInheritance(uid) {
   if(economyBusy||inheritanceView?.phase!=='select')return;
   try {
-    syncProfile(loadProfile());refreshInheritance();
+    const target=inheritanceView.targetUid;
+    const current=loadProfile();assertProfileView(current,quoteProfile(p=>[instanceState(p,target),instanceState(p,uid)]));
+    syncProfile(current);refreshInheritance();
     const view=inheritanceView;if(!view)return;
     const material=getInheritanceMaterials(profile,view.targetUid).find(row=>row.instance.uid===uid);
     if(!material?.eligible)return toast(material?.reason||'這張卡暫時不能用作傳承。');
@@ -971,7 +1155,9 @@ function pickInheritance(uid) {
 function reviewInheritance() {
   if(economyBusy||inheritanceView?.phase!=='select')return;
   try {
-    syncProfile(loadProfile());
+    const ids=[inheritanceView.targetUid,...inheritanceView.selectedUids];
+    const current=loadProfile();assertProfileView(current,quoteProfile(p=>ids.map(uid=>instanceState(p,uid))));
+    syncProfile(current);
     const view=inheritanceView;view.quote=previewInheritance(profile,view.targetUid,view.selectedUids);
     view.phase='confirm';paintInheritance({open:true});
   } catch(error) { refreshInheritance();toast(error.message); }
@@ -984,6 +1170,7 @@ async function confirmInheritance() {
   const button=overlay.querySelector('[data-action="inherit-confirm"]');
   if(button){button.disabled=true;button.setAttribute('aria-busy','true');}
   const quote=view.quote;
+  const confirmation={view:modalProfile,message:'傳承已取消，卡牌未有消耗。'};
   try {
     const result=await transact(current=>{
       if(inheritanceView!==view||view.phase!=='confirm'||view.quote!==quote)throw Error('傳承已取消，卡牌未有消耗。');
@@ -993,8 +1180,8 @@ async function confirmInheritance() {
       const consumed=new Set(quote.materialUids);
       bagView.draftInstanceIds=bagView.draftInstanceIds.filter(uid=>!consumed.has(uid));
       if(consumed.has(trainingId))trainingId=view.targetUid;
-    });
-    render();paintInheritance({open:true});playTone('recovery');
+    },confirmation);
+    render();if(viewIsActive(confirmation)&&inheritanceView===view)paintInheritance({open:true});playTone('recovery');
     announce(`同名傳承完成，獲得 ${result.gainedXP} EXP，主卡 Lv.${result.afterLevel}。`);
   } catch(error) {
     try{syncProfile(loadProfile());refreshInheritance();render();}catch{}
@@ -1007,19 +1194,19 @@ async function confirmInheritance() {
 }
 function loadBagDeck(id){
   const slot=profile.deckSlots.find(s=>s.id===id)||getActiveDeck(profile);
-  if(slot){deckDraftReady=true;bagView.editingSlotId=slot.id;bagView.draftInstanceIds=[...slot.instanceIds];bagView.deckName=slot.name;}
+  if(slot){deckDraftProfile=profileView();deckDraftReady=true;bagView.editingSlotId=slot.id;bagView.draftInstanceIds=[...slot.instanceIds];bagView.deckName=slot.name;}
 }
 function sellInstanceModal(uid){
   try{
     const item=getInstance(profile,uid), sale=getInstanceSale(profile,uid), card=getCard(item.cardId);
     if(sale.reason)return toast(sale.reason);
-    modal(`<div class="eyebrow">PASS ON A STORY</div><h2>讓這張卡，暫別行囊？</h2><p><b>${card.name}</b> · ${safe(printLabel(card,{printId:item.printId}))} · Lv.${item.level} · ${item.xp} EXP<br>卡牌編號 <span class="instance-serial">#${safe(item.uid)}</span></p><p>商旅出價 <b>${sale.sellPrice} 金幣</b>。這張卡的等級、經驗及出戰紀錄會保留；之後可付 ${sale.buybackPrice} 金幣原卡回購。</p><div class="modal-actions"><button class="secondary" data-action="close-modal">留在行囊</button><button class="primary" data-action="confirm-instance-sell" data-id="${safe(uid)}">出售這張卡 →</button></div>`);
+    modal(`<div class="eyebrow">PASS ON A STORY</div><h2>讓這張卡，暫別行囊？</h2><p><b>${card.name}</b> · ${safe(printLabel(card,{printId:item.printId}))} · Lv.${item.level} · ${item.xp} EXP<br>卡牌編號 <span class="instance-serial">#${safe(item.uid)}</span></p><p>商旅出價 <b>${sale.sellPrice} 金幣</b>。這張卡的等級、歷練及出戰紀錄會保留；之後可付 ${sale.buybackPrice} 金幣原卡回購。</p><div class="modal-actions"><button class="secondary" data-action="close-modal">留在行囊</button><button class="primary" data-action="confirm-instance-sell" data-id="${safe(uid)}">出售這張卡 →</button></div>`);
   }catch(error){toast(error.message);}
 }
 function cardExperienceMarkup(){
   const changes=lastReward?.cardXP||[];
   if(!changes.length)return '';
-  return `<div class="card-xp-results"><h3>同行者的歷練</h3>${changes.map(change=>`<div><span>${isMistGate()?`<button type="button" class="text-button result-card-link" data-action="result-card" data-id="${safe(change.uid)}" aria-label="查看${safe(getCard(change.cardId).name)}的同行記，編號 ${safe(change.uid)}">${getCard(change.cardId).name} <span aria-hidden="true">↗</span></button>`:getCard(change.cardId).name} <small>#${safe(change.uid)}</small></span><b>${change.afterLevel>change.beforeLevel?`Lv.${change.beforeLevel} → ${change.afterLevel} ✧`:`Lv.${change.afterLevel}`} <em>+${change.gainedXP} EXP</em></b></div>`).join('')}<p>經驗只記在今場真正出戰的那張卡。修練能力在遊歷生效。</p></div>`;
+  return `<div class="card-xp-results"><h3>同行者的歷練</h3>${changes.map(change=>`<div><span>${isMistGate()?`<button type="button" class="text-button result-card-link" data-action="result-card" data-id="${safe(change.uid)}" aria-label="查看${safe(getCard(change.cardId).name)}的同行記，編號 ${safe(change.uid)}">${getCard(change.cardId).name} <span aria-hidden="true">↗</span></button>`:getCard(change.cardId).name} <small>#${safe(change.uid)}</small></span><b>${change.afterLevel>change.beforeLevel?`Lv.${change.beforeLevel} → ${change.afterLevel} ✧`:`Lv.${change.afterLevel}`} <em>+${change.gainedXP} EXP</em></b></div>`).join('')}<p>歷練只記在今場真正出戰的那張卡。修練能力在遊歷生效。</p></div>`;
 }
 function resultCardModal(uid) {
   if(!recorded||match?.status!=='finished'||!lastReward?.cardXP?.some(change=>change.uid===uid))return;
@@ -1036,11 +1223,13 @@ function opponentDeck(node) {
   }
   return [...defaultDeckIds];
 }
+/** Every AI commitment goes through here: the battle's disclosed style is its only option. */
+const aiChoose=(revealedCardId=null)=>chooseAIMove(match,Math.random,revealedCardId,aiOptions(guardian));
 function prepareRound() {
   selected=match.player.hand.find(id=>!match.player.used.includes(id));pills=0;fury=false;busy=false;revealPending=false;
   lastRoundPresentation=null;
   // The AI commits before any human choice on its opening turn.
-  aiMove=match.initiative==='opponent'?chooseAIMove(match):null;
+  aiMove=match.initiative==='opponent'?aiChoose():null;
   persistBattle();
 }
 /** A leading AI commits from public state before the player plans. Old or damaged
@@ -1048,7 +1237,7 @@ function prepareRound() {
 function ensureLeadingCommitment() {
   if(revealPending||match?.status!=='playing'||match.initiative!=='opponent')return false;
   try{if(permittedAnnouncement(match,aiMove,{revealPending}))return false;}catch{}
-  aiMove=chooseAIMove(match);persistBattle();return true;
+  aiMove=aiChoose();persistBattle();return true;
 }
 async function startMatch(kind='practice',nodeId=null,route='owned') {
   if(economyBusy)return;
@@ -1061,7 +1250,7 @@ async function startMatch(kind='practice',nodeId=null,route='owned') {
       const started=beginBattle(p,{kind,nodeId,route});
       const nextMatch=createMatch(started.battleOptions||{deckIds:p.deck,opponentDeckIds:opponentDeck(node),mode:kind,playerLevels:getDeckLevels(p),opponentLevels:Object.fromEntries(CARDS.map(c=>[c.id,kind==='expedition'?Math.min(3,node.level):1])),opponentName:node?.enemyName||'山海弈者'});
       return {...started,nextMatch};
-    });
+    },null,quoteProfile(route==='loaner'?()=>null:battleSelection));
     enterStartedBattle(result);
   }catch(error){toast(error.message);}
   finally{economyBusy=false;}
@@ -1085,6 +1274,8 @@ async function resumeBattle(){
       if(!Array.isArray(who.hand)||who.hand.length!==4||!Array.isArray(who.used)||who.hand.some(id=>!CARDS.some(c=>c.id===id)))throw Error('對局記錄不完整，請重新出發。');
     }
     syncProfile(p);match=saved.match;encounter=p.pending;selected=saved.selected;pills=saved.pills||0;fury=!!saved.fury;aiMove=saved.aiMove;revealPending=!!saved.revealPending;recorded=false;lastReward=null;busy=revealPending;
+    // The style this battle started with; a snapshot from before O1 names none and plays today's AI.
+    guardian=styleById(saved.guardian);
     if(encounter.kind==='expedition')selectedNode=encounter.nodeId;
     closeModal();screen='battle';lastRoundPresentation=null;battleEntering=false;
     if(match.status==='finished'){await recordFinishedMatch();render();return matchEndModal();}
@@ -1161,7 +1352,7 @@ async function commitMove() {
     const playerMove={cardId:selected,pills,fury};
     // The responding AI sees only the revealed card, never the hidden bid. A
     // leading AI committed in prepareRound; it never sees the player's card.
-    if(match.initiative==='player')aiMove=chooseAIMove(match,Math.random,selected);
+    if(match.initiative==='player')aiMove=aiChoose(selected);
     else if(ensureLeadingCommitment()){busy=false;render();return toast('對手剛亮出本輪戰卡，請確認後再落子。');}
     const before={player:{hp:match.player.hp,pills:match.player.pills},opponent:{hp:match.opponent.hp,pills:match.opponent.pills}};
     // resolveRound advances round/initiative; the old move must not outlive it.
@@ -1215,7 +1406,7 @@ function matchEndModal({celebrate=false,returning=false}={}) {
   const activity=encounter?.kind==='activity', run=profile.expansion.fireMountain.run;
   const nextLabel=activity?(run?.phase==='supply'?'前往山間補給':'再入火焰山'):encounter?.kind==='expedition'?(next.nodeId!==encounter.nodeId?'前往下一境':win?'重遊此境':'再戰此境'):'再弈一局';
   if(celebrate)playTone(draw?'draw':win?'win':'lose');
-  modal(`<div class="eyebrow">THE DUEL IS COMPLETE</div><div class="match-symbol">${draw?'和':win?'勝':'悟'}</div><h2>${draw?'山海之間，不分高下。':win?'此局山海，盡入你手。':'一局有盡，弈道無窮。'}</h2><p>${draw?'棋逢對手，何妨再弈。':win?'藏鋒有時，出手有度。這一場，是你的傳說。':'記住對手的出丹節奏，下一次，換你掌握勝負。'}</p><div class="match-score"><div><span>你的生命</span><br><strong>${match.player.hp}</strong></div><span>—</span><div><span>對手生命</span><br><strong>${match.opponent.hp}</strong></div></div>${lastReward?`<div class="earned-rewards"><span>${lastReward.firstClear?'首次踏破 · ':''}${lastReward.dailyCache?'今日秘藏 · ':''}旅程已儲存</span><p>${rewardText(lastReward)}</p>${cardExperienceMarkup()}</div>`:''}${historyMarkup()}${activity?activityResultMarkup():storyResultMarkup()}${isMistGate()?mistGateResultMarkup({outcome:match.winner,firstClear:!!lastReward?.firstClear,nextName:NODES.find(n=>n.id===next.nodeId)?.name||''}):''}<div class="modal-actions match-next">${activity?'':'<button class="secondary" data-action="result-deck">調整牌組</button>'}<button class="primary" data-action="next-encounter">${nextLabel} <span>↗</span></button></div><div class="match-return"><button class="text-button" data-action="end-home">返回洞府</button><button class="text-button" data-action="${encounter?.kind==='expedition'?'world':'arena'}">${encounter?.kind==='expedition'?'查看山海圖':'返回對弈'}</button>${profile.expansion.grants.length||profile.expansion.tickets?'<button class="text-button" data-action="expansion-rewards">旅途獎勵架 →</button>':''}${isMistGate()?'<button class="text-button" data-action="experience-settings">聲息與節奏</button>':''}</div>`,`result-modal${isMistGate()?' mist-complete':''}`,false,'match-result');
+  modal(`<div class="eyebrow">THE DUEL IS COMPLETE</div><div class="match-symbol">${draw?'和':win?'勝':'悟'}</div><h2>${draw?'山海之間，不分高下。':win?'此局山海，盡入你手。':'一局有盡，弈道無窮。'}</h2><p>${draw?'棋逢對手，何妨再弈。':win?'藏鋒有時，出手有度。這一場，是你的傳說。':guardian?'十二丹撐四回合，莫一次押盡。下一次，換你掌握勝負。':'記住對手的出丹節奏，下一次，換你掌握勝負。'}</p><div class="match-score"><div><span>你的生命</span><br><strong>${match.player.hp}</strong></div><span>—</span><div><span>對手生命</span><br><strong>${match.opponent.hp}</strong></div></div>${lastReward?`<div class="earned-rewards"><span>${lastReward.firstClear?'首次踏破 · ':''}${lastReward.dailyCache?'今日秘藏 · ':''}旅程已儲存</span><p>${rewardText(lastReward)}</p>${cardExperienceMarkup()}</div>`:''}${historyMarkup()}${activity?activityResultMarkup():storyResultMarkup()}${isMistGate()?mistGateResultMarkup({outcome:match.winner,firstClear:!!lastReward?.firstClear,nextName:NODES.find(n=>n.id===next.nodeId)?.name||''}):''}<div class="modal-actions match-next">${activity?'':'<button class="secondary" data-action="result-deck">調整牌組</button>'}<button class="primary" data-action="next-encounter">${nextLabel} <span>↗</span></button></div><div class="match-return"><button class="text-button" data-action="end-home">返回洞府</button><button class="text-button" data-action="${encounter?.kind==='expedition'?'world':'arena'}">${encounter?.kind==='expedition'?'查看山海圖':'返回對弈'}</button>${profile.expansion.grants.length||profile.expansion.tickets?'<button class="text-button" data-action="expansion-rewards">旅途獎勵架 →</button>':''}${isMistGate()?'<button class="text-button" data-action="experience-settings">聲息與節奏</button>':''}</div>`,`result-modal${isMistGate()?' mist-complete':''}`,false,'match-result');
 }
 function activityResultMarkup() {
   const result=lastReward?.activity,run=profile.expansion.fireMountain.run;
@@ -1249,7 +1440,7 @@ document.addEventListener('click', event=>{
   if(action==='activity-abandon-confirm')return economy(p=>abandonActivity(p,{expectedRunId:id}),'已放下此程，所得獎勵已保留。',()=>{match=null;encounter=null;navigate('arena');},()=>clearBattleSnapshot(button.dataset.encounter));
   if(action==='expansion-rewards')return openExpansionRewards();
   if(action==='expansion-claim')return claimJourneyGrant(id);
-  if(action==='expansion-claim-print')return economy(p=>claimExpansionGrant(p,{id:button.dataset.grant,printId:id}),'',()=>showPackReceipt());
+  if(action==='expansion-claim-print')return economy(p=>claimExpansionGrant(p,{id:button.dataset.grant,printId:id}),'',()=>showPackReceipt(),null,quoteProfile(p=>p.expansion.grants.find(grant=>grant.id===button.dataset.grant)||null));
   if(action==='ticket-open'){
     if(loadProfile().wx01.receipt)return showPackReceipt(true);
     return economy(p=>openWX01Ticket(p),'',()=>showPackReceipt());
@@ -1259,7 +1450,7 @@ document.addEventListener('click', event=>{
   if(action==='box-next')return packOpening?.nextPack();
   if(action==='pack-card-reveal')return packOpening?.reveal(Number(button.dataset.index));
   if(action==='pack-skip'||action==='pack-show-all')return packOpening?.finish({focus:true});
-  if(action==='pack-ack')return economy(p=>acknowledgeWX01Receipt(p,id),'',()=>closeModal());
+  if(action==='pack-ack')return economy(p=>acknowledgeWX01Receipt(p,id),'',()=>closeModal(),null,quoteProfile(p=>p.wx01.receipt));
   if(action==='buy-box'){
     if(loadProfile().wx01.receipt)return showPackReceipt(true);
     const packs=Number(button.dataset.packs);
@@ -1268,9 +1459,9 @@ document.addEventListener('click', event=>{
   if(action==='wx01-odds')return modal(wx01OddsMarkup(loadProfile()),'',true,'wx01-odds');
   if(action==='wx01-redeem'||action==='wx01-redeem-tab')return showWX01Choice({treatment:id||'aa'});
   if(action==='wx01-story-choice')return showWX01Choice({story:true});
-  if(action==='redeem-print')return economy(p=>redeemWX01Print(p,id),'',()=>showPackReceipt());
-  if(action==='claim-story-print')return economy(p=>claimWX01StoryPrint(p,id),'',()=>showPackReceipt());
-  if(action==='set-leader')return economy(p=>setLeaderInstance(p,id||null),id?'領契已相伴洞府。':'已收起領契。',()=>closeModal());
+  if(action==='redeem-print')return economy(p=>redeemWX01Print(p,id),'',()=>showPackReceipt(),null,quoteProfile(p=>p.wx01.seals));
+  if(action==='claim-story-print')return economy(p=>claimWX01StoryPrint(p,id),'',()=>showPackReceipt(),null,quoteProfile(p=>p.wx01.storyClaimed));
+  if(action==='set-leader')return economy(p=>setLeaderInstance(p,id||null),id?'領契已相伴洞府。':'已收起領契。',()=>closeModal(),null,quoteProfile(p=>({target:instanceIdentity(instanceState(p,id||p.wx01.leaderInstanceId)),leader:p.wx01.leaderInstanceId})));
   if(action==='experience-settings')return experienceSettingsModal();
   if(action==='skip-reveal')return experience.finishReveal();
   if(action==='result-card')return resultCardModal(id);
@@ -1302,7 +1493,13 @@ document.addEventListener('click', event=>{
   if(action==='next-encounter')return prepareNextEncounter();
   if(action==='result-deck')return prepareNextEncounter({editDeck:true});
   if(action==='battle-menu')return requestNavigation('home');
-  if(action==='quest-go')return requestNavigation(id);
+  // T1.1: on a first visit, a task any battle counts toward leads to 霧隱渡口, as the rules do.
+  if(action==='quest-go'){
+    const latest=loadProfile(),route=questGoRoute(latest,{destination:id,field:button.dataset.field});
+    if(route.kind!=='expedition')return requestNavigation(route.destination);
+    if(economyBusy)return;
+    syncProfile(latest);return openFirstExpedition(route.nodeId);
+  }
   if(['home','collection','world','daily','market','arena','classics','bag','account'].includes(action))return requestNavigation(action);
   const accountActions = {
     'account-retry': () => account.init(),
@@ -1319,8 +1516,8 @@ document.addEventListener('click', event=>{
   if(accountActions[action]) { Promise.resolve(accountActions[action]()).catch(error=>toast(error.message)); return; }
   if(action==='export-recovery'){
     const saved=read(RECOVERY_KEY,null);if(!saved?.snapshot)return toast('未有本機回復備份。');
-    // A download on the web, the share sheet in the store app (native-shell.mjs).
-    saveFile({name:'萬象契旅程-本機回復備份.json',text:JSON.stringify(saved.snapshot.profile,null,2)}).catch(error=>toast(error.message||'未能匯出回復備份。'));return;
+    // A download on the web, the share sheet in the store app (native-shell.mjs), using compact exportText (F2).
+    saveFile({name:'萬象契旅程-本機回復備份.json',text:exportText(saved.snapshot.profile)}).catch(error=>toast(error.message||'未能匯出回復備份。'));return;
   }
   if(action==='saves-open')return openSavePanel();
   if(action==='export-kept-copy'){
@@ -1330,7 +1527,7 @@ document.addEventListener('click', event=>{
     Promise.resolve(mirror&&(id?mirror.readSetAside(id):mirror.read())).then(text=>{
       if(typeof text!=='string')throw Error('未能讀取這份副本；副本仍原樣保留。');
       return saveFile({name:`萬象契旅程-未能還原副本${stamp?`-${stamp}`:''}.json`,text});
-    }).then(()=>toast('已經分享選單送出副本；請確認檔案已存好。')).catch(error=>toast(error.message||'未能匯出副本。'));return;
+    }).then(saved=>toast(saved?.via==='dialog'?'已匯出副本。':'已經分享選單送出副本；請確認檔案已存好。')).catch(error=>toast(error.message||'未能匯出副本。'));return;
   }
   if(action==='restore-recovery'){
     if(profile.pending||economyBusy)return toast('請先完成或放棄未完對局。');
@@ -1377,15 +1574,15 @@ document.addEventListener('click', event=>{
     if(economyBusy||!inheritanceView)return;
     try{const uid=inheritanceView.targetUid;syncProfile(loadProfile());showInstance(uid);}catch(error){toast(error.message);}return;
   }
-  if(action==='instance-lock')return economy(p=>toggleInstanceLock(p,id),'卡牌保護設定已更新。',()=>{if(overlay.firstElementChild)showInstance(id);});
+  if(action==='instance-lock')return economy(p=>toggleInstanceLock(p,id),'卡牌保護設定已更新。',()=>{if(overlay.firstElementChild)showInstance(id);},null,quoteProfile(p=>({instance:instanceIdentity(instanceState(p,id)),locked:instanceState(p,id)?.locked})));
   if(action==='instance-sell')return sellInstanceModal(id);
-  if(action==='confirm-instance-sell')return economy(p=>sellInstance(p,id),'這張卡已交予商旅，歷練與編號一同保留。',()=>closeModal());
-  if(action==='buyback-instance')return economy(p=>buybackInstance(p,id),'原卡已回到行囊，等級與 EXP 保留。');
+  if(action==='confirm-instance-sell')return economy(p=>sellInstance(p,id),'這張卡已交予商旅，歷練與編號一同保留。',()=>closeModal(),null,quoteProfile(p=>instanceState(p,id),modalProfile,{close:true}));
+  if(action==='buyback-instance')return economy(p=>buybackInstance(p,id),'原卡已回到行囊，等級與 EXP 保留。',null,null,quoteProfile(p=>p.merchantVault.find(row=>row.instance.uid===id)||null,screenProfile));
   if(action==='bag-edit-deck'){bagView.tab='decks';loadBagDeck(id);render();return;}
   if(action==='bag-new-deck'){
     const next=['deck-1','deck-2','deck-3'].find(id=>!profile.deckSlots.some(slot=>slot.id===id));
     if(!next)return toast('三個牌組欄已齊備，可編輯現有牌組。');
-    deckDraftReady=true;bagView={...bagView,tab:'decks',editingSlotId:next,draftInstanceIds:[],deckName:`旅途牌組 ${next.at(-1)}`};render();return;
+    deckDraftProfile=profileView();deckDraftReady=true;bagView={...bagView,tab:'decks',editingSlotId:next,draftInstanceIds:[],deckName:`旅途牌組 ${next.at(-1)}`};render();return;
   }
   if(action==='bag-pick-instance'){
     const instance=profile.instances.find(item=>item.uid===id);
@@ -1401,12 +1598,20 @@ document.addEventListener('click', event=>{
     }
     render();playTone('select');return;
   }
-  if(action==='bag-save-deck')return economy(p=>saveInstanceDeck(p,{slotId:bagView.editingSlotId,name:bagView.deckName,instanceIds:bagView.draftInstanceIds}),'牌組已儲存。每個位置都記住了你選的那張卡。',()=>{loadBagDeck(bagView.editingSlotId);render();});
-  if(action==='bag-activate-deck')return economy(p=>activateDeck(p,id),'出戰牌組已切換；未完對局會繼續使用原本戰卡。');
-  if(action==='bag-delete-deck'){
-    modal(`<div class="eyebrow">DECK ARCHIVE</div><h2>收起這副牌組？</h2><p>只移除牌組配置，行囊中的卡牌及歷練會保留。</p><div class="modal-actions"><button class="secondary" data-action="close-modal">保留</button><button class="primary" data-action="confirm-delete-deck" data-id="${id}">收起牌組</button></div>`);return;
+  if(action==='bag-save-deck'){
+    const draft={slotId:bagView.editingSlotId,name:bagView.deckName,instanceIds:[...bagView.draftInstanceIds]};
+    return economy(p=>saveInstanceDeck(p,draft),'牌組已儲存。每個位置都記住了你選的那張卡。',()=>{loadBagDeck(draft.slotId);render();},null,quoteDeck(draft));
   }
-  if(action==='confirm-delete-deck')return economy(p=>deleteDeck(p,id),'牌組已收起，所有卡牌仍在行囊。',()=>{closeModal();loadBagDeck(profile.activeDeckId);render();});
+  if(action==='bag-activate-deck')return economy(p=>activateDeck(p,id),'出戰牌組已切換；未完對局會繼續使用原本戰卡。',null,null,quoteProfile(p=>deckSelection(p,id),screenProfile));
+  if(action==='bag-delete-deck'){
+    try{
+      const current=loadProfile();assertProfileView(current,quoteProfile(p=>deckSelection(p,id),screenProfile));syncProfile(current);
+      const slot=profile.deckSlots.find(slot=>slot.id===id);if(!slot)return;
+      modal(`<div class="eyebrow">DECK ARCHIVE</div><h2>收起「${safe(slot.name)}」？</h2><p>只移除牌組配置，行囊中的卡牌及歷練會保留。</p><div class="modal-actions"><button class="secondary" data-action="close-modal">保留</button><button class="primary" data-action="confirm-delete-deck" data-id="${safe(id)}">收起牌組</button></div>`);
+    }catch(error){syncProfile(loadProfile());render();toast(error.message);}
+    return;
+  }
+  if(action==='confirm-delete-deck')return economy(p=>deleteDeck(p,id),'牌組已收起，所有卡牌仍在行囊。',()=>{closeModal();loadBagDeck(profile.activeDeckId);render();},null,quoteProfile(p=>deckSelection(p,id)));
   if(action==='collection-set'){collectionSet=id;sourceFilter='all';render();return;}
   if(action==='bag-classics-deck'){
     const instances=classicsDeck.map(id=>preferredInstance(id));
@@ -1444,11 +1649,11 @@ document.addEventListener('click', event=>{
     const expected=button.dataset.encounter;
     return economy(p=>{if(!expected||p.pending?.id!==expected)throw Error('這局已在另一頁改變，請關閉對話框再繼續。');return abandonBattle(p);},'已放下此局，隨時可以再出發。',()=>{match=null;encounter=null;navigate(id||'home');},()=>clearBattleSnapshot(expected));
   }
-  if(action==='claim-login')return economy(p=>claimLogin(p),'朝露之贈已收入行囊。');
-  if(action==='claim-task')return economy(p=>claimTask(p,id),'日課已成，獎勵已收入行囊。');
-  if(action==='claim-weekly-task')return economy(p=>claimWeeklyTask(p,id),'週課已成，獎勵已收入行囊。');
-  if(action==='arena-chest')return economy(p=>claimArenaChest(p),'三戰之約已成，寶箱已開啟。');
-  if(action==='daily-train')return economy(p=>trainCard(p,id),'這張卡的修練提升了！');
+  if(action==='claim-login')return economy(p=>claimLogin(p),'朝露之贈已收入行囊。',null,null,quoteProfile(p=>p.daily.date));
+  if(action==='claim-task')return economy(p=>claimTask(p,id),'日課已成，獎勵已收入行囊。',null,null,quoteProfile(p=>p.daily.date));
+  if(action==='claim-weekly-task')return economy(p=>claimWeeklyTask(p,id),'週課已成，獎勵已收入行囊。',null,null,quoteProfile(p=>p.weekly.week));
+  if(action==='arena-chest')return economy(p=>claimArenaChest(p),'三戰之約已成，寶箱已開啟。',null,null,quoteProfile(p=>p.daily.date));
+  if(action==='daily-train')return economy(p=>trainCard(p,id),'這張卡的修練提升了！',null,null,quoteProfile(p=>({instance:instanceState(p,id),date:p.daily.date,used:p.daily.trainingUsed})));
   // upgrade-card names a cardId; it opens that card's page instead of spending directly.
   if(action==='upgrade'||action==='upgrade-card'){const instance=preferredInstance(id);if(instance)showInstance(instance.uid);return;}
   if(action==='instance-upgrade')return runUpgrade(id);
@@ -1482,8 +1687,19 @@ document.addEventListener('click', event=>{
   }
   if(action==='navigate-confirm'){try{persistBattle();navigate(id);}catch(error){toast(error.message);}return;}
   if(action==='rules')return rulesModal();
+  // T1: a header resource opens 詞彙 at its term. WebKit does not focus a tapped button; focusing
+  // it here makes closing the dialog, or Back, return to it (as the inspect branch does).
+  if(action==='glossary'){button.focus({preventScroll:true});return rulesModal({term:id});}
   if(action==='close-modal')return dismissModal();
-  if(action==='start'||action==='rules-start')return prepareEncounter();
+  if(action==='start')return prepareEncounter();
+  // T1: a first visit's rules lead to 霧隱渡口, where D3's first-battle coach runs (docs/TUTORIAL-T1.md §1).
+  if(action==='rules-start'){
+    if(economyBusy)return;
+    syncProfile(loadProfile());
+    const route=rulesStartRoute(profile);
+    if(route.kind!=='expedition')return prepareEncounter();
+    return openFirstExpedition(route.nodeId);
+  }
   if(action==='end-home')return navigate('home');
   // WebKit does not focus a clicked button; record the origin so closing returns to it.
   if(action==='inspect'){if(screen==='battle')button.focus({preventScroll:true});return detailModal(id,button.dataset.side||'player');}
@@ -1518,6 +1734,9 @@ document.addEventListener('change',event=>{
   if(event.target.id==='experience-sound'){
     experience.setPreferences({sound:event.target.checked});experience.unlockAudio().then(()=>playTone('select'));return;
   }
+  // T1's switch (docs/TUTORIAL-T1.md §5.6): off removes the hint behind the dialog at once; on
+  // leaves the visits in progress quiet, so hints return from each next visit.
+  if(event.target.id==='guide-hints'){guide.setEnabled(event.target.checked);if(!event.target.checked)render();return;}
   if(event.target.id==='experience-motion'||event.target.id==='experience-pace'){
     experience.setPreferences({[event.target.id==='experience-motion'?'motion':'pace']:event.target.value});return;
   }

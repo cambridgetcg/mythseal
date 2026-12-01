@@ -7,12 +7,53 @@ and Q1 checkpoints and the LZ-01 special-art addenda (under
 model, D2 save-durability and D3 first-battle teaching checkpoints
 (**2026-10-12**), and the
 [v0.6.0 integration checkpoint](#v060-integration-checkpoint--2026-10-13-local-only)
-(**2026-10-13**). Q0 and Q4 merged into `main` in PRs #5 and #9, Q1 by PR #10,
+(**2026-10-13**), and the
+[T1 first-visit teaching checkpoint](#t1-first-visit-teaching-checkpoint--2026-10-21-local-only)
+(**2026-10-21**, branch only). Q0 and Q4 merged into `main` in PRs #5 and #9, Q1 by PR #10,
 D1 by PR #11, N1 by PR #12, D2 by PR #14 and D3 by PR #15 (`main` `0281798`).
 None of them is deployed. The last recorded
 public release is **v0.5.1**; this handover does not claim a fresh hosted check. Read
 [AGENTS.md](../AGENTS.md), then this file and [ROADMAP.md](../ROADMAP.md). Provider
 state and permissions can change; dated evidence below is not a permanent health check.
+
+## Browser-review checkpoint · 2026-10-15 (round 2, local only)
+
+Claude's Chromium/WebKit controls found four regressions in the first F1
+implementation. This correction replaces whole-profile/recovery-record guards
+with locked checks of the displayed entities, preserves ordinary-write dialogs
+and retained deck drafts, and signals successful restores separately from
+staged recovery copies. All existing smoke assertions are restored; only new
+F1/F5 scenarios remain added. F2–F5 fixes are retained. The
+[current audit](LOCAL-COMMANDS.md#entity-guards-after-browser-review--2026-10-15-round-2)
+and [validation](VALIDATION.md#browser-compatibility-correction--2026-10-15-round-2)
+supersede the first-pass F1 claims below. No browser/server was run in this
+round; Claude reruns the smokes and reviews separately. Work stays uncommitted,
+with no network, services, save format, engine/AI, reward, art or dependency
+changes. Temporary team handoffs are outside the tree; `.team-work/` is absent.
+
+## Review-fix checkpoint · 2026-10-15 (local only)
+
+Uncommitted work on **`r1/astra-review-fixes`**, from **`998b614`**. The owner
+relayed five findings from Codex's review and Claude's 15 independent verifiers
+(three per finding); all mechanisms were confirmed, with corrected lower
+severity/reachability. This pass fixes all five: bound profile confirmations
+and restore invalidation (F1), compact recovery downloads (F2), B3 schema/data
+backup and count-matching read-back gates (F3, docs only), preserved forward
+history after a refused push (F4), and per-pick import generations (F5).
+
+The [modal audit](LOCAL-COMMANDS.md#review-corrections-and-modal-audit--2026-10-15)
+also records the stricter lock/fence requirement for guarded actions and the
+remaining no-ledger/identical-profile marker-visibility limit. The
+[navigation correction](NAVIGATION.md#review-corrections--2026-10-15) supersedes
+the older claim that a cloud restore leaves unrelated open dialogs in place.
+Existing dated checkpoints below remain unchanged.
+
+Checks and original-source regression evidence are in
+[VALIDATION](VALIDATION.md#cross-model-review-fixes--2026-10-15). A loopback
+server bind on **4251** was denied by the sandbox; browser smokes have been
+updated but need Claude's Chromium/WebKit run. No network, hosted database,
+service, migration, deployment, save-format, engine/AI, reward or art change;
+no commit, push or PR. Claude reviews and commits separately.
 
 ## The project in one minute
 
@@ -44,6 +85,190 @@ A private repository still serves its approved JavaScript and artwork publicly.
 Keep the repository private; this handover grants no new collaborator access and
 contains no credentials. Resource identities and deployment receipts live in
 [CONNECTIONS.md](CONNECTIONS.md) and [HOSTING.md](HOSTING.md).
+
+## T1 first-visit teaching checkpoint · 2026-10-21 (local only)
+
+The owner's 2026-10-20 onboarding decision (tutorial packet T1) is implemented
+on the branch **`t1/first-visit-hints`**, started from `main` **`3f3d351`**
+(PR #17 merged), as local commits: **`8b67a82`** (the rules-first fix),
+**`7bdc92e`** (the 初見 hints, `shanhai.guide.v1` and the switch),
+**`584ce53`** (the 詞彙 glossary), **`1513cfa`** (the tappable header),
+**`3271b52`** (`tools/guide-smoke.mjs`, `npm run test:guide`), **`16c51f5`**
+(the wallet gives way to the cards hub tabs on short landscape screens), and
+these documents; then the review fixes **`f08b0bb`** (the switch's caption),
+**`1399923`** (詞彙 and the `fire-mountain` hint), **`742e07c`** (the wallet
+under n2's header rule), **`93ff4f6`** (more test:guide checks) and their
+documents ([review fixes](TUTORIAL-T1.md#review-fixes--2026-10-21)); then
+the owner's 2026-10-21 decisions, **`ac61074`** (修為 names only the
+執令者's journey experience and 歷練 only a card's EXP in the UI copy),
+**`eba3c2f`** (its test) and **`60194b1`** (the `world-level` line), and
+their documents ([TUTORIAL-T1 §8](TUTORIAL-T1.md#8-open-questions-for-the-owner));
+then, from a review of those, **`c77d5df`** (two card-EXP strings still said
+經驗, and 旅程閣's copy said 歷練 for the 修為 total) and **`559c680`** (the
+glossary test no longer ties each word to one 詞彙 group). The draft privacy
+page's list and the Latin 「EXP」 are left to the owner (§8).
+**Status:** not pushed, merged or deployed; no hosted service was called.
+
+- **Changed:** on a first visit the rules dialog's 知其道，入其局 opens the
+  霧隱渡口 preparation instead of 自由切磋, from the lobby, 旅程閣 and the store
+  build's 旅程存檔 alike, so D3's coach marks are not lost by reading the rules
+  first (the owner approved this change to D3's route; the rest of D3 and
+  `shanhai.coach.v1` are unchanged). Eight hints for newcomers (fewer than ten
+  finished battles) each replace an existing line; the rules dialog has a second
+  module, 詞彙 (20 terms); the header's 金幣, 靈砂 and 執令者 Lv open it at their
+  term; 聲息與節奏 has a 初見提點 switch outside battle. Spec, open questions and
+  the [implementation record](TUTORIAL-T1.md#implementation-record--2026-10-21)
+  (where the build departs from the spec) are in [TUTORIAL-T1](TUTORIAL-T1.md);
+  routes and Back in [NAVIGATION](NAVIGATION.md#the-rules-dialogs-two-routes--t1-2026-10-21).
+- **Saves:** the only new stored value is the device-local `shanhai.guide.v1`
+  (`{"seen":[…]}`, plus `"off":true` while hints are off), beside
+  `shanhai.coach.v1`. It is never in the profile, `PROFILE_VERSION`, a battle
+  snapshot, an export, a cloud backup or the native mirror; it is written only
+  when a hint has been painted and could be read, or when the switch changes,
+  never in battle. A storage that throws or a corrupt record reads as empty.
+- **Allowlist:** `first-visit.mjs`, `glossary.mjs` and `guide.css` (95 public
+  files on the web, 92 in the store build). Restart a `tools/serve.py` started
+  before this branch. No new runtime dependency.
+- **`app.mjs` touch points** (the likely merge points with r1, which edits
+  `modal()`, `closeModal()`, `render()` and the dispatcher): two one-line
+  imports after the `battle-teaching.mjs` one (`first-visit.mjs`,
+  `glossary.mjs`) and `placeGuideHints, visibleGuideHints` on the
+  `scene-adapters.mjs` line; `guide`, `guidePending`, `applyGuide()` and
+  `retryGuide()` after `coachMemory`; in `render()`, `applyGuide` between
+  `app.innerHTML=…` and `prepareScene`, and `guideCommit()` right after
+  `viewport.refresh`; in `closeModal()`, `guide.leave('dialog');retryGuide();`
+  beside `modalKind=null`; in `fitOverlay()`, `applyGuide` before
+  `prepareDialog` and its commit after `viewport.refresh`; one row in
+  `experienceSettingsModal()`; `rulesModal({term})`; the dispatcher's
+  `glossary` branch beside `rules`, and `start`/`rules-start` split; the
+  `guide-hints` branch in the `change` listener. Other source:
+  `navigation-ui.mjs` (header buttons, `isFirstVisit`), `scene-dialogs.mjs`
+  (`rules()`), `scene-adapters.mjs` (two exports), `progression.mjs` (one
+  export, `ACTIVITY_PILL_FLOOR`, used by `settleActivity`), `index.html`,
+  `hosting/public-assets.json`, `package.json` (`test:guide` after
+  `test:coach`; n2 and PR #17 edit the end of the list). `tools/shell-smoke.mjs`
+  is untouched (n2 edits it); add `'guide-hints'` to its `INPUT_IDS` after n2
+  lands.
+- **Merging with n2** (uncommitted), beyond
+  `package.json` and `INPUT_IDS`:
+  - n2's `expansion.css` stacks `.game-header-resources` in a column when
+    its short-landscape rule moves the resume strip into the header row.
+    With T1's 44 px resource buttons that is an 88 px column in a 46 px
+    header. `guide.css` (`742e07c`) keeps the wallet a row there, and hides
+    it when both resume actions show; with it, n2's landscape smoke on T1 +
+    n2 matches `main` + n2 in both engines (n2's own 568×276-with-insets
+    failure only). Keep those two rules when merging.
+  - n2's `tools/landscape-smoke.mjs:394` must select
+    `.game-header button:visible`: 執令者 Lv is a `display:none` button below
+    1,051 px.
+- **Checked:** see [VALIDATION](VALIDATION.md#t1-first-visit-hints-and-glossary--2026-10-21).
+- **Open:** the rest of the owner's copy review (TUTORIAL-T1 §8 and the
+  implementation record's added questions; the guardian's tone, 修為/歷練,
+  the portrait page counts and the `world-level` line were answered on
+  2026-10-21, and the guardian/narrator split and the landscape page counts
+  were not asked); whether the 初見提點 row should
+  show only while a hint can still apply (§8 question 10); whether the
+  wallet may give way whenever both resume actions show on short landscape
+  screens, also on 市集 and also without n2 (TUTORIAL-T1 §9); a playtest
+  with first-time players on a phone; physical iOS/Android, VoiceOver,
+  TalkBack and text scaling (two new M5.1 rows); the release track (§8
+  question 9).
+
+### T1.1 · 2026-10-21 (local only)
+
+Two follow-ups from the onboarding research (packets O2 and O3 on
+`research/onboarding-i18n`), on the same branch after `ae96aa2`: **`6697c05`**,
+**`ba3f1cb`**, **`7443926`**, **`e532631`** and their documents
+([TUTORIAL-T1, T1.1](TUTORIAL-T1.md#t11--2026-10-21)). Not pushed, merged or
+deployed.
+
+- **Changed:** on a first visit, 任務手札's 前往 for 今日落子 and 七日弈緣
+  opens the 霧隱渡口 preparation instead of 對弈, by the rules route's own
+  path; a ninth hint, `home-next`, shows on 洞府 after the first and second
+  results: 「功課在任務手札，修練在同行記。」. D3's result page is unchanged.
+- **Saves and allowlist:** unchanged. No new key or file; `home-next` is a
+  condition hint and is never written to `shanhai.guide.v1`.
+- **`app.mjs` touch points:** `questGoRoute` on the `first-visit.mjs` import
+  line; `openFirstExpedition()` after `prepareEncounter()`, now also called by
+  `rules-start`; the dispatcher's `quest-go` branch. Other source:
+  `first-visit.mjs` (`ANY_BATTLE_TASK_FIELD`, `questGoRoute`, `home-next`)
+  and `adventure-ui.mjs` (`data-field` on 前往).
+- **Checked:** see [VALIDATION](VALIDATION.md#t1-first-visit-hints-and-glossary--2026-10-21).
+- **Open:** `home-next`'s copy (a primary and an alternative are in
+  TUTORIAL-T1), and whether 七日弈緣 should follow 今日落子.
+
+## Narrow landscape scene fix · 2026-10-15 (pending review)
+
+`n2/landscape-short-phones`, based on `998b614`, contains an **uncommitted local
+fix**, pending Claude's review, for RELEASE-NEXT §12 item 17. Nothing was
+committed, pushed or deployed. The earlier dated records below stay as written.
+
+The scene/expansion compact tier now applies to landscape frames up to 500px
+high, including widths below 701px. A narrow tier reduces decorative space and
+column widths, keeps the market's seven tabs on one row and pages merchant
+stock one column at a time. All controls retain 44px targets. Long chapter
+prose can scroll in its own cell while the travel action stays separate. No
+engine, AI, save format, artwork, new public file, runtime dependency, Back handler
+or safe-area definition changed. Details and the acceptance matrix are in
+[NAVIGATION](NAVIGATION.md#short-landscape-below-701px--2026-10-15-pending-review).
+
+`npm run test:landscape` adds mobile Chromium (system Chrome) and WebKit
+acceptance at all five reported sizes, with zero insets and 0/47/21/47px insets.
+It covers WX-01 purchase visibility, every module/tab/list page in world,
+arena and market, campaign notes, pack variants and module retention through
+the dock. `LANDSCAPE_CSS_REF=998b614` provides a read-only baseline CSS negative
+control; it should fail on the hidden WX-01 buy button, but this remains to run.
+
+**Checked locally:** 603/603 Node tests. **Blocked in this sandbox:** the
+loopback server could not bind and both browser engines aborted at launch, so
+there are no rendered measurements or screenshots from this change. Claude
+must run the new smoke, its baseline negative control, and `test:viewport`,
+`test:shell`, `test:battle-table`, `test:back` and `test:expansion` in both engines
+on a loopback server (this task uses only ports 4211–4219). Include 701×390 and
+932×430 alongside 844×390, portrait regressions, Q0 no-scroll and N1 safe areas.
+Physical devices remain untested. No service, migration or allowlist change.
+
+## Landscape review follow-up · 2026-10-15 (round 3, pending review)
+
+The preceding note describes the first sandbox attempt. **Claude verified
+round 2 in Chromium and WebKit**, including the baseline failure and wider
+regressions, and the previously owed smokes. The authoritative check record is
+[VALIDATION](VALIDATION.md#landscape-scenes--2026-10-15-rounds-2-and-3).
+
+Round 3 remains uncommitted on `n2/landscape-short-phones`, from `998b614`.
+It handles resume-strip height, regular-pack text, chapter travel/footnote
+overlap, activity captions, quests, reward tickets and narrow lobby/tab
+fallbacks. The height-based compact tier also addresses the old 701px width
+cliff. Smoke coverage includes the three resume states, scene-level actions,
+modal paths and a 568×276 toolbar case; static guards and shell assertions
+cover the former gaps. See [NAVIGATION](NAVIGATION.md#landscape-review-follow-up--2026-10-15-round-3-pending-review)
+for finding numbers, coverage boundaries and the deferred **L11 odds-dialog
+pager overlap at 568×320 / 667×331 with insets**.
+
+Two existing **public stylesheets changed** (`scene-navigation.css` and
+`expansion.css`); no public-file allowlist entry, service or migration changed.
+Codex's round-3 loopback server still could not bind, so Claude must rerun the
+expanded browser matrix and review the new CSS. Prior round-2 browser passes
+do not validate these later edits. No commit, push, deployment or hosted check.
+
+## Landscape browser follow-up · 2026-10-15 (round 4, pending review)
+
+Claude's round-3 browser runs passed the nine regression smokes in both
+engines, plus Node/build/content checks, but **`test:landscape` failed**. The
+soft-assert full run stopped on the loaner stage at 568×276 without insets;
+subsequent inset cases did not run. The separate 701×390 and 932×430 results
+also exposed pre-existing close-button, regular-pack and reward-ticket faults.
+Counts and evidence boundaries are in
+[VALIDATION](VALIDATION.md#landscape-scenes--2026-10-15-round-4).
+
+Round 4 changes only the existing public `expansion.css` at runtime: bounded
+side-pager list height, close-button clearance for nested tabs, wider regular
+pack odds columns, and a side-by-side reward ticket/footer. Smoke assertions
+are unchanged. The 606 Node tests, 14 focused guards, smoke syntax, build and
+content audit pass locally; browser verification of this edit remains owed.
+The prior sandbox server/browser failures were not worked around or retried.
+No commit, network call, new public file, dependency, service or migration.
+The L11 odds-dialog pager limit remains as recorded above.
 
 ## v0.6.0 integration checkpoint · 2026-10-13 (local only)
 
@@ -152,6 +377,50 @@ during `npm run preview -- --dry-run`, outside the project's services.
   to `main`" and the D3 checkpoint's "not merged, pushed or deployed" predate
   PRs #14 and #15; this checkpoint supersedes them. All four packets are
   merged into `main`, and none is deployed.
+
+## O1 gentle first guardian checkpoint · 2026-10-21 (local only)
+
+Candidate packet O1, which the owner asked on 2026-10-21 to have prepared now
+as a reviewable fallback for D3 (「保守守衛」), is implemented on the branch
+**`o1/gentle-guardian`**, from `main` **`3f3d351`**, as local commits; not
+pushed, merged or deployed, and not in the proposed v0.6.0 scope unless the
+owner adds it. [Spec](GENTLE-GUARDIAN-O1.md) (revised after review rounds 1
+and 2, its §12 and §14), [checks](VALIDATION.md#o1-gentle-first-guardian--2026-10-21).
+
+- **What changed.** In the player's first battle (霧隱渡口 expedition, no
+  battle finished yet: D3's coach condition without the device-local coach
+  record, and 霧隱渡口 not cleared on the save, since review round 2),
+  守渡弈者 plays the disclosed style 緩渡: each commitment costs at most 2
+  pills, in every round, so no Fury. Every other battle, including
+  later 霧隱渡口 visits and every fair mode, plays today's AI. A cap on round
+  1 alone was rejected because the AI then spends the pills later (spec
+  §1.2).
+- **Where.** `engine.mjs` gains one opt-in argument, `chooseAIMove(…, {
+  spendCap })`, which only narrows the candidates; rules and the
+  public-information boundary are unchanged. `guardian-style.mjs` (new, pure,
+  allowlisted) decides where the style applies. `app.mjs` decides the style
+  once when the battle starts, keeps its id in the battle snapshot
+  (`guardian`; a snapshot without it plays today's AI) and routes the three AI
+  calls through `aiChoose`. `mist-gate-ui.mjs` adds the guardian's arrival
+  line, the plain rule line on the preparation screen and the table label.
+  `battle-teaching.mjs`'s `revealTip` takes the cap, so the tip states it
+  instead of 「提防對手重注」 (owner question 4 asks whether to keep this D3
+  change). After a 緩渡 loss the result advice is ②'s sentence; the result
+  note keeps today's lines.
+- **Evidence.** `tools/guardian-sim.mjs` reproduces the spec's tables: on
+  2,000 held-out seeds a coach-follower wins 99.5 % (64.4 % today), a player
+  who never adds pills or adds all 12 at once wins none, and a player who bids
+  at random wins 39.9 % (49.2 % today). `npm test` 677/677; both builds;
+  `test:coach` (with the new O1 sections), `test:battle-table` and
+  `test:viewport` in Chromium and WebKit.
+- **Open.** The owner's questions in spec §10, first the number (2 by default;
+  1 is kinder to every player who uses pills, §2); D3's playtest with at least
+  three first-time players, which should watch whether players bid
+  erratically under 緩渡; real phones and screen readers.
+- **Merging.** T1 (`t1/first-visit-hints`) also adds to `tools/coach-smoke.mjs`,
+  `hosting/public-assets.json`, `ROADMAP.md`, this file, VALIDATION and the
+  docs index, in other places; neither branch changes the other's `app.mjs`
+  functions (spec §9).
 
 ## N1 mobile shell checkpoint · 2026-10-11 (local only)
 
@@ -1489,6 +1758,7 @@ APIs, so they do not verify hosted login or send real email. The older manual
 | Battle table / battle UI (Q0, PR #5) | `node --test tests/battle-table-view.test.mjs tests/viewport.test.mjs`; `GAME_URL=… npm run test:battle-table`; `tools/battle-presentation-smoke.mjs` and `npm run test:viewport`. `tools/battle-measure.mjs` is a measurement receipt, not a pass/fail test |
 | Back model / history entries (D1) | `node --test tests/nav-stack.test.mjs tests/hosting.test.mjs`; `GAME_URL=… npm run test:back` (Chrome with the Pixel 7 descriptor, then WebKit with the iPhone 15 descriptor); `tools/navigation-smoke.mjs` for in-app close and return paths |
 | First-battle teaching (D3) | `node --test tests/battle-teaching.test.mjs tests/battle-table-view.test.mjs tests/nav-stack.test.mjs tests/viewport.test.mjs`; `GAME_URL=… npm run test:coach` (Chrome with the Pixel 7 descriptor, then WebKit with the iPhone 15 descriptor), with `npm run test:battle-table` and `npm run test:back` for the table and Back around it |
+| First-visit hints, 詞彙, header resources (T1) | `node --test tests/first-visit.test.mjs tests/glossary.test.mjs tests/hosting.test.mjs tests/native-build.test.mjs`; `GAME_URL=… npm run test:guide` (Chrome as a Pixel 7, then WebKit as an iPhone 15), with `BASELINE_URL` serving `main`'s checkout and `NATIVE_URL` serving `npm run build:native`'s `dist/` for the full set; `npm run test:coach` for the rules-first route |
 | Mobile shell / safe areas / touch (N1) | `node --test tests/mobile-shell.test.mjs`; `GAME_URL=… npm run test:shell` (Chromium as a Pixel 7, then WebKit as an iPhone 15); `npm run test:viewport` and `npm run test:expansion` for scene layout. Desktop changes need a before/after screenshot comparison; emulation is not a physical-phone check |
 | Local commands / profile fence (Q1, PR #10) | `node --test tests/command-ledger.test.mjs tests/local-commands.test.mjs tests/profile-fence.test.mjs tests/profile-store.test.mjs tests/cloud-save.test.mjs tests/account-client.test.mjs tests/hosting.test.mjs`; `GAME_URL=… npm run test:commands` (Chromium, then WebKit); `tools/backpack-smoke.mjs` for the card page, `tools/account-smoke.mjs` for cloud and local recovery restore, and `tools/profile-recovery-smoke.mjs` for startup recovery and locked pack races |
 | Save durability: export, file import, save status, persistence (D2) | `node --test tests/save-durability.test.mjs tests/profile-store.test.mjs tests/profile-fence.test.mjs tests/hosting.test.mjs`; `GAME_URL=… npm run test:saves` (Chromium, then WebKit); `tools/account-smoke.mjs` for cloud and local recovery restore, which share `store.restore` |

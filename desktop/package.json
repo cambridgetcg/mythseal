@@ -1,0 +1,19 @@
+{
+  "name": "mythseal-desktop",
+  "version": "0.6.0",
+  "private": true,
+  "description": "Steam desktop shell for 萬象契 · Mythseal (isolated from root npm ci)",
+  "type": "module",
+  "main": "src/main.mjs",
+  "author": "Mindicraft Limited",
+  "scripts": {
+    "start": "electron .",
+    "pack:win": "electron-builder --config electron-builder.json --win dir --x64 --publish never",
+    "pack:mac": "electron-builder --config electron-builder.json --mac dir --universal --publish never",
+    "pack:linux": "electron-builder --config electron-builder.json --linux dir --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  }
+}
