@@ -26,8 +26,8 @@ const time = value => `<time datetime="${safe(value)}">${safe(stampLabel(value))
 /** `held`: a copy the launch could neither restore nor move aside stays as it was, and the new
  * journey is not written to it, on this launch or later ones, so it is never overwritten. */
 const MIRROR_LABELS = Object.freeze({ idle: '等候第一次保存', saved: '已更新', error: '未能寫入（遊戲照常保存在此裝置）', held: '保留著未能還原的舊副本，新的旅程暫不寫入，以免覆寫' });
-function nativeStatusMarkup({ lastExport = null, mirror = null } = {}) {
-  const exported = `<span data-last-export>上次匯出：${lastExport ? `${time(lastExport.at)} · 已經分享選單送出，此頁無法確認檔案存到哪裡` : '未曾'}</span>`;
+function nativeStatusMarkup({ lastExport = null, mirror = null, desktop = false } = {}) {
+  const exported = `<span data-last-export>上次匯出：${lastExport ? `${time(lastExport.at)} · ${desktop ? '已透過存檔視窗匯出' : '已經分享選單送出，此頁無法確認檔案存到哪裡'}` : '未曾'}</span>`;
   const state = mirror?.state ?? 'idle';
   const copy = `<span data-mirror="${safe(state)}">裝置副本：${state === 'saved' && mirror.at ? `${time(mirror.at)} · ` : ''}${safe(MIRROR_LABELS[state] ?? MIRROR_LABELS.idle)}</span>`;
   return `<p class="save-status" data-save-status data-native>${exported}${copy}</p>`;
@@ -38,8 +38,8 @@ function nativeStatusMarkup({ lastExport = null, mirror = null } = {}) {
  * '上次匯出' is when this device last started an export download, because a page cannot tell
  * whether the browser saved the file (a cancelled or blocked download looks the same).
  * '上次備份：未曾' only when there is neither. `native` gives the store app's status instead. */
-export function saveStatusMarkup({ lastBackup = null, lastExport = null, persistence = null } = {}, { native = false, mirror = null } = {}) {
-  if (native) return nativeStatusMarkup({ lastExport, mirror });
+export function saveStatusMarkup({ lastBackup = null, lastExport = null, persistence = null } = {}, { native = false, mirror = null, desktop = false } = {}) {
+  if (native) return nativeStatusMarkup({ lastExport, mirror, desktop });
   const deleted = Boolean(lastBackup?.deletedAt);
   const backup = lastBackup || !lastExport ? `<span data-last-backup${deleted ? ' data-backup-deleted' : ''}>上次備份：${lastBackup ? `${time(lastBackup.at)} · ${deleted ? '雲端備份已刪除' : '雲端備份'}` : '未曾'}</span>` : '';
   const exported = lastExport ? `<span data-last-export>上次匯出：${time(lastExport.at)} · 已開始下載，此頁無法確認檔案已儲存</span>` : '';
@@ -62,13 +62,16 @@ export function savesButtonMarkup() {
  * mirror) and one still held in place (`mirror.state` 'held'). Each goes out through the share
  * sheet, so no refused copy is out of reach; one that is itself sound (its restore was refused
  * for a reason outside it) comes back through 匯入旅程備份. */
-function keptCopiesMarkup({ setAside = [], held = false }) {
+function keptCopiesMarkup({ setAside = [], held = false, desktop = false }) {
   if (!setAside.length && !held) return '';
   const buttons = [
     ...(held ? ['<button class="text-button" data-action="export-kept-copy" data-id="">匯出保留中的副本 ↗</button>'] : []),
     ...setAside.map(copy => `<button class="text-button" data-action="export-kept-copy" data-id="${safe(copy.name)}">匯出 ${time(copy.at)} 另存的副本 ↗</button>`),
   ];
-  return `<aside class="mirror-kept" data-mirror-kept><p>此裝置有未能自動還原的保存副本，原樣保留在遊戲的檔案空間。可匯出存到「檔案」App；若副本本身完好，可再以「匯入旅程備份」還原。</p>${buttons.join('')}</aside>`;
+  const note = desktop
+    ? '此裝置有未能自動還原的保存副本，原樣保留在遊戲的存檔資料夾。可匯出另存檔案；若副本本身完好，可再以「匯入旅程備份」還原。'
+    : '此裝置有未能自動還原的保存副本，原樣保留在遊戲的檔案空間。可匯出存到「檔案」App；若副本本身完好，可再以「匯入旅程備份」還原。';
+  return `<aside class="mirror-kept" data-mirror-kept><p>${note}</p>${buttons.join('')}</aside>`;
 }
 
 /** The 旅程存檔 dialog: what keeps the journey in the app, the same export, import and status
@@ -76,8 +79,11 @@ function keptCopiesMarkup({ setAside = [], held = false }) {
  * (`recovery` is app.mjs's markup for them), then the copies a launch did not restore. The
  * dialog pages these items (scene-dialogs.mjs), so a short screen may show the last on a
  * later page. */
-export function savePanelMarkup({ status, mirror = null, recovery = '', setAside = [] }) {
-  return `<div class="eyebrow">KEEP YOUR JOURNEY</div><h2>${SAVE_PANEL_NAME}</h2><p class="panel-footnote">旅程保存在此裝置，遊戲亦在自己的檔案空間留一份副本。換手機或重新安裝前，請匯出旅程備份：分享選單可把檔案存到「檔案」App 或傳到別處；之後以「匯入旅程備份」還原。</p>${saveToolsMarkup(status, { native: true, mirror })}${recovery}${keptCopiesMarkup({ setAside, held: mirror?.state === 'held' })}`;
+export function savePanelMarkup({ status, mirror = null, recovery = '', setAside = [], desktop = false }) {
+  const intro = desktop
+    ? '旅程保存在此裝置，遊戲亦在本機存檔資料夾留一份副本。更換電腦、Steam Deck 或重新安裝前，請匯出旅程備份另存一處；之後以「匯入旅程備份」還原。'
+    : '旅程保存在此裝置，遊戲亦在自己的檔案空間留一份副本。換手機或重新安裝前，請匯出旅程備份：分享選單可把檔案存到「檔案」App 或傳到別處；之後以「匯入旅程備份」還原。';
+  return `<div class="eyebrow">KEEP YOUR JOURNEY</div><h2>${SAVE_PANEL_NAME}</h2><p class="panel-footnote">${intro}</p>${saveToolsMarkup(status, { native: true, mirror, desktop })}${recovery}${keptCopiesMarkup({ setAside, held: mirror?.state === 'held', desktop })}`;
 }
 
 // The latest progress, not the journey: a signed-in player's cloud backup is made only on request.

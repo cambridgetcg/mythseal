@@ -1,0 +1,339 @@
+name: Steam builds
+
+# Builds Windows x64, macOS Universal and Linux x64 (Steam Deck) offline depots from the
+# exact same `npm run build:native` bundle, verifies all three agree on manifest SHA-256,
+# generates deterministic SteamPipe VDFs, and (only on steam-v* tag push or explicit upload=true)
+# uploads via steamcmd to a non-default Steam beta branch (never `default`; promote manually in
+# Steamworks Partner). See docs/STEAM-RELEASE.md.
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload depots to SteamPipe (non-default beta branch only)
+        type: boolean
+        default: false
+      steam_branch:
+        description: Target Steam beta branch (default/public are refused)
+        type: string
+        default: staging
+      sign_mac:
+        description: Sign and notarize macOS app with Developer ID (requires signing secrets)
+        type: boolean
+        default: false
+  push:
+    tags: ['steam-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: steam-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  STEAM_UPLOAD: ${{ github.event_name == 'push' || inputs.upload == true }}
+  STEAM_BRANCH: ${{ inputs.steam_branch || vars.STEAM_BRANCH || 'staging' }}
+  STEAM_SIGN_MAC: ${{ inputs.sign_mac == true || vars.STEAM_SIGN_MAC == 'true' }}
+  STEAM_BUILD_OFFSET: ${{ vars.STEAM_BUILD_OFFSET }}
+
+jobs:
+  build-win:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # Full history, for the release fence.
+          fetch-depth: 0
+      - name: Check the release fence
+        # Q1's fence (docs/RELEASE-NEXT.md §1): a build without 7a7d03e in its history must never ship.
+        run: git merge-base --is-ancestor 7a7d03e HEAD
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Preflight build metadata
+        run: node tools/steam-release.mjs preflight build
+      - name: Install root tooling
+        run: npm ci
+      - name: Run deterministic suites
+        run: npm test
+      - name: Build offline native bundle
+        run: npm run build:native
+      - name: Install desktop shell tooling
+        run: npm --prefix desktop ci
+      - name: Package Windows x64 depot
+        run: npm --prefix desktop run pack:win
+      - name: Archive Windows depot
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/steam-artifacts | Out-Null
+          tar -czf build/steam-artifacts/depot-win.tar.gz -C build/desktop/win-unpacked .
+      - name: Upload Windows depot artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mythseal-depot-win
+          path: build/steam-artifacts/depot-win.tar.gz
+          retention-days: 3
+          if-no-files-found: error
+
+  build-mac:
+    runs-on: macos-26
+    timeout-minutes: 45
+    environment: steam-store
+    # Secrets are scoped only to signing/notarization steps, never npm, tests or packaging.
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # Full history, for the release fence.
+          fetch-depth: 0
+      - name: Check the release fence
+        run: git merge-base --is-ancestor 7a7d03e HEAD
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Preflight build metadata
+        run: node tools/steam-release.mjs preflight build
+      - name: Check macOS signing secrets
+        if: env.STEAM_SIGN_MAC == 'true'
+        run: node tools/steam-release.mjs preflight sign-mac
+        env:
+          MAC_DEV_ID_P12_B64: ${{ secrets.MAC_DEV_ID_P12_B64 }}
+          MAC_DEV_ID_P12_PASSWORD: ${{ secrets.MAC_DEV_ID_P12_PASSWORD }}
+          APPLE_NOTARY_KEY_B64: ${{ secrets.APPLE_NOTARY_KEY_B64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+      - name: Install root tooling
+        run: npm ci
+      - name: Run deterministic suites
+        run: npm test
+      - name: Build offline native bundle
+        run: npm run build:native
+      - name: Install desktop shell tooling
+        run: npm --prefix desktop ci
+      - name: Package macOS Universal depot
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm --prefix desktop run pack:mac
+      - name: Run real Electron desktop smoke check
+        run: node tools/desktop-smoke.mjs --app build/desktop/mac-universal/Mythseal.app/Contents/MacOS/Mythseal
+      - name: Sign and notarize macOS app
+        if: env.STEAM_SIGN_MAC == 'true'
+        env:
+          MAC_DEV_ID_P12_B64: ${{ secrets.MAC_DEV_ID_P12_B64 }}
+          MAC_DEV_ID_P12_PASSWORD: ${{ secrets.MAC_DEV_ID_P12_PASSWORD }}
+          APPLE_NOTARY_KEY_B64: ${{ secrets.APPLE_NOTARY_KEY_B64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          kc="$RUNNER_TEMP/mythseal-signing.keychain-db"
+          kc_pass="$(openssl rand -hex 24)"
+          p12="$RUNNER_TEMP/dev-id.p12"
+          p8="$RUNNER_TEMP/AuthKey_${APPLE_NOTARY_KEY_ID}.p8"
+          notary_zip="$RUNNER_TEMP/Mythseal-notary.zip"
+          printf '%s' "$MAC_DEV_ID_P12_B64" | base64 --decode > "$p12"
+          printf '%s' "$APPLE_NOTARY_KEY_B64" | base64 --decode > "$p8"
+          chmod 600 "$p12" "$p8"
+          security create-keychain -p "$kc_pass" "$kc"
+          security set-keychain-settings -lut 1800 "$kc"
+          security unlock-keychain -p "$kc_pass" "$kc"
+          security import "$p12" -P "$MAC_DEV_ID_P12_PASSWORD" -A -t cert -f pkcs12 -k "$kc"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$kc" >/dev/null
+          security list-keychain -d user -s "$kc"
+          identity="$(security find-identity -v -p codesigning "$kc" | awk -F'"' '/Developer ID Application:/ { print $2; exit }')"
+          test -n "$identity"
+          SIGN_IDENTITY="$identity" SIGN_KEYCHAIN="$kc" node --input-type=module -e '
+            import { signAsync } from "./desktop/node_modules/@electron/osx-sign/dist/esm/index.js";
+            await signAsync({
+              app: "build/desktop/mac-universal/Mythseal.app",
+              identity: process.env.SIGN_IDENTITY,
+              keychain: process.env.SIGN_KEYCHAIN,
+              platform: "darwin",
+              type: "distribution",
+              optionsForFile: () => ({ hardenedRuntime: true, entitlements: "desktop/entitlements.mac.plist" }),
+            });
+          '
+          codesign --verify --deep --strict --verbose=2 build/desktop/mac-universal/Mythseal.app
+          ditto -c -k --sequesterRsrc --keepParent build/desktop/mac-universal/Mythseal.app "$notary_zip"
+          xcrun notarytool submit "$notary_zip" --key "$p8" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID" --wait
+          xcrun stapler staple build/desktop/mac-universal/Mythseal.app
+          xcrun stapler validate build/desktop/mac-universal/Mythseal.app
+          spctl --assess --type execute -vv build/desktop/mac-universal/Mythseal.app
+      - name: Remove temporary macOS signing material
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/mythseal-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/dev-id.p12" "$RUNNER_TEMP"/AuthKey_*.p8 "$RUNNER_TEMP/Mythseal-notary.zip"
+      - name: Archive macOS depot preserving symlinks
+        run: |
+          mkdir -p build/steam-artifacts
+          tar -czf build/steam-artifacts/depot-mac.tar.gz -C build/desktop/mac-universal Mythseal.app
+      - name: Upload macOS depot artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mythseal-depot-mac
+          path: build/steam-artifacts/depot-mac.tar.gz
+          retention-days: 3
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # Full history, for the release fence.
+          fetch-depth: 0
+      - name: Check the release fence
+        run: git merge-base --is-ancestor 7a7d03e HEAD
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Preflight build metadata
+        run: node tools/steam-release.mjs preflight build
+      - name: Install root tooling
+        run: npm ci
+      - name: Run deterministic suites
+        run: npm test
+      - name: Build offline native bundle
+        run: npm run build:native
+      - name: Install desktop shell tooling
+        run: npm --prefix desktop ci
+      - name: Package Linux x64 depot
+        run: npm --prefix desktop run pack:linux
+      - name: Archive Linux depot preserving permissions and symlinks
+        run: |
+          mkdir -p build/steam-artifacts
+          tar -czf build/steam-artifacts/depot-linux.tar.gz -C build/desktop/linux-unpacked .
+      - name: Upload Linux depot artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mythseal-depot-linux
+          path: build/steam-artifacts/depot-linux.tar.gz
+          retention-days: 3
+          if-no-files-found: error
+
+  steampipe:
+    needs: [build-win, build-mac, build-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: steam-store
+    env:
+      STEAM_APP_ID: ${{ vars.STEAM_APP_ID }}
+      STEAM_DEPOT_WIN_ID: ${{ vars.STEAM_DEPOT_WIN_ID }}
+      STEAM_DEPOT_MAC_ID: ${{ vars.STEAM_DEPOT_MAC_ID }}
+      STEAM_DEPOT_LINUX_ID: ${{ vars.STEAM_DEPOT_LINUX_ID }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # Full history, for the release fence.
+          fetch-depth: 0
+      - name: Check the release fence
+        run: git merge-base --is-ancestor 7a7d03e HEAD
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Check SteamPipe secrets and IDs
+        run: node tools/steam-release.mjs preflight upload
+        env:
+          STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
+          STEAM_CONFIG_VDF_B64: ${{ secrets.STEAM_CONFIG_VDF_B64 }}
+      - name: Download Windows depot
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mythseal-depot-win
+          path: build/steam-downloads/win
+      - name: Download macOS depot
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mythseal-depot-mac
+          path: build/steam-downloads/mac
+      - name: Download Linux depot
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mythseal-depot-linux
+          path: build/steam-downloads/linux
+      - name: Extract depots
+        run: |
+          mkdir -p build/steam-depots/win build/steam-depots/mac build/steam-depots/linux
+          tar -xzf build/steam-downloads/win/depot-win.tar.gz -C build/steam-depots/win
+          tar -xzf build/steam-downloads/mac/depot-mac.tar.gz -C build/steam-depots/mac
+          tar -xzf build/steam-downloads/linux/depot-linux.tar.gz -C build/steam-depots/linux
+      - name: Verify cross-OS depot parity and native allowlist
+        run: |
+          node tools/steam-release.mjs verify-depots \
+            --win build/steam-depots/win \
+            --mac build/steam-depots/mac \
+            --linux build/steam-depots/linux
+      - name: Generate SteamPipe VDFs
+        run: |
+          node tools/steam-release.mjs vdf \
+            --out build/steam-vdf \
+            --build-output build/steam-output \
+            --win build/steam-depots/win \
+            --mac build/steam-depots/mac \
+            --linux build/steam-depots/linux
+      - name: Version and summary
+        id: release
+        run: |
+          node tools/steam-release.mjs info \
+            --win build/steam-depots/win \
+            --mac build/steam-depots/mac \
+            --linux build/steam-depots/linux
+      - name: Keep generated SteamPipe VDFs (dry run)
+        if: env.STEAM_UPLOAD != 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mythseal-steampipe-vdfs-${{ steps.release.outputs.build_number }}
+          path: build/steam-vdf/*.vdf
+          retention-days: 3
+          if-no-files-found: error
+      - name: Install SteamCMD
+        if: env.STEAM_UPLOAD == 'true'
+        run: |
+          set -euo pipefail
+          sudo dpkg --add-architecture i386
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lib32gcc-s1 curl ca-certificates
+          mkdir -p "$RUNNER_TEMP/steamcmd"
+          curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xzf - -C "$RUNNER_TEMP/steamcmd"
+      - name: Decode SteamCMD session config
+        if: env.STEAM_UPLOAD == 'true'
+        env:
+          STEAM_CONFIG_VDF_B64: ${{ secrets.STEAM_CONFIG_VDF_B64 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/steam-home/.local/share/Steam/config" "$RUNNER_TEMP/steam-home/Steam/config"
+          printf '%s' "$STEAM_CONFIG_VDF_B64" | base64 --decode > "$RUNNER_TEMP/steam-home/.local/share/Steam/config/config.vdf"
+          cp "$RUNNER_TEMP/steam-home/.local/share/Steam/config/config.vdf" "$RUNNER_TEMP/steam-home/Steam/config/config.vdf"
+          chmod 600 "$RUNNER_TEMP/steam-home/.local/share/Steam/config/config.vdf" "$RUNNER_TEMP/steam-home/Steam/config/config.vdf"
+      - name: Upload depots to SteamPipe beta branch
+        if: env.STEAM_UPLOAD == 'true'
+        env:
+          STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
+          HOME: ${{ runner.temp }}/steam-home
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/steamcmd/steamcmd.sh" \
+            +login "$STEAM_USERNAME" \
+            +run_app_build "$(pwd)/build/steam-vdf/app_build.vdf" \
+            +quit
+      - name: Remove SteamCMD session config
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/steam-home" "$RUNNER_TEMP/steamcmd"

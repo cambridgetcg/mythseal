@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "appName": "Mythseal",
+  "displayName": "萬象契 · Mythseal",
+  "publisher": "Mindicraft Limited",
+  "bundleId": "com.mythseal.game",
+  "defaultBranch": "staging",
+  "forbiddenBranches": ["default", "public"],
+  "releaseFence": "7a7d03e",
+  "dryRunAppId": 1000,
+  "depots": {
+    "win": {
+      "label": "Windows x64",
+      "os": "windows",
+      "arch": "64",
+      "varName": "STEAM_DEPOT_WIN_ID",
+      "dryRunId": 1001,
+      "executable": "Mythseal.exe",
+      "releaseManifest": "resources/app-web/release.json",
+      "webRoot": "resources/app-web"
+    },
+    "mac": {
+      "label": "macOS Universal",
+      "os": "macos",
+      "arch": "universal",
+      "varName": "STEAM_DEPOT_MAC_ID",
+      "dryRunId": 1002,
+      "executable": "Mythseal.app/Contents/MacOS/Mythseal",
+      "releaseManifest": "Mythseal.app/Contents/Resources/app-web/release.json",
+      "webRoot": "Mythseal.app/Contents/Resources/app-web"
+    },
+    "linux": {
+      "label": "Linux x64 (Steam Deck)",
+      "os": "linux",
+      "arch": "64",
+      "varName": "STEAM_DEPOT_LINUX_ID",
+      "dryRunId": 1003,
+      "executable": "mythseal",
+      "releaseManifest": "resources/app-web/release.json",
+      "webRoot": "resources/app-web"
+    }
+  },
+  "autoCloud": {
+    "windows": { "root": "WinAppDataRoaming", "subpath": "Mythseal/saves/mythseal", "pattern": "journey.v5.json" },
+    "macos": { "root": "MacAppSupport", "subpath": "Mythseal/saves/mythseal", "pattern": "journey.v5.json" },
+    "linux": { "root": "LinuxXdgDataHome", "subpath": "Mythseal/saves/mythseal", "pattern": "journey.v5.json" }
+  },
+  "vdfExclusions": [
+    "*.pdb",
+    ".DS_Store",
+    "*.log",
+    "*.p8",
+    "*.p12",
+    "*.key",
+    "*.pem",
+    "config.vdf",
+    "*.ssfn*"
+  ]
+}

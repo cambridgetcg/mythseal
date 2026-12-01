@@ -27,7 +27,7 @@ import { previewCommand, commitCommand, readCommandReceipt, duplicateMessage, CO
 import { createFencedLock, createIndexedDBFence, profileDigest } from './profile-fence.mjs';
 import { commandLedgerJSON, assertLedgerUnchanged } from './command-ledger.mjs';
 import { exportText, exportJourney, importJourney, journeySummary, isStandalone, restoreFromMirror } from './platform.mjs';
-import { saveFile, createDurableMirror, createMirrorHold, mirroredStorage } from './native-shell.mjs';
+import { saveFile, createDurableMirror, createMirrorHold, mirroredStorage, nativeShellKind } from './native-shell.mjs';
 import { createSaveStatus } from './save-status.mjs';
 import { saveToolsMarkup, saveNoticeMarkup, importPickMarkup, importConfirmMarkup, recoveryConfirmMarkup, savesButtonMarkup, savePanelMarkup, SAVE_PANEL_NAME } from './save-ui.mjs';
 import { cardPresentation, printFrameMarkup, printLabel } from './card-presentation.mjs';
@@ -178,6 +178,7 @@ const screenScroll=new Map();
 // choke point is the controller itself: in a native shell it is account-offline.mjs's inert
 // one, so every path to the account (navigate, the lobby strips' 雲端旅程 and 旅程閣, a session
 // broadcast, an account action) reaches nothing, wherever it is called from.
+const DESKTOP_SHELL = nativeShellKind() === 'desktop';
 const NATIVE_SHELL = isNativeShell();
 const createAccountController = options => NATIVE_SHELL ? createOfflineAccount() : createAccountClient(options);
 const account = createAccountController({
@@ -333,7 +334,12 @@ async function exportSave() {
     const result=await exportJourney(loadProfile(),{document});
     if(result.importable){saves.recordExport();if(screen==='account')render();else if(modalKind==='saves-panel')openSavePanel();}
     const unfinished='對局或活動未完時的備份未能還原，完成後請再匯出一次。';
-    toast(result.via==='share'?(result.importable?'已經分享選單送出旅程備份；請確認檔案已存好。':`已送出旅程備份；${unfinished}`):result.importable?'已開始下載旅程備份；請確認檔案已儲存。':`已開始下載旅程備份；${unfinished}`);
+    const notice=result.via==='dialog'
+      ?(result.importable?'已匯出旅程備份。':`已匯出旅程備份；${unfinished}`)
+      :result.via==='share'
+        ?(result.importable?'已經分享選單送出旅程備份；請確認檔案已存好。':`已送出旅程備份；${unfinished}`)
+        :result.importable?'已開始下載旅程備份；請確認檔案已儲存。':`已開始下載旅程備份；${unfinished}`;
+    toast(notice);
   } catch(error) { toast(error.message||'未能匯出旅程備份。'); }
 }
 // The store app's 旅程存檔 (docs/IOS-FIRST-FLIGHT.md): 旅程閣's save tools, which the app does
@@ -343,7 +349,7 @@ async function exportSave() {
 // kept as it was and that the new journey is not written to it, rather than 等候第一次保存.
 function openSavePanel() {
   const copy=mirror?(startupReady&&mirrorHold.held()?{state:'held',at:null,error:null}:mirror.status()):null;
-  modal(savePanelMarkup({status:saves.status(),mirror:copy,recovery:recoveryMarkup(),setAside:mirrorSetAside}),'saves-panel',true,'saves-panel');
+  modal(savePanelMarkup({status:saves.status(),mirror:copy,recovery:recoveryMarkup(),setAside:mirrorSetAside,desktop:DESKTOP_SHELL}),'saves-panel',true,'saves-panel');
 }
 // The store app's launch. A journey this device has just started, because no journey key
 // existed, is what iOS leaves after clearing a WKWebView's storage; if the app's file copy
@@ -1521,7 +1527,7 @@ document.addEventListener('click', event=>{
     Promise.resolve(mirror&&(id?mirror.readSetAside(id):mirror.read())).then(text=>{
       if(typeof text!=='string')throw Error('未能讀取這份副本；副本仍原樣保留。');
       return saveFile({name:`萬象契旅程-未能還原副本${stamp?`-${stamp}`:''}.json`,text});
-    }).then(()=>toast('已經分享選單送出副本；請確認檔案已存好。')).catch(error=>toast(error.message||'未能匯出副本。'));return;
+    }).then(saved=>toast(saved?.via==='dialog'?'已匯出副本。':'已經分享選單送出副本；請確認檔案已存好。')).catch(error=>toast(error.message||'未能匯出副本。'));return;
   }
   if(action==='restore-recovery'){
     if(profile.pending||economyBusy)return toast('請先完成或放棄未完對局。');

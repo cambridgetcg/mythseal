@@ -39,3 +39,8 @@ fastlane/test_output/
 # Local Bundler settings and gems (CI installs its own via ruby/setup-ruby)
 .bundle/
 vendor/bundle/
+# SteamPipe credentials, cached SteamCMD sessions and generated VDF outputs (backstop only)
+config.vdf
+*.ssfn*
+steam-config/
+steam_appid.txt

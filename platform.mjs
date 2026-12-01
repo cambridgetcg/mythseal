@@ -198,4 +198,4 @@ export function isStandalone({ window: win = globalThis.window, navigator: nav =
   try { return nav?.standalone === true; } catch { return false; }
 }
 
-export { isNativeShell } from './native-shell.mjs';
+export { isNativeShell, nativeShellKind } from './native-shell.mjs';
