@@ -1,6 +1,6 @@
 {
   "name": "mythseal-desktop",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "Steam desktop shell for 萬象契 · Mythseal (isolated from root npm ci)",
   "type": "module",
