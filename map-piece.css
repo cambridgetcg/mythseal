@@ -1,20 +1,23 @@
 /* Temporary carved-jade token and interaction study; replaceable by studio art. */
 .scene-chess-map .scene-map-module{display:flex;flex-direction:column;gap:8px}
-.scene-chess-map .world-map{border-color:#b8a16d66;box-shadow:inset 0 0 0 4px #11241b99,inset 0 0 34px #020a08b3}
-.scene-chess-map .map-routes{z-index:1;opacity:.65}
-.map-travel-route{stroke:#f4d48d;stroke-width:.45;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 2px #edc46b);opacity:.9}
+.scene-chess-map .world-map{border-color:#c9b27a73;box-shadow:inset 0 0 0 4px #10241bb0,inset 0 0 42px #020a08c4,0 10px 30px #020b0855}
+.scene-chess-map .map-routes{z-index:1;opacity:.72}
+.map-travel-route{stroke:#f4d48d;stroke-width:.48;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 2.5px #edc46b);opacity:.92}
 .scene-chess-map .map-pin{z-index:2}
-.scene-chess-map .map-pin .pin-disc{background:radial-gradient(ellipse,#15271fe6,#0b1915);box-shadow:inset 0 2px 5px #0008,0 1px 0 #e3c17c33;border:1px solid #baac7970;transition:opacity .12s,border-color .16s}
-.scene-chess-map .map-pin.available:hover .pin-disc,.scene-chess-map .map-pin:focus-visible .pin-disc{border-color:#eed394}
+.scene-chess-map .map-pin .pin-disc{background:radial-gradient(circle at 32% 28%,#244234f2,#0d1f18f5 72%,#071410);box-shadow:inset 0 1px 1px #f1dc9e38,inset 0 -2px 5px #0009,0 3px 9px #020b088c;border:1.5px solid #cbb37a8a;transition:opacity .12s,border-color .16s,box-shadow .16s}
+.scene-chess-map .map-pin.locked .pin-disc{background:radial-gradient(circle at 35% 30%,#1a2a26ea,#0b1614f0);border-color:#93a39a4f;box-shadow:inset 0 1px 2px #0008,0 2px 6px #020b0870}
+.scene-chess-map .map-pin.cleared .pin-disc{background:radial-gradient(circle at 32% 26%,#255744f5,#123328f5);border-color:#a6d3ae;box-shadow:0 0 0 3px #8ec69b24,0 3px 10px #020b0880}
+.scene-chess-map .map-pin.available:hover .pin-disc,.scene-chess-map .map-pin:focus-visible .pin-disc{border-color:#f5db9a;box-shadow:0 0 0 4px #e6cb8626,0 4px 14px #020b0899}
 .scene-chess-map .map-pin.has-piece .pin-disc{opacity:0}
 .scene-chess-map .map-pin:focus-visible{outline:2px solid #f2d794;outline-offset:5px;border-radius:50%}
-.map-piece{position:absolute;width:42px;height:42px;transform:translate(-50%,-50%);pointer-events:none;z-index:4;isolation:isolate}
-.map-piece-shadow{position:absolute;inset:11px -2px -4px;border-radius:50%;background:#020b0899;filter:blur(3px);opacity:.6;transform-origin:50% 60%}
-.map-piece-body{position:absolute;inset:0;border-radius:50%;transform:rotate(-8deg);background:radial-gradient(ellipse at 30% 15%,#e2e8b5 0%,#b2c898 19%,#86a981 51%,#456f56 88%);border:1px solid #d4dbae;box-shadow:0 4px 0 #2e5140,0 5px 0 #0a241a,0 6px 5px #030e09b3,inset 1px 2px 2px #f5f4c482,inset -2px -3px 3px #143c2ba6;display:grid;place-items:center}
-.map-piece-carving{position:absolute;inset:0;width:100%;height:100%;stroke:#224c3999;stroke-width:.8;filter:drop-shadow(0 1px 0 #e4ecc677)}
-.map-piece-glyph{font:24px var(--serif);line-height:1;color:#264a35;text-shadow:0 1px 0 #e9ecc5a3;transform:translateY(-1px);padding:0 0 1px}
-.map-piece-glint{position:absolute;inset:2px;border-radius:50%;background:linear-gradient(120deg,#fffde01f,transparent 48%);border-top:1px solid #f4f1c878}
-.map-travel-caption{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:0 0 auto;min-height:48px;padding:4px 10px;border:1px solid #b6ad783d;background:#11281ff0}
+.map-piece{position:absolute;width:44px;height:44px;transform:translate(-50%,-50%);pointer-events:none;z-index:4;isolation:isolate}
+.map-piece-shadow{position:absolute;inset:12px -2px -5px;border-radius:50%;background:#020b08b0;filter:blur(3.5px);opacity:.65;transform-origin:50% 60%}
+.map-piece-halo{position:absolute;inset:-6px;border-radius:50%;border:1px solid #f0d79759;background:radial-gradient(circle,#ebd08c24 0,transparent 70%);pointer-events:none}
+.map-piece-body{position:absolute;inset:0;border-radius:50%;transform:rotate(-6deg);background:radial-gradient(ellipse at 28% 18%,#f2f3c9 0%,#c3d9a8 22%,#7fa682 54%,#3d674f 88%,#284a38 100%);border:1.5px solid #e6dba8;box-shadow:0 4px 0 #264838,0 5.5px 0 #0a2017,0 8px 10px #020c08c7,inset 1.5px 2px 3px #fffcd699,inset -2px -3px 4px #103224b8;display:grid;place-items:center}
+.map-piece-carving{position:absolute;inset:0;width:100%;height:100%;stroke:#1d4231ad;stroke-width:.85;filter:drop-shadow(0 1px 0 #eef3cfa3)}
+.map-piece-glyph{font:24px var(--serif);line-height:1;color:#1d3f2e;text-shadow:0 1px 0 #f2f4d4b8;transform:translateY(-1px);padding:0 0 1px}
+.map-piece-glint{position:absolute;inset:2px;border-radius:50%;background:linear-gradient(125deg,#fffee633 0,transparent 46%);border-top:1px solid #f8f3ce94}
+.map-travel-caption{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:0 0 auto;min-height:48px;padding:4px 12px;border:1px solid #c5b37c47;border-radius:3px;background:linear-gradient(95deg,#132b21f5,#0d2018f5);box-shadow:inset 0 1px 0 #f0dba31a}
 .map-travel-caption>div{min-width:0;display:flex;flex-direction:column;gap:4px}
 .map-travel-caption strong{font:17px var(--serif);letter-spacing:1px;color:#e9dcaf;line-height:1.35}
 .map-travel-caption small{font-size:10px;color:#a4b69d;line-height:1.4}

@@ -15,9 +15,10 @@ html,body{height:100%;min-height:0;margin:0}body{height:100dvh;overflow:hidden}#
 [data-viewport-fill],.viewport-list-frame{display:flex;flex-direction:column;flex:1 1 0%;min-height:0;min-width:0;gap:8px}
 [data-viewport-list]{flex:1 1 0%;min-height:0;min-width:0;align-content:start;grid-auto-rows:max-content;margin-top:0;margin-bottom:0}
 [data-viewport-list]>*{flex-shrink:0}
-.viewport-module-tabs{display:flex;flex-wrap:wrap;gap:6px;flex:0 0 auto;min-width:0;margin:0;padding:0;border-bottom:1px solid #c8b57f38;padding-bottom:8px}
-.viewport-module-tabs>button{flex:1 1 auto;min-width:44px;min-height:44px;padding:7px 12px;border:1px solid #b6bd9538;background:#10241c;color:#aabca8;font-size:12px;letter-spacing:1px}
-.viewport-module-tabs>button[aria-selected="true"]{background:#35422b;border-color:#ccb97885;color:#e9d29b}
+.viewport-module-tabs{display:flex;flex-wrap:wrap;gap:6px;flex:0 0 auto;min-width:0;margin:0;padding:0;border-bottom:1px solid #c8b57f3d;padding-bottom:8px}
+.viewport-module-tabs>button{flex:1 1 auto;min-width:44px;min-height:44px;padding:7px 12px;border:1px solid #b8c29d38;border-radius:3px;background:linear-gradient(180deg,#132a20,#0d1f18);color:#aabca8;font-size:12px;letter-spacing:1.2px;box-shadow:inset 0 1px 0 #f0dda70d}
+.viewport-module-tabs>button:hover{border-color:#d4bc8166;color:#dfe5d2}
+.viewport-module-tabs>button[aria-selected="true"]{background:linear-gradient(180deg,#394b31,#263825);border-color:#dec587a6;color:#f3dd9f;box-shadow:inset 0 1px 0 #f8e9bc33,inset 0 -2px 0 #dec587}
 .viewport-pagination{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;flex:0 0 auto;min-height:44px;margin:0;padding:3px 0;border-top:1px solid #b6bd9526}
 .viewport-pagination>button{min-width:72px;min-height:44px;padding:6px 10px;font:11px var(--sans);letter-spacing:.4px;color:#d8c797;border:1px solid #bfaf7640;background:#14291e}
 .viewport-pagination>button:disabled{opacity:.35;cursor:default}.viewport-pagination>[data-viewport-status]{text-align:center;font:10px var(--sans);color:#a9b8a4;font-variant-numeric:tabular-nums;line-height:1.5}

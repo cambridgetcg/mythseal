@@ -1,1 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#10251e"/><circle cx="32" cy="32" r="24" fill="none" stroke="#d4b981" stroke-width="1.5"/><path d="M15 43 27 19l7 14 6-9 10 19H15Z" fill="none" stroke="#d4b981" stroke-width="2"/><path d="M21 47h25M32 11v6" stroke="#d4b981"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <radialGradient id="ms-jade" cx="35%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#1e4233"/>
+      <stop offset="58%" stop-color="#10251e"/>
+      <stop offset="100%" stop-color="#081410"/>
+    </radialGradient>
+    <linearGradient id="ms-gold" x1="12" y1="10" x2="52" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f2dda6"/>
+      <stop offset="50%" stop-color="#d4b981"/>
+      <stop offset="100%" stop-color="#9f8149"/>
+    </linearGradient>
+    <linearGradient id="ms-ridge" x1="32" y1="20" x2="32" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e5cb92" stop-opacity=".28"/>
+      <stop offset="100%" stop-color="#10251e" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#ms-jade)"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="13" stroke="url(#ms-gold)" stroke-opacity=".35" stroke-width="1"/>
+  <circle cx="32" cy="32" r="24" stroke="url(#ms-gold)" stroke-width="1.45"/>
+  <circle cx="32" cy="32" r="20.8" stroke="#d4b981" stroke-opacity=".38" stroke-width=".75" stroke-dasharray="2 2.4"/>
+  <path d="M32 6.5v4M32 53.5v4M6.5 32h3.5M54 32h3.5" stroke="url(#ms-gold)" stroke-width="1.2" stroke-linecap="round"/>
+  <path d="M39.5 16.5a5.2 5.2 0 1 1-4.8 7.1 4.1 4.1 0 0 0 4.8-7.1Z" fill="#efd89f" opacity=".88"/>
+  <path d="M14.5 43.5 26.8 20.5l6.7 13 6-8.8 10 18.8H14.5Z" fill="url(#ms-ridge)"/>
+  <path d="M14.5 43.5 26.8 20.5l6.7 13 6-8.8 10 18.8" stroke="url(#ms-gold)" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M21.5 43.5 28.5 31l4.8 8.2 4.2-6.2 6.8 10.5" stroke="#d4b981" stroke-opacity=".5" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M15.5 44h33M21 48h22M26 51.2h12" stroke="url(#ms-gold)" stroke-width="1.15" stroke-linecap="round" opacity=".82"/>
+</svg>
