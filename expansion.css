@@ -91,7 +91,16 @@
 }
 /* Seven 44px market tabs need 326px with their gaps. Below a 350px screen they wrap four and three instead of overlapping or spilling past the shell; the scene title (the dock already names 市集) stays only for screen readers, so the second row costs the market no height. */
 @media(max-width:349px){.scene-market>.viewport-module-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}.scene-market>.scene-heading{position:absolute;width:1px;height:1px;min-height:0;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}}
-@media(max-height:500px) and (min-width:701px){
+@media(max-height:500px) and (orientation:landscape){
+ /* Nested module tabs need the same clearance as the dialog's direct tabs. */
+ .expansion-modal .expansion-surface>.viewport-module-tabs{margin-right:44px}
+ /* The rewards dialog has less height than the market. Keep its footer beside
+    the ticket, with the decorative seal yielding space to the copy. */
+ .expansion-rewards-panel [data-viewport-module=tickets]{display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:8px}
+ .expansion-rewards-panel .expansion-ticket{grid-template-columns:minmax(0,1fr);padding:6px;gap:0}
+ .expansion-rewards-panel .expansion-ticket-seal{display:none}
+ /* Undo the portrait full-row odds placement at wider landscape sizes too. */
+ .scene-market .pack-odds{grid-column:2;grid-row:1;display:block}
  .expansion-heading h2{font-size:21px}.expansion-heading .eyebrow{display:none}.expansion-heading>p{font-size:10px;margin-top:2px}.expansion-modal .expansion-surface{gap:5px}.expansion-module{gap:7px}.expansion-list{gap:8px}.expansion-note{padding:10px}.expansion-note h3{font-size:18px;margin-bottom:5px}.expansion-note p{font-size:11px;line-height:1.7}
  .activity-panel [data-viewport-module=overview]{display:grid;grid-template-columns:1.3fr 1fr;grid-template-rows:auto minmax(0,1fr);gap:8px 15px}.activity-arrival{grid-column:1;grid-row:1/3;padding:13px 55px 13px 13px;gap:9px}.activity-arrival h3{font-size:22px}.activity-arrival p{font-size:11px;line-height:1.7}.activity-arrival>.activity-seal{right:10px;width:35px;height:70px;font-size:25px}.activity-stage-line{grid-column:2;grid-row:1}.activity-stage-line li{font-size:11px;min-height:32px;gap:5px}.activity-overview-actions{grid-column:2;grid-row:2;flex-direction:column;align-items:stretch;justify-content:center;gap:8px}.activity-overview-actions>p{font-size:11px}.activity-overview-actions .primary{font-size:11px;padding:7px 10px}
  .activity-panel [data-viewport-module=preparation]{display:grid;grid-template-columns:235px minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;gap:7px 15px}.activity-route-tabs,.activity-panel [data-viewport-module=preparation]>.expansion-subheading,.activity-panel [data-viewport-module=preparation]>.expansion-small,.activity-panel [data-viewport-module=preparation]>.expansion-module-footer{grid-column:1}.activity-route-tabs>button{font-size:11px;padding:6px}.activity-panel [data-viewport-module=preparation]>.expansion-subheading h3{font-size:16px}.activity-panel [data-viewport-module=preparation]>.expansion-small{font-size:10px;line-height:1.65}.activity-panel [data-viewport-module=preparation]>.viewport-list-frame{grid-column:2;grid-row:1/5}.activity-roster{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.activity-roster-card{padding:4px;gap:3px}.activity-roster-card>.card{height:104px}.activity-roster-card>.card .card-top,.activity-roster-card>.card .card-title,.activity-roster-card>.card .card-divider,.activity-roster-card>.card .card-stats,.activity-roster-card>.card .card-skill{display:none}.activity-roster-card>.card .card-name{font-size:16px}.activity-roster-card>.card .card-copy{left:7px;bottom:7px}.activity-roster-card>b{font-size:13px}.activity-roster-card>small{font-size:9px;line-height:1.5}
@@ -102,16 +111,332 @@
  .scene-arena .activity-entry{grid-template-columns:70px minmax(0,1fr);gap:20px;padding:16px}.activity-entry>.activity-seal{width:66px;height:85px;font-size:39px}.activity-entry h2{font-size:26px;margin:6px 0}.activity-entry p{font-size:11px;line-height:1.7;margin-bottom:10px}.activity-entry .eyebrow{font-size:9px}
 }
 /* Short landscape: the market's title shares the tab row, so the pack, seal and ticket modules get the rest of the height. Safari's toolbar-visible landscape under viewport-fit=cover (iPhone 15: 852×343 with a 21px home-indicator inset) leaves the market 18px less than before the dock was lifted out of that inset, and the modules had run under the dock. */
-@media(max-height:500px) and (min-width:701px){
+@media(max-height:500px) and (orientation:landscape){
  .scene-market{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:5px 14px}.scene-market>.scene-heading{grid-column:1;grid-row:1;display:block;align-self:center;min-height:0}.scene-market>.scene-heading>span{display:block;font-size:9px;text-align:left;line-height:1.5}.scene-market>.viewport-module-tabs{grid-column:2;grid-row:1}.scene-market>[data-viewport-module]{grid-column:1/-1;grid-row:2}
  .scene-market .expansion-ticket{padding:8px 12px}.scene-market .expansion-ticket h2{margin:0 0 2px}.scene-market .expansion-ticket p{margin:5px 0}.scene-market .expansion-ticket>div{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 12px;align-items:center}.scene-market .expansion-ticket>div>*{grid-column:1/-1}.scene-market .expansion-ticket>div>.primary{grid-column:1}.scene-market .expansion-ticket>div>.expansion-small{grid-column:2;margin:0;font-size:10px;line-height:1.5}
 }
 /* The 812pt-wide notch iPhones (X/XS/11 Pro, 12 mini/13 mini) in Safari's toolbar-visible landscape are 812×325 under viewport-fit=cover, 18px shorter than an iPhone 15 there (852×343), and the lifted dock covered 2–18px of a few controls. 秘匣's picker and progress panel start at the top of the module, its odds link sits beside the odds, and the arena's 山行 card, the codex's filter module and 秘券's card lose a few pixels of padding and gaps. */
-@media(max-height:500px) and (min-width:701px){
+@media(max-height:500px) and (orientation:landscape){
  .scene-market .pack-selector{align-self:start}.scene-market .scene-pack-copy h2{margin:3px 0}.scene-market .wx01-pack-progress{justify-content:flex-start}.scene-market .wx01-next-odds{display:flex;flex-wrap:wrap;align-items:center;column-gap:8px;padding-left:0;border-left:0}.scene-market .wx01-next-odds>.wx01-small-label{flex:0 0 100%}.scene-market .wx01-next-odds>strong{margin-right:0}
  .scene-market .expansion-ticket{padding:6px 12px}.scene-market .expansion-ticket p{margin:3px 0}
  .scene-arena .activity-entry{padding:12px 16px}.scene-arena .activity-entry .primary{padding-top:10px;padding-bottom:10px}
  .scene-surface [data-viewport-module=filters]{gap:6px}
+}
+/* Short phones can have only 450px of shell width after landscape side insets.
+ * Keep 44px controls and the existing pagers; spend less space on art, headings
+ * and merchant columns. These overrides do not apply to portrait or Q0's table. */
+@media(max-height:500px) and (orientation:landscape) and (max-width:700px),(max-height:340px) and (orientation:landscape){
+ .scene-market{grid-template-columns:minmax(0,1fr);gap:5px;padding-top:3px}
+ /* The dock names this scene. Keep its heading available to screen readers. */
+ .scene-market>.scene-heading{position:absolute;width:1px;height:1px;min-height:0;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+ .scene-market>.viewport-module-tabs{grid-column:1;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
+ .scene-market>.viewport-module-tabs>button{padding:5px 2px;font-size:10px;letter-spacing:0}
+ .scene-market .scene-pack-module{grid-template-columns:88px minmax(0,1fr) 126px;gap:6px;grid-template-rows:minmax(0,1fr)}
+ .scene-market .pack-selector{gap:4px}
+ .scene-market .pack-selector>button{padding:5px 2px;letter-spacing:0}
+ .scene-market .scene-wx01-offer{grid-template-columns:minmax(0,1fr);gap:0;padding:4px 6px}
+ .scene-market .scene-pack-art{display:none}
+ .scene-market .scene-pack-copy{min-width:0}
+ .scene-market .scene-pack-copy .eyebrow{font-size:8px;line-height:1.2;letter-spacing:0;gap:4px}
+ .scene-market .scene-pack-copy h2{font-size:20px;line-height:1.2;margin:1px 0}
+ .scene-market .scene-pack-copy p{font-size:10px;line-height:1.3;margin:0 0 3px}
+ .scene-market .scene-pack-copy .primary{width:100%;padding:6px 4px;gap:4px;letter-spacing:0;flex-wrap:nowrap}
+ .scene-market .scene-pack-copy small{font-size:10px;line-height:1.2;margin-top:2px}
+ .scene-market .wx01-pack-progress{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto;align-content:start;gap:4px;padding:5px}
+ .scene-market .wx01-small-label{display:block;font-size:9px;line-height:1.2}
+ .scene-market .wx01-pack-progress>div:first-child>strong{display:block;white-space:nowrap;line-height:1.1}
+ .scene-market .wx01-pack-progress strong>small{display:inline;margin:0;font-size:9px;line-height:1.2}
+ .scene-market .wx01-pack-progress p{font-size:10px;line-height:1.3;margin-top:3px}
+ .scene-market .wx01-next-odds{display:grid;grid-template-columns:max-content minmax(44px,1fr);gap:3px;padding-top:4px}
+ .scene-market .wx01-next-odds>.wx01-small-label{grid-column:1/-1}
+ .scene-market .wx01-next-odds>strong{font-size:18px;line-height:1.2;white-space:nowrap}
+ .scene-market .wx01-next-odds>.text-button{min-width:44px;min-height:44px;font-size:10px;line-height:1.3;letter-spacing:0}
+ .scene-market .pack-shop{grid-template-columns:minmax(0,1fr) 150px;grid-template-rows:minmax(0,1fr);gap:8px;padding:4px 6px;align-content:start}
+ .scene-market .pack-shop .scene-pack-copy small{font-size:9px}
+ .scene-market .pack-odds{grid-column:2;grid-row:1;display:block;border:0;padding:0;margin:0}
+ .scene-market .pack-odds h3{font-size:12px;line-height:1.2;margin:0 0 2px}
+ .scene-market .pack-odds>div{padding:1px 0;font-size:10px;line-height:1.2}
+ .scene-market .pack-odds b{font-size:11px;line-height:1.2}
+ .scene-market .pack-odds p,.scene-market .pack-odds small{font-size:9px;line-height:1.3;margin:2px 0}
+ .scene-market .pack-odds>small{display:block}
+ .scene-market .scene-box-module{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);padding:6px;gap:4px 10px}
+ .scene-market .scene-box-module>p{font-size:10px;line-height:1.4}
+ .scene-market .wx01-box-options{gap:6px}
+ .scene-market .wx01-box-buy{min-height:112px;padding:6px}
+ .scene-market .wx01-box-count b{font-size:22px;line-height:1.2}
+ .scene-market .wx01-box-buy>strong{font-size:20px;line-height:1.25;margin:5px 0}
+ .scene-market .wx01-box-yield{font-size:10px;line-height:1.4}
+ .scene-market .scene-seals-module{grid-template-columns:repeat(2,minmax(0,1fr));align-content:stretch}
+ .scene-market .wx01-seal-wallet{display:grid;grid-template-columns:32px minmax(0,1fr);align-content:center;gap:4px;padding:6px}
+ .scene-market .wx01-seal-mark{width:32px;height:44px;font-size:24px}
+ .scene-market .wx01-seal-wallet strong{font-size:24px;line-height:1.2}
+ .scene-market .wx01-seal-wallet p{font-size:10px;line-height:1.4}
+ .scene-market .wx01-seal-wallet .secondary{grid-column:1/-1;width:100%;margin:0;padding:6px}
+ .scene-market .wx01-story-choice{padding:6px;border-top:0}
+ .scene-market .wx01-story-choice h3{font-size:17px;line-height:1.2;margin:3px 0}
+ .scene-market .wx01-story-choice p{font-size:10px;line-height:1.4;margin:3px 0}
+ :is(.scene-market,.expansion-rewards-panel) [data-viewport-module=tickets]{display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:8px}
+ :is(.scene-market,.expansion-rewards-panel) .expansion-ticket{grid-template-columns:minmax(0,1fr);padding:6px;gap:0}
+ :is(.scene-market,.expansion-rewards-panel) .expansion-ticket-seal{display:none}
+ :is(.scene-market,.expansion-rewards-panel) .expansion-ticket>div{display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:2px 8px;align-items:start}
+ :is(.scene-market,.expansion-rewards-panel) .expansion-ticket>div>.eyebrow{grid-column:1;grid-row:1;margin:0;font-size:9px;letter-spacing:0}
+ :is(.scene-market,.expansion-rewards-panel) .expansion-ticket>div>h2{grid-column:1;grid-row:2}
+ :is(.scene-market,.expansion-rewards-panel) .expansion-ticket>div>p:not(.expansion-small){grid-column:1;grid-row:3}
+ :is(.scene-market,.expansion-rewards-panel) .expansion-ticket>div>.primary{grid-column:2;grid-row:1/3}
+ :is(.scene-market,.expansion-rewards-panel) .expansion-ticket>div>.expansion-small{grid-column:2;grid-row:3;font-size:10px;line-height:1.3}
+ :is(.scene-market,.expansion-rewards-panel) .expansion-ticket h2{font-size:22px;line-height:1.2;margin:0}
+ :is(.scene-market,.expansion-rewards-panel) .expansion-ticket p{font-size:10px;line-height:1.3;margin:2px 0}
+ :is(.scene-market,.expansion-rewards-panel) .expansion-ticket .primary{font-size:10px;letter-spacing:0;padding:6px}
+ :is(.scene-market,.expansion-rewards-panel) .expansion-ticket-footer{gap:6px}
+ :is(.scene-market,.expansion-rewards-panel) .expansion-ticket-footer p{font-size:10px;line-height:1.4}
+ :is(.scene-market,.expansion-rewards-panel) .expansion-ticket-footer>.secondary{font-size:11px;line-height:1.3;padding:6px;letter-spacing:0;white-space:normal}
+ .scene-market .scene-newcards-module,.scene-market .scene-sale-module,.scene-market .scene-buyback-module{grid-template-columns:110px minmax(0,1fr);gap:5px 8px}
+ .scene-market .scene-section-heading h2{font-size:18px;line-height:1.3}
+ .scene-market .scene-sale-module>.market-note,.scene-market .scene-newcards-module>.market-note{font-size:10px;line-height:1.4}
+ .scene-market .market-grid,.scene-market .surplus-list{grid-template-columns:minmax(0,1fr);gap:5px}
+ .scene-market .market-item{grid-template-columns:56px minmax(0,1fr) 100px;gap:5px;padding:5px}
+ .scene-market .market-item>.card{grid-column:1;grid-row:1;width:56px;height:77px}
+ .scene-market .market-card-meta{grid-column:2;grid-row:1;font-size:10px;margin:0}
+ .scene-market .market-buy{grid-column:3;grid-row:1;letter-spacing:0}
+ .scene-market .market-item .card-name{font-size:12px}
+ .scene-market .surplus-row{display:grid;grid-template-columns:minmax(0,1fr) 118px;align-items:center;gap:6px;padding:5px}
+ .scene-market .surplus-row b{font-size:12px;line-height:1.3}
+ .scene-market .surplus-row small,.scene-market .surplus-row span{font-size:9px;line-height:1.3}
+ .scene-market .surplus-row .small-button{font-size:10px;line-height:1.4;padding:5px;letter-spacing:0}
+
+ .scene-world .scene-chapter-module{grid-template-rows:auto auto auto minmax(0,1fr) auto auto;padding:6px;gap:3px 10px}
+ .scene-world .scene-chapter-module>.eyebrow{margin:0;line-height:1.2}
+ .scene-world .scene-chapter-module>h2{font-size:22px;line-height:1.2}
+ /* Only the long story prose may scroll; the travel action keeps its own cell. */
+ .scene-world .story-moment{grid-row:4/6;min-height:0;overflow:auto;overscroll-behavior:contain}
+ .scene-world .destination-rewards{grid-row:2/5;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0;gap:4px}
+ .scene-world .destination-rewards small{font-size:9px;line-height:1.2}
+ .scene-world .destination-rewards p{font-size:10px;line-height:1.3;margin:0}
+ .scene-world .destination-panel>.primary{grid-row:5}
+ .scene-world .destination-story{font-size:10px;line-height:1.5}
+ .scene-world .panel-footnote{grid-column:1;grid-row:6;font-size:10px;line-height:1.4}
+ /* The strip no longer takes a scene row; undo its older portrait spacing. */
+ .game-shell:has(.scene-resume-strip) .scene-world .destination-panel{padding:6px;gap:3px 10px}
+ .game-shell:has(.scene-resume-strip) .scene-world .destination-rewards,.game-shell:has(.scene-resume-strip) .scene-world .journey-fact{padding:0}
+ .game-shell:has(.scene-resume-strip) .scene-world .scene-volume-module{padding:0}
+ .game-shell:has(.scene-resume-strip) .scene-world .scene-volume-copy h3{margin:4px 0}
+ .game-shell:has(.scene-resume-strip) .scene-world .scene-volume-copy .secondary{margin-top:0}
+ .scene-world .story-world-switcher[data-viewport-list]{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .scene-world .scene-section-heading{gap:6px}
+ .scene-world .scene-section-heading h2{font-size:17px}
+ .scene-world .scene-section-heading>span{font-size:9px}
+ .scene-volume-pages .scene-volume-copy,.scene-world .campaign-note{padding:8px}
+ .scene-volume-pages .scene-volume-copy h2,.scene-world .campaign-note h3{font-size:20px;margin:3px 0}
+ .scene-volume-pages .scene-volume-copy h3{font-size:16px;margin:4px 0}
+ .scene-volume-pages .scene-volume-copy p,.scene-world .campaign-note p{font-size:10px;line-height:1.5}
+ .scene-world .campaign-note p{margin:0}
+ .scene-volume-pages .scene-volume-copy:has(>.secondary),.scene-world .campaign-note:has(>button){display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:4px 8px}
+ .scene-volume-pages .scene-volume-copy>h2,.scene-world .campaign-note>h3,.scene-world .campaign-note>.eyebrow{grid-column:1/-1}
+ .scene-volume-pages .scene-volume-copy>p,.scene-world .campaign-note>p{grid-column:1}
+ .scene-volume-pages .scene-volume-copy>.secondary,.scene-world .campaign-note>button{grid-column:2;grid-row:2/5;align-self:center;margin:0;font-size:11px;padding:6px;letter-spacing:0}
+ .scene-world .campaign-note:has(>button)>h3,.scene-world .campaign-note:has(>button)>.eyebrow{grid-column:1}
+ .scene-world .campaign-note>button{grid-row:1/6}
+
+ .scene-arena .arena-paths>button{flex-direction:column;justify-content:center;gap:2px;padding:3px}
+ .scene-arena .arena-paths b{font-size:11px;line-height:1.2}
+ .scene-arena .arena-paths small{font-size:9px;line-height:1.2}
+ .scene-arena .arena-lobby{padding:6px}
+ .scene-arena .arena-lobby-copy{gap:4px 10px}
+ .scene-arena .arena-lobby-copy>h2{font-size:22px;line-height:1.2}
+ .scene-arena .arena-lobby-copy>p:not(.arena-fairness){font-size:10px;line-height:1.4}
+ .scene-arena .arena-lobby-copy>.arena-fairness{font-size:10px;line-height:1.3}
+ .scene-arena .arena-lobby-copy>.arena-rank-line,.scene-arena .arena-lobby-copy>.arena-record{gap:8px}
+ .scene-arena .arena-record b{font-size:18px}
+ .scene-arena .arena-practice{padding:6px;gap:4px 12px}
+ .scene-arena .arena-practice h2{font-size:22px}
+ .scene-arena .arena-practice>p{font-size:11px;line-height:1.5}
+ .scene-arena .arena-practice>small{font-size:10px;line-height:1.4}
+ .scene-arena .practice-seal{display:none}
+ .scene-arena .activity-entry{grid-template-columns:minmax(0,1fr);gap:0;padding:6px}
+ .scene-arena .activity-entry>.activity-seal{display:none}
+ .scene-arena .activity-entry h2{font-size:22px;line-height:1.2;margin:3px 0;max-width:none}
+ .scene-arena .activity-entry p{font-size:10px;line-height:1.4;margin-bottom:4px}
+ .scene-arena .activity-entry .primary{padding:6px 10px}
+ .scene-arena .arena-future{padding:6px;gap:6px;justify-content:flex-start}
+ .scene-arena .arena-future-heading{display:flex;align-items:center;gap:8px}
+ .scene-arena .arena-future-heading>span{font-size:20px;white-space:nowrap}
+ .scene-arena .arena-future-heading>p{font-size:10px;line-height:1.4;margin:0}
+ .scene-arena .arena-future-modes{gap:6px}
+ .scene-arena .arena-future-modes article{padding:6px}
+ .scene-arena .future-mode-mark{display:none}
+ .scene-arena .arena-future-modes h3{font-size:16px;letter-spacing:0;gap:4px}
+ .scene-arena .arena-future-modes p{font-size:10px;line-height:1.4}
+
+ /* Roster pages use a portrait beside the name and serial, leaving the pager
+    its own space even with the home-indicator inset. */
+ .activity-panel [data-viewport-module=preparation]{grid-template-columns:185px minmax(0,1fr);gap:4px 10px}
+ .activity-panel [data-viewport-module=preparation]>.expansion-small{font-size:9px;line-height:1.3}
+ .activity-panel [data-viewport-module=preparation]>.expansion-subheading{gap:4px}
+ .activity-panel [data-viewport-module=preparation]>.expansion-subheading h3{font-size:15px;line-height:1.2}
+ .activity-panel [data-viewport-module=preparation]>.expansion-subheading>span{font-size:9px}
+ .activity-roster{grid-template-columns:minmax(0,1fr)}
+ .activity-roster-card{display:grid;grid-template-columns:54px minmax(0,1fr);grid-template-rows:auto 1fr;gap:3px 6px;padding:4px}
+ .activity-roster-card>.card{grid-column:1;grid-row:1/3;width:54px;height:70px}
+ .activity-roster-card>.card .card-copy{left:3px;right:3px;bottom:3px}
+ .activity-roster-card>.card .card-name{font-size:12px;letter-spacing:0;white-space:nowrap}
+ .activity-roster-card>b{grid-column:2;font-size:13px;line-height:1.3}
+ .activity-roster-card>small{grid-column:2;font-size:9px;line-height:1.3}
+
+ .game-shell .scene-lobby{gap:4px}
+ .game-shell .scene-lobby .lobby-arrival{gap:4px}
+ .game-shell .scene-lobby .lobby-arrival h1{font-size:12px;line-height:1.2;margin-top:3px}
+ .game-shell .scene-lobby-companions{justify-content:flex-start;gap:3px}
+ .game-shell .scene-lobby .scene-deck-button{min-height:44px;padding:4px;gap:4px}
+ .game-shell .scene-deck-portraits{display:none}
+ .game-shell .scene-deck-button>span:nth-child(2){gap:2px}
+ .game-shell .scene-deck-button b{font-size:13px;line-height:1.2}
+ .game-shell .scene-deck-button small{font-size:9px;line-height:1.2}
+ .game-shell .scene-deck-link{font-size:10px}
+ .game-shell .scene-lobby .lobby-leader{padding:0 4px;gap:4px}
+ .game-shell .scene-lobby .lobby-route{padding:5px 8px}
+ .game-shell .scene-lobby .lobby-route h2{font-size:22px;margin:3px 0}
+ .game-shell .scene-lobby .lobby-route>p{font-size:10px;line-height:1.3;margin-bottom:4px}
+ .game-shell .scene-lobby .lobby-location{font-size:9px}
+ .game-shell .scene-lobby .lobby-route-seal{width:18px;height:18px;font-size:12px}
+ .game-shell .scene-lobby .lobby-route-footnote{font-size:9px;line-height:1.2;margin-top:2px}
+ .game-shell .scene-lobby .lobby-trail{padding:0 6px;gap:5px}
+}
+/* Resume actions share a reserved part of the header in these scenes. Both
+   actions fit when a receipt and a pending match coexist; the wallet remains
+   visible. Scope excludes the battle table and the cards hub's header tabs. */
+@media(max-height:500px) and (orientation:landscape) and (min-width:460px){
+ .game-shell:is(.screen-home,.screen-world,.screen-arena,.screen-market):has(.scene-resume-strip){--scene-resume-width:124px}
+ .game-shell:is(.screen-home,.screen-world,.screen-arena,.screen-market):has(.scene-resume-strip>div>button+button){--scene-resume-width:224px}
+ .game-shell:is(.screen-home,.screen-world,.screen-arena,.screen-market):has(.scene-resume-strip)>.game-header{padding-left:var(--scene-resume-width);gap:6px}
+ .game-shell:is(.screen-home,.screen-world,.screen-arena,.screen-market)>.scene-resume-strip{position:absolute;top:1px;left:0;width:var(--scene-resume-width);height:44px;min-height:44px;margin:0;padding:0 4px 0 0;border:0;background:none;gap:0}
+ .game-shell:is(.screen-home,.screen-world,.screen-arena,.screen-market)>.scene-resume-strip>span{display:none}
+ .game-shell:is(.screen-home,.screen-world,.screen-arena,.screen-market)>.scene-resume-strip>div{width:100%;gap:4px}
+ .game-shell:is(.screen-home,.screen-world,.screen-arena,.screen-market)>.scene-resume-strip .small-button{flex:1;padding:4px;font-size:10px;letter-spacing:0}
+ .game-shell:is(.screen-home,.screen-world,.screen-arena,.screen-market):has(.scene-resume-strip) .game-brand>span,
+ .game-shell:is(.screen-home,.screen-world,.screen-arena,.screen-market):has(.scene-resume-strip) .account-trigger>span,
+ .game-shell:is(.screen-home,.screen-world,.screen-arena,.screen-market):has(.scene-resume-strip) .game-player-level,
+ .game-shell:is(.screen-home,.screen-world,.screen-arena,.screen-market):has(.scene-resume-strip) .game-header-resources small{display:none}
+ .game-shell:is(.screen-home,.screen-world,.screen-arena,.screen-market):has(.scene-resume-strip) .game-header-resources{flex-direction:column;gap:0;padding:0;border:0;font-size:10px;line-height:1.4}
+ .game-shell:is(.screen-home,.screen-world,.screen-arena,.screen-market):has(.scene-resume-strip) .game-header-resources>span{gap:3px}
+ .game-shell:is(.screen-home,.screen-world,.screen-arena,.screen-market):has(.scene-resume-strip) .game-brand{min-width:44px;justify-content:center}
+}
+@media(max-height:500px) and (orientation:landscape){
+ /* Counts sit below the quest names rather than competing for one line. */
+ .scene-quests>.quest-tabs>button{display:grid;grid-template-columns:1fr auto;gap:2px;min-height:44px;padding:4px}
+ .scene-quests>.quest-tabs>button>span{grid-column:1;grid-row:1;white-space:nowrap;font-size:15px;letter-spacing:0}
+ .scene-quests>.quest-tabs>button>small{grid-column:1/-1;grid-row:2;white-space:nowrap;line-height:1.2}
+ .scene-quests>.quest-tabs>button>b{grid-column:2;grid-row:1}
+ .scene-quests .task-row{grid-template-columns:minmax(0,1fr) 44px 50px;gap:6px;padding:5px}
+ .scene-quests .task-mark{display:none}
+ .scene-quests .task-copy{grid-column:1;grid-row:1}
+ .scene-quests .task-copy h3{font-size:12px;line-height:1.3}
+ .scene-quests .task-copy p{font-size:10px;line-height:1.3;margin:3px 0}
+ .scene-quests .quest-task-heading{gap:4px}
+ .scene-quests .quest-task-heading>span{font-size:9px;white-space:nowrap}
+ .scene-quests .task-progress{margin:3px 0}
+ .scene-quests .quest-task-reward{font-size:9px;line-height:1.3}
+ .scene-quests .task-row .small-button{grid-column:2;grid-row:1;padding:4px;font-size:10px}
+ .scene-quests .task-row .quest-go{grid-column:3;grid-row:1;padding:4px;font-size:10px}
+ /* The weekly title and footnote use the otherwise empty rail. The list gets
+    the full right-hand column, including a separate 44px pager. */
+ .quest-scroll .scene-quests:has(.weekly-journal){grid-template-rows:33px auto auto minmax(0,1fr)}
+ .scene-quests>#quest-panel:has(.weekly-journal),.scene-quests .weekly-journal{display:contents}
+ .scene-quests .weekly-journal>.scene-section-heading{grid-column:1;grid-row:3;align-self:start;gap:4px}
+ .scene-quests .weekly-journal>.scene-section-heading h2{font-size:18px}
+ .scene-quests .weekly-journal>.viewport-list-frame{grid-column:2;grid-row:2/5}
+ .scene-quests .weekly-footnote{grid-column:1;grid-row:4;align-self:start;font-size:10px;line-height:1.4}
+ .scene-quests .daily-gift,.scene-quests .daily-arena-chest{padding:6px;gap:4px}
+ .scene-quests .daily-gift h2,.scene-quests .daily-arena-chest h2{font-size:21px}
+ .scene-quests .daily-gift>p,.scene-quests .daily-arena-chest>p{font-size:10px;line-height:1.4}
+ .scene-quests .training-panel{padding:6px;gap:4px 10px}
+ .scene-quests .training-panel h2{font-size:18px;letter-spacing:1px;line-height:1.2}
+ .scene-quests .training-panel>p{font-size:10px;line-height:1.3}
+ .scene-quests .training-choice{display:block}
+ .scene-quests .training-cost{padding:0;gap:3px 6px}
+}
+/* Under 340px, the world rail needs the title's space for its third tab row. */
+@media(max-height:340px) and (orientation:landscape){
+ .scene-world>.scene-heading{position:absolute;width:1px;height:1px;min-height:0;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+ .scene-world>.viewport-module-tabs{margin-top:0}
+}
+/* A visible phone toolbar can leave only 276px. Put pagers beside their list
+   and keep the offer's action fixed while its longer description can scroll. */
+@media(max-height:319px) and (orientation:landscape){
+ .scene-market .scene-pack-module{grid-template-columns:104px minmax(0,1fr) 126px;gap:4px}
+ .scene-market .pack-selector{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .scene-market .scene-wx01-offer,.scene-market .pack-shop{padding:2px}
+ .scene-market .scene-pack-copy{display:grid;grid-template-rows:auto minmax(0,1fr) 44px auto;align-self:stretch;min-height:0}
+ .scene-market .scene-pack-copy>.eyebrow{display:none}
+ .scene-market .scene-pack-copy h2{font-size:16px;line-height:18px;margin:0}
+ .scene-market .scene-pack-copy p{font-size:9px;line-height:10px;margin:0;min-height:0;overflow:auto;overscroll-behavior:contain}
+ .scene-market .scene-pack-copy small,.scene-market .pack-shop .scene-pack-copy small{font-size:9px;line-height:10px;margin:0}
+ .scene-market .wx01-pack-progress{padding:1px;gap:0}
+ .scene-market .wx01-small-label{font-size:9px;line-height:10px}
+ .scene-market .wx01-pack-progress>div:first-child>strong{font-size:16px;line-height:18px}
+ .scene-market .wx01-pack-progress p{font-size:9px;line-height:10px;margin:0}
+ .scene-market .wx01-next-odds{gap:0 3px;padding-top:1px}
+ .scene-market .wx01-next-odds>.wx01-small-label{grid-column:1;grid-row:1}
+ .scene-market .wx01-next-odds>strong{grid-column:1;grid-row:2;font-size:16px;line-height:18px}
+ .scene-market .wx01-next-odds>.text-button{grid-column:2;grid-row:1/3;font-size:9px;line-height:1.2}
+ .scene-market .pack-shop{align-items:stretch}
+ .scene-market .pack-odds{min-height:0;overflow:auto;overscroll-behavior:contain}
+ .scene-market .scene-box-module{padding:3px}
+ .scene-market .wx01-box-buy{min-height:84px;padding:3px}
+ .scene-market .wx01-box-count b{font-size:18px;line-height:1.1}
+ .scene-market .wx01-box-buy>strong{font-size:18px;line-height:1.1;margin:2px 0}
+ .scene-market .wx01-box-yield{font-size:9px;line-height:1.2}
+ .scene-market .wx01-seal-wallet{grid-template-columns:minmax(0,1fr) 88px;padding:3px;gap:2px}
+ .scene-market .wx01-seal-mark{display:none}
+ .scene-market .wx01-seal-wallet strong{font-size:18px}
+ .scene-market .wx01-seal-wallet p{font-size:9px;line-height:1.2}
+ .scene-market .wx01-seal-wallet .secondary{grid-column:2;grid-row:1/3;font-size:10px;padding:3px}
+ .scene-market .wx01-story-choice{display:grid;grid-template-columns:minmax(0,1fr) 80px;padding:3px;gap:2px 4px}
+ .scene-market .wx01-story-choice>.eyebrow{display:none}
+ .scene-market .wx01-story-choice h3,.scene-market .wx01-story-choice p{grid-column:1;margin:0}
+ .scene-market .wx01-story-choice h3{font-size:16px}
+ .scene-market .wx01-story-choice p{font-size:9px;line-height:1.2}
+ .scene-market .wx01-story-choice>button{grid-column:2;grid-row:1/3;align-self:center;font-size:10px;padding:3px}
+ .scene-market .expansion-ticket{padding:3px}
+ .scene-market .expansion-ticket h2{font-size:20px;line-height:1.1}
+ .scene-market .expansion-ticket p,.scene-market .expansion-ticket>div>.expansion-small{font-size:9px;line-height:1.2}
+ .scene-market .expansion-ticket-footer{gap:3px}
+ .scene-market .expansion-ticket-footer p{font-size:9px;line-height:1.3}
+ :is(.scene-market,.scene-world) .viewport-list-frame{display:grid;grid-template-columns:minmax(0,1fr) 64px;grid-template-rows:minmax(0,1fr);gap:5px}
+ /* Stretch the list to the available row so the pager measures that height,
+    rather than the stage list's centered, unconstrained content height. */
+ :is(.scene-market,.scene-world) .viewport-list-frame>[data-viewport-list]{grid-column:1;grid-row:1;align-self:stretch}
+ :is(.scene-market,.scene-world) .viewport-pagination{grid-column:2;grid-row:1;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:44px 44px;align-content:start;gap:3px;padding:0;border:0}
+ :is(.scene-market,.scene-world) .viewport-pagination>button{min-width:44px;font-size:10px;padding:3px}
+ :is(.scene-market,.scene-world) .viewport-pagination>[data-viewport-status]{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+ .scene-volume-pages .scene-volume-copy,.scene-world .campaign-note{max-height:calc(var(--safe-viewport-height) - 108px);overflow:auto;overscroll-behavior:contain}
+ .scene-volume-pages .scene-volume-copy>.secondary,.scene-world .campaign-note>button{align-self:start}
+ .scene-arena .activity-entry{padding:3px}
+ .scene-arena .activity-entry .eyebrow{display:none}
+ .scene-arena .activity-entry h2{font-size:18px;margin:0 0 2px}
+ .scene-arena .activity-entry p{font-size:9px;line-height:1.2;margin-bottom:2px}
+ .game-shell .scene-lobby .lobby-route{display:grid;grid-template-rows:auto minmax(12px,1fr) 44px auto;align-self:stretch;gap:2px;padding:4px}
+ .game-shell .scene-lobby .lobby-location{display:none}
+ .game-shell .scene-lobby .lobby-route h2{font-size:18px;margin:0}
+ .game-shell .scene-lobby .lobby-route>p{min-height:0;overflow:auto;overscroll-behavior:contain;line-height:1.2;margin:0}
+}
+/* Split-screen windows retain a readable deck row and a bounded lobby. Only
+   story prose scrolls at normal sizes; exceptionally small windows can scroll
+   the lobby itself rather than overlap its controls. */
+@media(max-height:500px) and (orientation:landscape) and (max-width:459px){
+ .game-shell .scene-lobby{grid-template-columns:minmax(0,1fr) 110px;grid-template-rows:minmax(134px,1fr) auto;overflow:auto;overscroll-behavior:contain}
+ .game-shell .scene-lobby .lobby-realm{grid-column:1;grid-row:1}
+ .game-shell .scene-lobby .lobby-arrival{grid-column:2;grid-row:1;flex-direction:column;align-items:stretch;justify-content:flex-start}
+ .game-shell .scene-lobby-companions{grid-column:1;grid-row:2}
+ .game-shell .scene-lobby .lobby-ledger{grid-column:2;grid-row:2;grid-template-columns:minmax(0,1fr);font-size:9px}
+ .game-shell .scene-lobby .lobby-ledger>.text-button{grid-column:1;grid-row:1;max-width:none;text-align:left;font-size:9px;line-height:1.2}
+ .game-shell .scene-lobby .lobby-route{display:grid;grid-template-rows:auto minmax(12px,1fr) 44px auto;align-self:stretch;gap:2px;padding:4px}
+ .game-shell .scene-lobby .lobby-location{display:none}
+ .game-shell .scene-lobby .lobby-route h2{font-size:18px;margin:0}
+ .game-shell .scene-lobby .lobby-route>p{min-height:0;overflow:auto;overscroll-behavior:contain;line-height:1.2;margin:0}
+ .game-shell .scene-lobby .lobby-trail>span,.game-shell .scene-lobby .lobby-trail-marks{display:none}
+}
+@media(max-height:500px) and (orientation:landscape) and (max-width:349px){
+ .scene-market>.viewport-module-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 @media(prefers-reduced-motion:reduce){.expansion-panel button,.activity-entry button{transition:none!important}}
 body[data-motion=reduce] .expansion-panel button,body[data-motion=reduce] .activity-entry button{transition:none!important}

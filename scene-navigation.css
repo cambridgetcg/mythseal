@@ -150,7 +150,7 @@
 @media(max-width:700px){.scene-market .market-item>.card{max-width:min(100%,calc((var(--safe-viewport-height) - 440px)*.55))}}
 
 /* Short landscape uses the screen's width: navigation beside the current scene. */
-@media(max-height:500px) and (min-width:701px){
+@media(max-height:500px) and (orientation:landscape){
  .game-shell .scene-lobby{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;gap:7px;padding-top:4px}
  .game-shell .scene-lobby .lobby-realm{grid-column:1;grid-row:1/4;grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto}
  .game-shell .scene-lobby .lobby-realm-art{display:none}.game-shell .scene-lobby .lobby-route{grid-column:1;grid-row:1;padding:10px 16px}.game-shell .scene-lobby .lobby-route h2{font-size:27px;margin:6px 0}.game-shell .scene-lobby .lobby-route>p{font-size:11px;line-height:1.7;margin:0 0 9px}.game-shell .scene-lobby .lobby-continue{min-height:44px;font-size:12px;padding:9px 15px}.game-shell .scene-lobby .lobby-location{font-size:10px}.game-shell .scene-lobby .lobby-route-seal{width:25px;height:25px;font-size:15px}.game-shell .scene-lobby .lobby-route-footnote{font-size:10px;margin-top:5px}.game-shell .scene-lobby .lobby-trail{padding:0 12px;gap:9px;font-size:10px;min-height:44px}
@@ -171,7 +171,7 @@
 }
 
 /* The merchant's note sits beside paged stock on shallow screens. */
-@media(max-height:500px) and (min-width:701px){
+@media(max-height:500px) and (orientation:landscape){
  .scene-market .scene-newcards-module,.scene-market .scene-sale-module,.scene-market .scene-buyback-module{display:grid;grid-template-columns:170px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:12px 18px}
  .scene-market .scene-newcards-module>.scene-section-heading,.scene-market .scene-sale-module>.scene-section-heading,.scene-market .scene-buyback-module>.scene-section-heading{grid-column:1;grid-row:1;display:block;padding-top:6px}
  .scene-market .scene-newcards-module>.scene-section-heading>span,.scene-market .scene-sale-module>.scene-section-heading>span,.scene-market .scene-buyback-module>.scene-section-heading>span{display:block;font-size:10px;margin-top:7px}

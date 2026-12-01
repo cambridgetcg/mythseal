@@ -553,6 +553,121 @@ Limits:
   no insets the tabs spanned x 427–633 and the wallet 432–636 (with 50,000
   coins). They no longer cover any control.
 
+## Short landscape below 701px · 2026-10-15 (pending review)
+
+Local CSS fix on `n2/landscape-short-phones`, from `998b614`; uncommitted,
+pending Claude's review and browser verification. The dated N1 findings above
+remain as measured; this note does not turn them into a passing device check.
+
+- The compact scene and expansion rules now use landscape orientation with
+  `max-height:500px`, including widths below 701px. A separate `max-width:700px`
+  tier keeps the market tabs in one row, with its title available to screen
+  readers, and removes the pack's decorative card to give its purchase copy
+  room. Compact seal/ticket/box panels, one-column merchant pages and smaller
+  arena/volume panels retain 44px controls and the existing list pagers.
+- World and arena retain the landscape tab rail. The chapter's long story prose
+  can scroll within its own grid cell; the travel button occupies a separate
+  cell. This is a narrow-landscape exception to the earlier no-inner-scroll
+  scene layout. Page and battle-table scrolling rules are unchanged.
+- `GAME_URL=http://127.0.0.1:4211/ npm run test:landscape` runs system Chrome,
+  then WebKit. It checks 667×375, 640×360, 568×320, 700×390 and 667×331, first
+  with zero insets, then top/right/bottom/left **0/47/21/47px**. The WX-01 buy
+  button is checked before any scrolling; every module's tabs get nine hit-test
+  points, and primary controls get full bounds, clipping, dock and centre-hit
+  checks. It walks every list page, all three pack sets, the campaign's extra
+  異聞/loaner module, and retained module selection after dock trips. Selected
+  controls hidden through display or visibility fail the check.
+- Negative control, without altering the checkout:
+  `GAME_URL=http://127.0.0.1:4211/ LANDSCAPE_CSS_REF=998b614 node tools/landscape-smoke.mjs`
+  (repeat with `BROWSER=webkit`). This serves the two original stylesheets to
+  the test and must fail at the initial WX-01 purchase-button assertion. That
+  failure has **not** been demonstrated here: no browser reached a page.
+- Local evidence: the 603 Node tests pass. `serve.py --port 4211` could not
+  bind a port in the sandbox; system Chrome aborted with SIGABRT and Playwright
+  WebKit with an abort trap. Neither engine ran layout assertions. Still owed:
+  the new smoke and its negative control in both engines; `test:viewport`,
+  `test:shell`, `test:battle-table`, `test:back` and `test:expansion`; explicit
+  701×390 and 932×430 checks alongside the existing 844×390 regression size;
+  physical phone rotation and real safe areas. No hosting check or deployment.
+
+## Landscape review follow-up · 2026-10-15 (round 3, pending review)
+
+The preceding note records the first sandbox attempt. Claude subsequently ran
+round 2 in system Chrome and Playwright WebKit: the five-size/inset matrix,
+negative control and wider regressions passed as described in
+[VALIDATION](VALIDATION.md#landscape-scenes--2026-10-15-rounds-2-and-3).
+Those results precede the following uncommitted review fixes; they are not a
+browser pass for round 3 or a hosted release.
+
+- **L1:** pending-battle, unrevealed-receipt and activity-supply resume actions
+  now occupy reserved header space in lobby/world/arena/market at short
+  landscape widths of at least 460px. Wallet amounts and header actions remain
+  available, including when a receipt and pending battle coexist. The cards
+  hub and Q0 table retain their existing headers.
+- **L2, L6:** the compact tier also applies at heights up to 340px, including
+  widths above 700px. The four-plus-three market tab wrap wins below 350px.
+  Below 320px the world rail uses the title's space, list pagers sit beside
+  their list, and longer pack descriptions/odds can scroll within their panel.
+- **L7–L10:** regular-pack odds occupy their own column; chapter prose and
+  rewards no longer compete with the travel button and footnote for a row.
+  Activity roster pages place a small portrait beside the name and serial.
+  Quest period counts sit below their names; task actions share a row, and
+  weekly paging gets the full right column while its footnote uses the rail.
+  Story/reward text may scroll within its allocated cell on shallow frames.
+- **L3–L5, L12, L19:** the rewards dialog shares the market ticket layout;
+  lobby deck text gets room after decorative portraits yield. Below 460px,
+  the lobby has a narrow layout with a bounded scroller if its contents cannot
+  fit. This exception preserves access in tiny split-screen windows.
+- **L13, L16–L18:** the smoke adds lobby/arena-path actions, the three resume
+  fixtures, quest pages, reward tickets, roster captions and text geometry.
+  It checks transparent controls and disabled-control footprints too; the
+  campaign loaner fixture is unlocked. Static guards cover both stylesheets
+  and the compact tiers; shell smoke now asserts the former known tab limit.
+
+**Known limit, L11:** the pre-existing WX-01 odds dialog still needs a separate
+table/footer layout change. Claude measured 明白了 covering 下頁 at **568×320
+and 667×331 with 0/47/21/47px insets**, in both engines and at `998b614` too.
+The scene's odds link is checked; the dialog's pagination is not a passing
+landscape claim. Portrait collection/list fit remains RELEASE-NEXT item 18.
+
+Round 3 adds **568×276** to scene/control/resume coverage, with both inset
+sets; full modal and text assertions remain at the five original sizes.
+Optional `LANDSCAPE_SIZE=701x300` / `740x300` / `844x300` / `732x280` exercise
+the old width cliff through scene controls and resume states;
+`390x300` / `320x300` cover the lobby and market-tab fallback without insets.
+All round-3 rendered results, physical devices and live hosting remain
+unverified here. Exact local results and Claude's prior browser evidence are
+kept in [VALIDATION](VALIDATION.md#landscape-scenes--2026-10-15-rounds-2-and-3).
+
+## Landscape browser follow-up · 2026-10-15 (round 4, pending review)
+
+Claude ran round 3 in Chromium and WebKit. The nine regression smokes listed
+in [VALIDATION](VALIDATION.md#landscape-scenes--2026-10-15-round-4) passed, but
+the expanded landscape smoke did not. The soft-assert full run stopped at
+568×276 without insets on the covered loaner stage; subsequent inset cases
+were not reached. The 701×390 and 932×430 runs exposed older faults too.
+
+Four follow-up fixes are uncommitted in `expansion.css`:
+
+- **1 — stage pages below 320px:** lists stretch into the bounded row beside
+  their pager. The inherited `align-self:center` had let the stage list size
+  itself to all its content, so pagination overestimated the available height
+  and the lower stages extended under the dock. Item sizes and paging checks
+  are unchanged; this also covers the campaign loaner path.
+- **2a — activity tabs:** nested expansion-dialog tabs reserve 44px at the
+  right for the close button, including on every roster page.
+- **2b — regular packs at 701×390:** the odds panel occupies column two in
+  short landscape at wider sizes too. This removes the inherited portrait
+  full-row placement without changing the wider tier's text or button sizes.
+- **2c — rewards tickets at 701×390 with insets:** the footer sits beside the
+  ticket, and the decorative seal yields its space to the copy, preventing
+  the footer paragraph from covering the ticket action. The narrower tier
+  keeps its existing compact ticket rules.
+
+The smoke assertions have not been weakened. Local Node/build/content checks
+pass; these latest CSS changes await Claude's rendered rerun. The earlier L11
+odds-dialog limit remains deferred. No engine, save, artwork or hosting change.
+
 ## Save notices on the lobby · 2026-10-12 (D2)
 
 Branch `d2/save-durability`, merging by D2's PR; not deployed. One compact strip
