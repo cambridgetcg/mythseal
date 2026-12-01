@@ -6,7 +6,7 @@ const freeze = value => {
 
 export const FIRE_MOUNTAIN = freeze({
   id: 'fire-mountain', version: 1, name: '火焰山三連戰', unlockNode: 'mist-gate',
-  subtitle: '借一陣風，走過三重火。', map: 'assets/maps/westward.png',
+  subtitle: '借一陣風，走過三重火。', map: 'assets/derived/display/maps/westward.webp',
   description: '紅孩兒試火，鐵扇試心，牛魔王守住最後一道山口。留些生命與仙丹，才有力氣把三戰接起來。',
   loanerDeck: ['tangsanzang', 'bailong', 'guanyin', 'puti', 'tieshan', 'wujing', 'bajie', 'honghaier'],
   stages: [

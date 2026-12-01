@@ -65,7 +65,7 @@ async function openPage(width, reducedMotion = 'no-preference') {
 async function decoded(page) {
   await page.evaluate(async () => {
     await Promise.all([...document.images].map(image => image.decode()));
-    const atlas = new Image(); atlas.src = 'assets/classics.png'; await atlas.decode();
+    const atlas = new Image(); atlas.src = 'assets/derived/native/classics.webp'; await atlas.decode();
     await document.fonts.ready;
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });

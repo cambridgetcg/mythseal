@@ -5,6 +5,7 @@ const safe = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&
 const bounded = (value, maximum = 12) => Number.isFinite(Number(value)) ? Math.max(0, Math.min(maximum, Math.floor(Number(value)))) : 0;
 const OWNERS = { player: '你', opponent: '對手' };
 const artStyle = art => art?.artStyle ? ` style="${safe(art.artStyle)}"` : '';
+const thumbStyle = art => (art?.thumbStyle || art?.artStyle) ? ` style="${safe(art.thumbStyle || art.artStyle)}"` : '';
 const statsMarkup = card => `<span class="card-stats"><span class="card-stat">力 <strong>${bounded(card.power, 99)}</strong></span><span class="card-stat">傷 <strong>${bounded(card.damage, 99)}</strong></span></span>`;
 
 /**
@@ -38,7 +39,7 @@ export function battleLineupMarkup(view, side, { selected = null, art = () => nu
 }
 
 function slotFace(card, { art, detail, extra = '' }) {
-  return `<span class="battle-slot-thumb" aria-hidden="true"${artStyle(art)}></span><span class="battle-slot-copy"><b>${safe(card.name)}${card.bonus ? '<i class="battle-mini-bonus" aria-hidden="true">✧</i>' : ''}</b><small>${safe(detail)}</small><small class="battle-slot-skill">${safe(card.abilityLabel)}${extra}</small></span>`;
+  return `<span class="battle-slot-thumb" aria-hidden="true"${thumbStyle(art)}></span><span class="battle-slot-copy"><b>${safe(card.name)}${card.bonus ? '<i class="battle-mini-bonus" aria-hidden="true">✧</i>' : ''}</b><small>${safe(detail)}</small><small class="battle-slot-skill">${safe(card.abilityLabel)}${extra}</small></span>`;
 }
 
 /**

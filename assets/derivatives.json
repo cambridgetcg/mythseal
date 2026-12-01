@@ -6,7 +6,8 @@
     "method": 6,
     "alphaQuality": 90,
     "stripMetadata": true,
-    "minSsimY": 0.94
+    "minSsimY": 0.94,
+    "minDisplaySsimY": 0.92
   },
   "profiles": {
     "native": {

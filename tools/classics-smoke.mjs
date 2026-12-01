@@ -9,7 +9,7 @@ import { createProfile, WELCOME_CARD_IDS, PACK_PRICE, RARITIES, CARD_RARITIES } 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = process.env.GAME_URL || 'http://127.0.0.1:4177';
 const output = fileURLToPath(new URL('../test-results/', import.meta.url));
-assert(existsSync(new URL('../assets/classics.png', import.meta.url)), 'Generate assets/classics.png before running this visual smoke.');
+assert(existsSync(new URL('../assets/derived/native/classics.webp', import.meta.url)), 'Build assets/derived/native/classics.webp before running this visual smoke.');
 await mkdir(output, { recursive: true });
 const chrome = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const browser = await chromium.launch({ headless: true, ...(existsSync(chrome) ? { executablePath: chrome } : {}) });
@@ -95,10 +95,10 @@ try {
   assert.equal(await page.locator('.collection-item:not(.unowned)').count(), 16);
   assert.equal(await page.locator('.collection-item.unowned').count(), CARDS.length - 16);
   const atlas = await page.evaluate(() => Object.fromEntries(['qingxiao', 'wukong'].map(id => [id, getComputedStyle(document.querySelector(`.collection-item[data-card-id="${id}"] .card-art`)).backgroundImage])));
-  assert.match(atlas.qingxiao, /assets\/portraits\.png/);
-  assert.match(atlas.wukong, /assets\/classics\.png/);
+  assert.match(atlas.qingxiao, /assets\/derived\/native\/portraits\.webp/);
+  assert.match(atlas.wukong, /assets\/derived\/native\/classics\.webp/);
   await page.evaluate(async () => {
-    for (const source of ['assets/portraits.png', 'assets/classics.png']) {
+    for (const source of ['assets/derived/native/portraits.webp', 'assets/derived/native/classics.webp']) {
       const image = new Image(); image.src = source; await image.decode();
       if (!image.naturalWidth) throw Error(`Empty atlas: ${source}`);
     }

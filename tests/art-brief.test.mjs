@@ -71,7 +71,9 @@ test('committed assets/studies PNGs match docs/ART-STUDIES.md SHA-256 table and 
   const publicAllowlist = new Set(JSON.parse(readFileSync(new URL('hosting/public-assets.json', ROOT), 'utf8')));
   for (const [file, hash] of expected) {
     assert.equal(sha256Buffer(readFileSync(new URL(file, ROOT))), hash, `${file} SHA-256 mismatch`);
-    assert(previewAllowlist.has(file), `${file} must be in hosting/preview-assets.json`);
+    const derived = file.replace(/^assets\//, 'assets/derived/display/').replace(/\.png$/, '.webp');
+    assert(previewAllowlist.has(derived), `${derived} must be in hosting/preview-assets.json`);
     assert(!publicAllowlist.has(file), `${file} must stay out of hosting/public-assets.json`);
+    assert(!publicAllowlist.has(derived), `${derived} must stay out of hosting/public-assets.json`);
   }
 });

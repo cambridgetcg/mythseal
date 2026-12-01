@@ -20,6 +20,9 @@ class LocalServerPrivacyTests(unittest.TestCase):
             (root / 'index.html').write_text('public game')
             (root / 'app.mjs').write_text('export const revision = 1;')
             (root / 'atelier.html').write_text('local art study')
+            webp = root / 'assets/derived/native/portraits.webp'
+            webp.parent.mkdir(parents=True, exist_ok=True)
+            webp.write_bytes(b'RIFF\x10\x00\x00\x00WEBPVP8 ')
 
             class QuietHandler(serve.GameHandler):
                 def log_message(self, *_):
@@ -41,6 +44,9 @@ class LocalServerPrivacyTests(unittest.TestCase):
                             self.assertEqual(response.status, 200)
                             self.assertEqual(response.read(), original)
                             self.assertEqual(response.headers['Cache-Control'], 'no-store')
+                with urlopen(base + '/assets/derived/native/portraits.webp', timeout=3) as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.headers.get_content_type(), 'image/webp')
                 with self.assertRaises(HTTPError) as error:
                     urlopen(base + '/private.mjs', timeout=3)
                 self.assertEqual(error.exception.code, 404)

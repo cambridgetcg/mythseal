@@ -68,7 +68,7 @@ function cardsMarkup(profile, view, cardMarkup) {
 }
 function portraitMarkup(instance) {
   const card = getCard(instance.cardId);
-  return `<span class="bag-face" data-print-id="${safe(instance.printId || '')}" aria-hidden="true" style="--faction:${FACTIONS[card.faction].color};${cardArtStyle(card, { printId: instance.printId })}"></span>`;
+  return `<span class="bag-face" data-print-id="${safe(instance.printId || '')}" aria-hidden="true" style="--faction:${FACTIONS[card.faction].color};${cardArtStyle(card, { printId: instance.printId, size: 'thumb' })}"></span>`;
 }
 function deckSlotsMarkup(profile, view) {
   return `<div class="bag-deck-slots">${profile.deckSlots.map(slot => {

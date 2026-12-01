@@ -85,7 +85,8 @@ test('all printing identities bind one known card and valid immutable art coordi
   for (const print of PRINTINGS) {
     assert.equal(getPrintForCard(print.cardId, print.id), print);
     assert.equal(getCard(print.cardId).id, print.cardId);
-    assert.match(print.art.src, /^assets\/(?:wx01\/|expansion\/)?[a-z-]+\.png$/);
+    assert.match(print.art.src, /^assets\/derived\/(?:native|display)\/(?:wx01\/|expansion\/)?[a-z-]+\.webp$/);
+    if (print.art.thumbSrc) assert.match(print.art.thumbSrc, /^assets\/derived\/display\/(?:wx01\/|expansion\/)[a-z-]+\.thumb\.webp$/);
     for (const field of ['columns', 'rows']) assert.ok(Number.isInteger(print.art[field]) && print.art[field] > 0);
     assert.ok(Number.isInteger(print.art.index) && print.art.index >= 0 && print.art.index < print.art.columns * print.art.rows);
     assert.equal(Object.isFrozen(print.art), true);
@@ -117,12 +118,14 @@ test('base art coordinates match the four planned atlases and special art stays 
     grove: ['bajie', 'wujing', 'niumowang', 'zhenyuan'],
   };
   for (const [atlas, ids] of Object.entries(expected)) ids.forEach((id, index) => {
-    assert.deepEqual(getPrintForCard(id).art, { src: `assets/wx01/base-${atlas}.png`, columns: 2, rows: 2, index });
+    assert.deepEqual(getPrintForCard(id).art, { src: `assets/derived/native/wx01/base-${atlas}.webp`, columns: 2, rows: 2, index });
   });
   const specials = WX01_PRINTINGS.filter(print => print.treatment !== 'base');
   assert.equal(new Set(specials.map(print => print.art.src)).size, 13);
+  assert.equal(new Set(specials.map(print => print.art.thumbSrc)).size, 13);
   for (const print of specials) assert.deepEqual([print.art.columns, print.art.rows, print.art.index], [1, 1, 0]);
-  assert.equal(getPrinting('wx01-005-ink1').art.src, 'assets/expansion/wukong-ink.png');
+  assert.equal(getPrinting('wx01-005-ink1').art.src, 'assets/derived/display/expansion/wukong-ink.webp');
+  assert.equal(getPrinting('wx01-005-ink1').art.thumbSrc, 'assets/derived/display/expansion/wukong-ink.thumb.webp');
 });
 
 test('Silver Horn retains the cheap zero-bid tie edge but loses the one-pill duel to Shuangli', () => {

@@ -17,7 +17,7 @@ PUBLIC_FILES = frozenset(
 )
 
 class GameHandler(SimpleHTTPRequestHandler):
-    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, '.mjs': 'text/javascript'}
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, '.mjs': 'text/javascript', '.webp': 'image/webp'}
 
     def end_headers(self):
         # Development URLs are unversioned: never mix modules from different edits.

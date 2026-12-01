@@ -79,34 +79,51 @@ export function measurePayloadBudget({ root = ROOT } = {}) {
   const reached = staticClosure(root, 'index.html');
   const textPaths = reached.filter(p => /\.(?:html|mjs|css|svg)$/.test(p));
   const text = measureTextFiles(root, textPaths);
+  const reachedImages = reached.filter(p => /\.(?:png|webp|avif|jpe?g)$/.test(p));
 
-  const currentPng = scenarioSummary(
-    'Current PNG first visit (portraits + world-map)',
+  const liveFirstVisit = scenarioSummary(
+    'Live Scenario B WebP first visit (portraits + 1280w world-map)',
     text,
-    measureImages(root, ['assets/portraits.png', 'assets/world-map.png']),
+    measureImages(root, reachedImages.length ? reachedImages : [
+      'assets/derived/native/portraits.webp',
+      'assets/derived/display/world-map.webp',
+    ]),
   );
-  const derivedFirstVisit = scenarioSummary(
-    'Scenario A WebP first visit (default deck)',
+  const liveReturning = scenarioSummary(
+    'Live Scenario B WebP returning player (+ classics welcome card)',
+    text,
+    measureImages(root, [
+      ...(reachedImages.length ? reachedImages : [
+        'assets/derived/native/portraits.webp',
+        'assets/derived/display/world-map.webp',
+      ]),
+      'assets/derived/native/classics.webp',
+    ]),
+  );
+  const scenarioAFirstVisit = scenarioSummary(
+    'Scenario A native WebP first visit (default deck)',
     text,
     measureImages(root, ['assets/derived/native/portraits.webp', 'assets/derived/native/world-map.webp']),
   );
-  const derivedReturning = scenarioSummary(
-    'Scenario A WebP returning player (+ classics welcome card)',
+  const rawPngBaseline = scenarioSummary(
+    'Historical raw PNG baseline (originals, not shipped)',
     text,
-    measureImages(root, [
-      'assets/derived/native/portraits.webp',
-      'assets/derived/native/world-map.webp',
-      'assets/derived/native/classics.webp',
-    ]),
+    measureImages(root, ['assets/portraits.png', 'assets/world-map.png']),
   );
 
   return {
     budgetBytes: FIRST_SCREEN_BUDGET_BYTES,
     text,
+    liveImages: reachedImages,
     scenarios: {
-      currentPng,
-      derivedFirstVisit,
-      derivedReturning,
+      liveFirstVisit,
+      liveReturning,
+      scenarioAFirstVisit,
+      rawPngBaseline,
+      // Backwards-compatible aliases
+      currentPng: rawPngBaseline,
+      derivedFirstVisit: liveFirstVisit,
+      derivedReturning: liveReturning,
     },
   };
 }
@@ -119,8 +136,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   } else {
     const t = report.text;
     console.log(`Mythseal First-Screen Payload Budget (cap: 1.50 MiB = ${report.budgetBytes.toLocaleString()} B)`);
-    console.log(`App shell text (${t.count} files): raw ${(t.raw / 1024).toFixed(1)} KiB | gzip-6 ${(t.gzip / 1024).toFixed(1)} KiB | brotli-11 ${(t.brotli / 1024).toFixed(1)} KiB\n`);
-    for (const s of Object.values(report.scenarios)) {
+    console.log(`App shell text (${t.count} files): raw ${(t.raw / 1024).toFixed(1)} KiB | gzip-6 ${(t.gzip / 1024).toFixed(1)} KiB | brotli-11 ${(t.brotli / 1024).toFixed(1)} KiB`);
+    console.log(`Live first-screen images (${report.liveImages.length}): ${report.liveImages.join(', ')}\n`);
+    for (const key of ['liveFirstVisit', 'liveReturning', 'scenarioAFirstVisit', 'rawPngBaseline']) {
+      const s = report.scenarios[key];
       const status = s.missingImages.length
         ? 'MISSING'
         : s.withinBudgetGzip
@@ -130,7 +149,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       console.log(`       images: ${(s.imageBytes / 1024).toFixed(1)} KiB | total: ${s.brotliMiB} MiB (br) – ${s.gzipMiB} MiB (gz) | headroom (gz): ${(s.headroomGzipBytes / 1024).toFixed(1)} KiB`);
     }
   }
-  if (args.includes('--check-derived') && !report.scenarios.derivedFirstVisit.withinBudgetGzip) {
+  if ((args.includes('--check') || args.includes('--check-derived')) && !report.scenarios.liveFirstVisit.withinBudgetGzip) {
     process.exit(1);
   }
 }

@@ -6,10 +6,10 @@ const freeze = value => {
 };
 
 export const WORLDS = freeze([
-  { id: 'shanhai', name: '山海 · 初行', source: '萬象原創', subtitle: '渡口的一盞燈，照見千卷山河。', description: '萬象卷散落成境。從霧隱渡口出發，學會落子，也尋回通往古老故事的路。', map: 'assets/world-map.png', inscription: '山海六境圖', seal: '山', nodeIds: ['mist-gate', 'jade-forest', 'ember-pass', 'moon-lake', 'sky-palace', 'sea-throne'] },
-  { id: 'westward', name: '西遊 · 雲路取經', source: '西遊記啟發', subtitle: '路有千重，心有一向。', description: '一頁無字經落入花果山。循山風、流沙與不熄的火，護送這頁空白抵達靈山；你留下的每次取捨，便是經文。', map: 'assets/maps/westward.png', inscription: '西行雲路圖', seal: '行', nodeIds: ['west-flower-mountain', 'west-yellow-wind', 'west-flaming-mountain', 'west-spirit-mountain'] },
-  { id: 'investiture', name: '封神 · 蓮火問天', source: '封神演義啟發', subtitle: '一點蓮火，照見自己的選擇。', description: '一朵不肯熄滅的蓮火，映出尚未寫定的封神卷。從陳塘海口到牧野長風，你要守住的，是名冊之外的人間。', map: 'assets/maps/investiture.png', inscription: '蓮火封神圖', seal: '蓮', nodeIds: ['gods-chentang', 'gods-kunlun', 'gods-western-qi', 'gods-muye'] },
-  { id: 'white-snake', name: '白蛇 · 煙雨人間', source: '白蛇傳啟發', subtitle: '一把傘，容得下兩種天地。', description: '西湖雨中，一把遺落的紙傘繫着未完的約定。循藥香與潮聲尋去，在塔影之前，為相逢留下一條歸路。', map: 'assets/maps/white-snake.png', inscription: '煙雨西湖圖', seal: '雨', nodeIds: ['snake-broken-bridge', 'snake-herbal-lane', 'snake-golden-mountain', 'snake-thunder-pagoda'] },
+  { id: 'shanhai', name: '山海 · 初行', source: '萬象原創', subtitle: '渡口的一盞燈，照見千卷山河。', description: '萬象卷散落成境。從霧隱渡口出發，學會落子，也尋回通往古老故事的路。', map: 'assets/derived/display/world-map.webp', inscription: '山海六境圖', seal: '山', nodeIds: ['mist-gate', 'jade-forest', 'ember-pass', 'moon-lake', 'sky-palace', 'sea-throne'] },
+  { id: 'westward', name: '西遊 · 雲路取經', source: '西遊記啟發', subtitle: '路有千重，心有一向。', description: '一頁無字經落入花果山。循山風、流沙與不熄的火，護送這頁空白抵達靈山；你留下的每次取捨，便是經文。', map: 'assets/derived/display/maps/westward.webp', inscription: '西行雲路圖', seal: '行', nodeIds: ['west-flower-mountain', 'west-yellow-wind', 'west-flaming-mountain', 'west-spirit-mountain'] },
+  { id: 'investiture', name: '封神 · 蓮火問天', source: '封神演義啟發', subtitle: '一點蓮火，照見自己的選擇。', description: '一朵不肯熄滅的蓮火，映出尚未寫定的封神卷。從陳塘海口到牧野長風，你要守住的，是名冊之外的人間。', map: 'assets/derived/display/maps/investiture.webp', inscription: '蓮火封神圖', seal: '蓮', nodeIds: ['gods-chentang', 'gods-kunlun', 'gods-western-qi', 'gods-muye'] },
+  { id: 'white-snake', name: '白蛇 · 煙雨人間', source: '白蛇傳啟發', subtitle: '一把傘，容得下兩種天地。', description: '西湖雨中，一把遺落的紙傘繫着未完的約定。循藥香與潮聲尋去，在塔影之前，為相逢留下一條歸路。', map: 'assets/derived/display/maps/white-snake.webp', inscription: '煙雨西湖圖', seal: '雨', nodeIds: ['snake-broken-bridge', 'snake-herbal-lane', 'snake-golden-mountain', 'snake-thunder-pagoda'] },
   ...CAMPAIGN_WORLDS,
 ]);
 
