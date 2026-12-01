@@ -94,14 +94,16 @@ export function checkMergedManifestXml(xml) {
   if (!/android:usesCleartextTraffic="false"/.test(stripped)) {
     problems.push('Manifest must set android:usesCleartextTraffic="false"');
   }
-  if (!/android:screenOrientation="portrait"/.test(stripped)) {
-    problems.push('Manifest must lock MainActivity to android:screenOrientation="portrait"');
+  // Gradle merged XML writes string names ("portrait", "game"), while `bundletool dump manifest`
+  // decodes Android proto enum integers (SCREEN_ORIENTATION_PORTRAIT=1, CATEGORY_GAME=0).
+  if (!/android:screenOrientation="(?:portrait|1)"/.test(stripped)) {
+    problems.push('Manifest must lock MainActivity to android:screenOrientation="portrait" (or enum 1)');
   }
   if (!/android:name="android\.webkit\.WebView\.MetricsOptOut"[\s\S]*?android:value="true"/.test(stripped)) {
     problems.push('Manifest must set android.webkit.WebView.MetricsOptOut=true');
   }
-  if (!/android:appCategory="game"/.test(stripped)) {
-    problems.push('Manifest must set android:appCategory="game"');
+  if (!/android:appCategory="(?:game|0)"/.test(stripped)) {
+    problems.push('Manifest must set android:appCategory="game" (or enum 0)');
   }
   if (/STOPSHIP/.test(stripped)) {
     problems.push('STOPSHIP marker present in release manifest');

@@ -118,6 +118,27 @@ test('android-aab-guard checks merged manifest hardening', () => {
   `;
   assert.deepEqual(checkMergedManifestXml(goodXml), []);
 
+  // `bundletool dump manifest` decodes compiled proto enum attributes as integers:
+  // SCREEN_ORIENTATION_PORTRAIT=1, CATEGORY_GAME=0.
+  const bundletoolXml = `
+    <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.mythseal.game">
+      <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
+      <application android:appCategory="0" android:usesCleartextTraffic="false">
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+        <activity android:name="com.mythseal.game.MainActivity" android:screenOrientation="1" />
+      </application>
+    </manifest>
+  `;
+  assert.deepEqual(checkMergedManifestXml(bundletoolXml), []);
+
+  // Wrong compiled enum integers (0=landscape, 1=audio) must still be rejected.
+  const wrongEnumXml = bundletoolXml
+    .replace('android:appCategory="0"', 'android:appCategory="1"')
+    .replace('android:screenOrientation="1"', 'android:screenOrientation="0"');
+  const wrongEnumProblems = checkMergedManifestXml(wrongEnumXml);
+  assert.ok(wrongEnumProblems.some(p => p.includes('screenOrientation')));
+  assert.ok(wrongEnumProblems.some(p => p.includes('appCategory')));
+
   const badXml = `
     <manifest package="com.other.app">
       <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
