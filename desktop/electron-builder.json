@@ -1,0 +1,58 @@
+{
+  "appId": "com.mythseal.game",
+  "productName": "Mythseal",
+  "copyright": "Copyright © 2026 Mindicraft Limited",
+  "asar": true,
+  "npmRebuild": false,
+  "directories": {
+    "output": "../build/desktop"
+  },
+  "files": [
+    "package.json",
+    "src/**/*",
+    "!**/*.map"
+  ],
+  "extraResources": [
+    {
+      "from": "../dist",
+      "to": "app-web",
+      "filter": ["**/*"]
+    }
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "dir",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "icons/icon.png",
+    "executableName": "Mythseal"
+  },
+  "mac": {
+    "target": [
+      {
+        "target": "dir",
+        "arch": ["universal"]
+      }
+    ],
+    "icon": "icons/icon.png",
+    "category": "public.app-category.card-games",
+    "hardenedRuntime": true,
+    "gatekeeperAssess": false,
+    "entitlements": "entitlements.mac.plist",
+    "entitlementsInherit": "entitlements.mac.plist",
+    "notarize": false
+  },
+  "linux": {
+    "target": [
+      {
+        "target": "dir",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "icons/icon.png",
+    "executableName": "mythseal",
+    "category": "Game"
+  }
+}

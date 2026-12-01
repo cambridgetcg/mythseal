@@ -17,20 +17,38 @@
  * count) and writes them into CapApp-SPM/Package.swift and the generated capacitor.config.json.
  * Not run in a WKWebView yet: this is read from source, and the tests use a fake bridge. */
 
-/** True only inside a Capacitor native shell: its bridge defines window.Capacitor before
- * page scripts run. Browsers, previews and Node have no bridge, so they get false. */
-export function isNativeShell(scope = globalThis) {
-  try { return scope?.Capacitor?.isNativePlatform?.() === true; }
-  catch { return false; }
+/** Which store shell hosts this page: 'capacitor' (iOS/Android), 'desktop' (Steam Electron),
+ * or null in browsers, previews and Node. Both bridges define their global before page scripts
+ * run; a plain page or broken bridge gets null. */
+export function nativeShellKind(scope = globalThis) {
+  try { if (scope?.Capacitor?.isNativePlatform?.() === true) return 'capacitor'; } catch {}
+  try { if (scope?.MythsealDesktop?.isNativePlatform?.() === true) return 'desktop'; } catch {}
+  return null;
 }
 
-/** The bridge's plugin objects (window.Capacitor.Plugins), or null outside the native shell. */
+/** True only inside a store native shell (Capacitor on mobile or MythsealDesktop on Steam).
+ * Browsers, previews and Node have no bridge, so they get false. */
+export function isNativeShell(scope = globalThis) {
+  return nativeShellKind(scope) !== null;
+}
+
+/** The Capacitor bridge's plugin objects (window.Capacitor.Plugins), or null outside Capacitor. */
 export function nativePlugins(scope = globalThis) {
-  if (!isNativeShell(scope)) return null;
+  if (nativeShellKind(scope) !== 'capacitor') return null;
   try { return scope.Capacitor.Plugins ?? null; } catch { return null; }
 }
 
-/** A share sheet the player closed without choosing anything: not a failure, nothing saved. */
+/** The Steam desktop preload bridge (window.MythsealDesktop), or null outside desktop. */
+export function desktopBridge(scope = globalThis) {
+  if (nativeShellKind(scope) !== 'desktop') return null;
+  try { return scope.MythsealDesktop ?? null; } catch { return null; }
+}
+
+function mirrorFilesystem(scope) {
+  return nativePlugins(scope)?.Filesystem ?? desktopBridge(scope)?.Filesystem ?? null;
+}
+
+/** A share sheet or save dialog the player closed without choosing anything: not a failure, nothing saved. */
 export class SaveCancelled extends Error {
   constructor() { super('已取消匯出；本機旅程未有更改。'); this.name = 'SaveCancelled'; this.code = 'cancelled'; }
 }
@@ -38,15 +56,23 @@ const EXPORT_DIRECTORY = 'CACHE';
 const exportPath = name => `exports/${String(name).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')}`;
 
 /** Give the player a file. On the web, a Blob and an anchor download, exactly as D2 did; the
- * click happens before this function first awaits, so it stays inside the tap. In the app, Blob
- * downloads do nothing (WKWebView has no download UI and Capacitor's navigation handler sends a
- * blob: URL to the system, which cannot open it), so the text is written to the app's Cache
- * directory with the Filesystem plugin and offered through the Share plugin's sheet, where the
- * player can Save to Files, AirDrop or send it. Resolves { via: 'download' } or
- * { via: 'share', activityType }; a dismissed sheet rejects with SaveCancelled. */
+ * click happens before this function first awaits, so it stays inside the tap. In Capacitor,
+ * Blob downloads do nothing (WKWebView has no download UI), so the text is written to Cache
+ * with Filesystem and offered through the Share sheet. In the Steam desktop shell, Electron's
+ * native Save dialog writes the file to a user-chosen path. Resolves { via: 'download' },
+ * { via: 'share', activityType } or { via: 'dialog' }; a dismissed sheet/dialog rejects with
+ * SaveCancelled. */
 export async function saveFile({ name, text, mime = 'application/json' }, {
   scope = globalThis, document = globalThis.document, URL: urls = globalThis.URL, Blob: BlobType = globalThis.Blob, setTimeout: later = globalThis.setTimeout,
 } = {}) {
+  const kind = nativeShellKind(scope);
+  if (kind === 'desktop') {
+    const desktop = desktopBridge(scope);
+    if (typeof desktop?.saveFile !== 'function') throw Error('此版本未能匯出檔案；本機旅程未有更改。');
+    const saved = await desktop.saveFile({ name, text, mime });
+    if (saved?.cancelled === true) throw new SaveCancelled();
+    return { via: 'dialog' };
+  }
   const plugins = nativePlugins(scope);
   if (!plugins) {
     const url = urls.createObjectURL(new BlobType([text], { type: mime })), link = document.createElement('a');
@@ -66,18 +92,18 @@ export async function saveFile({ name, text, mime = 'application/json' }, {
   }
 }
 
-/** A copy of the journey in the app's own files (the Library directory, which iOS keeps and
- * backs up), because iOS may clear a WKWebView's localStorage and IndexedDB under storage
- * pressure (Capacitor's storage guide). It is a mirror, never the source: the game still reads
- * and writes localStorage, and a copy is only ever restored through D2's strict restore.
+/** A copy of the journey in the app's own files (the Library directory on iOS, or the OS
+ * Steam Auto-Cloud save folder on desktop), because a WebView's localStorage and IndexedDB may
+ * be cleared or reside only on one machine. It is a mirror, never the source: the game still
+ * reads and writes localStorage, and a copy is only ever restored through D2's strict restore.
  * Writes go to `next` and are then renamed over `path`, so an interrupted write never leaves a
  * torn copy (the plugin writes strings non-atomically); a read falls back to `next` if the
  * rename was cut short. Writes are serialized and coalesced: the latest text wins. Null outside
- * the native shell or without the Filesystem plugin. */
+ * a store shell or without a Filesystem bridge. */
 export const MIRROR_DIRECTORY = 'LIBRARY';
 export const MIRROR_PATH = 'mythseal/journey.v5.json';
 export function createDurableMirror({ scope = globalThis, directory = MIRROR_DIRECTORY, path = MIRROR_PATH, now = () => new Date() } = {}) {
-  const fs = nativePlugins(scope)?.Filesystem;
+  const fs = mirrorFilesystem(scope);
   if (typeof fs?.writeFile !== 'function') return null;
   const next = `${path}.next`;
   const slash = path.lastIndexOf('/'), folder = slash < 0 ? '' : path.slice(0, slash);
