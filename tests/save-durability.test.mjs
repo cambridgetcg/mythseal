@@ -684,11 +684,11 @@ test('D2 with D1: the import dialog is one Back layer, opened on the tap, held w
   // would otherwise open a dialog without an entry, and Chromium's picker consumes it.
   const pick = source.slice(source.indexOf('function pickJourneyFile('), source.indexOf('async function reviewImport('));
   assert.match(pick, /modal\(importPickMarkup\(\),'import-modal',true,'import-review'\);\n  nav\.sync\(\);\n  importInput\.click\(\);/);
-  assert.match(pick, /addEventListener\('cancel',\(\)=>\{if\(importOpen\(\)&&overlay\.querySelector\('\[data-import-pick\]'\)\)closeModal\(\);\}\)/);
+  assert.match(pick, /addEventListener\('cancel',\(\)=>\{invalidateImport\(\);if\(importOpen\(\)&&overlay\.querySelector\('\[data-import-pick\]'\)\)closeModal\(\);\}\)/);
   // The file replaces that dialog (the same kind, so the same entry); a refusal closes it
   // through closeModal, which walks back over the entry; a dialog closed meanwhile opens nothing.
   const review = source.slice(source.indexOf('async function reviewImport('), source.indexOf('function holdRestore('));
-  assert.match(review, /if\(!importOpen\(\)\|\|importDraft\?\.restoring\)return;/);
+  assert.match(review, /if\(generation!==importGeneration\|\|!importOpen\(\)\|\|importDraft\?\.restoring\)return;/);
   assert.match(review, /const refuse=message=>\{closeModal\(\);toast\(message\);\};/);
   assert.equal((review.match(/return toast\(/g) || []).length, 0, 'no refusal leaves the dialog open');
   assert.match(review, /modal\(importConfirmMarkup\([^\n]+\),'import-modal',true,'import-review'\);/);
@@ -736,12 +736,13 @@ test('D2 with D1 integration review round 2: 恢復雲端旅程 redraws the scre
   assert.match(controller, /^  restoreLocalProfile: restoreCloudJourney,$/m, 'the account controller restores through the redrawing wrapper');
   assert.match(controller, /if \(screen === 'account'\) render\(\);/, 'on 旅程閣, onChange redraws it as before');
   const wrapper = source.slice(source.indexOf('function restoreCloudJourney('), source.indexOf('function recoveryMarkup('));
-  assert.match(wrapper, /^function restoreCloudJourney\(snapshot, expectedFingerprint, options\) \{\n  return restoreLocalProfile\(snapshot, expectedFingerprint, options\)\.then\(next=>\{\n    if\(screen!=='account'\)\{if\(modalKind==='preparation'\)closeModal\(\);render\(\);\}\n    return next;\n  \}\);\n\}/,
-    'off 旅程閣 the landing redraws the screen; only a preparation, whose draft the restore cleared, is closed');
-  // The shared restore itself still neither renders nor closes a dialog: each caller does.
+  assert.match(wrapper, /^function restoreCloudJourney\(snapshot, expectedFingerprint, options\) \{\n  return restoreLocalProfile\(snapshot, expectedFingerprint, options\)\.then\(next=>\{\n    if\(screen!=='account'\)render\(\);\n    return next;\n  \}\);\n\}/,
+    'off 旅程閣 the landing redraws the screen');
+  // 2026-10-15: the shared restore invalidates old confirmations before callers redraw.
   const restore = source.slice(source.indexOf('async function restoreLocalProfile('), source.indexOf('function restoreCloudJourney('));
   assert.match(restore, /saves\.closeRestoreOffer\(\);/);
   assert.match(restore, /preparation=null;preparationReturn=null;/, 'the restore clears the preparation draft');
+  assert.match(restore, /invalidateProfileViews\(\);/);
   assert.doesNotMatch(restore, /render\(\)|closeModal\(\)/);
   // Not held: Back on 旅程閣 during that restore returns where 旅程閣 was opened from.
   assert.equal(backDecision({ screen: 'account', accountReturn: 'home', modal: null }).action, BACK.ACCOUNT_BACK);

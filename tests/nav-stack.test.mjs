@@ -636,3 +636,55 @@ test('N24 D3 Back closes the coach mark once, then the table and reveal behave a
   assert.deepEqual(skip.app.decisions, []);
   assert.equal(h.session.log.left + skip.session.log.left, 0);
 });
+
+for (const [number, closeBy] of [[25, 'Back'], [26, '×']]) {
+  test(`N${number} a refused push after ${closeBy} reuses the forward entry so the next Back closes the reopened dialog`, () => {
+    const h = started();
+    h.user(v => { v.modal = modal('quests'); });
+    if (closeBy === 'Back') h.back();
+    else h.user(v => { v.modal = null; });
+    assert.equal(h.app.view.modal, null);
+    assert.equal(depthOnEntry(h), 0);
+    const pushes = h.session.log.pushes, gos = h.session.log.gos.length;
+    let refused = 0;
+    // WebKit's state-object budget can reject both pushState and replaceState.
+    const refuse = () => { refused++; throw new DOMException('History write throttled', 'SecurityError'); };
+    h.session.history.pushState = refuse;
+    h.session.history.replaceState = refuse;
+    h.user(v => { v.modal = modal('quests'); });
+    h.back();
+    assert.equal(h.session.log.left, 0, 'Back stays in the game while closing the dialog');
+    assert.equal(h.app.view.modal, null, 'the reopened dialog closes');
+    assert.ok(refused > 0, 'the history write was actually refused');
+    assert.equal(h.session.log.pushes, pushes, 'no replacement entry was pushed');
+    assert.deepEqual(h.session.log.gos.slice(gos), [1], 'the existing forward entry re-arms the dialog');
+    assert.equal(depthOnEntry(h), 0);
+    h.back();
+    assert.equal(h.session.log.left, 1, 'the next Back at the root still leaves');
+  });
+}
+
+test('N27 a successful push before a refusal drops the old forward entries instead of reusing them', () => {
+  const h = started();
+  h.user(v => { v.screen = 'bag'; v.bagGroup = true; v.modal = modal('quests'); });
+  h.user(v => { v.screen = 'home'; v.bagGroup = false; v.modal = null; });
+  assert.equal(h.nav.state.top, 3);
+  const push = h.session.history.pushState, gos = h.session.log.gos.length;
+  let attempts = 0;
+  h.session.history.pushState = next => {
+    if (++attempts > 1) throw new DOMException('History write throttled', 'SecurityError');
+    push(next);
+  };
+  h.user(v => { v.screen = 'bag'; v.bagGroup = true; v.modal = modal('quests'); });
+  assert.equal(attempts, 2, 'one push succeeds and the next is refused');
+  assert.equal(h.session.history.length, 3, 'the successful push truncated the old forward entries');
+  assert.equal(h.nav.state.top, 1);
+  assert.deepEqual(h.session.log.gos.slice(gos), [], 'no traversal targets an entry that was truncated');
+  for (const layers of [2, 1, 0]) {
+    h.back();
+    assert.equal(h.layers(), layers, 'Back still closes one layer');
+    assert.equal(h.session.log.left, 0);
+  }
+  h.back();
+  assert.equal(h.session.log.left, 1);
+});

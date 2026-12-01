@@ -16,6 +16,45 @@ public release is **v0.5.1**; this handover does not claim a fresh hosted check.
 [AGENTS.md](../AGENTS.md), then this file and [ROADMAP.md](../ROADMAP.md). Provider
 state and permissions can change; dated evidence below is not a permanent health check.
 
+## Browser-review checkpoint · 2026-10-15 (round 2, local only)
+
+Claude's Chromium/WebKit controls found four regressions in the first F1
+implementation. This correction replaces whole-profile/recovery-record guards
+with locked checks of the displayed entities, preserves ordinary-write dialogs
+and retained deck drafts, and signals successful restores separately from
+staged recovery copies. All existing smoke assertions are restored; only new
+F1/F5 scenarios remain added. F2–F5 fixes are retained. The
+[current audit](LOCAL-COMMANDS.md#entity-guards-after-browser-review--2026-10-15-round-2)
+and [validation](VALIDATION.md#browser-compatibility-correction--2026-10-15-round-2)
+supersede the first-pass F1 claims below. No browser/server was run in this
+round; Claude reruns the smokes and reviews separately. Work stays uncommitted,
+with no network, services, save format, engine/AI, reward, art or dependency
+changes. Temporary team handoffs are outside the tree; `.team-work/` is absent.
+
+## Review-fix checkpoint · 2026-10-15 (local only)
+
+Uncommitted work on **`r1/astra-review-fixes`**, from **`998b614`**. The owner
+relayed five findings from Codex's review and Claude's 15 independent verifiers
+(three per finding); all mechanisms were confirmed, with corrected lower
+severity/reachability. This pass fixes all five: bound profile confirmations
+and restore invalidation (F1), compact recovery downloads (F2), B3 schema/data
+backup and count-matching read-back gates (F3, docs only), preserved forward
+history after a refused push (F4), and per-pick import generations (F5).
+
+The [modal audit](LOCAL-COMMANDS.md#review-corrections-and-modal-audit--2026-10-15)
+also records the stricter lock/fence requirement for guarded actions and the
+remaining no-ledger/identical-profile marker-visibility limit. The
+[navigation correction](NAVIGATION.md#review-corrections--2026-10-15) supersedes
+the older claim that a cloud restore leaves unrelated open dialogs in place.
+Existing dated checkpoints below remain unchanged.
+
+Checks and original-source regression evidence are in
+[VALIDATION](VALIDATION.md#cross-model-review-fixes--2026-10-15). A loopback
+server bind on **4251** was denied by the sandbox; browser smokes have been
+updated but need Claude's Chromium/WebKit run. No network, hosted database,
+service, migration, deployment, save-format, engine/AI, reward or art change;
+no commit, push or PR. Claude reviews and commits separately.
+
 ## The project in one minute
 
 **萬象契 / Mythseal** is an original Eastern mythology card game inspired by

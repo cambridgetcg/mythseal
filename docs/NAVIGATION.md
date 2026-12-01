@@ -3,6 +3,68 @@
 Implemented locally on 2026-09-22 as an independent M4 presentation slice. This
 document describes the browser interface; it is not a deployment receipt.
 
+## Browser compatibility correction · 2026-10-15 (round 2)
+
+This note supersedes the F1 paragraph of the earlier 2026-10-15 correction,
+without rewriting that dated record. Ordinary storage writes leave dialogs
+open: a restarted battle keeps its encounter-ID refusal, a codex acquisition
+repaints the existing detail, and a care quota/fence refusal keeps its close
+control. Saving the retained deck editor after keeping a battle succeeds
+when its slot and chosen copies are unchanged; battle progress is unrelated.
+
+Confirmations bind their own displayed entities under the writer lock. A
+completed cloud/import/recovery restore expires old tokens and closes stale
+confirmations; live quests/codex panels may repaint in place. A recovery-record
+write by itself does not establish completion. Cross-tab completion notices
+and detected immutable UID reassignment invalidate the old journey, with
+deduplication when storage/notice delivery is delayed. See the
+[current modal audit](LOCAL-COMMANDS.md#entity-guards-after-browser-review--2026-10-15-round-2)
+for exact targets and the notification limits.
+
+All pre-existing browser smoke assertions are restored unchanged, including
+inheritance donor refresh/cancel and save-durability S13's retained quest panel.
+S14/S15 add the F5 late-read and F1 same/cross-tab wrong-card regressions.
+The F4 refused-push and F5 file-generation fixes remain unchanged. Actual
+checks and supplied browser evidence are in the newer
+[validation record](VALIDATION.md#browser-compatibility-correction--2026-10-15-round-2).
+
+## Review corrections · 2026-10-15
+
+Local, uncommitted fixes from `998b614` on `r1/astra-review-fixes`; no deployment.
+These notes supersede the older dated descriptions below without rewriting
+their verification records.
+
+- **Confirmations follow the journey they showed (F1).** A completed cloud,
+  file or recovery restore invalidates open dialogs and card/deck drafts.
+  A storage-event or visibility reload closes stale dialogs too; the card
+  passport keeps its existing duplicate-upgrade receipt behavior for ordinary
+  updates, but a changed recovery record invalidates it after a restore.
+  Import/recovery dialogs already writing retain their hold until their own
+  outcome. The 2026-10-13 statement that a cloud restore leaves other dialogs
+  open is superseded. A mutation waiting for the writer lock checks the
+  captured view before spending or changing a copy; if it differs, the dialog
+  closes with「旅程或卡牌資料已更新，這次操作未有執行；請重新查看並確認。」
+  Buyback stays bound to the painted market row, and a deck draft keeps the
+  profile it was created against; a modal-only read cannot silently rebind them.
+  A completed write does not reopen its dismissed passport or close a newer
+  dialog. The [modal audit](LOCAL-COMMANDS.md#review-corrections-and-modal-audit--2026-10-15)
+  describes the guarded actions and stricter browser requirement.
+- **Refused history pushes (F4).** `nav-stack.mjs` retains its known forward
+  entries when `pushState` throws; only a successful push truncates them.
+  After either Back or × closed a dialog, a refused reopening push can reuse
+  the retained entry, so the next Back closes the dialog. The supplied
+  verifiers observed this under WebKit's rapid-history-call limit; this
+  correction does not claim that every browser will permit a new entry.
+- **Each file pick owns its result (F5).** Re-picking, cancelling, closing,
+  or replacing the import dialog invalidates the previous generation.
+  After `file.text()` resolves, a stale valid file opens/replaces nothing and
+  a stale invalid file neither closes the newer confirmation nor toasts.
+  This makes the older promise “A file that arrives after the dialog was
+  closed opens nothing” hold even when another import has opened meanwhile.
+
+Node regression evidence and browser limits are recorded in
+[VALIDATION](VALIDATION.md#cross-model-review-fixes--2026-10-15).
+
 ## Destinations and return paths
 
 The game shell has five labelled destinations: **洞府**, **遊歷**, **對弈**,
