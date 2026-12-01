@@ -88,7 +88,9 @@ jobs:
           if-no-files-found: error
 
   build-mac:
-    runs-on: macos-15
+    # macOS arm64 pools periodically hit 15m queue timeouts; macos-15-intel builds the same
+    # Universal (x64 + arm64) Electron .app and runs desktop-smoke.mjs natively on x64.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     environment: steam-store
     # Secrets are scoped only to signing/notarization steps, never npm, tests or packaging.
