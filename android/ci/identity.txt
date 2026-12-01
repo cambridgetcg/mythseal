@@ -1,2 +1,3 @@
 # Android release identity: public values only. See README.md in this folder.
 application-id com.mythseal.game
+upload-cert-sha256 788f6d56ab8557aaf68792c9d8cfb9b816a36e1f9cc82eb2a8e7ad84a2785b11
