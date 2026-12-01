@@ -1,0 +1,2 @@
+# Android release identity: public values only. See README.md in this folder.
+application-id com.mythseal.game

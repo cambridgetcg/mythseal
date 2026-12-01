@@ -16,8 +16,15 @@ supersedes the 2026-10-12 "build in the cloud, not on this Mac" note: the cloud
 still builds releases, and a Mac with Xcode may now run the simulator. The
 shared templates and checks live in **orchard**, a separate public repository
 (`~/orchard`, to become `cambridgetcg/orchard`); its `orchard doctor` reports
-each check on the ladder in [IOS-FIRST-FLIGHT](IOS-FIRST-FLIGHT.md). Android
-still uses the GitHub Actions workflow below.
+each check on the ladder in [IOS-FIRST-FLIGHT](IOS-FIRST-FLIGHT.md).
+
+**Android route, amended 2026-12-01.** Primary Android release builds now use
+the zero-static-secrets workflow (`.github/workflows/android-release.yml` on
+`ubuntu-24.04`) producing a canonical unsigned AAB for local macOS Keychain
+signing (`tools/android-key.swift`) plus keyless GCP Workload Identity
+Federation (WIF) read-only Play preflight; see
+[ANDROID-RELEASE.md](ANDROID-RELEASE.md). The static-secret fastlane Android job
+in `.github/workflows/mobile.yml` remains only as a legacy backup.
 
 ## 0. Before an app enters this pipeline
 
