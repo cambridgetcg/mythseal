@@ -1,21 +1,30 @@
-# Local Solidity toolkit
+# Mythseal Solidity contracts & local EVM suite
 
-This directory validates the compiler and ERC-721 dependency in Forge's local EVM. It contains **one test fixture, not a production Mythseal contract**. The fixture mints a synthetic token locally and verifies that a transfer keeps the same token ID while changing its owner and balances.
+Verified local toolchain:
 
-Verified toolchain:
+- Foundry `forge`, `cast`, and `anvil`: **1.7.1**
+- Solidity: **0.8.30**, pinned in `foundry.toml` (`evm_version = "cancun"`, `optimizer = true`, `optimizer_runs = 200`)
+- OpenZeppelin Contracts: **5.6.1**, pinned in the root `package-lock.json` via explicit npm remapping
 
-- Foundry `forge`, `cast`, and `anvil`: **1.7.1**.
-- Solidity: **0.8.30**, pinned in `foundry.toml`.
-- EVM target: **Cancun**.
-- OpenZeppelin Contracts: **5.6.1**, pinned by the root `package.json` and `package-lock.json` and resolved through an explicit npm remapping.
+## Contracts
+
+- **`src/MythsealCardsV1.sol`** — Phase 1 (Packet P2) non-proxy, immutable-cap ERC-721 collectible card core:
+  - Constructor-sealed edition registry (`editionId`, `templateId`, `artManifestHash`, immutable `cap`, monotonic `mintedEver <= cap`).
+  - Single-use EIP-712 signed issuance (`mintWithAuthorization`) supporting both EOA and ERC-1271 multisig signers, consuming `claimId` and `assetId` before `_safeMint` (`nonReentrant`).
+  - Sequenced, hash-chained EIP-712 growth checkpoints (`publishCheckpoint`) emitting ERC-4906 `MetadataUpdate`.
+  - Strict role separation (`AccessControlDefaultAdminRules` delayed admin handover, `ISSUER_ROLE`, `PUBLISHER_ROLE`, `GUARDIAN_ROLE` emergency pause + epoch bump). Holder-to-holder ERC-721 transfers remain unblocked even while issuance/checkpoints are paused and preserve full card identity/history.
+  - Optional ERC-2981 royalty reporting capped at 500 bps (default 0 bps; no ERC-721C transfer lock).
+- **`test/MythsealCardsV1.t.sol`** — Unit & fuzz invariant suite covering cap exhaustion, duplicate claim/asset rejection, role isolation, epoch revocation, ERC-1271 multisig signing, reverting & reentrant receivers, checkpoint rollback rejection, domain separation, and royalty ceilings.
+- **`test/Toolkit.t.sol`** — Original local compiler/ERC-721 fixture (preserved).
+
+## Commands
 
 From the repository root:
 
 ```sh
 npm ci
-forge test --root contracts
+npm run test:contracts           # Forge unit & fuzz tests (local EVM only)
+node tools/verify-collectible-anvil.mjs  # End-to-end local Anvil + viem + AuthoritativeLedger proof
 ```
 
-The first test run may download the pinned Solidity compiler. No running Anvil node, RPC URL, account, wallet, private key, or testnet funds are required. There are no deployment scripts, network transactions, game issuance rules, or NFT metadata in this scaffold. Generated compiler output, cache, and broadcast files are ignored by Git.
-
-The future game contract remains specified in [the NFT design](../docs/NFT-STACK.md); passing this fixture verifies tool compatibility only.
+No RPC keys, testnet/mainnet deployments, wallet secrets, or store-bundle assets are included. See [docs/COLLECTIBLE-PHASE1.md](../docs/COLLECTIBLE-PHASE1.md) for architecture, measured EVM gas, store isolation (Steam/iOS/Android untouched), and next-phase gates.
