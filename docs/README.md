@@ -15,7 +15,11 @@ the merges of PRs #5 and #9 and to PR #10, which merges that branch. On
 release plan, the validation log, the handover, the roadmap, navigation, the
 battle table, the local-commands contract, the mobile plan, accounts and
 hosting were brought up to D1, N1, D2 and D3 (PRs #11, #12, #14 and #15); the
-document count is unchanged.
+document count is unchanged. On 2026-10-20, on `art/own-reference-policy` from
+`main` `3f3d351`, the art provenance rows gained the onboarding record and the
+reference-image principle. On 2026-10-21, on `research/onboarding-i18n` from
+`main` `3f3d351`, the Habby and Supercell onboarding benchmarks and the i18n plan
+gained rows, and later that day the playtest record (O7).
 
 ## Status vocabulary
 
@@ -49,6 +53,10 @@ contract.
 | Which checks actually ran, and on what? | [VALIDATION.md](VALIDATION.md) |
 | Which save and backup formats does `main` use? | [Guarded saves](HANDOVER.md#playable-local-wx-01-and-guarded-saves) and the [save and settlement contract](CAMPAIGN-AND-EVENTS.md#save-and-settlement-contract) |
 | Who owns which source file? | [Code ownership map](HANDOVER.md#code-ownership-map) |
+| May a generator be given a reference image? | Only Mythseal's own committed art: [ART.md · Reference images](ART.md#reference-images--2026-10-20) |
+| Which languages, in what order, and how? | [I18N-PLAN](I18N-PLAN.md), a proposal (M4.7) with the owner's answers in its §9 |
+| What do Habby and Supercell do in a first session? | [BENCHMARKS-HABBY-SUPERCELL](BENCHMARKS-HABBY-SUPERCELL.md) |
+| How do I write down a playtest? | [PLAYTEST-RECORD](PLAYTEST-RECORD.md), the form behind D3's exit and M4's acceptance |
 
 ## Start here
 
@@ -93,11 +101,12 @@ this index.
 
 | Document | What it covers | Status |
 | --- | --- | --- |
-| [Game lobby and navigation](NAVIGATION.md) | Five destinations, return paths, the encounter loop, viewport scenes and checks; the [Back model](NAVIGATION.md#back-model--2026-10-12) (D1: Back closes one layer, state-only history entries), the [mobile shell](NAVIGATION.md#mobile-shell) (N1: safe areas, no focus zoom, narrow widths, landscape dock) and the lobby's [save notices](NAVIGATION.md#save-notices-on-the-lobby--2026-10-12-d2) (D2) | `current` · main only; D1 merged in PR #11 (`335d2b7`), N1 in PR #12 (`e785b27`), D2 in PR #14 (`a7bda4b`) |
-| [Battle table visibility](BATTLE-LAYOUT-PLAN.md) | Q0's single battle table: the 2026-09-23 plan and the 2026-10-10/11 implementation record; D3's [first-battle teaching](BATTLE-LAYOUT-PLAN.md#first-battle-teaching--2026-10-12) (planning hint, four coach marks, attack formula, reveal tip) | `current` · main only; Q0 merged in PR #5 (`bca9ab4`), D3 in PR #15 (`0281798`); D3's exit, an owner playtest with three first-time players, is pending |
+| [Game lobby and navigation](NAVIGATION.md) | Five destinations, return paths, the encounter loop, viewport scenes and checks; the [Back model](NAVIGATION.md#back-model--2026-10-12) (D1: Back closes one layer, state-only history entries), the [mobile shell](NAVIGATION.md#mobile-shell) (N1: safe areas, no focus zoom, narrow widths, landscape dock) and the lobby's [save notices](NAVIGATION.md#save-notices-on-the-lobby--2026-10-12-d2) (D2); T1's [two rules routes](NAVIGATION.md#the-rules-dialogs-two-routes--t1-2026-10-21) | `current` · main only; D1 merged in PR #11 (`335d2b7`), N1 in PR #12 (`e785b27`), D2 in PR #14 (`a7bda4b`); its T1 section is on the branch `t1/first-visit-hints` only |
+| [Battle table visibility](BATTLE-LAYOUT-PLAN.md) | Q0's single battle table: the 2026-09-23 plan and the 2026-10-10/11 implementation record; D3's [first-battle teaching](BATTLE-LAYOUT-PLAN.md#first-battle-teaching--2026-10-12) (planning hint, four coach marks, attack formula, reveal tip) | `current` · main only; Q0 merged in PR #5 (`bca9ab4`), D3 in PR #15 (`0281798`); D3's exit, an owner playtest with three first-time players, is pending. Its D3 Ending row records T1's rules-first change (owner-approved 2026-10-20; branch `t1/first-visit-hints` only) |
 | [Gentle first guardian · O1](GENTLE-GUARDIAN-O1.md) | 緩渡: in the player's first battle at 霧隱渡口, 守渡弈者 commits at most 2 pills a round, disclosed before play; why a round-1-only cap fails; the style held for the whole battle; disclosure copy with 简中 and English drafts; tests, seeded simulation tables (`tools/guardian-sim.mjs`), owner questions and the review round 1 and 2 logs | `proposal · 2026-10-21`, revised after review rounds 1 and 2; implemented 2026-10-21 on the branch `o1/gentle-guardian` as local commits (not pushed, merged or deployed); the owner's questions (§10) are open |
 | [Immersion and game feel](IMMERSION.md) | Creative direction; Mist Gate and the life, pill and clash presentation; further ideas to playtest | `mixed` · 2026-09-22 |
 | [Map-piece prototype](MAP-PIECE-PROTOTYPE.md) | 青玉行旅棋 map movement, comfort boundaries and the studio handoff; placeholder art | `current` · main only; 2026-09-23 |
+| [First-visit hints and glossary · T1](TUTORIAL-T1.md) | Implementation spec for tutorial packet T1: the rules-first fix (a first visit's 知其道，入其局 leads to 霧隱渡口, not 自由切磋), eight 初見 hints for newcomers that replace existing lines instead of adding height, a 20-term 詞彙 glossary as the rules dialog's second module, tappable header resources, the device-local `shanhai.guide.v1` record, the test plan, the owner's open questions and a critique log of the two reviews | `proposal · 2026-10-20`, revised after review; implemented 2026-10-21 on the branch `t1/first-visit-hints` as local commits (not pushed, merged or deployed), with an [implementation record](TUTORIAL-T1.md#implementation-record--2026-10-21) of where the build departs from the spec; the owner answered the guardian's tone, 修為/歷練, the portrait page counts and the `world-level` line on 2026-10-21; the rest of the copy awaits the owner (§8) |
 
 ## Literary sets and previews
 
@@ -125,6 +134,7 @@ this index.
 | [Hosting, releases and rollback](HOSTING.md) | Public boundary, build and deploy procedure, rollback and exact deployment receipts | `current` procedure, with dated receipts; its "19 runtime files" is the v0.5.1 count (`main`'s allowlist has 90 at `0281798`: 80 before Q1, 83 after it, then D1, D2 and D3 add seven files) |
 | [Next release plan · v0.6.0](RELEASE-NEXT.md) | The proposed v0.6.0: scope (Q1, then D1, N1, D2 and D3), release gates, ordered checklist, data safety, staging options, rollback, payload budget and owner decisions | `proposal · 2026-10-11`, revised for Q1 the same day and for D1–D3 on 2026-10-13 (candidate: `main` at or after `0281798`, plus the release PR; hosted CI blocked by an Actions budget); nothing in it is deployed, migrated or provisioned |
 | [Validation log](VALIDATION.md) | Which checks ran, when, on which commit and in which environment; mostly newest first, with two later appendices at the end | `record`, dated per entry; its Q0, Q4 and Q1 entries record checks on their branches before PRs #5 and #9 and PR #10 merged them, as its LZ-01 special-printings entry does before PR #8 (`daf18ed`), and its N1, D1, D2 and D3 entries before PRs #12, #11, #14 and #15. Its [v0.6.0 integration](VALIDATION.md#v060-integration--2026-10-13) entry (2026-10-13) records the builds, first-screen and browser checks at `main` `0281798`; on the branch `ios/first-flight` a newer [iOS first flight](VALIDATION.md#ios-first-flight--2026-10-20) entry (2026-10-20) records that branch's checks |
+| [Playtest record](PLAYTEST-RECORD.md) | One form per tester, written by hand: time to first result, where they stopped or got lost, a reveal explained, the card that gained 歷練, playing again, a second session, device and build. Feeds D3's exit (at least three first-time players) and M4's acceptance; no telemetry, aliases only | `proposal · 2026-10-21` for the form (packet O7); each filled-in session is a `record` of its date; none yet |
 | [Developer connections](CONNECTIONS.md) | Service identities, verified access, credential locations and remaining setup | `record · 2026-09-21`, rechecked 2026-09-22 |
 | [Fresh-clone toolkit check](TOOLKIT.md) | One fresh clone's setup, access rechecks and local test receipts | `record · 2026-09-21`, updated 2026-09-22 |
 | [Account API contract](../server/README.md) | Worker routes, cookies, bindings and the database access boundary | `current` |
@@ -137,24 +147,27 @@ this index.
 | --- | --- | --- |
 | [Technical plan](TECHNICAL-PLAN.md) | Selected architecture, the proposed authoritative design and the implementation order | `mixed` · decision record 2026-09-21 |
 | [Backend stack and data boundaries](BACKEND-STACK.md) | The implemented account slice, plus the proposed authoritative economy, schema and cost model | `mixed` · sources checked 2026-09-21 |
-| [iOS and Android release plan](MOBILE-RELEASE.md) | Native packaging route, store-policy notes and phases; native release is now optional. Its 2026-10-12 sections hold N1's [M5.1 phone checklist](MOBILE-RELEASE.md#m51-phone-checklist) (emulation results, physical phones open), D1's [native Back wiring](MOBILE-RELEASE.md#back-button-in-a-native-shell--2026-10-12) and D2's [browser-save durability](MOBILE-RELEASE.md#browser-save-durability-d2--2026-10-12) seam | `proposal · 2026-09-22`; policy research 2026-09-21; its "confirmed roadmap goals" line predates the optional framing in [AGENTS.md](../AGENTS.md) and the [roadmap](../ROADMAP.md). N1, D1 and D2 are merged (PRs #12, #11, #14), not deployed. Open PR #13's native projects and pipeline are not on `main`; the branch `ios/first-flight` merges them and records the iOS first flight (Mindicraft, Xcode Cloud first, native saves) in its 2026-10-20 note |
+| [iOS and Android release plan](MOBILE-RELEASE.md) | Native packaging route, store-policy notes and phases; native release is now optional. Its 2026-10-12 sections hold N1's [M5.1 phone checklist](MOBILE-RELEASE.md#m51-phone-checklist) (emulation results, physical phones open), D1's [native Back wiring](MOBILE-RELEASE.md#back-button-in-a-native-shell--2026-10-12) and D2's [browser-save durability](MOBILE-RELEASE.md#browser-save-durability-d2--2026-10-12) seam; on the branch `t1/first-visit-hints`, the checklist gains two T1 rows (hints and 詞彙 under VoiceOver and TalkBack) | `proposal · 2026-09-22`; policy research 2026-09-21; its "confirmed roadmap goals" line predates the optional framing in [AGENTS.md](../AGENTS.md) and the [roadmap](../ROADMAP.md). N1, D1 and D2 are merged (PRs #12, #11, #14), not deployed. Open PR #13's native projects and pipeline are not on `main`; the branch `ios/first-flight` merges them and records the iOS first flight (Mindicraft, Xcode Cloud first, native saves) in its 2026-10-20 note |
 | [Mobile cloud pipeline design](superpowers/specs/2026-10-12-mobile-cloud-pipeline-design.md) | Cloud iOS/Android builds (GitHub Actions + fastlane), TestFlight/Play testing stages, offline guest build, runbook and field notes | `proposal · 2026-10-12`; owner-approved design, built on PR #13's branch; amended 2026-10-20 (Mindicraft publishes on Apple; Xcode Cloud first, Actions as backup) |
 | [Mobile publishing runbook](MOBILE-PUBLISHING-RUNBOOK.md) | The standard publishing and review flow for any app, with Mythseal as the worked example | `current` for the pipeline (hybrid route since 2026-10-20); review sections fill in as Stage 2 runs |
 | [Mobile field notes](MOBILE-FIELD-NOTES.md) | Dated evidence for every mobile run, console step and review, each with a "pay attention to" lesson | `record`, dated per entry |
 | [iOS first flight](IOS-FIRST-FLIGHT.md) | Every change on the `ios/first-flight` branch (PR #13 merged and fixed for Mindicraft, Xcode Cloud and native saves), its reason and the ladder rung it reached | `record · 2026-10-20` · branch only, not merged |
-| [Content release pipeline](CONTENT-RELEASE-PIPELINE.md) | Art versions, animation budget and compatible release manifests (中文) | `proposal · 2026-09-21` |
+| [Content release pipeline](CONTENT-RELEASE-PIPELINE.md) | Art versions, animation budget and compatible release manifests (中文) | `proposal · 2026-09-21`; its §2 has a 2026-10-20 note on reference images and onboarding art |
+| [Multi-language plan](I18N-PLAN.md) | Languages, with the Habby/Supercell language tables as reference, string catalogue, locale selection, `<html lang>`, fonts, per-locale layout budgets, stable save identities, translation pipeline (Claude drafts with provenance; the owner reviews), store localization, phases L0–L3 then languages by popularity, costs, risks and owner decisions (中文) | `proposal · 2026-10-21`; its §9 answered by the owner the same day (first wave English and 簡中; agent's picks marked); not in v0.6.0; nothing implemented |
 
 ## Retired collectible research
 
 Collectible commercialization stopped being a delivery objective on 2026-09-23
 ([ROADMAP](../ROADMAP.md#retired-collectible-launch-phases)). These documents
-explain the earlier thinking; none is an instruction to mint or sell.
+explain the earlier thinking, and the dated 2026-10-21 trading-route proposal
+reopens the investigation; none is an instruction to mint or sell.
 
 | Document | What it covers | Status |
 | --- | --- | --- |
 | [Limited cards and on-chain identity](BLOCKCHAIN-DESIGN.md) | Draft supply caps, per-copy XP and transfer semantics (中文) | `retired · 2026-09-23`; draft dated 2026-09-21 |
 | [NFT, wallet and archive stack](NFT-STACK.md) | Base Sepolia, ERC-721 and IPFS candidate stack (中文) | `retired · 2026-09-23`; research dated 2026-09-21 |
 | [Blockchain implementation plan](BLOCKCHAIN-IMPLEMENTATION-PLAN.md) | Base recommendation and contract packets; superseded that evening by the retirement | `retired · 2026-09-23` |
+| [Trading route, 2026-10](TRADING-ROUTE-2026-10.md) | Reopened investigation of trading, NFTs and collectible cards without forced monetization: gameplay integration, web and iOS auth flows, gas strategy, chain costs, store rules, UK/EU/TW/HK/US law (including gambling, CARF and minors), ethics, a T0–T4 path and owner decisions (中文) | `proposal · 2026-10-21`; nothing chosen, deployed or minted; the retirement stays until the owner decides |
 | [Pre-retirement roadmap](history/retired-commercial-direction-2026-09-23/ROADMAP.md.txt) | The roadmap as it stood before the retirement, unchanged | `retired · 2026-09-23` |
 | [Pre-retirement technical plan](history/retired-commercial-direction-2026-09-23/docs__TECHNICAL-PLAN.md.txt) | The technical plan as it stood before the retirement, unchanged | `retired · 2026-09-23` |
 
@@ -162,13 +175,14 @@ explain the earlier thinking; none is an instruction to mint or sell.
 
 | Document | What it covers | Status |
 | --- | --- | --- |
-| [Art provenance hub](ART.md) | Prompts for the original twelve-portrait atlas and six-realm map, links to every `ART-*` record, and the code-drawn and synthesized Mist Gate and battle-presentation notes | `record · 2026-09-21`, entries to 2026-09-23 |
+| [Art provenance hub](ART.md) | Prompts for the original twelve-portrait atlas and six-realm map, links to every `ART-*` record, the code-drawn and synthesized Mist Gate and battle-presentation notes, and the [reference-image principle](ART.md#reference-images--2026-10-20): references only from Mythseal's own committed art | `record · 2026-09-21`, entries to 2026-09-23; its reference-image principle (2026-10-20) is `current` |
 | [Classical portrait atlas](ART-CLASSICS.md) | Prompt and inspection notes for the v0.3 classical atlas | `record · 2026-09-21` |
 | [Story-map artwork](ART-STORIES.md) | Prompts for the 西遊, 封神 and 白蛇 volume maps | `record · 2026-09-22` |
 | [WX-01 production artwork](ART-WX01.md) | Prompts for four base atlases and ten special illustrations | `record · 2026-09-22` |
 | [西行 special-print studies](ART-EXPANSION.md) | Three Wukong studies (異畫, 墨卷, 天工) shown in `atelier.html`, also reused unchanged for the WX-01 Wukong AA, INK and TR printings | `record · 2026-09-22` |
 | [HL-01 art studies](ART-HL01.md) | Prompts and integrity notes for the 紅樓 preview art | `record · 2026-09-23` |
 | [LZ-01 art studies](ART-LZ01.md) | Prompts for the 聊齋 preview art, the briefs for its six later special prints and their provenance; all seven specials are bound | `record · 2026-09-23`; briefs 2026-10-10; specials generated and bound 2026-10-11 (merged in PR #8, `daf18ed`; preview allowlist only) |
+| [Onboarding, tutorial and key art](ART-ONBOARDING.md) | Planned key art (K-01), the 守渡弈者 guide figure (T-01, not the playable 渡影), the 霧隱渡口 scene (T-02), rule-tile vignettes (T-07) and a 洞府 backdrop (G-01); the provenance fields each selected image fills; what is known about ArtCraft and its terms, and the written commercial-use confirmation needed before an output goes 上架 (the store release or listing) | `proposal · 2026-10-20`; 上架 gate decided 2026-10-21; nothing briefed, generated or committed |
 
 ## Research and naming
 
@@ -178,6 +192,7 @@ explain the earlier thinking; none is an instruction to mint or sell.
 | [Classical source notes](CLASSICAL-SOURCES.md) | Primary-text anchors behind the classical characters (中文) | `record · 2026-09-21` |
 | [Naming decision and history](NAMING.md) | Why 萬象契 / Mythseal, and the earlier shortlist | `record · 2026-09-21` |
 | [Domain-check snapshot](DOMAIN-CHECKS.json) | Registry lookups behind the naming shortlist; not current availability | `record · 2026-09-21` |
+| [Habby and Supercell onboarding benchmarks](BENCHMARKS-HABBY-SUPERCELL.md) | First sessions, unlock pacing and in-game design at both companies, the monetization-pressure patterns named as such, where Clash Royale's analogy breaks, what fits Mythseal, candidate onboarding packets O1–O7 and owner decisions (中文) | `record · 2026-10-21` for the research; its Mythseal judgments and packets are `proposal · 2026-10-21`; its §8 answered by the owner the same day (agent's picks marked) |
 
 ## Keeping the library useful
 
