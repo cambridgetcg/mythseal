@@ -17,20 +17,63 @@ export function normalizePreferences(raw) {
 }
 
 // D-major pentatonic (宮 D · 商 E · 角 F# · 徵 A · 羽 B) tactile cues:
-// [startHz, endHz, durationSec, waveform, lowpassCutoffHz]
+// [startHz, endHz, durationSec, waveform, lowpassCutoffHz, optionalOvertoneHz]
 const TONES = Object.freeze({
   step: [293.66, 220.0, 0.085, 'triangle', 920],
   select: [440.0, 587.33, 0.085, 'sine', 2400],
   pill: [659.25, 587.33, 0.055, 'sine', 2800],
+  fury: [196.0, 293.66, 0.14, 'triangle', 1100],
   commit: [220.0, 146.83, 0.21, 'triangle', 680],
   reveal: [440.0, 659.25, 0.2, 'sine', 2600],
   impact: [146.83, 98.0, 0.15, 'triangle', 460],
-  win: [587.33, 880.0, 0.34, 'sine', 3000],
+  win: [587.33, 880.0, 0.34, 'sine', 3000, 1174.66],
   lose: [329.63, 293.66, 0.26, 'sine', 1200],
   draw: [369.99, 440.0, 0.24, 'sine', 1600],
   recovery: [493.88, 587.33, 0.2, 'sine', 2200],
+  packUnseal: [369.99, 587.33, 0.24, 'sine', 2800],
+  rarityCommon: [440.0, 493.88, 0.11, 'sine', 2200],
+  rarityRare: [587.33, 739.99, 0.22, 'sine', 2800],
+  rarityEpic: [587.33, 880.0, 0.36, 'sine', 3400, 1174.66],
+});
+const PILL_SCALE = Object.freeze([440.0, 493.88, 587.33, 659.25, 739.99, 880.0, 987.77, 1174.66]);
+const HAPTIC_PATTERNS = Object.freeze({
+  select: { style: 'LIGHT', ms: 8 },
+  pill: { style: 'LIGHT', ms: 6 },
+  fury: { style: 'MEDIUM', ms: 14 },
+  commit: { style: 'MEDIUM', ms: [12, 22, 16] },
+  impact: { style: 'HEAVY', ms: [22, 26, 14] },
+  packUnseal: { style: 'MEDIUM', ms: 14 },
+  rarityRare: { style: 'LIGHT', ms: 10 },
+  rarityEpic: { style: 'HEAVY', ms: [16, 26, 20] },
+  win: { style: 'MEDIUM', ms: [14, 24, 22] },
 });
 const PHASE_LABELS = { sealed: '雙方落子，準備揭曉。', bids: '仙丹揭曉。', impact: '勝負已定。', recovery: '回合效果結算。', complete: '揭曉完成。' };
+
+/** Detect unified runtime shell, OS family, and primary input posture without network or RNG. */
+export function detectPlatform(scope = globalThis) {
+  let shell = 'web';
+  try {
+    if (scope?.Capacitor?.isNativePlatform?.() === true) shell = 'capacitor';
+    else if (scope?.MythsealDesktop?.isNativePlatform?.() === true) shell = 'desktop';
+  } catch {}
+  let ua = '';
+  try { ua = String(scope?.navigator?.userAgent || ''); } catch {}
+  let desktopOs = '';
+  try { desktopOs = String(scope?.MythsealDesktop?.platform || ''); } catch {}
+  const os = desktopOs === 'darwin' ? 'macos'
+    : desktopOs === 'win32' ? 'windows'
+      : desktopOs === 'linux' ? 'linux'
+        : /iPhone|iPad|iPod/i.test(ua) ? 'ios'
+          : /Android/i.test(ua) ? 'android'
+            : /Mac OS X|Macintosh/i.test(ua) ? 'macos'
+              : /Windows/i.test(ua) ? 'windows'
+                : /Linux/i.test(ua) ? 'linux'
+                  : 'unknown';
+  let coarse = false;
+  try { coarse = scope?.matchMedia?.('(pointer: coarse)')?.matches === true; } catch {}
+  const input = shell === 'capacitor' || coarse ? 'touch' : 'pointer';
+  return { shell, os, input };
+}
 
 export function createExperienceController({ storage, document, window, onPreferencesChange } = {}) {
   let preferences;
@@ -150,16 +193,29 @@ export function createExperienceController({ storage, document, window, onPrefer
     unlocked = true;
     return resumeExisting();
   }
-  function cue(kind) {
-    const tone = TONES[kind];
-    if (!tone || !audioAllowed() || preferences.effects === 0 || context?.state !== 'running') return false;
+  function haptic(kind) {
+    const spec = HAPTIC_PATTERNS[kind];
+    if (!spec || destroyed || reducedMotion() || hidden()) return false;
+    try {
+      const capHaptics = window?.Capacitor?.Plugins?.Haptics;
+      if (typeof capHaptics?.impact === 'function') {
+        Promise.resolve(capHaptics.impact({ style: spec.style })).catch(() => {});
+        return true;
+      }
+      if (typeof window?.navigator?.vibrate === 'function') {
+        return window.navigator.vibrate(spec.ms) !== false;
+      }
+    } catch {}
+    return false;
+  }
+  function playOscillator(from, to, duration, type, cutoff, peak = 0.16, delay = 0) {
     let source, filter = null, gain;
     try {
       while (voices.size >= 6) stopVoice(voices.values().next().value);
-      const [from, to, duration, type, cutoff] = tone, now = context.currentTime;
+      const now = context.currentTime + delay;
       source = context.createOscillator(); gain = context.createGain();
       source.type = type; source.frequency.setValueAtTime(from, now); source.frequency.exponentialRampToValueAtTime(to, now + duration);
-      gain.gain.setValueAtTime(0.0001, now); gain.gain.exponentialRampToValueAtTime(0.16, now + 0.01);
+      gain.gain.setValueAtTime(0.0001, now); gain.gain.exponentialRampToValueAtTime(peak, now + 0.01);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
       if (cutoff && typeof context.createBiquadFilter === 'function') {
         filter = context.createBiquadFilter();
@@ -178,6 +234,23 @@ export function createExperienceController({ storage, document, window, onPrefer
       else { try { source?.stop(); } catch {} disconnect([source, filter, gain].filter(Boolean)); }
       return false;
     }
+  }
+  function cue(kind, options = null) {
+    const tone = TONES[kind];
+    if (!tone) return false;
+    haptic(kind);
+    if (!audioAllowed() || preferences.effects === 0 || context?.state !== 'running') return false;
+    let [from, to, duration, type, cutoff, overtone] = tone;
+    if (kind === 'pill' && Number.isFinite(options?.step) && options.step >= 0) {
+      const idx = Math.min(PILL_SCALE.length - 1, Math.floor(options.step * (PILL_SCALE.length - 1) / 12));
+      from = PILL_SCALE[idx];
+      to = PILL_SCALE[Math.min(PILL_SCALE.length - 1, idx + 1)] * 0.94;
+    }
+    const ok = playOscillator(from, to, duration, type, cutoff, 0.16, 0);
+    if (ok && overtone && voices.size < 6) {
+      playOscillator(to, overtone, duration * 0.75, 'sine', cutoff, 0.09, 0.055);
+    }
+    return ok;
   }
   function setScene(active) { if (destroyed) return; scene = active === true; syncAmbience(); }
 
@@ -269,5 +342,5 @@ export function createExperienceController({ storage, document, window, onPrefer
     try { Promise.resolve(context?.close()).catch(() => {}); } catch {}
     context = null; master = null; effects = null;
   }
-  return { getPreferences, setPreferences, reducedMotion, unlockAudio, cue, setScene, reveal, finishReveal, destroy };
+  return { getPreferences, setPreferences, reducedMotion, unlockAudio, cue, haptic, setScene, reveal, finishReveal, destroy };
 }
