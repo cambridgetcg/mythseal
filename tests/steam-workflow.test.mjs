@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 
-const workflow = readFileSync(new URL('../.github/workflows/steam.yml', import.meta.url), 'utf8');
+const workflow = readFileSync(new URL('../.github/workflows/steam.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 test('runs only on manual dispatch (dry by default) or steam-v* tags', () => {
   assert.match(workflow, /on:\n  workflow_dispatch:\n    inputs:\n      upload:\n[\s\S]*?type: boolean\n        default: false/);
@@ -58,6 +58,13 @@ test('decoded signing keys and SteamCMD session config are removed even when a s
 test('only a tag push or explicit upload input turns SteamPipe uploading on', () => {
   assert.match(workflow, /\n  STEAM_UPLOAD: \$\{\{ github\.event_name == 'push' \|\| inputs\.upload == true \}\}\n/);
   assert.equal(workflow.match(/STEAM_UPLOAD:/g)?.length, 1);
+});
+
+test('build-win disables git autocrlf before checkout so Windows assetsManifestSHA256 matches POSIX', () => {
+  const win = workflow.slice(workflow.indexOf('\n  build-win:\n'), workflow.indexOf('\n  build-mac:\n'));
+  const crlfIdx = win.indexOf('git config --global core.autocrlf false');
+  const checkoutIdx = win.indexOf('Check out source');
+  assert.ok(crlfIdx > 0 && crlfIdx < checkoutIdx, 'autocrlf=false must run before checkout');
 });
 
 test('macOS and Linux depots preserve symlinks via tar and steampipe verifies parity before VDF and upload', () => {

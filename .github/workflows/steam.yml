@@ -41,6 +41,9 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
+      - name: Preserve LF line endings for cross-OS manifest parity
+        shell: pwsh
+        run: git config --global core.autocrlf false
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -59,8 +62,9 @@ jobs:
         run: node tools/steam-release.mjs preflight build
       - name: Install root tooling
         run: npm ci
-      - name: Run deterministic suites
-        run: npm test
+      - name: Run Windows Steam and desktop suites
+        # Full POSIX test suite runs on build-linux, build-mac and Prototype checks.
+        run: node --test tests/desktop-shell.test.mjs tests/steam-release.test.mjs tests/steam-workflow.test.mjs
       - name: Build offline native bundle
         run: npm run build:native
       - name: Install desktop shell tooling
@@ -81,7 +85,7 @@ jobs:
           if-no-files-found: error
 
   build-mac:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     environment: steam-store
     # Secrets are scoped only to signing/notarization steps, never npm, tests or packaging.
