@@ -1584,6 +1584,39 @@ disables cloud upload for new clients, so the owner decides.
     these sizes was not checked. Decide at A0, before Phase A (§5): ship with
     the fault documented (the A7 release notes then name it), or fix it
     first, which is new work: vertical fit below 701 px was outside N1.
+    **2026-10-15 addendum:** a local CSS fix exists on
+    `n2/landscape-short-phones` (from `998b614`), left uncommitted and **pending
+    review**. It extends the short-landscape tier below 701px and adds narrow
+    panel layouts plus `npm run test:landscape` for all five sizes with and
+    without safe-area insets. The 603 Node tests pass; the sandbox could not
+    start a loopback server or either browser, so rendered acceptance and the
+    baseline negative-control failure are still unverified. This is not a
+    resolved release gate or a deployed fix. See the new dated
+    [navigation note](NAVIGATION.md#short-landscape-below-701px--2026-10-15-pending-review)
+    and [handover](HANDOVER.md#narrow-landscape-scene-fix--2026-10-15-pending-review).
+    **2026-10-15 review follow-up (round 3):** Claude subsequently verified
+    round 2 in both browser engines, including the negative control and wider
+    regressions; see [VALIDATION](VALIDATION.md#landscape-scenes--2026-10-15-rounds-2-and-3).
+    The branch now also contains fixes from the three-lens review (resume
+    states, readable packs/chapters, quests, roster captions, reward tickets
+    and narrow fallbacks) plus expanded checks. These later edits are still
+    **pending browser verification and review**. The pre-existing WX-01 odds
+    dialog pager overlap at 568×320 / 667×331 with 0/47/21/47px insets remains
+    a known limit (L11); [NAVIGATION](NAVIGATION.md#landscape-review-follow-up--2026-10-15-round-3-pending-review)
+    records its scope. The fix is not merged, deployed or a resolved release gate.
+    **2026-10-15 browser follow-up (round 4):** Claude's round-3 regression
+    smokes passed in both engines, but the expanded `test:landscape` failed.
+    Its soft-assert full run stopped at 568×276 without insets before the
+    subsequent inset cases. Four follow-up CSS fixes now address the stage
+    list's unbounded height, the activity tabs' close-button overlap, clipped
+    regular-pack text at 701×390, and the covered rewards ticket action at
+    701×390 with insets. Assertions are unchanged. Node **606/606**, build and
+    content audit pass locally; these changes remain uncommitted and **pending
+    browser verification and review**. See
+    [VALIDATION](VALIDATION.md#landscape-scenes--2026-10-15-round-4) for Claude's
+    measured results and [NAVIGATION](NAVIGATION.md#landscape-browser-follow-up--2026-10-15-round-4-pending-review)
+    for the fixes. L11 remains a known limit; this is not a resolved release
+    gate or a deployment.
 18. **Vertical fit on portrait phones** (G11; added 2026-10-13, review round
     2). N1 recorded this limit as well and did not fix it
     ([NAVIGATION.md:422-449](NAVIGATION.md), Limits; the M5.1

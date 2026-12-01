@@ -408,6 +408,139 @@ not change.
 **Not run:** the other `test:*` browser suites, Firefox, a physical phone,
 VoiceOver or TalkBack, a human player, any hosted service.
 
+## Landscape scenes · 2026-10-15 (round 4)
+
+Follow-up on the uncommitted `n2/landscape-short-phones` tree from `998b614`.
+The earlier dated records below remain as written.
+
+**Claude's round-3 browser results:** `test:viewport`, `test:shell`,
+`test:battle-table`, `test:back`, `test:coach`, `test:expansion`, `test:wx01`,
+`test:saves` and `test:commands` passed in Chromium and WebKit. Claude also
+reported passing Node tests, build and `audit:content`. **The expanded
+`test:landscape` failed in both engines.** Its activity preparation tab check
+found the close button covering 戰利品 at every tested size. The scratch
+soft-assert runs continued past that fault but stopped when the campaign
+loaner stage was covered by the dock at **568×276 without insets**. Subsequent
+inset cases in that full run were not reached; this was not a completed matrix.
+
+The supplied `soft-r3/<engine>-<size>-<new|base>.json` files (Claude Code
+session `b0e59840`) contain the following counts of individual failure
+messages, including repeated checks after paging or a dock return:
+
+| Soft-assert case | Round-3 CSS | `998b614` CSS |
+| --- | ---: | ---: |
+| Chromium, 701×390 | 17 | 53 |
+| WebKit, 701×390 | 17 | 41 |
+| Chromium and WebKit, 932×430, each | 8 | 20 |
+
+The WebKit 701×390 baseline count above comes from the supplied JSON; the
+handoff's summary used 53. A soft-run process exit of zero does not mean its
+assertions passed. At 701×390, the regular packs' text was clipped with both
+inset sets, and the rewards ticket action was covered by a paragraph with
+0/47/21/47px insets. Those faults and the activity tab overlap also occurred
+with baseline CSS. The 568×276 stage overflow was introduced by round 3.
+
+**Round-4 implementation and local checks:** `expansion.css` now stretches
+lists into their side-pager row, reserves space beside nested dialog tabs for
+the close button, places regular-pack odds in the second column throughout
+short landscape, and puts the rewards ticket footer beside the ticket at
+wider sizes too. Smoke checks and fixtures are unchanged. The CSS SHA-256 is
+`bf1d7538010440904ea3abebf44a6d1d5ab98b4f17544b12fa9a9313ae5a9ae7`.
+`node --test tests/*.test.mjs` passed **606/606**; the focused mobile-shell
+tests passed **14/14**. Both smoke syntax checks, `npm run build` and
+`npm run audit:content` passed. The build contains **90 public files**, with
+manifest `79dbff79dc3daeee29786853ff3edb951f1f67e36d29dbd954d96e80ac8abc95`.
+
+**Pending:** Claude's browser rerun of these four fixes, including the full
+size/inset matrix and baseline negative control. Codex did not retry the
+server or browsers after the recorded sandbox bind/launch failures; this
+round made no network call. Earlier browser passes apply to the earlier CSS.
+The deferred L11 odds-dialog pager overlap at 568×320 / 667×331 with insets,
+modal/text fit below 320px, physical devices and hosting remain outside a
+passing claim. No public file, dependency, service or migration was added.
+
+## Landscape scenes · 2026-10-15 (rounds 2 and 3)
+
+Branch **`n2/landscape-short-phones`**, based on **`998b614`**, uncommitted.
+This is local evidence for RELEASE-NEXT §12 item 17, not CI, a physical-device
+check or a hosted release. No service, save migration or allowlist change.
+Two existing allowlisted stylesheets change; no new public file is added.
+
+**Round 2 — reported by Claude, before the round-3 edits.** Claude's handoff
+on 2026-10-15 records real system-Chrome and Playwright-WebKit runs on loopback,
+using mobile emulation and synthetic saves. Codex did not run those browsers
+inside its sandbox. At the start of round 3 the reviewed CSS fingerprints were
+`expansion.css` SHA-256
+`cde66bb2a2ad66122be692bfa2f034e435a9cb03229e7fec0a7f834093a4f16f`
+and `scene-navigation.css` SHA-256
+`e0e1178b43e51ebe24d35ffa9be9cec5d960f31a4d8669d9311a84f205063574`.
+The then-current landscape smoke SHA-256 was
+`eab28e29ce5587146c7cfeaf22edb980609021cd33173283ac991dc082aa1d4f`.
+
+| Reported round-2 check | Result |
+| --- | --- |
+| `test:landscape`, Chromium and WebKit; 667×375, 640×360, 568×320, 700×390, 667×331; zero and top/right/bottom/left 0/47/21/47px insets | Pass |
+| `LANDSCAPE_CSS_REF=998b614`, both engines | Expected failure on the initial WX-01 `buy-pack` control |
+| `LANDSCAPE_SIZE=701x390`, `844x390`, `932x430`, both engines | Pass |
+| `test:viewport`, `test:shell`, `test:battle-table`, `test:back`, `test:coach`, `test:expansion`, `test:wx01`, `test:saves`, `test:commands`, both engines | Pass |
+| `node --test tests/*.test.mjs`; build; `audit:content` | 603/603; pass; pass |
+
+Claude then reported 19 findings from cascade, screenshot/readability and
+smoke/documentation reviews, each checked by two independent verifiers. Those
+findings exposed states and text the old smoke did not measure; the passes
+above do not imply those unmeasured paths were clean. Review source:
+`landscape-review-r1.md`, Claude Code session `b0e59840`, supplied with the task.
+
+**Round 3 — Codex sandbox checks.** macOS Darwin 25.6.0, Node 26.0.0,
+Python 3.14.6. `node --test tests/*.test.mjs` passed **606/606**, including
+three new mobile-shell guards. The focused mobile-shell tests, both smoke
+syntax checks, `npm run build`, `npm run audit:content` and `git diff --check`
+passed. The build still contains **90 public files**. Temporary-copy mutation
+checks returned the expected test failure when either scene-navigation width
+gate was restored, the compact tier was removed, or the ≤349px wrap was removed.
+Synthetic resume fixtures were exercised in Node: pending practice, unrevealed
+WX-01 receipt and activity supply; the campaign loaner is unlocked and the
+following stage remains locked. These are source/fixture checks, not layout
+measurements.
+
+The final round-3 CSS has `expansion.css` SHA-256
+`f7b2686b9bb179a26718b3923d719b2655512e13db84b46dfcbcce74ff29dd5c`;
+`scene-navigation.css` retains the round-2 fingerprint above. The final local
+build manifest is
+`2c2e327fba439786833b66f686535a46fe4cd14d78b4adb0bdfc8fba3939c683`.
+The 14 focused mobile-shell tests and both smoke syntax checks were repeated
+after the last CSS edits and passed. A source comparison also confirmed every
+previously committed line in the four edited documents remains in order.
+
+`python3 tools/serve.py --port 4211` exited **1** with
+`Could not find a free local port.` The sandbox remains unable to serve the
+page; no browser workaround was attempted. **No round-3 browser smoke or
+negative control ran here.** Claude must rerun the expanded landscape matrix,
+its baseline failure, wider regressions and the round-2 regression suites on
+the new tree. Earlier sandbox launch failures remain historical observations.
+
+The new smoke defaults to the five contract sizes plus **568×276**, each with
+both inset sets. It adds all three resume-strip states, a combined receipt and
+pending case at 568×320 with insets, lobby and arena-path controls, quest pages,
+reward tickets and activity roster text. Main scene pages/dock returns run
+once; resume fixtures inspect each module's first page to avoid multiplying
+the entire list walk. Full prose and modal assertions run at the original
+five sizes; the sub-300px case covers scene controls and resume pressure.
+Additional scene/control cases are `LANDSCAPE_SIZE=701x300` / `740x300` /
+`844x300` / `732x280`, and
+390×300 / 320×300 fallback checks without insets. Transparent controls and
+disabled-control footprints are checked, but this is still a bounded fixture
+suite, not a claim to detect every way CSS can hide content.
+
+**Deferred L11:** the WX-01 odds dialog's 明白了 overlaps 下頁 at **568×320
+and 667×331 with 0/47/21/47px insets**, in both engines on round 2 and baseline
+`998b614`. It needs a separate dialog table/footer change. The expanded smoke
+checks its entry link but does not claim the dialog pager passes. Modal/text
+fit below 320px, other unlisted window sizes, physical phones and live hosting
+remain unverified. Portrait collection/list fit is still item 18. Finding-by-
+finding layout changes are in
+[NAVIGATION](NAVIGATION.md#landscape-review-follow-up--2026-10-15-round-3-pending-review).
+
 ## v0.6.0 integration · 2026-10-13
 
 Branch `docs/v060-integration`, from `origin/main` **`0281798`** (PR #15's
