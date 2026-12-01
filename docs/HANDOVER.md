@@ -197,6 +197,79 @@ deployed.
 - **Open:** `home-next`'s copy (a primary and an alternative are in
   TUTORIAL-T1), and whether 七日弈緣 should follow 今日落子.
 
+## Narrow landscape scene fix · 2026-10-15 (pending review)
+
+`n2/landscape-short-phones`, based on `998b614`, contains an **uncommitted local
+fix**, pending Claude's review, for RELEASE-NEXT §12 item 17. Nothing was
+committed, pushed or deployed. The earlier dated records below stay as written.
+
+The scene/expansion compact tier now applies to landscape frames up to 500px
+high, including widths below 701px. A narrow tier reduces decorative space and
+column widths, keeps the market's seven tabs on one row and pages merchant
+stock one column at a time. All controls retain 44px targets. Long chapter
+prose can scroll in its own cell while the travel action stays separate. No
+engine, AI, save format, artwork, new public file, runtime dependency, Back handler
+or safe-area definition changed. Details and the acceptance matrix are in
+[NAVIGATION](NAVIGATION.md#short-landscape-below-701px--2026-10-15-pending-review).
+
+`npm run test:landscape` adds mobile Chromium (system Chrome) and WebKit
+acceptance at all five reported sizes, with zero insets and 0/47/21/47px insets.
+It covers WX-01 purchase visibility, every module/tab/list page in world,
+arena and market, campaign notes, pack variants and module retention through
+the dock. `LANDSCAPE_CSS_REF=998b614` provides a read-only baseline CSS negative
+control; it should fail on the hidden WX-01 buy button, but this remains to run.
+
+**Checked locally:** 603/603 Node tests. **Blocked in this sandbox:** the
+loopback server could not bind and both browser engines aborted at launch, so
+there are no rendered measurements or screenshots from this change. Claude
+must run the new smoke, its baseline negative control, and `test:viewport`,
+`test:shell`, `test:battle-table`, `test:back` and `test:expansion` in both engines
+on a loopback server (this task uses only ports 4211–4219). Include 701×390 and
+932×430 alongside 844×390, portrait regressions, Q0 no-scroll and N1 safe areas.
+Physical devices remain untested. No service, migration or allowlist change.
+
+## Landscape review follow-up · 2026-10-15 (round 3, pending review)
+
+The preceding note describes the first sandbox attempt. **Claude verified
+round 2 in Chromium and WebKit**, including the baseline failure and wider
+regressions, and the previously owed smokes. The authoritative check record is
+[VALIDATION](VALIDATION.md#landscape-scenes--2026-10-15-rounds-2-and-3).
+
+Round 3 remains uncommitted on `n2/landscape-short-phones`, from `998b614`.
+It handles resume-strip height, regular-pack text, chapter travel/footnote
+overlap, activity captions, quests, reward tickets and narrow lobby/tab
+fallbacks. The height-based compact tier also addresses the old 701px width
+cliff. Smoke coverage includes the three resume states, scene-level actions,
+modal paths and a 568×276 toolbar case; static guards and shell assertions
+cover the former gaps. See [NAVIGATION](NAVIGATION.md#landscape-review-follow-up--2026-10-15-round-3-pending-review)
+for finding numbers, coverage boundaries and the deferred **L11 odds-dialog
+pager overlap at 568×320 / 667×331 with insets**.
+
+Two existing **public stylesheets changed** (`scene-navigation.css` and
+`expansion.css`); no public-file allowlist entry, service or migration changed.
+Codex's round-3 loopback server still could not bind, so Claude must rerun the
+expanded browser matrix and review the new CSS. Prior round-2 browser passes
+do not validate these later edits. No commit, push, deployment or hosted check.
+
+## Landscape browser follow-up · 2026-10-15 (round 4, pending review)
+
+Claude's round-3 browser runs passed the nine regression smokes in both
+engines, plus Node/build/content checks, but **`test:landscape` failed**. The
+soft-assert full run stopped on the loaner stage at 568×276 without insets;
+subsequent inset cases did not run. The separate 701×390 and 932×430 results
+also exposed pre-existing close-button, regular-pack and reward-ticket faults.
+Counts and evidence boundaries are in
+[VALIDATION](VALIDATION.md#landscape-scenes--2026-10-15-round-4).
+
+Round 4 changes only the existing public `expansion.css` at runtime: bounded
+side-pager list height, close-button clearance for nested tabs, wider regular
+pack odds columns, and a side-by-side reward ticket/footer. Smoke assertions
+are unchanged. The 606 Node tests, 14 focused guards, smoke syntax, build and
+content audit pass locally; browser verification of this edit remains owed.
+The prior sandbox server/browser failures were not worked around or retried.
+No commit, network call, new public file, dependency, service or migration.
+The L11 odds-dialog pager limit remains as recorded above.
+
 ## v0.6.0 integration checkpoint · 2026-10-13 (local only)
 
 Documentation integration on the branch **`docs/v060-integration`**, from
