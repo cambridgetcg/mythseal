@@ -70,7 +70,10 @@ jobs:
       - name: Install desktop shell tooling
         run: npm --prefix desktop ci
       - name: Package Windows x64 depot
-        run: npm --prefix desktop run pack:win
+        shell: pwsh
+        run: |
+          $v = (node tools/steam-release.mjs version).Trim()
+          npm --prefix desktop run pack:win -- -c.extraMetadata.version=$v
       - name: Archive Windows depot
         shell: pwsh
         run: |
@@ -125,7 +128,7 @@ jobs:
       - name: Package macOS Universal depot
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm --prefix desktop run pack:mac
+        run: npm --prefix desktop run pack:mac -- -c.extraMetadata.version="$(node tools/steam-release.mjs version)"
       - name: Run real Electron desktop smoke check
         run: node tools/desktop-smoke.mjs --app build/desktop/mac-universal/Mythseal.app/Contents/MacOS/Mythseal
       - name: Sign and notarize macOS app
@@ -216,7 +219,7 @@ jobs:
       - name: Install desktop shell tooling
         run: npm --prefix desktop ci
       - name: Package Linux x64 depot
-        run: npm --prefix desktop run pack:linux
+        run: npm --prefix desktop run pack:linux -- -c.extraMetadata.version="$(node tools/steam-release.mjs version)"
       - name: Archive Linux depot preserving permissions and symlinks
         run: |
           mkdir -p build/steam-artifacts
