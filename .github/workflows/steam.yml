@@ -70,10 +70,8 @@ jobs:
       - name: Install desktop shell tooling
         run: npm --prefix desktop ci
       - name: Package Windows x64 depot
-        shell: pwsh
-        run: |
-          $v = (node tools/steam-release.mjs version).Trim()
-          npm --prefix desktop run pack:win -- -c.extraMetadata.version=$v
+        shell: bash
+        run: npm --prefix desktop run pack:win -- -c.extraMetadata.version="$(node tools/steam-release.mjs version)"
       - name: Archive Windows depot
         shell: pwsh
         run: |
