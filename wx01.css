@@ -1,32 +1,65 @@
 /* Printing treatment is independent from character rarity and faction. */
-.card[data-treatment]:not([data-treatment="base"]) .card-art { inset: 3px; }
-.card[data-treatment]:not([data-treatment="base"]) .card-shade { inset: 3px; }
-.print-ornament { position:absolute; inset:0; z-index:2; pointer-events:none; color:#d8c28f; }
-.print-ornament svg { width:100%; height:100%; fill:none; stroke:currentColor; stroke-width:1.2; }
-.print-treatment-mark { position:absolute; right:9px; top:27%; z-index:3; display:flex; flex-direction:column; align-items:center; gap:2px; padding:4px; border:1px solid #bfa77170; background:#10241ddd; color:#dbc68f; line-height:1; pointer-events:none; }
-.print-treatment-mark>span { font:13px/1.2 var(--serif); }
-.print-treatment-mark>small { font:7px/1.4 var(--sans); letter-spacing:1px; }
-.card[data-treatment="aa"] .card-rarity-frame { border-color:transparent; }
-.card[data-treatment="aa"] .card-rarity-frame::before,.card[data-treatment="aa"] .card-rarity-frame::after { display:none; }
-.card[data-treatment="aa"] { border-color:#b7ac7a; }
-.card[data-treatment="leader"] .print-ornament { inset:7px; border:1px solid #d3bf8b90; border-radius:48% 48% 4px 4px; }
-.card[data-treatment="leader"] .print-treatment-mark { border-radius:40% 40% 2px 2px; padding:6px 4px; background:#213c2cf0; }
-.card[data-treatment="ink"] { --paper:#242d25; background:#e6dfc8; color:#242d25; border-color:#b3aa8d; }
-.card[data-treatment="ink"] .card-shade { background:linear-gradient(180deg,#ede8d580,transparent 28%,#eee8d519 45%,#ede6d9f0 73%,#ede6d9 100%); }
-.card[data-treatment="ink"] .card-name,.card[data-treatment="ink"] .card-stat strong { color:#222e27; text-shadow:none; }
-.card[data-treatment="ink"] .card-title,.card[data-treatment="ink"] .card-stat,.card[data-treatment="ink"] .card-skill,.card[data-treatment="ink"] .card-bonus { color:#3b4a3c; }
-.card[data-treatment="ink"] .card-divider { background:linear-gradient(90deg,#53604b88,transparent); }
-.card[data-treatment="ink"] .print-treatment-mark { color:#8e3327; border-color:#9c3e2a; background:#eee6d5ee; }
-.card[data-treatment="ink"] .print-ornament { inset:6px; border:1px solid #494d3444; }
-.card[data-treatment="ink"] .card-faction-rarity { background:#11251deb; padding:2px 3px; border-radius:2px; }
-.card[data-treatment="treasure"] { background:#0b1714; border-color:#c5a365; }
-.card[data-treatment="treasure"] .card-art { inset:8px; }
-.card[data-treatment="treasure"] .card-rarity-frame { border-color:#9d7b4466; }
-.card[data-treatment="treasure"] .print-ornament { color:#aa874c; opacity:.8; }
-.card[data-treatment="treasure"] .print-treatment-mark { background:#151c17f5; color:#e2c684; border:3px double #b39353; }
-.enemy-hand .print-treatment-mark,.prep-deck-strip .print-treatment-mark { right:7px; padding:2px; }
+.card[data-treatment]:not([data-treatment="base"]) .card-art { inset: 2px; border-radius: 4px; }
+.card[data-treatment]:not([data-treatment="base"]) .card-shade { inset: 2px; border-radius: 4px; }
+.print-ornament { position:absolute; inset:0; z-index:2; pointer-events:none; color:#dfc78e; }
+.print-ornament svg { width:100%; height:100%; display:block; fill:none; stroke:currentColor; stroke-width:1.15; }
+.print-treatment-mark { position:absolute; right:10px; top:22%; z-index:4; display:flex; flex-direction:column; align-items:center; gap:2px; padding:4px 5px; border:1px solid #cdb47a7a; border-radius:2px; background:#0b1c16de; color:#e5cf97; line-height:1; pointer-events:none; box-shadow:0 3px 10px #00000059; }
+.print-treatment-mark>span { font:12px/1.2 var(--serif); }
+.print-treatment-mark>small { font:6.5px/1.3 var(--sans); letter-spacing:1.1px; opacity:.88; }
+
+/* 異畫 AA: full-bleed breathing canvas framed only by perimeter cloud fillets */
+.card[data-treatment="aa"] { border-color:#c9bb86; box-shadow:0 8px 24px #00000073, inset 0 1px 0 #f4e6be40; }
+.card[data-treatment="aa"] > .card-rarity-frame { opacity:0; }
+.card[data-treatment="aa"] .card-copy { left:16px; right:16px; bottom:15px; }
+.card[data-treatment="aa"] .card-shade { background:linear-gradient(180deg,#06161466 0%,transparent 22%,transparent 58%,#0716149c 76%,#061311e8 90%,#06110ffa 100%); }
+.card[data-treatment="aa"] .print-ornament { color:#e4d3a0; opacity:.88; }
+
+/* 領契 LAA: sovereign shrine pillars & keystone crown, never crossing top labels */
+.card[data-treatment="leader"] { border-color:#d4bc84; box-shadow:0 8px 24px #00000078, inset 0 1px 0 #f8e9be45; }
+.card[data-treatment="leader"] > .card-rarity-frame { opacity:0; }
+.card[data-treatment="leader"] .print-ornament { color:#e2ca90; opacity:.9; }
+.card[data-treatment="leader"] .print-treatment-mark { border-radius:9px 9px 2px 2px; padding:6px 5px 4px; background:linear-gradient(180deg,#21382cf2,#112219f2); border-color:#d5bc8399; }
+
+/* 墨卷 INK: hand-mounted warm xuan paper + authentic carved vermilion stone chop */
+.card[data-treatment="ink"] { --paper:#222c25; background:#e7dec5; color:#222c25; border:2px solid #cfc29d; box-shadow:0 8px 22px #00000066, inset 0 0 0 1px #f8f1dd; }
+.card[data-treatment="ink"] .card-art { inset:5px; border-radius:1px; }
+.card[data-treatment="ink"] .card-shade { inset:5px; border-radius:1px; background:linear-gradient(180deg,#ede6d178 0%,transparent 22%,transparent 52%,#ece4cfcc 73%,#e8dfc8f7 87%,#e7dec5 100%); }
+.card[data-treatment="ink"] > .card-rarity-frame { inset:5px; border:1px solid #49493447; background:none; box-shadow:inset 0 0 0 3px transparent, inset 0 0 0 4px #4949341c; border-radius:1px; }
+.card[data-treatment="ink"] > .card-rarity-frame::before,
+.card[data-treatment="ink"] > .card-rarity-frame::after { display:none; }
+.card[data-treatment="ink"] .card-faction-rarity { background:#f1ead6dc; border-color:#8f37284a; box-shadow:0 1px 4px #0000001a; }
+.card[data-treatment="ink"] .faction-label { color:#7a2e22; text-shadow:none; }
+.card[data-treatment="ink"] .card-rarity-badge { background:#8e2e2214; border-color:#8e2e2266; color:#7a2e22; }
+.card[data-treatment="ink"] .stars { background:#f1ead6dc; color:#7a5624; text-shadow:none; border:1px solid #7a56242e; }
+.card[data-treatment="ink"] .card-name,
+.card[data-treatment="ink"] .card-stat strong { color:#1f2822; text-shadow:0 0 10px #ece4cf; }
+.card[data-treatment="ink"] .card-title,
+.card[data-treatment="ink"] .card-stat,
+.card[data-treatment="ink"] .card-skill,
+.card[data-treatment="ink"] .card-bonus { color:#3d493c; text-shadow:0 0 8px #ece4cf; }
+.card[data-treatment="ink"] .card-stat+.card-stat:before { background:#4b564345; }
+.card[data-treatment="ink"] .card-divider { background:linear-gradient(90deg,#595d477a,#595d4724 68%,transparent); }
+.card[data-treatment="ink"] .print-ornament { display:none; }
+.card[data-treatment="ink"] .print-treatment-mark { right:11px; top:20%; padding:5px 5px 4px; background:#8e2c21f0; color:#f4ebd6; border:1px solid #a84234; box-shadow:inset 0 0 0 1.5px #f4ebd65c, 0 3px 8px #2b0f0a4d; transform:rotate(2deg); border-radius:2px; }
+.card[data-treatment="ink"] .print-treatment-mark>small { color:#f0dcc4; opacity:.9; }
+
+/* 天工 TR: antique black lacquer inlaid with burnished gold key-fret & ruyi filigree */
+.card[data-treatment="treasure"] { background:#08110e; border:1.5px solid #cfa962; box-shadow:0 10px 28px #0000008c, inset 0 1px 0 #ffefc459, inset 0 0 0 2px #09120f, inset 0 0 0 3px #b7904966; }
+.card[data-treatment="treasure"] .card-art { inset:6px; border-radius:2px; }
+.card[data-treatment="treasure"] .card-copy { left:17px; right:17px; bottom:16px; }
+.card[data-treatment="treasure"] .card-shade { inset:6px; border-radius:2px; background:linear-gradient(180deg,#060c0a8a 0%,transparent 24%,transparent 54%,#070e0cc4 74%,#070d0bf2 88%,#060b09fc 100%); }
+.card[data-treatment="treasure"] > .card-rarity-frame { opacity:0; }
+.card[data-treatment="treasure"] .print-ornament { color:#d6b164; opacity:.92; }
+.card[data-treatment="treasure"] .card-name { color:#f2da9e; letter-spacing:4px; }
+.card[data-treatment="treasure"] .card-title { color:#cfb171; }
+.card[data-treatment="treasure"] .card-stat strong { color:#f3dca2; }
+.card[data-treatment="treasure"] .print-treatment-mark { background:linear-gradient(160deg,#1c1a12f5,#0d120ef7); color:#efd28c; border:2px double #c9a459; box-shadow:0 4px 12px #0000007a, inset 0 1px 0 #ffeab540; }
+
+.enemy-hand .print-treatment-mark,.prep-deck-strip .print-treatment-mark { right:7px; padding:2px 3px; }
 .enemy-hand .print-treatment-mark>span,.prep-deck-strip .print-treatment-mark>span { font-size:9px; }
 .enemy-hand .print-treatment-mark>small,.prep-deck-strip .print-treatment-mark>small { display:none; }
+.enemy-hand .card-stat+.card-stat,.prep-deck-strip .card-stat+.card-stat { padding-left:9px; }
+.enemy-hand .stars,.prep-deck-strip .stars { padding:0; background:none; }
 
 .bag-print-label { display:block; font-size:10px; color:#c5ba98; line-height:1.65; margin:5px 0 9px; overflow-wrap:anywhere; }
 .bag-leader-choice { display:flex; align-items:center; gap:18px; padding:19px 0; margin:15px 0; border-block:1px solid var(--line); }
@@ -111,22 +144,24 @@
 .pack-opening-status { min-height:23px; color:#c9bc93!important; font-size:11px!important; margin:15px 0!important; }
 .pack-opening-scene { position:relative; isolation:isolate; display:grid; place-items:center; min-height:340px; padding:25px 0 35px; }
 .pack-opening-orbit { position:absolute; z-index:-1; width:280px; height:280px; border:1px solid #b6a46a3a; border-radius:50%; box-shadow:0 0 0 13px #bca66604,0 0 0 14px #bca66620; }
-.pack-sealed-box { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; width:170px; aspect-ratio:3/4; min-height:44px; padding:20px; border:3px double #c1a467; border-radius:5px; background:radial-gradient(ellipse at 50% 30%,#46533877,transparent 60%),repeating-linear-gradient(125deg,#cdb88205 0,#cdb88205 1px,transparent 1px,transparent 5px),#142c21; box-shadow:10px 12px 0 #091b13,11px 13px 0 #ad92584d,0 25px 35px #0005; color:#decca0; }
-.pack-sealed-box::before { content:""; position:absolute; inset:8px; border:1px solid #a48c5759; pointer-events:none; }
-.pack-seal-title { font:30px/1.5 var(--serif); letter-spacing:8px; padding-left:8px; }
-.pack-seal-glyph { display:grid; place-items:center; position:absolute; width:44px; height:50px; top:44%; right:-24px; border:3px double #dbc391; background:#294030; font:25px var(--serif); transition:opacity 140ms,transform 140ms; }
-.pack-sealed-box small { color:#abbd9e; font-size:10px; margin-top:20px; letter-spacing:2px; }
+.pack-sealed-box { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; width:180px; aspect-ratio:3/4; min-height:44px; padding:20px; border:2px solid #d4b878; border-radius:6px; background:radial-gradient(ellipse at 50% 34%,#566b437a,transparent 62%),repeating-linear-gradient(125deg,#dfc98e08 0,#dfc98e08 1px,transparent 1px,transparent 6px),linear-gradient(160deg,#1a3629,#0d1f17); box-shadow:10px 12px 0 #091811,11px 13px 0 #c9ad6c52,0 24px 44px #0008,inset 0 1px 0 #f7e6b540; color:#e9d6a5; }
+.pack-sealed-box::before { content:""; position:absolute; inset:8px; border:1px solid #c9af7370; border-radius:2px; pointer-events:none; background:linear-gradient(#d8bd83,#d8bd83) top left/12px 1.5px no-repeat,linear-gradient(#d8bd83,#d8bd83) top left/1.5px 12px no-repeat,linear-gradient(#d8bd83,#d8bd83) top right/12px 1.5px no-repeat,linear-gradient(#d8bd83,#d8bd83) top right/1.5px 12px no-repeat,linear-gradient(#d8bd83,#d8bd83) bottom left/12px 1.5px no-repeat,linear-gradient(#d8bd83,#d8bd83) bottom left/1.5px 12px no-repeat,linear-gradient(#d8bd83,#d8bd83) bottom right/12px 1.5px no-repeat,linear-gradient(#d8bd83,#d8bd83) bottom right/1.5px 12px no-repeat; }
+.pack-seal-title { font:30px/1.5 var(--serif); letter-spacing:8px; padding-left:8px; text-shadow:0 2px 10px #020b0880; }
+.pack-seal-glyph { display:grid; place-items:center; position:absolute; width:46px; height:52px; top:44%; right:-24px; border:2px double #ebd49d; border-radius:3px; background:linear-gradient(155deg,#8d3225,#5e1f18); color:#f7ebd0; box-shadow:0 6px 16px #0008,inset 0 0 0 1px #f7e6c440; font:25px var(--serif); transition:opacity 140ms,transform 140ms; }
+.pack-sealed-box small { color:#b9cba9; font-size:10px; margin-top:20px; letter-spacing:2px; }
 .pack-opening[data-phase="unsealed"] .pack-seal-glyph { opacity:0; transform:translateY(9px) rotate(8deg); }
 .pack-opening[data-phase="unsealed"] .pack-sealed-box { animation:wx01-open 140ms ease-out both; }
 .pack-opening-cards { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px; align-items:start; margin:24px auto 20px; max-width:750px; }
 .pack-opening-cards:has(>.pack-opening-slot:only-child) { max-width:245px; grid-template-columns:minmax(0,1fr); }
 .pack-opening-slot { min-width:0; }
 .pack-owned-face>.card { width:100%; }
-.pack-card-back { position:relative; width:100%; aspect-ratio:3/4; display:flex; flex-direction:column; align-items:center; justify-content:center; border:3px double #b49c65; border-radius:5px; background:radial-gradient(ellipse,#50643d30,transparent 75%),repeating-linear-gradient(45deg,#b9b17a06 0,#b9b17a06 1px,transparent 1px,transparent 8px),#152d22; color:#cdb582; padding:12px; }
-.pack-card-back::before { content:""; position:absolute; inset:7px; border:1px solid #b29a6740; border-radius:2px; }
-.pack-card-back>span { display:grid; place-items:center; border:1px solid #beaa6f66; border-radius:50%; width:43%; aspect-ratio:1; font:clamp(20px,3.5vw,42px) var(--serif); margin-bottom:18px; box-shadow:0 0 0 5px #a8a66809; }
-.pack-card-back>b { font:18px var(--serif); margin-bottom:8px; }
-.pack-card-back>small { color:#aab695; font-size:10px; }
+.pack-card-back { position:relative; width:100%; aspect-ratio:3/4; display:flex; flex-direction:column; align-items:center; justify-content:center; border:2px solid #c9b074; border-radius:6px; background:radial-gradient(ellipse at 50% 42%,#637a4e3d,transparent 68%),repeating-linear-gradient(45deg,#cbbd8308 0,#cbbd8308 1px,transparent 1px,transparent 8px),linear-gradient(160deg,#1a3629,#0e2018); box-shadow:0 12px 28px #020c0880,inset 0 1px 0 #f6e4b233; color:#e1ca93; padding:14px; transition:border-color 180ms ease-out,box-shadow 180ms ease-out; }
+.pack-card-back:hover:not(:disabled) { border-color:#f2da9c; box-shadow:0 16px 34px #020c08a6,0 0 0 1px #f2da9c44,inset 0 1px 0 #fff1c94d; }
+.pack-card-back::before { content:""; position:absolute; inset:8px; border:1px solid #c4ab7042; border-radius:3px; pointer-events:none; }
+.pack-back-ornament { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.pack-card-back>span { display:grid; place-items:center; border:1.5px solid #d4bc828c; border-radius:50%; width:82px; height:82px; font:38px/1 var(--serif); margin-bottom:18px; background:radial-gradient(circle,#264434cc,#10231be6); box-shadow:0 0 0 5px #d4bc8214,inset 0 0 0 4px #10241b,inset 0 0 0 5px #d4bc8244; text-shadow:0 2px 10px #020b0880; }
+.pack-card-back>b { font:19px var(--serif); letter-spacing:3px; margin-bottom:6px; color:#f0dfb1; }
+.pack-card-back>small { color:#b3c2a4; font-size:10px; letter-spacing:1px; }
 .pack-owned-label { min-height:92px; margin-top:13px; }
 .pack-owned-label h3 { font:17px/1.6 var(--serif); margin:0 0 5px; color:#dad4b5; }
 .pack-owned-label p { font-size:10px; color:#cbb581; margin:0 0 7px; }

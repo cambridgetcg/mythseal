@@ -14,7 +14,7 @@ import { worldMarkup, dailyMarkup, marketMarkup, arenaMarkup, rewardText } from 
 import { gameHeaderMarkup, gameDockMarkup, lobbyMarkup } from './navigation-ui.mjs';
 import { mistGateArrivalMarkup, mistGateBattleMarkup, mistGateResonanceMarkup, mistGateResultMarkup, mistGateRevealMarkup, mistGateRuleMarkup } from './mist-gate-ui.mjs';
 import { guardianStyle, styleById, aiOptions } from './guardian-style.mjs';
-import { createExperienceController } from './experience.mjs';
+import { createExperienceController, detectPlatform } from './experience.mjs';
 import { battleResourcesMarkup, battleClashMarkup, battleTableMarkup, battleConfrontationMarkup, battleLineupMarkup, revealPairMarkup, battleStatusMarkup, battleHintMarkup, battleCoachMarkup, COACH_SKIP_MARKUP, revealTipMarkup } from './battle-ui.mjs';
 import { createRoundPresentation, paintRoundResources, permittedAnnouncement, createPlanningView, createRevealView } from './battle-presentation.mjs';
 import { createAccountController as createAccountClient } from './account-client.mjs';
@@ -98,6 +98,10 @@ let guardian=null;
 let lastRoundPresentation=null, battleEntering=false;
 let sound=false, toastTimer, lastFocus=null, economyBusy=false;
 let experience, experienceReturn=null, packOpening=null;
+const platformInfo=detectPlatform(window);
+document.body.dataset.shell=platformInfo.shell;
+document.body.dataset.os=platformInfo.os;
+document.body.dataset.input=platformInfo.input;
 experience=createExperienceController({storage:{getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)},document,window,onPreferencesChange:applyExperiencePreferences});
 applyExperiencePreferences(experience.getPreferences());
 let recoveryDraft=null;
@@ -758,8 +762,8 @@ function toast(message) {
   const el = document.createElement('div'); el.className='toast'; el.textContent=message; document.body.append(el);
   clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.remove(),2600); announce(message);
 }
-function playTone(kind='select') {
-  experience.cue(kind);
+function playTone(kind='select', options=null) {
+  experience.cue(kind, options);
 }
 function closeModal() {
   if(modalProfile)modalProfile.active=false;modalProfile=null;modalContent=null;passportQuote=null;
@@ -842,7 +846,7 @@ function experienceSettingsModal() {
     <label class="experience-field"><span>動態</span><select id="experience-motion"><option value="system" ${p.motion==='system'?'selected':''}>跟隨裝置設定</option><option value="reduce" ${p.motion==='reduce'?'selected':''}>減少動態</option></select></label>
     <label class="experience-field"><span>揭曉節奏</span><select id="experience-pace"><option value="normal" ${p.pace==='normal'?'selected':''}>從容揭曉</option><option value="fast" ${p.pace==='fast'?'selected':''}>直接看結果</option></select></label>
     ${screen==='battle'?'':`<label class="experience-field"><span>初見提點<small>入門期間，重開可再看</small></span><input id="guide-hints" type="checkbox" ${guide.enabled()?'checked':''}></label>`}
-    <p class="panel-footnote">設定會記在此裝置。揭曉時亦可直接跳過。</p><div class="modal-actions"><button class="primary" data-action="close-modal">${screen==='battle'?'返回對局':'返回旅途'} →</button></div>`,'experience-settings',true,'experience-settings');
+    <p class="panel-footnote">設定會記在此裝置。揭曉時亦可直接跳過。${platformInfo.input==='pointer'?' 鍵盤快捷：1–4 選卡、−/+ 調丹、F 怒擊。':''}</p><div class="modal-actions"><button class="primary" data-action="close-modal">${screen==='battle'?'返回對局':'返回旅途'} →</button></div>`,'experience-settings',true,'experience-settings');
 }
 function questsModal(tab=questTab) {
   questTab=tab==='weekly'?'weekly':'daily';
@@ -857,6 +861,11 @@ function showPackReceipt(recovered=false) {
   modal(packReceiptMarkup(receipt,cardMarkup),'pack-modal',true,'pack-receipt');
   packOpening=createPackOpeningController({element:overlay.querySelector('.pack-opening'),receipt,
     reducedMotion:()=>experience.reducedMotion(),pace:()=>experience.getPreferences().pace,announce,window,document,
+    onOpen:()=>playTone('packUnseal'),
+    onReveal:entry=>{
+      const print=cardPresentation(getCard(entry.cardId),{printId:entry.printId});
+      playTone(entry.rarity==='epic'||print.treatment!=='base'?'rarityEpic':entry.rarity==='rare'?'rarityRare':'rarityCommon');
+    },
     onLayout:fitOverlay,revealElement:element=>viewport.revealElement(element)});
   if(recovered)packOpening.finish();else packOpening.open();
 }
@@ -1710,9 +1719,9 @@ document.addEventListener('click', event=>{
     updateBattleDraft();announce(`已選擇 ${getCard(id).name}。`);coachEvent('select',`已選擇 ${getCard(id).name}。`);return;
   }
   if(action==='pill-minus'||action==='pill-plus'){
-    const max=match.player.pills-(fury?3:0);pills=Math.max(0,Math.min(max,pills+(action==='pill-plus'?1:-1)));updateMovePanel();playTone('pill');coachEvent('pills');return;
+    const max=match.player.pills-(fury?3:0);pills=Math.max(0,Math.min(max,pills+(action==='pill-plus'?1:-1)));updateMovePanel();playTone('pill',{step:pills});coachEvent('pills');return;
   }
-  if(action==='fury'){fury=!fury;pills=Math.min(pills,match.player.pills-(fury?3:0));updateMovePanel();playTone('select');coachEvent('fury');return;}
+  if(action==='fury'){fury=!fury;pills=Math.min(pills,match.player.pills-(fury?3:0));updateMovePanel();playTone(fury?'fury':'select');coachEvent('fury');return;}
   if(action==='coach-skip')return endCoach('skipped');
   // 知道了 reads ④ as 繼續 does: it completes the coach, or hands over to an owed ②.
   if(action==='coach-done')return coachEvent('continue',coach?.owed&&match.status==='playing'?'下一回合，再說仙丹。':'新手指引完成。');
@@ -1782,7 +1791,7 @@ document.addEventListener('input',event=>{
   app.querySelector('#pill-amount').textContent=pills;patchMarkup(app.querySelector('.move-panel .attack-preview'),attackPreviewMarkup());fitAttackFormula();
   app.querySelector('[data-action="pill-minus"]').disabled=pills===0;app.querySelector('[data-action="pill-plus"]').disabled=pills===max;
   updateResourcePreview();sliderCoachEvent();
-  experience.unlockAudio().then(()=>playTone('pill'));
+  experience.unlockAudio().then(()=>playTone('pill',{step:pills}));
 });
 document.addEventListener('submit',event=>{
   const kind=event.target.dataset.accountForm;if(!kind)return;
@@ -1793,7 +1802,47 @@ document.addEventListener('submit',event=>{
 });
 overlay.addEventListener('click',event=>{if(event.target.classList.contains('modal-backdrop')&&event.target.dataset.dismissible==='true')dismissModal();});
 document.addEventListener('keydown',event=>{
-  const active=overlay.querySelector('.modal');if(!active)return;
+  const target=event.target, editable=target?.matches?.('input,textarea,select,[contenteditable]')||target?.isContentEditable;
+  const active=overlay.querySelector('.modal');
+  if(!active){
+    if(editable||event.ctrlKey||event.metaKey||event.altKey||event.repeat)return;
+    if(screen==='battle'&&match?.status==='playing'&&!revealPending&&!busy){
+      if(/^[1-4]$/.test(event.key)){
+        const cardId=match.player.hand[Number(event.key)-1];
+        if(cardId&&!match.player.used.includes(cardId)){
+          event.preventDefault();
+          app.querySelector(`.player-hand [data-action="select"][data-id="${cardId}"]`)?.click();
+        }
+        return;
+      }
+      if(event.key==='-'||event.key==='_'||event.key==='['){
+        event.preventDefault();app.querySelector('[data-action="pill-minus"]:not(:disabled)')?.click();return;
+      }
+      if(event.key==='='||event.key==='+'||event.key===']'){
+        event.preventDefault();app.querySelector('[data-action="pill-plus"]:not(:disabled)')?.click();return;
+      }
+      if(event.key==='f'||event.key==='F'){
+        event.preventDefault();app.querySelector('[data-action="fury"]:not(:disabled)')?.click();return;
+      }
+      if(event.key==='Enter'&&selected&&!target?.matches?.('button,a,input,select')){
+        event.preventDefault();app.querySelector('[data-action="commit"]:not(:disabled)')?.click();return;
+      }
+    }
+    return;
+  }
+  if(!editable&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.repeat){
+    if(modalKind==='pack-receipt'&&/^[1-3]$/.test(event.key)){
+      const backs=[...active.querySelectorAll('[data-action="pack-card-reveal"]:not([hidden]):not(:disabled)')];
+      const chosen=backs.find(node=>Number(node.dataset.index)%3===Number(event.key)-1)||backs[Number(event.key)-1];
+      if(chosen){event.preventDefault();chosen.click();return;}
+    }
+    if(modalKind==='round-result'&&event.key===' '&&!target?.matches?.('button,a,input,select')){
+      event.preventDefault();
+      if(active.dataset.revealState==='animating')experience.finishReveal();
+      else active.querySelector('[data-action="next-round"]:not(:disabled)')?.click();
+      return;
+    }
+  }
   if(modalKind==='quests'&&event.target.matches('[data-action="quest-tab"]')&&['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){
     event.preventDefault();
     const tabs=[...active.querySelectorAll('[data-action="quest-tab"]')],index=tabs.indexOf(event.target);

@@ -55,7 +55,7 @@ export function saveToolsMarkup(status, options = {}) {
 /** Where the store app's save tools live: a header button in 旅程閣's place. */
 export const SAVE_PANEL_NAME = '旅程存檔';
 export function savesButtonMarkup() {
-  return `<button type="button" class="account-trigger saves-trigger" data-action="saves-open" aria-label="${SAVE_PANEL_NAME}：匯出、匯入與保存狀態"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 4h11l3 3v13H5Z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg><span>存檔</span></button>`;
+  return `<button type="button" class="account-trigger saves-trigger" data-action="saves-open" aria-label="${SAVE_PANEL_NAME}：匯出、匯入與保存狀態"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 4h11l3 3v13H5Z" fill="currentColor" fill-opacity=".1"/><path d="M8 4v5h7V4M8 20v-6h8v6"/><path d="M10.5 16.5h3" stroke-opacity=".65"/></svg><span>存檔</span></button>`;
 }
 /** Copies of the journey a launch did not restore, which stay in the app's files where the
  * player cannot otherwise reach them: those set aside (`setAside`, [{ name, at }] from the

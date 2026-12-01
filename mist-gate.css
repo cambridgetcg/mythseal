@@ -1,6 +1,6 @@
 /* Mist Gate: an existing atlas, a drawn lantern and a quiet card table. */
 .mist-arrival{position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr) 160px;align-items:center;gap:22px;min-height:212px;padding:25px 28px;margin:2px 0 22px;border:1px solid #b8c5ae33;border-radius:3px;overflow:hidden;background:#132724}
-.mist-arrival-scene{position:absolute;inset:0;z-index:-2;background:linear-gradient(90deg,#102622ed 8%,#102723c4 54%,#12292396),url('assets/world-map.png') 12% 75%/170% auto;opacity:.92}
+.mist-arrival-scene{position:absolute;inset:0;z-index:-2;background:linear-gradient(90deg,#102622ed 8%,#102723c4 54%,#12292396),url('assets/derived/display/world-map.webp') 12% 75%/170% auto;opacity:.92}
 .mist-arrival:after{content:"";position:absolute;left:-8%;right:-8%;bottom:-12px;height:60%;z-index:-1;pointer-events:none;background:radial-gradient(ellipse at 15% 86%,#c3d3c419 0,transparent 57%),radial-gradient(ellipse at 74% 70%,#b6cdd91a 0,transparent 65%);transform:translateX(0)}
 .mist-arrival-copy{min-width:0}
 .mist-arrival .eyebrow{font-size:9px;letter-spacing:2px;color:#cbb787}
@@ -8,8 +8,8 @@
 .mist-arrival p{font-size:11px;color:#abbdb3;line-height:1.85;margin:0;max-width:370px;letter-spacing:.4px}
 .mist-arrival blockquote{font:13px var(--serif);line-height:1.8;letter-spacing:.6px;color:#d0cbb3;margin:16px 0 0}
 .mist-guardian-label{display:block;color:#92aba0;font:9px var(--sans);letter-spacing:2px;margin-bottom:5px}
-.mist-arrival-light{position:relative;align-self:stretch;display:flex;align-items:center;justify-content:center;padding-bottom:20px}
-.mist-arrival-light>span{position:absolute;bottom:0;left:0;right:0;text-align:center;font:9px var(--serif);letter-spacing:2px;color:#baa982}
+.mist-arrival-light{position:relative;align-self:stretch;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding-bottom:6px}
+.mist-arrival-light>span{font:9px var(--serif);letter-spacing:1.6px;color:#dfd0a8;white-space:nowrap;padding:2px 8px;border-radius:99px;background:#081915cc;border:1px solid #d4bb8138;text-shadow:0 1px 3px #000a}
 .is-mist-prep .text-button,.is-mist-prep .modal-close{min-width:44px;min-height:44px}
 .is-mist-prep .modal-close{z-index:5;top:5px;right:5px;background:#122820e8;border-radius:50%}
 .is-mist-prep .prep-opponent{margin:12px 0 10px}
@@ -18,17 +18,17 @@
 .is-mist-prep .prep-deck-strip{margin:15px 0 14px}
 .is-mist-prep .panel-footnote{margin:10px 0 13px}
 .is-mist-prep .modal-actions{margin-top:15px}
-.mist-lantern{width:95px;height:143px;overflow:visible;flex-shrink:0;transform-origin:50% 0}
-.mist-lantern-halo{fill:#d7ad4e0c}
-.mist-lantern-wire{stroke:#baab7a;stroke-width:1;opacity:.8}
-.mist-lantern-cap{fill:#243629;stroke:#c8b276;stroke-width:1}
-.mist-lantern-paper{fill:#b8974533;stroke:#c8b2769e;stroke-width:1.1}
-.mist-lantern-rib{stroke:#dec997;stroke-width:.7;opacity:.43}
-.mist-lantern-flame{fill:#ebce88;opacity:.9}
-.mist-lantern-reflection{stroke:#c0be9680;stroke-width:1;stroke-linecap:round}
+.mist-lantern{width:95px;height:143px;overflow:visible;flex-shrink:0;transform-origin:50% 0;filter:drop-shadow(0 4px 14px #d9ae5429)}
+.mist-lantern-halo{opacity:.95}
+.mist-lantern-wire{stroke:#cfb985;stroke-width:1.1;opacity:.88;stroke-linecap:round}
+.mist-lantern-cap{fill:#1c2e24;stroke:#d6be84;stroke-width:1.1;stroke-linejoin:round}
+.mist-lantern-paper{stroke:#dfc78d99;stroke-width:1.15}
+.mist-lantern-rib{stroke:#ebd6a2;stroke-width:.68;opacity:.48}
+.mist-lantern-flame{opacity:.96}
+.mist-lantern-reflection{stroke:#d4c79a8a;stroke-width:1.05;stroke-linecap:round}
 .mist-lantern.is-small{width:29px;height:44px}
 .game-shell.is-mist-gate{position:relative;isolation:isolate}
-.game-shell.is-mist-gate:before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(0deg,#081813f5,#081916e8 45%,#0d2523e8),url('assets/world-map.png') 15% 68%/cover no-repeat}
+.game-shell.is-mist-gate:before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(0deg,#081813f5,#081916e8 45%,#0d2523e8),url('assets/derived/display/world-map.webp') 15% 68%/cover no-repeat}
 .game-shell.is-mist-gate .arena{padding-top:15px}
 .game-shell.is-mist-gate .move-panel{border-color:#c5b7834d;background:linear-gradient(140deg,#213d315c,#10281f8c)}
 .game-shell.is-mist-gate .attack-preview{padding:10px 0}
@@ -112,7 +112,7 @@
 }
 @media(max-width:600px){
   .mist-arrival{grid-template-columns:minmax(0,1fr) 52px;gap:9px;min-height:0;margin:4px 0 18px;padding:19px 16px}
-  .mist-arrival-scene{background:linear-gradient(90deg,#102622f2 4%,#102723ad 85%),url('assets/world-map.png') 10% 75%/210% auto}
+  .mist-arrival-scene{background:linear-gradient(90deg,#102622f2 4%,#102723ad 85%),url('assets/derived/display/world-map.webp') 10% 75%/210% auto}
   .mist-arrival h2{font-size:27px;letter-spacing:3px;margin:11px 0 8px}
   .mist-arrival .eyebrow{font-size:8px;letter-spacing:1px;gap:7px;line-height:1.8}
   .mist-arrival .eyebrow:before{width:15px;flex-shrink:0}

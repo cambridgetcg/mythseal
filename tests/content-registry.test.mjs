@@ -172,8 +172,8 @@ const renumbered = {
 };
 /** [label, broken sources, codes that must fire, a message one finding must match] */
 const SOURCE_FAULTS = [
-  ['a referenced public map dropped from the allowlist', { publicAssets: sources.publicAssets.filter(path => path !== 'assets/maps/westward.png') },
-    ['capability-inconsistent', 'public-graph-unlisted'], /assets\/maps\/westward\.png is not in hosting\/public-assets\.json/],
+  ['a referenced public map dropped from the allowlist', { publicAssets: sources.publicAssets.filter(path => path !== 'assets/derived/display/maps/westward.webp') },
+    ['capability-inconsistent', 'public-graph-unlisted'], /assets\/derived\/display\/maps\/westward\.webp is not in hosting\/public-assets\.json/],
   ['a preview atlas leaking into the public build', { publicAssets: [...sources.publicAssets, 'assets/lz01/base-01.png'] },
     ['allowlist-overlap', 'preview-asset-public', 'public-orphan'], /lz01\/base-01\.png/],
   ['an encounter naming a missing card', { content: { NODES: nodes('west-flower-mountain', node => ({ opponentDeck: ['ghost', ...node.opponentDeck.slice(1)] })) } },

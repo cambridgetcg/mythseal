@@ -24,7 +24,9 @@ test('every legacy and WX-01 printing resolves its own atlas cell or full image 
   }
   assert.match(cardArtStyle('wukong'), /background-position:33\.33333333333333% 0%;background-size:400% 300%/);
   assert.match(cardArtStyle('liuer'), /background-position:100% 100%;background-size:200% 200%/);
-  assert.match(cardArtStyle('wukong', { printId: 'wx01-005-ink1' }), /background-size:cover/);
+  assert.match(cardArtStyle('wukong', { printId: 'wx01-005-ink1' }), /wukong-ink\.webp.*background-size:cover/);
+  assert.match(cardArtStyle('wukong', { printId: 'wx01-005-ink1', size: 'thumb' }), /wukong-ink\.thumb\.webp.*background-size:cover/);
+  assert.match(cardPresentation('wukong', { printId: 'wx01-005-ink1' }).thumbStyle, /wukong-ink\.thumb\.webp/);
   assert.equal(cardPresentation('wukong').printId, 'legacy/wukong');
   assert.equal(cardPresentation('wukong', { printId: 'wx01-005-base' }).printId, 'wx01-005-base');
   assert.throws(() => cardPresentation('wukong', { printId: 'wx01-001-aa1' }), /不相符/);

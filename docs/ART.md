@@ -124,6 +124,17 @@ commercial use that must come before any of its output goes 上架, on the store
 build counts was not asked).
 No image has been generated or committed for it.
 
+## Own-art reference card studies · 2026-12-01
+
+Three preview-only special-treatment studies under `assets/studies/`
+(`qingxiao-aa.png`, `nezha-ink.png`, `duying-tr.png`) explore Mythseal's evolved
+Mineral Pigment, Ink & Lacquer Chiaroscuro direction using cropped cells from
+Mythseal's own committed atlases (`portraits.png` and `classics.png`) and the
+structured safe-zone brief generator in `tools/art-brief.mjs`. Shown interactively
+in `atelier.html` and excluded from the public build; see
+[ART-STUDIES.md](ART-STUDIES.md) for crop rectangles, prompt digests and SHA-256
+records.
+
 ## Reference images · 2026-10-20
 
 The owner decided on 2026-10-20 that new art may use reference images, but only

@@ -1,6 +1,6 @@
 {
   "name": "mythseal",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,6 +12,13 @@
     "test:liaozhai": "node tools/liaozhai-smoke.mjs && BROWSER=webkit node tools/liaozhai-smoke.mjs",
     "test:honglou": "node tools/honglou-smoke.mjs && BROWSER=webkit node tools/honglou-smoke.mjs",
     "analyze:wx01": "node tools/analyze-wx01-drops.mjs",
+    "art:brief": "node tools/art-brief.mjs",
+    "assets:build": "node tools/assets/build.mjs",
+    "assets:verify": "node tools/assets/build.mjs --verify",
+    "assets:brand": "node tools/assets/brand.mjs",
+    "assets:brand:verify": "node tools/assets/brand.mjs --verify",
+    "assets:inspect": "node tools/assets/inspect.mjs",
+    "assets:budget": "node tools/payload-budget.mjs",
     "audit:content": "node tools/content-registry.mjs",
     "build": "node tools/build.mjs",
     "build:native": "node tools/build.mjs --target native",

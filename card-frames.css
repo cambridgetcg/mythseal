@@ -1,25 +1,31 @@
 /* Existing collectible rarities only; frames never encode combat strength. */
+/* Tactile 4-corner symmetry: Aged Bronze (凡品), Carved Celadon-Jade (靈品), Antique Gilt Filigree (神品). */
 .card[data-rarity="common"] {
-  --card-frame: #ae8760;
-  --card-frame-border: #99724e;
-  --card-frame-faint: #ae876040;
+  --card-frame: #b8956f;
+  --card-frame-border: #8b6a48;
+  --card-frame-faint: #b8956f42;
+  --card-frame-glow: #c8a67e1c;
 }
 .card[data-rarity="rare"] {
-  --card-frame: #c4d6cc;
-  --card-frame-border: #8daea0;
-  --card-frame-faint: #afccbc59;
+  --card-frame: #b8dac9;
+  --card-frame-border: #76a694;
+  --card-frame-faint: #a7d1be66;
+  --card-frame-glow: #b8dac924;
 }
 .card[data-rarity="epic"] {
-  --card-frame: #e1c68a;
-  --card-frame-border: #c1a15f;
-  --card-frame-faint: #d8b87380;
+  --card-frame: #ead091;
+  --card-frame-border: #c5a25b;
+  --card-frame-faint: #dec07c7a;
+  --card-frame-glow: #e8cc8838;
 }
 .card[data-rarity]:where(:not(.selected):not(:hover):not(:focus-visible)) {
   border-color: var(--card-frame-border);
 }
-.card[data-rarity]::before,
-.card[data-rarity]:not(.used)::after {
-  border-color: var(--card-frame);
+.card[data-rarity="rare"]:where(:not(.selected)) {
+  box-shadow: 0 7px 20px #00000066, inset 0 1px 0 #d8f3e530, inset 0 0 0 1px var(--card-frame-glow);
+}
+.card[data-rarity="epic"]:where(:not(.selected)) {
+  box-shadow: 0 8px 24px #00000073, inset 0 1px 0 #fff1c947, inset 0 0 0 1px var(--card-frame-glow);
 }
 .card-rarity-frame {
   position: absolute;
@@ -27,72 +33,122 @@
   z-index: 1;
   pointer-events: none;
   color: var(--card-frame);
-  border-radius: 2px;
+  border-radius: 3px;
 }
-.card[data-rarity="rare"] > .card-rarity-frame {
+/* 凡品: restrained single aged-bronze inner rule with four crisp corner ticks */
+.card[data-rarity="common"] > .card-rarity-frame {
   border: 1px solid var(--card-frame-faint);
+  background:
+    linear-gradient(var(--card-frame), var(--card-frame)) top left / 7px 1px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) top left / 1px 7px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) top right / 7px 1px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) top right / 1px 7px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) bottom left / 7px 1px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) bottom left / 1px 7px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) bottom right / 7px 1px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) bottom right / 1px 7px no-repeat;
+}
+/* 靈品: carved celadon hairline with symmetrical four-corner jade brackets */
+.card[data-rarity="rare"] > .card-rarity-frame {
+  inset: 5px;
+  border: 1px solid var(--card-frame-faint);
+  background:
+    linear-gradient(var(--card-frame), var(--card-frame)) top left / 11px 1.5px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) top left / 1.5px 11px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) top right / 11px 1.5px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) top right / 1.5px 11px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) bottom left / 11px 1.5px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) bottom left / 1.5px 11px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) bottom right / 11px 1.5px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) bottom right / 1.5px 11px no-repeat;
 }
 .card[data-rarity="rare"] > .card-rarity-frame::before,
 .card[data-rarity="rare"] > .card-rarity-frame::after {
   content: "";
   position: absolute;
-  width: 7px;
-  height: 7px;
-  border: 1px solid currentColor;
+  left: 50%;
+  width: 24px;
+  height: 1px;
+  transform: translateX(-50%);
+  background: linear-gradient(90deg, transparent, var(--card-frame), transparent);
   opacity: .75;
 }
-.card[data-rarity="rare"] > .card-rarity-frame::before { top: -2px; left: -2px; }
-.card[data-rarity="rare"] > .card-rarity-frame::after { bottom: -2px; right: -2px; }
+.card[data-rarity="rare"] > .card-rarity-frame::before { top: -1px; }
+.card[data-rarity="rare"] > .card-rarity-frame::after { bottom: -1px; }
+/* 神品: antique gilt nested double-bezel with symmetrical four-corner filigree locks */
 .card[data-rarity="epic"] > .card-rarity-frame {
-  inset: 3px;
-  border: 3px double var(--card-frame-faint);
-  border-radius: 5px;
+  inset: 4px;
+  border: 1px solid var(--card-frame-faint);
+  box-shadow: inset 0 0 0 2px #09130f73, inset 0 0 0 3px #dec07c36;
+  border-radius: 4px;
+  background:
+    linear-gradient(var(--card-frame), var(--card-frame)) top left / 13px 2px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) top left / 2px 13px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) top right / 13px 2px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) top right / 2px 13px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) bottom left / 13px 2px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) bottom left / 2px 13px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) bottom right / 13px 2px no-repeat,
+    linear-gradient(var(--card-frame), var(--card-frame)) bottom right / 2px 13px no-repeat;
 }
 .card[data-rarity="epic"] > .card-rarity-frame::before,
 .card[data-rarity="epic"] > .card-rarity-frame::after {
   content: "";
   position: absolute;
-  width: 18px;
-  height: 12px;
-  border-top: 1px solid currentColor;
-  border-left: 1px solid currentColor;
-  border-radius: 9px 3px 0 3px;
+  left: 50%;
+  width: 34px;
+  height: 2px;
+  transform: translateX(-50%);
+  background: linear-gradient(90deg, transparent, var(--card-frame) 35%, #fff0c2 50%, var(--card-frame) 65%, transparent);
   opacity: .85;
 }
-.card[data-rarity="epic"] > .card-rarity-frame::before { top: 0; left: 0; }
-.card[data-rarity="epic"] > .card-rarity-frame::after { bottom: 0; right: 0; transform: rotate(180deg); }
+.card[data-rarity="epic"] > .card-rarity-frame::before { top: -1px; }
+.card[data-rarity="epic"] > .card-rarity-frame::after { bottom: -1px; }
+
 .card-faction-rarity {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
+  padding: 2px 6px 2px 6px;
+  border-radius: 3px;
+  background: #081510b8;
+  border: 1px solid #d8bd832e;
+  box-shadow: 0 2px 6px #0000004d;
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
 }
 .card-rarity-badge {
   display: inline-grid;
   place-items: center;
   flex: 0 0 auto;
-  width: 18px;
-  height: 19px;
+  width: 17px;
+  height: 17px;
   border: 1px solid var(--card-frame-border);
   border-radius: 2px;
-  background: #0d1b15ed;
+  background: #0d1a14f0;
   color: var(--card-frame);
-  font: 11px/1 var(--serif);
+  font: 10px/1 var(--serif);
   letter-spacing: 0;
   text-shadow: none;
   pointer-events: none;
+}
+.card[data-rarity="epic"] .card-rarity-badge {
+  background: linear-gradient(145deg, #2f2512f2, #171208f2);
+  border-color: #d6b267;
+  color: #f3dca2;
 }
 .card-rarity-frame,
 .card-rarity-frame::before,
 .card-rarity-frame::after,
 .card-rarity-badge { animation: none; transition: none; }
 .enemy-hand .card-faction-rarity,
-.prep-deck-strip .card-faction-rarity { gap: 3px; }
+.prep-deck-strip .card-faction-rarity { gap: 3px; padding: 1px 4px; }
 .enemy-hand .card-rarity-badge,
-.prep-deck-strip .card-rarity-badge { width: 14px; height: 16px; font-size: 10px; }
+.prep-deck-strip .card-rarity-badge { width: 13px; height: 15px; font-size: 9px; }
 @media (max-width: 600px) {
-  .card-faction-rarity { gap: 4px; }
-  .card-rarity-badge { width: 16px; height: 18px; font-size: 10px; }
+  .card-faction-rarity { gap: 4px; padding: 2px 4px; }
+  .card-rarity-badge { width: 15px; height: 16px; font-size: 9px; }
   .enemy-hand .card-rarity-badge,
   .prep-deck-strip .card-rarity-badge { display: none; }
 }

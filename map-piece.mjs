@@ -22,7 +22,7 @@ export function mapPieceStart(nodes,{pieceId,location,selectedId,canVisit=()=>tr
 }
 
 export function mapPieceMarkup(node) {
-  return `<div class="map-piece" data-piece-node="${node.id}" style="left:clamp(22px,${node.x}%,calc(100% - 22px));top:clamp(22px,${node.y}%,calc(100% - 22px))" aria-hidden="true"><span class="map-piece-shadow"></span><span class="map-piece-body"><svg class="map-piece-carving" viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="19"/><circle cx="24" cy="24" r="16.5"/><path d="M12 15l5-5 4 3m6-1 4-2 5 5M12 34l5 4 4-2m6 1 4 1 5-4"/></svg><span class="map-piece-glyph">旅</span><span class="map-piece-glint"></span></span></div>`;
+  return `<div class="map-piece" data-piece-node="${node.id}" style="left:clamp(22px,${node.x}%,calc(100% - 22px));top:clamp(22px,${node.y}%,calc(100% - 22px))" aria-hidden="true"><span class="map-piece-shadow"></span><span class="map-piece-halo"></span><span class="map-piece-body"><svg class="map-piece-carving" viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="20"/><circle cx="24" cy="24" r="16.2" stroke-dasharray="1.8 2"/><path d="M12 15l4-4 3.5 2.5m9 0L32 11l4 4M12 33l4 4 3.5-2.5m9 0L32 37l4-4M24 3v3M24 42v3M3 24h3M42 24h3"/></svg><span class="map-piece-glyph">旅</span><span class="map-piece-glint"></span></span></div>`;
 }
 
 export function createMapTravel({map,nodes,reducedMotion=()=>false,onArrive=()=>{},onStep=()=>{},window=globalThis.window}={}) {

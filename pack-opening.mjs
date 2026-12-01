@@ -2,7 +2,7 @@
 import { getCard } from './engine.mjs';
 import { cardPresentation, PRINT_TREATMENTS } from './card-presentation.mjs';
 
-export function createPackOpeningController({ element, receipt, reducedMotion = () => false, pace = () => 'normal', announce = () => {}, onLayout = () => {}, revealElement = () => {}, window = globalThis.window, document = globalThis.document } = {}) {
+export function createPackOpeningController({ element, receipt, reducedMotion = () => false, pace = () => 'normal', announce = () => {}, onLayout = () => {}, onOpen = () => {}, onReveal = () => {}, revealElement = () => {}, window = globalThis.window, document = globalThis.document } = {}) {
   const box = receipt?.kind === 'box';
   const validBox = box && Array.isArray(receipt.packs) && [12, 24].includes(receipt.packs.length) && receipt.cards?.length === receipt.packs.length * 3
     && receipt.packs.every((pack, packIndex) => Array.isArray(pack?.cards) && pack.cards.length === 3 && pack.cards.every((card, index) => {
@@ -83,6 +83,7 @@ export function createPackOpeningController({ element, receipt, reducedMotion = 
   }
   function open() {
     if (destroyed || phase !== 'sealed') return;
+    try { onOpen(receipt); } catch {}
     if (isStill()) return finish({ focus: true });
     phase = 'opening'; paint(); button('pack-skip')?.focus({ preventScroll: true });
     later(() => { if (hidden() || isStill()) finish(); else element.dataset.phase = 'unsealed'; }, 160);
@@ -96,6 +97,7 @@ export function createPackOpeningController({ element, receipt, reducedMotion = 
     if (box && Math.floor(index / 3) !== packIndex) return;
     if (isStill()) return finish({ focus: true });
     revealed.add(index);
+    try { onReveal(receipt.cards[index], index); } catch {}
     for (const slot of element.querySelectorAll('[data-pack-slot]')) slot.classList.remove('just-revealed');
     query(`[data-pack-slot="${index}"]`)?.classList.add('just-revealed');
     if (box ? [0, 1, 2].every(offset => revealed.has(packIndex * 3 + offset)) : revealed.size === count) phase = box ? 'pack-complete' : 'complete';

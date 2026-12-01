@@ -201,6 +201,7 @@ reopens the investigation; none is an instruction to mint or sell.
 | [HL-01 art studies](ART-HL01.md) | Prompts and integrity notes for the 紅樓 preview art | `record · 2026-09-23` |
 | [LZ-01 art studies](ART-LZ01.md) | Prompts for the 聊齋 preview art, the briefs for its six later special prints and their provenance; all seven specials are bound | `record · 2026-09-23`; briefs 2026-10-10; specials generated and bound 2026-10-11 (merged in PR #8, `daf18ed`; preview allowlist only) |
 | [Onboarding, tutorial and key art](ART-ONBOARDING.md) | Planned key art (K-01), the 守渡弈者 guide figure (T-01, not the playable 渡影), the 霧隱渡口 scene (T-02), rule-tile vignettes (T-07) and a 洞府 backdrop (G-01); the provenance fields each selected image fills; what is known about ArtCraft and its terms, and the written commercial-use confirmation needed before an output goes 上架 (the store release or listing) | `proposal · 2026-10-20`; 上架 gate decided 2026-10-21; nothing briefed, generated or committed |
+| [Own-art reference card studies](ART-STUDIES.md) | Provenance, crop rectangles and SHA-256 digests for the three 2026-12-01 reference-guided studies (`qingxiao-aa`, `nezha-ink`, `duying-tr`) built with `tools/art-brief.mjs` and shown in `atelier.html` | `record · 2026-12-01` (preview allowlist only) |
 
 ## Research and naming
 

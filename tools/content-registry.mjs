@@ -123,6 +123,14 @@ function hasPNGSignature(root, relative) {
     return PNG.every((byte, index) => bytes[index] === byte) && bytes.readUInt32BE(16) > 0 && bytes.readUInt32BE(20) > 0;
   } finally { closeSync(handle); }
 }
+function hasWebPSignature(root, relative) {
+  const handle = openSync(resolve(root, relative), 'r');
+  try {
+    const bytes = Buffer.alloc(16);
+    if (readSync(handle, bytes, 0, 16, 0) < 16) return false;
+    return bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.readUInt32LE(4) > 8 && bytes.toString('ascii', 8, 12) === 'WEBP';
+  } finally { closeSync(handle); }
+}
 
 /**
  * Everything the registry reads from this checkout. Tests audit a deliberately
@@ -149,6 +157,7 @@ export function loadContentSources(...unexpected) {
     readText,
     fileKind: relative => fileKind(root, relative),
     isPNG: relative => hasPNGSignature(root, relative),
+    isWebP: relative => hasWebPSignature(root, relative),
   };
 }
 
@@ -275,6 +284,7 @@ function analyze(sources) {
     const blockers = [], kind = sources.fileKind(path);
     if (kind !== 'file') blockers.push(`asset ${path} is ${kind === 'missing' ? 'missing' : `a ${kind}, not a regular file`}`);
     else if (path.endsWith('.png') && !sources.isPNG(path)) blockers.push(`asset ${path} is not a valid PNG`);
+    else if (path.endsWith('.webp') && sources.isWebP && !sources.isWebP(path)) blockers.push(`asset ${path} is not a valid WebP`);
     if (scope === 'public' && !publicSet.has(path)) blockers.push(`asset ${path} is not in hosting/public-assets.json`);
     if (scope === 'served' && !publicSet.has(path) && !previewSet.has(path)) blockers.push(`asset ${path} is in neither asset allowlist`);
     return blockers;
@@ -496,7 +506,9 @@ function printingEntries(ctx) {
     const card = ctx.cards.get(print.cardId);
     const acquisition = acquisitionFor(ctx, print);
     const src = print.art?.src ?? null;
-    const artBlockers = src ? ctx.assetBlockers(src, 'public') : ['printing has no art'];
+    const thumbSrc = print.art?.thumbSrc && print.art.thumbSrc !== src ? print.art.thumbSrc : null;
+    const artAssets = unique([src, thumbSrc].filter(Boolean));
+    const artBlockers = artAssets.length ? artAssets.flatMap(path => ctx.assetBlockers(path, 'public')) : ['printing has no art'];
     const moduleBlockers = ['printing-catalogue.mjs', 'collection.mjs'].filter(module => !ctx.publicGraph.reached.has(module)).map(module => `${module} is not reachable from the public game page`);
     const identity = card ? [] : [`card ${print.cardId} is not in engine.mjs CARDS`];
     const special = print.treatment !== 'base';
@@ -512,7 +524,7 @@ function printingEntries(ctx) {
     return {
       id: `print:${print.id}`, kind: 'printing', group: print.setId, name: print.name, status: statusOf(capabilities), sourceModule: 'printing-catalogue.mjs',
       contentVersion: null, contentDigest: digest(print), rulesVersion: null, cardId: print.cardId, printId: print.id, setId: print.setId, treatment: print.treatment,
-      assets: src ? [src] : [], acquisition,
+      assets: artAssets, acquisition,
       rules: { identity: 'printing-catalogue.mjs:getPrinting', ownership: 'collection.mjs:mintInstance', backup: 'cloud-save.mjs:validateSnapshot' },
       capabilities,
     };

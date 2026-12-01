@@ -172,6 +172,10 @@ Native 內容更新不能當成繞過商店 review 的任意遠端程式替換�
 這是本地實作，並非部署或真機驗收紀錄。
 
 1. 先為現有 24 張卡建立 art manifest、原稿 checksums 和正確 crop rectangles；產生兩級 per-card WebP／AVIF derivatives，保留現在的 PNG fallback。驗卡序、裁切邊界、字／圖分離和真機可辨識度。
+   - **2026-12-01 本地實作與 WebP 切換（分支 `art/card-design-and-generation`）：**
+     - 已建立 `tools/art-brief.mjs`（統一岩彩／墨卷／描金安全區提示、自家原畫參考裁切與不可覆寫入庫）、`tools/assets/inspect.mjs`（純 Node PNG CRC32／C2PA 驗證與卡面安全區明暗檢測）、`assets/derivatives.json` + `tools/assets/build.mjs`（同步產出 Scenario A 原尺寸 `assets/derived/native/` 與 Scenario B 顯示尺寸／縮圖 `assets/derived/display/`，共 62 份去中繼資料 WebP 與校正後 RGB24／YUV444P SSIM 清單 `assets/derived/manifest.json`，並提供純 Node `--verify` 檢驗），以及 `tools/payload-budget.mjs`（量測首屏 raw／gzip-6／brotli-11 傳輸量）。
+     - **Gate G6／Safari 相容性核對：** 核對 Can I Use 與 MDN 後確認，macOS 10.15 Catalina（Apple 已於 2022-11 終止支援）的 Safari 15 既不支援 WebP 解碼，也不支援 CSS `image-set(... type("image/webp"))`（Safari 17.0+ 才支援）；且既有遊戲樣式（`styles.css`、`classics.css`、`card-frames.css`）已使用 `color-mix()`（需 Safari 16.2+／macOS 11+）。因此公開發布包改以純 WebP 交付、不在 `dist/` 重複打包 70 MiB 原稿 PNG；所有原始 PNG 仍原封不動保留在 `assets/` 以維繫 provenance 與重新編碼能力。
+     - **實測成效：** `hosting/public-assets.json` 已切換至 36 份 Scenario B 線上 WebP（6 份原尺寸圖集 + 4 份 1280w 地圖 + 13 份 600w 特別卡面 + 13 份 240w 縮圖），公開圖片總量由 **70.02 MiB 降至 4.47 MiB（−93.6%）**，最小 Y-SSIM 分別為 native `0.9569`、display `0.9532`、thumb `0.9549`；預設首屏總傳輸量由 **7.03–7.08 MiB 降至 1.07–1.12 MiB**（gzip-6 尚餘 **388 KiB** 餘裕）。`tools/serve.py` 已補齊 `.webp` → `image/webp` MIME 對應，`card-presentation.mjs` 支援詳情（600w）與縮圖（240w）分流。
 2. 做一張悟空卡的 CSS／WAAPI 翻牌及短暫武器光效，加 reduced-motion／跳過／取消；沿用已保存的 battle result。先測一張，未達效能目標不推全卡動畫。
 3. 在本次 web artifact allowlist／build 邊界檢查上增加固定 release manifest 和 preview smoke；保留目前本機 Wrangler OAuth 的可追蹤發布流程。待供應商 GitHub App integration 或經確認支援的短期認證路徑可用，再驗證自動 staging promotion 與舊版本回退，不把自動部署同合約發行綁在一起。
 4. 後端上線前加入 rulesVersion 相容矩陣、在途對局和成長帳 migration／rollback 演練；native trial 再用同一批准 artifact digest。

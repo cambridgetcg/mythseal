@@ -100,7 +100,7 @@ const rewardCharacters = { 'echo-1-1': 'tangsanzang', 'echo-1-2': 'bailong', 'ec
 export const CAMPAIGN_WORLDS = freeze(volumes.map((volume, index) => ({
   id: `westward-echo-${index + 1}`, campaign: true, name: volume.name,
   source: '西遊記啟發 · 萬象原創續章', subtitle: volume.subtitle, description: volume.description,
-  map: 'assets/maps/westward.png', inscription: volume.inscription, seal: volume.seal,
+  map: 'assets/derived/display/maps/westward.webp', inscription: volume.inscription, seal: volume.seal,
   nodeIds: volume.rows.map((_, order) => `echo-${index + 1}-${order + 1}`),
 })));
 export const CAMPAIGN_NODES = freeze(volumes.flatMap((volume, index) => volume.rows.map((row, order) => {

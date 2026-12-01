@@ -42,10 +42,12 @@ export function wx01RedeemMarkup(profile, cardMarkup, { treatment = 'aa', story 
   }).join('')}</div><p class="wx01-choice-note">${grant && !eligible ? '這份終章獎勵已領取。' : story && !eligible ? profile.wx01?.storyClaimed ? '此份首勝之禮已領取。' : '先通過西遊卷全部四境，便可領取。' : !grant && !story && !eligible ? `還需 ${number(cost - seals)} 印，可慢慢積累。` : '畫作只改變外觀；同一角色的能力與品階保持一致。'}</p></div>`;
 }
 
+const packBackOrnament = '<svg class="pack-back-ornament" viewBox="0 0 200 266" preserveAspectRatio="none" fill="none" aria-hidden="true"><path d="M14 38V14h24M162 14h24v24M14 228v24h24M162 252h24v-24M20 30V20h10M170 20h10v10M20 236v10h10M170 246h10v-10M74 16q14 0 26-4q12 4 26 4M74 250q14 0 26 4q12-4 26-4" stroke="#dfc68b" stroke-opacity=".55" stroke-width="1.2"/></svg>';
+
 function receiptCardMarkup(entry, index, cardMarkup, box = false) {
   const card = getCard(entry.cardId), print = cardPresentation(card, { printId: entry.printId });
   const position = box ? `第 ${Math.floor(index / 3) + 1} 匣第 ${index % 3 + 1} 張` : `第 ${index + 1} 張`;
-  return `<article class="pack-opening-slot" data-pack-slot="${index}" data-print-id="${safe(entry.printId)}" data-treatment="${print.treatment}"><div class="pack-owned-face" data-pack-face hidden>${cardMarkup(card, { printId: entry.printId })}</div><button type="button" class="pack-card-back" data-action="pack-card-reveal" data-index="${index}" aria-label="揭曉${position}已入藏戰卡"><span aria-hidden="true">契</span><b>${['壹', '貳', '參'][index % 3]}</b><small>按卡背揭曉</small></button><div class="pack-owned-label" data-pack-label hidden><h3>${safe(print.name)}</h3><p>${RARITIES[entry.rarity].name} · ${PRINT_TREATMENTS[print.treatment].name} ${PRINT_TREATMENTS[print.treatment].code}</p><small>Lv.1 · <span class="instance-serial">#${safe(entry.instanceId)}</span></small></div></article>`;
+  return `<article class="pack-opening-slot" data-pack-slot="${index}" data-print-id="${safe(entry.printId)}" data-treatment="${print.treatment}"><div class="pack-owned-face" data-pack-face hidden>${cardMarkup(card, { printId: entry.printId })}</div><button type="button" class="pack-card-back" data-action="pack-card-reveal" data-index="${index}" aria-label="揭曉${position}已入藏戰卡">${packBackOrnament}<span aria-hidden="true">契</span><b>${['壹', '貳', '參'][index % 3]}</b><small>按卡背揭曉</small></button><div class="pack-owned-label" data-pack-label hidden><h3>${safe(print.name)}</h3><p>${RARITIES[entry.rarity].name} · ${PRINT_TREATMENTS[print.treatment].name} ${PRINT_TREATMENTS[print.treatment].code}</p><small>Lv.1 · <span class="instance-serial">#${safe(entry.instanceId)}</span></small></div></article>`;
 }
 
 function boxOverviewMarkup(receipt, cardMarkup) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { EXPERIENCE_KEY, normalizePreferences, createExperienceController } from '../experience.mjs';
+import { EXPERIENCE_KEY, normalizePreferences, createExperienceController, detectPlatform } from '../experience.mjs';
 
 class Events {
   listeners = new Map();
@@ -402,4 +402,41 @@ test('effects volume applies immediately, ended voices disconnect, and unsupport
   const unsupported = createExperienceController({ window: {} });
   unsupported.setPreferences({ sound: true }); assert.equal(await unsupported.unlockAudio(), false);
   assert.equal(unsupported.cue('select'), false); unsupported.destroy();
+});
+
+test('unified experience layer detects platforms, gates haptics by motion/visibility, and scales pill & rarity cues', async () => {
+  assert.deepEqual(detectPlatform({}), { shell: 'web', os: 'unknown', input: 'pointer' });
+  assert.deepEqual(detectPlatform({ MythsealDesktop: { isNativePlatform: () => true, platform: 'darwin' } }), { shell: 'desktop', os: 'macos', input: 'pointer' });
+  assert.deepEqual(detectPlatform({ Capacitor: { isNativePlatform: () => true }, navigator: { userAgent: 'iPhone' } }), { shell: 'capacitor', os: 'ios', input: 'touch' });
+
+  const env = environment(), audio = fakeAudio(env), vibrated = [];
+  env.window.navigator.vibrate = pattern => { vibrated.push(pattern); return true; };
+  const controller = createExperienceController(env);
+  controller.setPreferences({ sound: true }); await controller.unlockAudio();
+
+  assert.equal(controller.cue('pill', { step: 0 }), true);
+  assert.equal(controller.cue('pill', { step: 12 }), true);
+  const osc = audio.contexts[0].nodes.filter(n => n.kind === 'oscillator');
+  assert(osc[1].frequency.events[0].value > osc[0].frequency.events[0].value, 'higher pill bids ascend the pentatonic scale');
+
+  assert.equal(controller.cue('fury'), true);
+  assert.equal(controller.cue('packUnseal'), true);
+  assert.equal(controller.cue('rarityCommon'), true);
+  assert.equal(controller.cue('rarityRare'), true);
+  assert.equal(controller.cue('rarityEpic'), true);
+  assert(vibrated.length >= 5, 'haptic bridge fires for tactile cues when motion is full');
+
+  const countBeforeReduce = vibrated.length;
+  controller.setPreferences({ motion: 'reduce' });
+  assert.equal(controller.haptic('impact'), false, 'reduced motion suppresses haptics');
+  assert.equal(vibrated.length, countBeforeReduce);
+
+  const capCalls = [];
+  const capEnv = environment();
+  capEnv.window.Capacitor = { Plugins: { Haptics: { impact: opts => { capCalls.push(opts); return Promise.resolve(); } } } };
+  const capCtrl = createExperienceController(capEnv);
+  assert.equal(capCtrl.haptic('commit'), true);
+  assert.deepEqual(capCalls, [{ style: 'MEDIUM' }]);
+  capCtrl.destroy();
+  controller.destroy();
 });
