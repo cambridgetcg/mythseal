@@ -391,7 +391,7 @@ async function resumeStates(size, insets, label) {
       const prefix = `${label}/${name}/${scene}`;
       assert.equal(await page.locator(`.scene-resume-strip [data-action="${action}"]`).count(), 1, `${prefix}: actual resume state is rendered`);
       await controls(page, page.locator('.scene-resume-strip button'), `${prefix}/resume controls`, { tabs: true });
-      await controls(page, page.locator('.game-header button'), `${prefix}/header controls`, { tabs: true });
+      await controls(page, page.locator('.game-header button:visible'), `${prefix}/header controls`, { tabs: true });
       const ids = await page.locator('main>.viewport-module-tabs>button').evaluateAll(nodes => nodes.map(node => node.dataset.viewportTarget));
       for (const id of ids) {
         await tap(page, tab(page, id), `${prefix}/open:${id}`);

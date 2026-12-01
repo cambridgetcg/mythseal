@@ -40,7 +40,7 @@ const SAFARI_LANDSCAPES = [[[852, 343], { top: 0, right: 59, bottom: 21, left: 5
 // Narrow landscape phones keep their scene tabs reachable. test:landscape adds the full size/inset matrix,
 // real tab taps, resume states, primary actions and dialogs.
 const NARROW_LANDSCAPES = [[667, 375], [640, 360], [568, 320]];
-const INPUT_IDS = ['bag-search', 'bag-faction', 'bag-filter', 'bag-sort', 'source-filter', 'training-select', 'experience-sound', 'experience-ambience', 'experience-effects', 'experience-motion', 'experience-pace', 'account-email', 'account-token', 'pill-slider'];
+const INPUT_IDS = ['bag-search', 'bag-faction', 'bag-filter', 'bag-sort', 'source-filter', 'training-select', 'experience-sound', 'experience-ambience', 'experience-effects', 'experience-motion', 'experience-pace', 'guide-hints', 'account-email', 'account-token', 'pill-slider'];
 // A placeholder address for the mocked one-time-code request; it never leaves the page's route handler.
 const FIXTURE_EMAIL = 'shell-smoke@example.com';
 const contexts = new Set(), checks = [], errors = [], records = [], findings = [];
