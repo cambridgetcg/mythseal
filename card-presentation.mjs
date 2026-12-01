@@ -11,6 +11,14 @@ export const PRINT_TREATMENTS = Object.freeze({
   treasure: Object.freeze({ name: '天工', code: 'TR', mark: '珍' }),
 });
 
+// Perimeter-safe SVG ornaments (viewBox 300x400): every stroke stays inside the
+// outer bezel or centered crown/sill medallions, never colliding with card copy.
+const ORNAMENT_SVG = Object.freeze({
+  aa: '<svg viewBox="0 0 300 400" preserveAspectRatio="none"><path d="M4 38V13Q4 4 13 4h25M8 26V12q0-4 4-4h14M262 4h25q9 0 9 9v25M274 8h14q4 0 4 4v14M4 362v25q0 9 9 9h25M8 374v14q0 4 4 4h14M262 396h25q9 0 9-9v-25M274 392h14q4 0 4-4v-14M116 5q17 0 24-2.5q5-1.5 10 2.5q5-4 10-2.5q7 2.5 24 2.5M116 395q17 0 24 2.5q5 1.5 10-2.5q5 4 10 2.5q7-2.5 24-2.5"/><circle cx="150" cy="5.5" r="1.5" fill="currentColor" stroke="none"/><circle cx="150" cy="394.5" r="1.5" fill="currentColor" stroke="none"/></svg>',
+  leader: '<svg viewBox="0 0 300 400" preserveAspectRatio="none"><path d="M5 48v304M295 48v304M3 54h6M3 346h6M291 54h6M291 346h6M96 6h36l18-3l18 3h36M106 394h88"/><path d="M144 9l6-5l6 5l-6 5Z" fill="currentColor" stroke="none" opacity=".75"/><path d="M146 394l4-3l4 3l-4 3Z" fill="currentColor" stroke="none" opacity=".65"/></svg>',
+  treasure: '<svg viewBox="0 0 300 400" preserveAspectRatio="none"><path d="M5 40V5h35M260 5h35v35M5 360v35h35M260 395h35v-35M9 28V9h19M272 9h19v19M9 372v19h19M272 391h19v-19M5 40h4V28M295 40h-4V28M5 360h4v12M295 360h-4v12M98 6h28c6 0 9-3 15-3c4 0 7 2 9 4.5c2-2.5 5-4.5 9-4.5c6 0 9 3 15 3h28M98 394h28c6 0 9 3 15 3c4 0 7-2 9-4.5c2 2.5 5 4.5 9 4.5c6 0 9-3 15-3h28"/><circle cx="150" cy="148" r="88" stroke-dasharray="2 8" opacity=".32"/></svg>',
+});
+
 export function cardPresentation(card, { printId } = {}) {
   const identity = typeof card === 'string' ? getCard(card) : card;
   const print = getPrintForCard(identity.id, printId);
@@ -30,12 +38,8 @@ export const printLabel = (card, options) => cardPresentation(card, options).lab
 export function printFrameMarkup(card, options) {
   const print = cardPresentation(card, options), treatment = PRINT_TREATMENTS[print.treatment];
   if (print.treatment === 'base') return '';
-  const corners = print.treatment === 'aa'
-    ? '<svg viewBox="0 0 300 400" preserveAspectRatio="none"><path d="M9 57V25Q9 9 25 9h32M12 43q19 3 12-11q-3-8 6-9q9 0 8-11M243 9h32q16 0 16 16v32M257 12q-3 19 11 12q8-3 9 6q0 9 11 8M9 343v32q0 16 16 16h32M12 357q19-3 12 11q-3 8 6 9q9 0 8 11M243 391h32q16 0 16-16v-32M257 388q-3-19 11-12q8 3 9-6q0-9 11-8"/></svg>'
-    : print.treatment === 'treasure'
-      ? '<svg viewBox="0 0 300 400" preserveAspectRatio="none"><path d="M12 72V12h60m156 0h60v60M12 328v60h60m156 0h60v-60M20 61V20h41m178 0h41v41M20 339v41h41m178 0h41v-41M105 10l10 7 10-7 10 7 15-9 15 9 10-7 10 7 10-7M105 390l10-7 10 7 10-7 15 9 15-9 10 7 10-7 10 7"/><circle cx="150" cy="157" r="93" stroke-dasharray="2 7"/></svg>'
-      : '';
-  return `<span class="print-ornament print-ornament-${print.treatment}" aria-hidden="true">${corners}</span><span class="print-treatment-mark" title="${safe(print.label)}" aria-hidden="true"><span>${treatment.mark}</span><small>${treatment.code}</small></span>`;
+  const ornament = ORNAMENT_SVG[print.treatment] || '';
+  return `<span class="print-ornament print-ornament-${print.treatment}" aria-hidden="true">${ornament}</span><span class="print-treatment-mark" title="${safe(print.label)}" aria-hidden="true"><span>${treatment.mark}</span><small>${treatment.code}</small></span>`;
 }
 
 export function leaderInstance(profile) {

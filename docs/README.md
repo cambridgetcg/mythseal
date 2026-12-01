@@ -168,6 +168,7 @@ explain the earlier thinking; none is an instruction to mint or sell.
 | [西行 special-print studies](ART-EXPANSION.md) | Three Wukong studies (異畫, 墨卷, 天工) shown in `atelier.html`, also reused unchanged for the WX-01 Wukong AA, INK and TR printings | `record · 2026-09-22` |
 | [HL-01 art studies](ART-HL01.md) | Prompts and integrity notes for the 紅樓 preview art | `record · 2026-09-23` |
 | [LZ-01 art studies](ART-LZ01.md) | Prompts for the 聊齋 preview art, the briefs for its six later special prints and their provenance; all seven specials are bound | `record · 2026-09-23`; briefs 2026-10-10; specials generated and bound 2026-10-11 (merged in PR #8, `daf18ed`; preview allowlist only) |
+| [Own-art reference card studies](ART-STUDIES.md) | Provenance, crop rectangles and SHA-256 digests for the three 2026-12-01 reference-guided studies (`qingxiao-aa`, `nezha-ink`, `duying-tr`) built with `tools/art-brief.mjs` and shown in `atelier.html` | `record · 2026-12-01` (preview allowlist only) |
 
 ## Research and naming
 

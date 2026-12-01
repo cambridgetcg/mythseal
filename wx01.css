@@ -1,32 +1,65 @@
 /* Printing treatment is independent from character rarity and faction. */
-.card[data-treatment]:not([data-treatment="base"]) .card-art { inset: 3px; }
-.card[data-treatment]:not([data-treatment="base"]) .card-shade { inset: 3px; }
-.print-ornament { position:absolute; inset:0; z-index:2; pointer-events:none; color:#d8c28f; }
-.print-ornament svg { width:100%; height:100%; fill:none; stroke:currentColor; stroke-width:1.2; }
-.print-treatment-mark { position:absolute; right:9px; top:27%; z-index:3; display:flex; flex-direction:column; align-items:center; gap:2px; padding:4px; border:1px solid #bfa77170; background:#10241ddd; color:#dbc68f; line-height:1; pointer-events:none; }
-.print-treatment-mark>span { font:13px/1.2 var(--serif); }
-.print-treatment-mark>small { font:7px/1.4 var(--sans); letter-spacing:1px; }
-.card[data-treatment="aa"] .card-rarity-frame { border-color:transparent; }
-.card[data-treatment="aa"] .card-rarity-frame::before,.card[data-treatment="aa"] .card-rarity-frame::after { display:none; }
-.card[data-treatment="aa"] { border-color:#b7ac7a; }
-.card[data-treatment="leader"] .print-ornament { inset:7px; border:1px solid #d3bf8b90; border-radius:48% 48% 4px 4px; }
-.card[data-treatment="leader"] .print-treatment-mark { border-radius:40% 40% 2px 2px; padding:6px 4px; background:#213c2cf0; }
-.card[data-treatment="ink"] { --paper:#242d25; background:#e6dfc8; color:#242d25; border-color:#b3aa8d; }
-.card[data-treatment="ink"] .card-shade { background:linear-gradient(180deg,#ede8d580,transparent 28%,#eee8d519 45%,#ede6d9f0 73%,#ede6d9 100%); }
-.card[data-treatment="ink"] .card-name,.card[data-treatment="ink"] .card-stat strong { color:#222e27; text-shadow:none; }
-.card[data-treatment="ink"] .card-title,.card[data-treatment="ink"] .card-stat,.card[data-treatment="ink"] .card-skill,.card[data-treatment="ink"] .card-bonus { color:#3b4a3c; }
-.card[data-treatment="ink"] .card-divider { background:linear-gradient(90deg,#53604b88,transparent); }
-.card[data-treatment="ink"] .print-treatment-mark { color:#8e3327; border-color:#9c3e2a; background:#eee6d5ee; }
-.card[data-treatment="ink"] .print-ornament { inset:6px; border:1px solid #494d3444; }
-.card[data-treatment="ink"] .card-faction-rarity { background:#11251deb; padding:2px 3px; border-radius:2px; }
-.card[data-treatment="treasure"] { background:#0b1714; border-color:#c5a365; }
-.card[data-treatment="treasure"] .card-art { inset:8px; }
-.card[data-treatment="treasure"] .card-rarity-frame { border-color:#9d7b4466; }
-.card[data-treatment="treasure"] .print-ornament { color:#aa874c; opacity:.8; }
-.card[data-treatment="treasure"] .print-treatment-mark { background:#151c17f5; color:#e2c684; border:3px double #b39353; }
-.enemy-hand .print-treatment-mark,.prep-deck-strip .print-treatment-mark { right:7px; padding:2px; }
+.card[data-treatment]:not([data-treatment="base"]) .card-art { inset: 2px; border-radius: 4px; }
+.card[data-treatment]:not([data-treatment="base"]) .card-shade { inset: 2px; border-radius: 4px; }
+.print-ornament { position:absolute; inset:0; z-index:2; pointer-events:none; color:#dfc78e; }
+.print-ornament svg { width:100%; height:100%; display:block; fill:none; stroke:currentColor; stroke-width:1.15; }
+.print-treatment-mark { position:absolute; right:10px; top:22%; z-index:4; display:flex; flex-direction:column; align-items:center; gap:2px; padding:4px 5px; border:1px solid #cdb47a7a; border-radius:2px; background:#0b1c16de; color:#e5cf97; line-height:1; pointer-events:none; box-shadow:0 3px 10px #00000059; }
+.print-treatment-mark>span { font:12px/1.2 var(--serif); }
+.print-treatment-mark>small { font:6.5px/1.3 var(--sans); letter-spacing:1.1px; opacity:.88; }
+
+/* 異畫 AA: full-bleed breathing canvas framed only by perimeter cloud fillets */
+.card[data-treatment="aa"] { border-color:#c9bb86; box-shadow:0 8px 24px #00000073, inset 0 1px 0 #f4e6be40; }
+.card[data-treatment="aa"] > .card-rarity-frame { opacity:0; }
+.card[data-treatment="aa"] .card-copy { left:16px; right:16px; bottom:15px; }
+.card[data-treatment="aa"] .card-shade { background:linear-gradient(180deg,#06161466 0%,transparent 22%,transparent 58%,#0716149c 76%,#061311e8 90%,#06110ffa 100%); }
+.card[data-treatment="aa"] .print-ornament { color:#e4d3a0; opacity:.88; }
+
+/* 領契 LAA: sovereign shrine pillars & keystone crown, never crossing top labels */
+.card[data-treatment="leader"] { border-color:#d4bc84; box-shadow:0 8px 24px #00000078, inset 0 1px 0 #f8e9be45; }
+.card[data-treatment="leader"] > .card-rarity-frame { opacity:0; }
+.card[data-treatment="leader"] .print-ornament { color:#e2ca90; opacity:.9; }
+.card[data-treatment="leader"] .print-treatment-mark { border-radius:9px 9px 2px 2px; padding:6px 5px 4px; background:linear-gradient(180deg,#21382cf2,#112219f2); border-color:#d5bc8399; }
+
+/* 墨卷 INK: hand-mounted warm xuan paper + authentic carved vermilion stone chop */
+.card[data-treatment="ink"] { --paper:#222c25; background:#e7dec5; color:#222c25; border:2px solid #cfc29d; box-shadow:0 8px 22px #00000066, inset 0 0 0 1px #f8f1dd; }
+.card[data-treatment="ink"] .card-art { inset:5px; border-radius:1px; }
+.card[data-treatment="ink"] .card-shade { inset:5px; border-radius:1px; background:linear-gradient(180deg,#ede6d178 0%,transparent 22%,transparent 52%,#ece4cfcc 73%,#e8dfc8f7 87%,#e7dec5 100%); }
+.card[data-treatment="ink"] > .card-rarity-frame { inset:5px; border:1px solid #49493447; background:none; box-shadow:inset 0 0 0 3px transparent, inset 0 0 0 4px #4949341c; border-radius:1px; }
+.card[data-treatment="ink"] > .card-rarity-frame::before,
+.card[data-treatment="ink"] > .card-rarity-frame::after { display:none; }
+.card[data-treatment="ink"] .card-faction-rarity { background:#f1ead6dc; border-color:#8f37284a; box-shadow:0 1px 4px #0000001a; }
+.card[data-treatment="ink"] .faction-label { color:#7a2e22; text-shadow:none; }
+.card[data-treatment="ink"] .card-rarity-badge { background:#8e2e2214; border-color:#8e2e2266; color:#7a2e22; }
+.card[data-treatment="ink"] .stars { background:#f1ead6dc; color:#7a5624; text-shadow:none; border:1px solid #7a56242e; }
+.card[data-treatment="ink"] .card-name,
+.card[data-treatment="ink"] .card-stat strong { color:#1f2822; text-shadow:0 0 10px #ece4cf; }
+.card[data-treatment="ink"] .card-title,
+.card[data-treatment="ink"] .card-stat,
+.card[data-treatment="ink"] .card-skill,
+.card[data-treatment="ink"] .card-bonus { color:#3d493c; text-shadow:0 0 8px #ece4cf; }
+.card[data-treatment="ink"] .card-stat+.card-stat:before { background:#4b564345; }
+.card[data-treatment="ink"] .card-divider { background:linear-gradient(90deg,#595d477a,#595d4724 68%,transparent); }
+.card[data-treatment="ink"] .print-ornament { display:none; }
+.card[data-treatment="ink"] .print-treatment-mark { right:11px; top:20%; padding:5px 5px 4px; background:#8e2c21f0; color:#f4ebd6; border:1px solid #a84234; box-shadow:inset 0 0 0 1.5px #f4ebd65c, 0 3px 8px #2b0f0a4d; transform:rotate(2deg); border-radius:2px; }
+.card[data-treatment="ink"] .print-treatment-mark>small { color:#f0dcc4; opacity:.9; }
+
+/* 天工 TR: antique black lacquer inlaid with burnished gold key-fret & ruyi filigree */
+.card[data-treatment="treasure"] { background:#08110e; border:1.5px solid #cfa962; box-shadow:0 10px 28px #0000008c, inset 0 1px 0 #ffefc459, inset 0 0 0 2px #09120f, inset 0 0 0 3px #b7904966; }
+.card[data-treatment="treasure"] .card-art { inset:6px; border-radius:2px; }
+.card[data-treatment="treasure"] .card-copy { left:17px; right:17px; bottom:16px; }
+.card[data-treatment="treasure"] .card-shade { inset:6px; border-radius:2px; background:linear-gradient(180deg,#060c0a8a 0%,transparent 24%,transparent 54%,#070e0cc4 74%,#070d0bf2 88%,#060b09fc 100%); }
+.card[data-treatment="treasure"] > .card-rarity-frame { opacity:0; }
+.card[data-treatment="treasure"] .print-ornament { color:#d6b164; opacity:.92; }
+.card[data-treatment="treasure"] .card-name { color:#f2da9e; letter-spacing:4px; }
+.card[data-treatment="treasure"] .card-title { color:#cfb171; }
+.card[data-treatment="treasure"] .card-stat strong { color:#f3dca2; }
+.card[data-treatment="treasure"] .print-treatment-mark { background:linear-gradient(160deg,#1c1a12f5,#0d120ef7); color:#efd28c; border:2px double #c9a459; box-shadow:0 4px 12px #0000007a, inset 0 1px 0 #ffeab540; }
+
+.enemy-hand .print-treatment-mark,.prep-deck-strip .print-treatment-mark { right:7px; padding:2px 3px; }
 .enemy-hand .print-treatment-mark>span,.prep-deck-strip .print-treatment-mark>span { font-size:9px; }
 .enemy-hand .print-treatment-mark>small,.prep-deck-strip .print-treatment-mark>small { display:none; }
+.enemy-hand .card-stat+.card-stat,.prep-deck-strip .card-stat+.card-stat { padding-left:9px; }
+.enemy-hand .stars,.prep-deck-strip .stars { padding:0; background:none; }
 
 .bag-print-label { display:block; font-size:10px; color:#c5ba98; line-height:1.65; margin:5px 0 9px; overflow-wrap:anywhere; }
 .bag-leader-choice { display:flex; align-items:center; gap:18px; padding:19px 0; margin:15px 0; border-block:1px solid var(--line); }

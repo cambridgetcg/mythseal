@@ -107,3 +107,14 @@ local HL-01 study. These five original built-in imagegen PNGs remain preview-onl
 card rules and frames are rendered separately. [ART-HL01.md](ART-HL01.md) records
 the exact prompt components, selected archive outputs, tile mappings and hashes.
 黛玉、湘雲、探春 alternate artworks retain their base character's rules.
+
+## Own-art reference card studies · 2026-12-01
+
+Three preview-only special-treatment studies under `assets/studies/`
+(`qingxiao-aa.png`, `nezha-ink.png`, `duying-tr.png`) explore Mythseal's evolved
+Mineral Pigment, Ink & Lacquer Chiaroscuro direction using cropped cells from
+Mythseal's own committed atlases (`portraits.png` and `classics.png`) and the
+structured safe-zone brief generator in `tools/art-brief.mjs`. Shown interactively
+in `atelier.html` and excluded from the public build; see
+[ART-STUDIES.md](ART-STUDIES.md) for crop rectangles, prompt digests and SHA-256
+records.
