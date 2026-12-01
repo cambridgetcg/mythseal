@@ -23,6 +23,139 @@ record.
 - It refines the illustrative Q1 sketch in [EXPERIENCE-MODULES](EXPERIENCE-MODULES.md#q1--one-local-command-and-its-accepted-receipt). Where the two differ, this document is the proposal; §13 lists every deviation.
 - [ROADMAP](../ROADMAP.md#q1--one-local-command-and-receipt-boundary) owns priority and the exit criteria.
 
+## Entity guards after browser review · 2026-10-15 (round 2)
+
+This newer note supersedes the **F1** implementation and limits in the earlier
+2026-10-15 note below. Those dated records remain as written. Claude's browser
+controls exposed four compatibility regressions in that first implementation;
+the local correction remains uncommitted on `r1/astra-review-fixes`.
+
+An action now compares **only its displayed targets** under the strict fenced
+writer lock. There is no whole-profile confirmation fingerprint. A transient
+view token handles cancellation and completed journey replacement; the action's
+selected data is frozen at the click, so repainting during the lock wait cannot
+rebind it. Affordability, protection and other rule preconditions still check
+the latest profile. Unrelated coins, acquisitions, battles and future deck
+edits do not invalidate a confirmation. A changed sale target refuses without a
+write, closes its own dialog, and says
+「旅程或卡牌資料已更新，這次操作未有執行；請重新查看並確認。」
+
+| Audited view/action | Current scope |
+| --- | --- |
+| Sale | The selected instance: UID, character, printing, level, XP, lock and history/origin fields. The rule rechecks price/protection. |
+| Card care, lock, leader | Care keeps Q1's selected-copy/cost proof and duplicate receipt semantics, plus view lifetime. Lock compares immutable copy identity and lock state; leader compares the selected identity and previous leader. A quota/fence refusal retains the card page. |
+| Buyback | The painted vault row, including the exact copy and stored price. A modal-only read cannot rebind the underlying market row. |
+| Deck save, activate, delete | The edited/deleted/activated slot and member identities. Save keeps the original slot plus the identities of the selected, painted copies; its clicked draft is copied before awaiting. Starting or retaining a battle does not invalidate the editor. Delete also checks the source list before opening its named confirmation. |
+| Inheritance | Opening/selection/review bind target/material instances. The existing frozen inheritance quote checks the selected copies and cost on confirm. A donor lock refreshes the open panel, clears the selection and disables that donor; closing a queued confirmation keeps「傳承已取消」. Results consume nothing. |
+| WX-01 redemption, story choice, expansion grants | Selected seals or story entitlement, or the selected grant record, plus the immutable catalogue choice; the rules recheck eligibility and capacity. |
+| Packs, boxes, tickets, receipts | Purchases use static catalogue choices and current rule preconditions. Acknowledgment binds the displayed receipt, not just its journey-local serial. Reveals themselves spend nothing. |
+| Quests, daily care, arena chest | Relevant day/week; daily care also binds the selected copy and training-use state. A live quest panel repaints after restore and receives new action tokens. |
+| Preparation, activity start/supply/abandon | Owned starts bind the shown active deck/copy identities and levels; loaner starts use the fixed catalogue roster. Supply binds the saved run, not the unrelated active deck. Existing run/stage guards remain. |
+| Pending/battle-menu abandon | The existing `data-encounter` guard and refusal message remain. Ordinary cross-tab discard/restart leaves the dialog open and never deletes the newer snapshot. |
+| File import, recovery restore, cloud restore/delete | Existing destination fingerprints, reviewed snapshots and account/revision guards remain; these deliberate whole-journey operations retain their original scope. F5 generations still discard late file reads. |
+| Codex/detail, rules, settings, history, result cards/battle results | Passive views consume no copy. Codex acquisitions repaint the retained detail. Links enter the corresponding guarded action. |
+
+Only a **successful** shared cloud/import/recovery restore invalidates all old
+view tokens and clears drafts. Confirmations close; live quests/codex panels
+can stay and repaint. An ordinary storage reload does neither wholesale
+invalidation nor automatic draft reset. A reassigned immutable UID identity
+across owned cards **and** the merchant vault is positive evidence of replacement
+on reload or a modal-only read; normal sale/buyback movement is not.
+
+`RECOVERY_KEY` is written before the replacement profile and can be rolled back
+on refusal. Its write/event alone is **not** a completed restore signal and
+does not close anything. After a committed restore, the existing account
+BroadcastChannel carries a separate `journey-replaced` notice, including for
+guest tabs. It does not reset the session or make a request. Recovery-record
+digests and observed immutable-identity transitions only deduplicate these
+notices, including delayed independent storage-key delivery; they are not
+confirmation guards or new saved fields. A channel error cannot turn an
+accepted restore into an apparent refusal.
+
+The notification is best effort. With an absent/delayed channel, a restore that
+only adds/removes copies or changes mutable state need not trigger blanket
+closure; the locked entity checks still refuse a changed target. An identical
+no-ledger copy is indistinguishable until a completion notice is observed. No
+persistent epoch or save-format change is introduced. The stricter Web Locks /
+settled IndexedDB requirement for quoted writes remains. F2/F4/F5 behavior is
+unchanged in this round; see the newer
+[validation](VALIDATION.md#browser-compatibility-correction--2026-10-15-round-2).
+
+## Review corrections and modal audit · 2026-10-15
+
+Local fixes from `998b614` on `r1/astra-review-fixes`, not committed or deployed.
+This note supersedes the affected statements in §§0, 10, 11, 13, 16 and 19;
+the earlier dated records remain as written. No profile/ledger/snapshot format,
+rules, rewards, service, migration or dependency changes accompany it.
+
+**F1 — bind the confirmation to its displayed data.** `app.mjs` now captures
+a transient full-profile fingerprint and the recovery-record bytes observed
+with that profile when a dialog is painted. This includes each copy's UID, `cardId`, `printId`,
+level, XP and history, plus quoted costs, deck slots and entitlements. Closing
+or replacing the view invalidates its token. An identical in-place repaint
+keeps it. `transact` checks the captured view against the loaded profile inside
+the **strict fenced writer lock**, before calling the rule or saving. A mismatch
+makes no profile write, closes the originating dialog and asks the player in
+Chinese to review and confirm again. Direct actions such as buyback retain the
+profile last painted on the underlying screen; deck drafts retain their own
+creation profile. A modal-only read (for example opening quests) cannot rebind
+either, even before a storage event or recovery marker arrives. Using the whole profile is conservative: an
+unrelated balance change can require another confirmation.
+
+This tightens the old unlocked fallback: all `economy` actions, encounter and
+activity starts, and inheritance confirmations now require Web Locks and a
+usable, settled IndexedDB fence. They refuse without changing the journey if
+the browser cannot prove current bytes. Existing background/startup writers
+retain their earlier lenient behavior; this is not a new command-ledger type
+or a claim that every writer has become strict.
+
+Successful cloud, file and local recovery restores invalidate open views and
+clear card/deck drafts. Storage/visibility reloads also invalidate changed
+views and reset deck drafts. A passport may stay open after an ordinary
+cross-tab upgrade so Q1 can still report its accepted receipt; recovery-record
+changes close it, including a modal-only read or a `RECOVERY_KEY`-only storage event when identical
+profile bytes produced no `PROFILE_KEY` event. The view keeps the recovery bytes
+observed with its profile, and checks them again under the command lock; a
+queued passport action refuses an observed restore even with an identical copy
+and no ledger. The adapter's receipt/duplicate/expiry rules are unchanged.
+This adds app invalidation to the gap described in §13 item 2 and §11's
+“another tab keeps its quote”; it does not add a persistent lineage epoch.
+The fence proves profile bytes, not atomic visibility of both storage keys:
+an identical profile restored before its recovery marker becomes visible is
+indistinguishable until that marker/event arrives. The pure adapter retains
+its documented no-ledger behavior. Import/recovery dialogs already writing keep
+their existing hold until success/refusal. Delayed economy-action and care-upgrade
+completions refresh from storage and do not replace a newer dialog.
+
+| Audited view/action | Guard and outcome |
+| --- | --- |
+| Sale confirmation | Full displayed profile includes exact instance and price; checked before `sellInstance` under the lock. Restore/reload closes it. |
+| Card passport: care, lock, leader | Care keeps its exact-copy/cost fingerprint and receipt handling, with view/recovery invalidation under its strict lock. Lock and leader use the displayed-profile guard. |
+| Buyback | No separate modal; the clicked market view binds the vault entry, original copy and buyback price before the locked mutation. |
+| Decks: save, activate, delete confirmation | Bound profile includes slots and all member copies. Save retains the draft's creation profile and copies the clicked draft before waiting for the lock. Delete checks its originating list before opening and names the actual deck. Replacement clears drafts; reload refreshes the visible editor. |
+| Inheritance: select, review, confirm, result | Select/review refuse changed views; confirm keeps the full target/material quote check inside `inheritInstances` plus the view guard. Results themselves consume nothing. |
+| WX-01 redemption, story/expansion print choices | Displayed profile binds seals, choice entitlement, grant IDs and print selection; rules recheck under the lock. |
+| Pack/box/ticket purchases and receipts; legacy pack “again” | Guarded economy actions; existing receipt IDs, acknowledgment rules and grant checks remain. A reveal itself spends nothing. |
+| Quests and daily care | Displayed task/day, balance and selected training copy are bound; changed views must be reviewed again. |
+| Encounter preparation; activity start/supply/abandon; pending-battle abandon | View check under the lock supplements existing encounter/run/stage checks. Start uses the deck shown. |
+| File import, recovery restore, account cloud restore/delete | Existing destination fingerprints, captured snapshots and account/revision checks remain. Shared restore invalidates old views; F5 also rejects stale file reads. |
+| Rules, settings, codex/detail, history, result cards and battle results | Audited: no direct copy-consuming confirmation; links open the appropriate guarded flow. Open dialogs are conservatively invalidated on replacement. |
+
+**F2 — recovery exports use `exportText`.** `export-recovery` now uses the
+same two-space JSON / compact fallback as ordinary export, preserving its file
+name and raw-profile format. A near-envelope synthetic journey whose indented
+JSON exceeds 4,194,304 bytes now downloads within the cap and imports unchanged.
+The supplied reachability checks found normal play cannot reach this edge;
+the reproduction needs an edited save with long CJK origins. The existing
+unfinished-battle/activity import refusal still applies to ordinary exports.
+
+**F5 — file-read generations.** Every pick increments a generation; cancel,
+close and replacement invalidate it too. `reviewImport` compares it immediately
+after the await and before either success or refusal touches the current view.
+A stale invalid file cannot close a newer confirmation. See
+[navigation corrections](NAVIGATION.md#review-corrections--2026-10-15) and
+[validation](VALIDATION.md#cross-model-review-fixes--2026-10-15).
+
 ## 0. Decisions at a glance
 
 1. **New modules.** Two new pure runtime modules:
