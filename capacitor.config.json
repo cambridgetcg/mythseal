@@ -1,5 +1,17 @@
 {
   "appId": "com.mythseal.game",
   "appName": "Mythseal",
-  "webDir": "dist"
+  "webDir": "dist",
+  "loggingBehavior": "debug",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": false
+    },
+    "CapacitorCookies": {
+      "enabled": false
+    }
+  },
+  "android": {
+    "resolveServiceWorkerRequests": false
+  }
 }
