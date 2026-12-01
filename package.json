@@ -35,6 +35,7 @@
     "test:map-piece": "node tools/map-piece-smoke.mjs && BROWSER=webkit node tools/map-piece-smoke.mjs",
     "test:shell": "node tools/shell-smoke.mjs && BROWSER=webkit node tools/shell-smoke.mjs",
     "test:native": "node tools/native-smoke.mjs && BROWSER=webkit node tools/native-smoke.mjs",
+    "test:landscape": "node tools/landscape-smoke.mjs && BROWSER=webkit node tools/landscape-smoke.mjs",
     "test:desktop": "npm run build:native && node tools/desktop-smoke.mjs",
     "desktop:dev": "npm run build:native && npm --prefix desktop start",
     "desktop:pack:mac": "npm run build:native && npm --prefix desktop run pack:mac",

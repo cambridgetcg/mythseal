@@ -28,6 +28,17 @@ three rounds of independent review had their verified findings fixed in place
 (§13, the "review round 1", "review round 2" and "review round 3" rows); the
 round-2 and round-3 fixes made no network call beyond loopback.
 
+**Backup-gate correction · 2026-10-15**, from review of `998b614` (F3).
+The supplied offline CLI 2.117.0 verifier outputs show that the earlier B3(a)
+and B3(b) commands produce a schema-only dump, and B3(b)'s generated script
+contains an unquoted `--schema=private_backup|public` shell pipeline. B3 below
+now requires separate schema and player-data dumps with every method, fixes
+that quoting before execution, and requires a disposable read-back whose
+`private_backup.journeys` row count matches the recorded live count. B0,
+§11 and §12 item 7 use the same gate. The earlier dated check receipts in §13
+remain unchanged. This correction is documentation only: no CLI dump,
+database connection, migration or hosted check was run for it.
+
 Evidence labels: `path:line` points at the tree this document is committed in;
 every citation, the bare `` `:N` `` continuations after a cited file included,
 was re-checked for the Q1 revision and again, against `0281798`, for the
@@ -632,7 +643,8 @@ writing. Record the results in [VALIDATION.md](VALIDATION.md).
 ### Phase B · Owner gate and hosted database
 
 **B0 · OWNER · Decisions** (§12): scope, the Q0 open items, art derivative
-approval, whether G3 can be waived, the v2 flag, the B3 backup method, the
+approval, whether G3 can be waived, the v2 flag, the B3 backup method with
+separate schema/data dumps and count-matching read-back (§12 item 7), the
 apex Worker's CPU limit (§6), either the A5 guards or a written acceptance
 of the §6 open-tab and hidden-backup cases, the Q1 contract with its
 forward-only rule (G9, §12 item 12), how exact-source CI happens while the
@@ -679,19 +691,39 @@ no staging exists, record an explicit acceptance of the risk and continue.
    Run `npx --no-install supabase migration list --linked`. Expect remote
    `20260921210000` and `20260921210100`, and **local-only** `20260922210000`
    and `20260923000000`. Stop on any other difference.
-2. **Back up. This is a hard gate: do not start step 3 until a backup exists
-   and has been read back.** `supabase db dump` cannot run on this Mac as
-   written. CLI 2.117.0 runs `pg_dump` inside a container image chosen for the
+2. **Back up — corrected 2026-10-15. This is a hard gate: do not start step 3
+   until separate schema and `private_backup` data dumps have been restored
+   into a disposable verification database and its `private_backup.journeys`
+   row count matches the recorded live count, as specified below.** A file
+   that exists, opens or contains valid schema SQL does not meet this gate.
+   `supabase db dump` without `--data-only` produces schema only in CLI
+   2.117.0; every method below needs both outputs. Choose distinct output
+   paths outside Git for the schema and data files.
+
+   `supabase db dump` cannot run on this Mac as previously written. CLI
+   2.117.0 runs `pg_dump` inside a container image chosen for the
    server's major version ([cmd] inspection of the CLI binary's
    `legacy.db.dump` path, which ends in `error running container: exit N`).
    This Mac has no Docker, Colima or Podman ([cmd] `which docker colima
    podman`, exit 1; §6). Use one of these methods:
    - (a) The owner installs a container runtime, then runs `npx --no-install
-     supabase db dump --linked --schema private_backup,public -f <path outside
-     Git>`.
+     supabase db dump --linked --schema private_backup,public -f <schema-file>`
+     for the schema, **and separately** `npx --no-install supabase db dump
+     --linked --data-only --schema private_backup -f <data-file>` for the
+     player rows. Require both commands to succeed.
    - (b) `npx --no-install supabase db dump --linked --schema
-     private_backup,public --dry-run` prints the `pg_dump` script without a
-     container. Run that script with a local `pg_dump` whose major version is
+     private_backup,public --dry-run` prints the schema-only `pg_dump` script
+     without a container. **Separately** run `npx --no-install supabase db dump
+     --linked --data-only --schema private_backup --dry-run` to obtain the
+     player-data script. CLI 2.117.0's schema script prints
+     `--schema=private_backup|public` without quotes: running it verbatim
+     treats `public` as a command and fails. Before running the saved script,
+     replace that argument with `--schema='private_backup|public'` (or two
+     arguments, `--schema=private_backup --schema=public`); inspect both
+     scripts' flags and retain `--schema-only` for schema and `--data-only`
+     for data. Run each script separately, writing its SQL output to the
+     corresponding file outside Git, and require both exit statuses to be 0.
+     Use a local `pg_dump` whose major version is
      at least the server's. Local Homebrew `pg_dump` is **16.14** ([cmd]
      `pg_dump --version`). `supabase/config.toml:41` declares
      `major_version = 17`, so the hosted server is probably 17 (**UNVERIFIED**;
@@ -701,14 +733,37 @@ no staging exists, record an explicit acceptance of the risk and continue.
      secret.
    - (c) Run `pg_dump` 17 or newer directly with the dashboard's connection
      string, entering the password at the prompt (never in argv). Take
-     `--schema-only -n private_backup -n public`, plus `--data-only -n
-     private_backup` for the backup rows.
+     `--schema-only -n private_backup -n public` into the schema file, plus
+     a separate `--data-only -n private_backup` dump into the data file for
+     the backup rows. Require both commands to succeed.
 
-   **What the dumps hold.** The schema dump holds no player data. A data-only
-   dump of `private_backup` holds user UUIDs and journey snapshots, but **no
-   emails**: those are in `auth.users`, which these dumps exclude. Snapshots are
-   still player data, so encrypt that dump at once, keep it outside Git and
-   delete it after a set period. **No `auth.users` dump is needed.** Both
+   **Read-back evidence required for all three methods.** Record
+   `select count(*) from private_backup.journeys;` on the live source
+   immediately before and after the data dump, with the source identity and
+   timestamps. Count every row, including null-snapshot tombstones. If the
+   two counts differ, stop and retake the data dump and counts; do not waive
+   a mismatch as concurrent activity. Restore the schema and data files into
+   a fresh, disposable local verification database, with errors made fatal
+   (for SQL input, `psql -v ON_ERROR_STOP=1`). Prepare any required local
+   role/Auth scaffolding and local placeholders for referenced Auth IDs; this
+   does not require exporting `auth.users`. Never use the hosted source as
+   the read-back target. Run the same `count(*)` query on the restored table:
+   its result must equal **both recorded live counts**. Record both dump
+   digests, dump/restore exit statuses and all three counts outside Git,
+   without row contents or credentials. A zero-row result is acceptable only
+   when both live counts are explicitly recorded as zero and the separate
+   data-only dump and restore succeeded. A missing or failed data dump, a
+   failed restore, or a missing/mismatched count is **NO-GO**. Dispose of the
+   local read-back database according to the same player-data retention
+   decision as the dump.
+
+   **What the dumps hold — corrected 2026-10-15.** Every method requires two
+   dumps: the schema dump holds no player rows, and the separate data-only
+   dump of `private_backup` holds user UUIDs, journey snapshots and tombstones,
+   but **no emails**: those are in `auth.users`, which these dumps exclude.
+   Snapshots are still player data, so encrypt that dump at once, keep it
+   outside Git and delete it after a set period. **No `auth.users` dump is
+   needed.** Both
    migrations only create tables, functions, policies and grants. Their
    `alter table` statements touch only the tables they create, and the one
    repeated statement on an existing object is v1's schema-level `revoke`
@@ -1352,8 +1407,11 @@ physical-device evidence ([HANDOVER.md:361-365](HANDOVER.md)).
 3. The first screen is ≤ 1.5 MiB as measured, for both the first-visit and the
    returning-player profiles (§9), or the owner has recorded a waiver or a
    first-visit-only scope.
-4. B3: a backup exists and was read back, four migrations are applied, the
-   read-only probe passes, and v0.5.1 is still `verify:hosting`-green afterwards.
+4. B3: separate schema and `private_backup` data dumps succeeded, their
+   disposable read-back succeeded, and the restored `private_backup.journeys`
+   count equals both recorded live counts taken around the data dump (B3 step
+   2, corrected 2026-10-15). Four migrations are applied, the read-only probe
+   passes, and v0.5.1 is still `verify:hosting`-green afterwards.
 5. B4: the synthetic check through the local handler passes, including v1→v3
    restore and upload and the near-limit and byte-cap v3 PUT/GET, with **zero**
    fixtures and rows left. This proves the database side only, not Worker CPU.
@@ -1388,9 +1446,11 @@ physical-device evidence ([HANDOVER.md:361-365](HANDOVER.md)).
     passes, including the owner's mailbox login and own v1 restore.
 
 **NO-GO triggers:** `db push --dry-run` lists anything except the two expected
-files; no readable backup before B3; the helper reports a missing binding or
-wrong account; the active Worker versions differ from the record and the
-difference is unexplained; a hash mismatch in `verify:hosting`; 5xx from
+files; a missing or failed B3 schema/data dump or disposable read-back, or a
+restored `private_backup.journeys` count that is missing or differs from either
+recorded live count (a schema-only file does not pass); the helper reports a
+missing binding or wrong account; the active Worker versions differ from the
+record and the difference is unexplained; a hash mismatch in `verify:hosting`; 5xx from
 `/api/v1/account`; a failing v1 restore; a candidate, tag or rollback target
 that is a v5 build without `7a7d03e` (§6); `test:commands`, `test:back`,
 `test:saves`, `test:shell` or `test:coach` failing in either engine; or a
@@ -1463,8 +1523,11 @@ disables cloud upload for new clients, so the owner decides.
 5. `JOURNEY_V2_ENABLED` declared `"false"` (recommended) or `"true"` (A3).
 6. Who runs B3/B4/C1/C3, using which credentials (Supabase CLI login,
    Cloudflare OAuth, elevated test credentials kept in memory only).
-7. The B3 backup method, (a), (b) or (c), and how long an encrypted data dump
-   is kept.
+7. The B3 backup method, (a), (b) or (c), each with separate schema and
+   `private_backup` data dumps; who records the live counts and proves the
+   disposable read-back has the same `private_backup.journeys` count; and how
+   long the encrypted data dump, any secret-bearing dry-run scripts and the
+   local read-back database are kept (corrected 2026-10-15).
 8. The apex Worker's CPU limit, read from the account. If it is Free or
    unknown, S1 or a written acceptance of the risk (§6).
 9. The A5 cross-version guards, or a written acceptance of the open-tab and
@@ -1584,6 +1647,39 @@ disables cloud upload for new clients, so the owner decides.
     these sizes was not checked. Decide at A0, before Phase A (§5): ship with
     the fault documented (the A7 release notes then name it), or fix it
     first, which is new work: vertical fit below 701 px was outside N1.
+    **2026-10-15 addendum:** a local CSS fix exists on
+    `n2/landscape-short-phones` (from `998b614`), left uncommitted and **pending
+    review**. It extends the short-landscape tier below 701px and adds narrow
+    panel layouts plus `npm run test:landscape` for all five sizes with and
+    without safe-area insets. The 603 Node tests pass; the sandbox could not
+    start a loopback server or either browser, so rendered acceptance and the
+    baseline negative-control failure are still unverified. This is not a
+    resolved release gate or a deployed fix. See the new dated
+    [navigation note](NAVIGATION.md#short-landscape-below-701px--2026-10-15-pending-review)
+    and [handover](HANDOVER.md#narrow-landscape-scene-fix--2026-10-15-pending-review).
+    **2026-10-15 review follow-up (round 3):** Claude subsequently verified
+    round 2 in both browser engines, including the negative control and wider
+    regressions; see [VALIDATION](VALIDATION.md#landscape-scenes--2026-10-15-rounds-2-and-3).
+    The branch now also contains fixes from the three-lens review (resume
+    states, readable packs/chapters, quests, roster captions, reward tickets
+    and narrow fallbacks) plus expanded checks. These later edits are still
+    **pending browser verification and review**. The pre-existing WX-01 odds
+    dialog pager overlap at 568×320 / 667×331 with 0/47/21/47px insets remains
+    a known limit (L11); [NAVIGATION](NAVIGATION.md#landscape-review-follow-up--2026-10-15-round-3-pending-review)
+    records its scope. The fix is not merged, deployed or a resolved release gate.
+    **2026-10-15 browser follow-up (round 4):** Claude's round-3 regression
+    smokes passed in both engines, but the expanded `test:landscape` failed.
+    Its soft-assert full run stopped at 568×276 without insets before the
+    subsequent inset cases. Four follow-up CSS fixes now address the stage
+    list's unbounded height, the activity tabs' close-button overlap, clipped
+    regular-pack text at 701×390, and the covered rewards ticket action at
+    701×390 with insets. Assertions are unchanged. Node **606/606**, build and
+    content audit pass locally; these changes remain uncommitted and **pending
+    browser verification and review**. See
+    [VALIDATION](VALIDATION.md#landscape-scenes--2026-10-15-round-4) for Claude's
+    measured results and [NAVIGATION](NAVIGATION.md#landscape-browser-follow-up--2026-10-15-round-4-pending-review)
+    for the fixes. L11 remains a known limit; this is not a resolved release
+    gate or a deployment.
 18. **Vertical fit on portrait phones** (G11; added 2026-10-13, review round
     2). N1 recorded this limit as well and did not fix it
     ([NAVIGATION.md:422-449](NAVIGATION.md), Limits; the M5.1

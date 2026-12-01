@@ -6,7 +6,8 @@ import { installViewportNavigation, viewportFrames } from './viewport-browser-he
  * a prompt; a WX receipt's strip comes first; a v0.5.1 (v3) export restores; the import
  * confirmation on short phone pages; a deleted cloud backup; an import's success closes only
  * its own dialog; a cloud restore left while it reads the cloud redraws the screen it lands
- * on. Synthetic saves, loopback assets only, no download written to disk. */
+ * on and invalidates stale confirmations; an older file read cannot replace a newer pick.
+ * Synthetic saves, loopback assets only, no download written to disk. */
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -779,6 +780,100 @@ try {
       contexts.delete(page.context()); await page.context().close();
     }
     passed('S13 a cloud restore left by ← 返回旅途 or the dock while it reads the cloud redraws the screen it lands on (fixture API): 遊歷 with its preparation closed, or 洞府 without the offer under a quests dialog that stays');
+  }
+
+  {
+    // S14 (2026-10-15, F5): A's file.text() is held while a real second pick chooses B.
+    // A valid late A must not replace B; an invalid late A must not close B or toast.
+    for (const stale of ['valid', 'invalid']) for (const repick of ['in-dialog', 'close-and-reopen']) {
+      const page = await pageIn(await contextFor()), a = { ...travelled(), coins: 1111 }, b = { ...travelled(), coins: 2222 };
+      await openTools(page);
+      const before = await journeyKeys(page), started = await read(page);
+      await page.evaluate(() => {
+        const nativeText = File.prototype.text;
+        const held = new Promise(resolve => { window.saveSmokeReleaseFileRead = resolve; });
+        File.prototype.text = async function() {
+          if (this.name !== 'slow-a.json') return nativeText.call(this);
+          window.saveSmokeFileReadStarted = true;
+          await held;
+          const text = await nativeText.call(this);
+          // The import's await continuations run before this next task.
+          setTimeout(() => { window.saveSmokeFileReadProcessed = true; }, 0);
+          return text;
+        };
+      });
+      await pick(page, page.locator('#app [data-action="import-save"]'), fileOf(stale === 'valid' ? a : '{"version":', 'slow-a.json'));
+      await page.waitForFunction(() => window.saveSmokeFileReadStarted);
+      if (repick === 'close-and-reopen') {
+        await page.locator('.modal-close').click();
+        await page.locator('.modal').waitFor({ state: 'detached' });
+      }
+      const trigger = page.locator(repick === 'in-dialog' ? '.modal [data-action="import-save"]' : '#app [data-action="import-save"]');
+      await pick(page, trigger, fileOf(b, 'newer-b.json'));
+      await page.locator('.import-compare').waitFor();
+      assert.equal(await page.locator('.import-file').textContent(), 'newer-b.json');
+      const from = await toastCount(page);
+      await page.evaluate(() => window.saveSmokeReleaseFileRead());
+      await page.waitForFunction(() => window.saveSmokeFileReadProcessed);
+      assert.equal(await page.locator('.import-file').textContent(), 'newer-b.json', `${stale} A after ${repick}: B stays selected`);
+      assert.deepEqual((await page.evaluate(() => window.saveSmokeToasts)).slice(from), [], 'a stale result shows no refusal toast');
+      assert.deepEqual(await journeyKeys(page), before, 'reading either file writes no journey bytes');
+      await press(page, action(page, 'import-confirm'), '已由備份還原旅程');
+      assert.equal(fingerprintProfile(await read(page)), fingerprintProfile(b), 'confirmation imports B, never the older A');
+      assert.deepEqual((await read(page, RECOVERY_KEY)).snapshot, createSnapshot(started));
+      contexts.delete(page.context()); await page.context().close();
+    }
+    passed('S14 delayed valid and invalid file reads cannot replace or close a newer import confirmation, after in-dialog re-pick or close/reopen; confirming restores only the newer file');
+  }
+
+  {
+    // S15 (2026-10-15, F1): independently minted journeys reuse card-000017.
+    // A sale of 青霄 must disappear when a restore replaces it with 孫悟空,
+    // both after a pending same-tab cloud read and via another tab's storage event.
+    for (const mode of ['same-tab', 'cross-tab']) {
+      const local = mintInstance(createProfile({ now }), 'qingxiao', { source: 'npc-market', now });
+      const cloud = mintInstance(createProfile({ now }), 'wukong', { source: 'npc-market', now });
+      assert.equal(local.instance.uid, cloud.instance.uid);
+      const uid = local.instance.uid, backup = { ...cloud.profile, coins: 2345 };
+      let answer; const held = new Promise(resolve => { answer = resolve; });
+      let reads = 0;
+      const api = async (route, request, url) => {
+        const reply = value => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(value) });
+        if (url.pathname === '/api/v1/account' && request.method() === 'GET') return reply({ authenticated: true, user: { id: 'save-smoke-fixture', email: '' }, emailEnabled: true, journeyVersions: [1, 3] });
+        if (url.pathname === '/api/v3/journey' && request.method() === 'GET') {
+          if (++reads > 1) await held;
+          return reply({ backup: { revision: 1, updatedAt: now, snapshot: createSnapshot(backup) }, revision: 1 });
+        }
+        errors.push(`Unexpected fixture API ${request.method()} ${url.pathname}`); return route.abort('blockedbyclient');
+      };
+      const context = await contextFor({ seed: local.profile, api }), page = await pageIn(context);
+      const restorer = mode === 'same-tab' ? page : await pageIn(context);
+      const openSale = async () => {
+        await page.locator('.game-dock [data-action="market"]').click();
+        await action(page, 'instance-sell', uid).click();
+        await action(page, 'confirm-instance-sell', uid).waitFor();
+        assert.match(await page.locator('.modal').innerText(), /青霄/);
+      };
+      if (mode === 'cross-tab') await openSale();
+      await openTools(restorer);
+      await action(restorer, 'account-confirm-restore').click();
+      await restorer.locator('.account-confirmation').waitFor();
+      const from = await toastCount(restorer);
+      await action(restorer, 'account-restore').click();
+      await restorer.locator('.account-shell[aria-busy="true"]').waitFor();
+      if (mode === 'same-tab') await openSale();
+      answer();
+      await waitToast(restorer, '已恢復雲端旅程', from);
+      await page.locator('#overlay-root .modal').waitFor({ state: 'detached' });
+      assert.equal(await action(page, 'confirm-instance-sell', uid).count(), 0, `${mode}: the old confirmation is unusable`);
+      const restored = await read(page);
+      assert.equal(fingerprintProfile(restored), fingerprintProfile(backup));
+      assert.equal(restored.instances.find(card => card.uid === uid).cardId, 'wukong');
+      assert.equal(restored.merchantVault.length, 0, 'the replacement card was never sold');
+      assert.equal(restored.coins, backup.coins, 'no sale proceeds were added');
+      contexts.delete(context); await context.close();
+    }
+    passed('S15 same-tab pending cloud restore and cross-tab cloud restore close a sale confirmation whose serial UID belongs to another card in the restored journey; no card is sold or coins credited');
   }
 
   assert.deepEqual(errors, []);

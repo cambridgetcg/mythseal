@@ -60,6 +60,22 @@ contract.
 
 ## Start here
 
+**2026-10-15 browser-review correction (round 2):** the newer
+[checkpoint](HANDOVER.md#browser-review-checkpoint--2026-10-15-round-2-local-only),
+[validation](VALIDATION.md#browser-compatibility-correction--2026-10-15-round-2),
+[entity/modal audit](LOCAL-COMMANDS.md#entity-guards-after-browser-review--2026-10-15-round-2)
+and [navigation note](NAVIGATION.md#browser-compatibility-correction--2026-10-15-round-2)
+supersede the first-pass F1 whole-profile and recovery-marker claims below.
+
+**2026-10-15 local review corrections:** the
+[checkpoint](HANDOVER.md#review-fix-checkpoint--2026-10-15-local-only),
+[validation](VALIDATION.md#cross-model-review-fixes--2026-10-15),
+[modal audit and save corrections](LOCAL-COMMANDS.md#review-corrections-and-modal-audit--2026-10-15),
+[navigation corrections](NAVIGATION.md#review-corrections--2026-10-15) and
+[B3 runbook](RELEASE-NEXT.md#phase-b--owner-gate-and-hosted-database) record
+uncommitted fixes from `998b614`. Earlier dated records stay as written;
+this is not a deployed-release receipt.
+
 | Document | What it covers | Status |
 | --- | --- | --- |
 | [Project overview](../README.md) | Play, run locally, feature summary, browser checks and the project map | `mixed` · its save notes describe profile v3/v4; `main` uses v5 |

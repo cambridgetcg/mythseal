@@ -56,10 +56,13 @@ test('both volume sliders carry their own accessible names', () => {
 
 // Review round 1 (2026-10-12): the rendered checks live in test:shell; these keep the rules in place where CI has no browser.
 const rules = path => [...read(path).replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selectors, body]) => ({ selectors: selectors.trim().split(',').map(part => part.trim()), body }));
-// Every `@media(<query>){…}` block in a file, in order; `query` is the text between `@media(` and `){`.
+// Every media block with an exact query-list member, in order. `query` omits the outer parentheses.
+// A compact tier may share declarations with a second, height-only landscape query.
 const mediaBlocks = (path, query) => {
   const css = read(path), blocks = [];
-  for (let start = css.indexOf(`@media(${query}){`); start >= 0; start = css.indexOf(`@media(${query}){`, start + 1)) {
+  for (const match of css.matchAll(/@media\s*([^{}]+)\{/g)) {
+    if (!match[1].split(',').some(member => member.trim() === `(${query})`)) continue;
+    const start = match.index;
     let depth = 0, end = -1;
     for (let i = css.indexOf('{', start); i < css.length; i++) { depth += css[i] === '{' ? 1 : css[i] === '}' ? -1 : 0; if (!depth) { end = i; break; } }
     assert.ok(end >= 0, `${path}: unterminated @media(${query})`);
@@ -87,10 +90,10 @@ test('narrow phones: compact card grids shrink with the shell and market tabs wr
 });
 
 // Review round 2 (2026-10-12): Safari's toolbar-visible landscape (852×343 with a 21px home-indicator inset).
-test('short-landscape market: the title shares the tab row, so the modules keep the height the lifted dock took', () => {
+test('wider short-landscape market: the base layout shares the title and tab row to leave room for the lifted dock', () => {
   // The dock stays lifted out of the home-indicator band; the market makes the room instead.
   assert.match(mediaBlock('scene-content.css', 'max-height:500px'), /\.shell\.game-shell \.game-dock\{[^}]*margin:3px auto max\(3px,var\(--safe-area-inset-bottom\)\)/);
-  const block = mediaBlocks('expansion.css', 'max-height:500px) and (min-width:701px').find(css => css.includes('.scene-market{display:grid'));
+  const block = mediaBlocks('expansion.css', 'max-height:500px) and (orientation:landscape').find(css => css.includes('.scene-market{display:grid'));
   assert.ok(block, 'a short-landscape block lays the market out as a grid');
   assert.match(block, /\.scene-market\{display:grid;grid-template-columns:auto minmax\(0,1fr\);grid-template-rows:auto minmax\(0,1fr\);/);
   assert.match(block, /\.scene-market>\.scene-heading\{grid-column:1;grid-row:1;/);
@@ -100,9 +103,44 @@ test('short-landscape market: the title shares the tab row, so the modules keep 
   assert.match(block, /\.scene-market \.expansion-ticket>div>\.primary\{grid-column:1\}\.scene-market \.expansion-ticket>div>\.expansion-small\{grid-column:2;/);
 });
 
+// Narrow-landscape review (2026-10-15): guard both files. Browser geometry belongs to test:landscape.
+test('short-landscape scene navigation and merchant layouts do not depend on a 701px width gate', () => {
+  const blocks = mediaBlocks('scene-navigation.css', 'max-height:500px) and (orientation:landscape');
+  const scenes = blocks.find(block => block.includes('.game-shell .scene-lobby{display:grid'));
+  assert.ok(scenes, 'the lobby layout applies to short landscape at any width');
+  assert.match(scenes, /\.scene-world,\.scene-arena\{display:grid;/);
+  assert.match(scenes, /\.quest-scroll \.scene-quests\{display:grid;/);
+  const merchant = blocks.find(block => block.includes('.scene-market .scene-newcards-module,'));
+  assert.ok(merchant, 'the merchant layout applies to short landscape at any width');
+  assert.match(merchant, /\.scene-market \.scene-newcards-module,\.scene-market \.scene-sale-module,\.scene-market \.scene-buyback-module\{display:grid;/);
+});
+
+test('narrow short-landscape compaction preserves the scene name, usable odds link and paged merchant stock', () => {
+  const block = mediaBlock('expansion.css', 'max-height:500px) and (orientation:landscape) and (max-width:700px');
+  assert.equal(mediaBlock('expansion.css', 'max-height:340px) and (orientation:landscape'), block, 'shorter wide frames share the compaction instead of hitting a 701px cliff');
+  const heading = /\.scene-market>\.scene-heading\{([^}]*)\}/.exec(block)?.[1];
+  assert.ok(heading, 'market heading has an accessible compact treatment');
+  for (const rule of ['position:absolute', 'width:1px', 'height:1px', 'overflow:hidden', 'clip:rect(0,0,0,0)']) assert.ok(heading.includes(rule), rule);
+  assert.doesNotMatch(heading, /display:none|visibility:hidden/, 'the scene name remains available to assistive technology');
+  assert.match(block, /\.scene-market>\.viewport-module-tabs\{[^}]*grid-template-columns:repeat\(7,minmax\(0,1fr\)\)/);
+  const odds = /\.scene-market \.wx01-next-odds>\.text-button\{([^}]*)\}/.exec(block)?.[1];
+  assert.ok(odds, 'the odds link retains its own target');
+  assert.match(odds, /min-width:44px/);
+  assert.match(odds, /min-height:44px/);
+  assert.match(block, /\.scene-market \.market-grid,\.scene-market \.surplus-list\{grid-template-columns:minmax\(0,1fr\)/);
+});
+
+test('landscape frames below 350px restore four market columns after the compact seven-column rule', () => {
+  const path = 'expansion.css', css = read(path);
+  const compact = mediaBlock(path, 'max-height:500px) and (orientation:landscape) and (max-width:700px');
+  const wrap = mediaBlock(path, 'max-height:500px) and (orientation:landscape) and (max-width:349px');
+  assert.ok(css.indexOf(wrap) > css.indexOf(compact), 'the narrowest tab rule wins at equal specificity');
+  assert.match(wrap, /\.scene-market>\.viewport-module-tabs\{grid-template-columns:repeat\(4,minmax\(0,1fr\)\)\}/);
+});
+
 // Review round 3 (2026-10-12): Safari's toolbar-visible landscape on the 812pt-wide notch iPhones (812×325, 44 or 50px sides).
 test('short landscape: 秘匣, 山行, the codex filters and 秘券 leave room for the lifted dock at 812×325', () => {
-  const block = mediaBlocks('expansion.css', 'max-height:500px) and (min-width:701px').find(css => css.includes('.scene-market .pack-selector{align-self:start}'));
+  const block = mediaBlocks('expansion.css', 'max-height:500px) and (orientation:landscape').find(css => css.includes('.scene-market .pack-selector{align-self:start}'));
   assert.ok(block, 'a short-landscape block top-aligns 秘匣\'s picker');
   assert.match(block, /\.scene-market \.wx01-pack-progress\{justify-content:flex-start\}/);
   // The odds link sits beside the odds instead of below them.

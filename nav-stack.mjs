@@ -172,8 +172,9 @@ export function createNavHistory({ history, depth, back, signature = () => '', c
     if (want < abs) return go(want - abs);
     if (want > abs) {
       if (inputTurn && canPush()) {
-        while (abs < want && write('pushState', abs + 1)) abs++;
-        top = abs;
+        // Only a successful push truncates the forward entries. A refused push
+        // leaves them available to re-arm the layer with the traversal below.
+        while (abs < want && write('pushState', abs + 1)) { abs++; top = abs; }
         if (abs === want) return;
       }
       // Not a user turn (or a push was refused): reuse our own entries still ahead.

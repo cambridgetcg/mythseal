@@ -408,6 +408,311 @@ not change.
 **Not run:** the other `test:*` browser suites, Firefox, a physical phone,
 VoiceOver or TalkBack, a human player, any hosted service.
 
+## Browser compatibility correction · 2026-10-15 (round 2)
+
+This newer record supersedes the first-pass **F1** implementation, test counts
+and limitations in the dated note below. Work remains uncommitted on
+`r1/astra-review-fixes`, based on `998b614`. The supplied cross-model review
+still comprises Codex's five findings and Claude's **15 independent verifiers,
+three per finding** (reproduction, player reachability, scope/severity); all
+five mechanisms were confirmed, with the corrected scopes already recorded.
+
+Claude subsequently supplied real Chromium (system Chrome) and Playwright
+WebKit comparisons against untouched `998b614`: the first-pass branch retained
+643/643 Node checks and the listed save/back/inheritance/WX/coach/shell/expansion,
+battle-table and other smoke passes, but regressed four paths. Those are
+**supplied browser results**, not runs by this sandbox. Code tracing found:
+
+| Regression | Cause in the first pass | Correction |
+| --- | --- | --- |
+| `journey-smoke.mjs:305`, Chromium/WebKit | `reloadLocalJourney` closed non-passport dialogs on any whole-profile change, removing the old battle's abandon button. | Ordinary writes retain the battle menu; its existing `data-encounter` guard refuses with「這局已在另一頁改變」and preserves the newer profile/snapshot. |
+| `command-smoke.mjs:346`, Chromium/WebKit | The quota fixture writes recovery bytes alone. The refusal's `syncProfile` treated those bytes as a completed restore and closed the passport. A restore stages recovery before saving and may roll it back. | Recovery-only writes/events do not invalidate views. Quota/fence refusal keeps the card page; only completed restore notification or proven identity remap invalidates the old journey. |
+| `navigation-smoke.mjs:176`, Chromium | `deckDraftProfile` retained the whole-profile fingerprint from before battle creation; the game's own pending/serial changes made later deck save stale. | Save compares its edited slot and selected copy identities, retaining the clicked draft. Keeping a battle does not change those targets or invalidate the editor. |
+| `collection-display-smoke.mjs:256`, Chromium | The same ordinary-write invalidation closed the codex detail before `refreshOverlay` could repaint the newly acquired card. | Keep the detail open and use the existing repaint path. |
+
+The current [modal audit](LOCAL-COMMANDS.md#entity-guards-after-browser-review--2026-10-15-round-2)
+records narrow entity selectors checked under the strict fenced writer lock,
+including sale UID/character/printing/level/XP/history, vault entries, deck slots,
+inheritance materials and WX entitlements. Care retains Q1 receipt semantics.
+Shared successful restore broadcasts a guest-compatible completion notice on
+the existing channel, with no account request. It deduplicates notices against
+observed identity transitions even when recovery bytes arrive late. New owned
+battle starts bind the shown deck; activity supply follows its frozen run,
+independently of the player's future active deck. F2 compact recovery export,
+F3 documentation-only backup gates, F4 refused-push handling and F5 per-pick
+generations remain intact.
+
+**Smoke assertion audit.** No pre-existing browser-smoke assertion remains
+changed. `tools/inheritance-smoke.mjs` is byte-for-byte `998b614`: donor locking
+again waits for the existing notice/panel, no confirm button, disabled review
+and donor; cancellation again expects「傳承已取消」. Its prior close/reopen flow
+is removed. `tools/save-durability-smoke.mjs` S13 is byte-for-byte original:
+quests stays visible with the offer removed, preparation closes, and the
+existing profile/screen/toast/request assertions remain. Only new S14
+(four F5 file-read cases) and S15 (same/cross-tab F1 sales) and their descriptive
+header are added. Journey, command, navigation and collection-display smoke
+files are also unchanged.
+
+**Checks actually completed on the final runtime/tests:**
+
+- `node --test tests/*.test.mjs`: **exit 0, 661/661**, no failures, skips or
+  cancellations. Focused actual-controller cases: **55/55**, exit 0.
+  A separate read-only agent reviewed the revised paths and independently ran
+  the compatibility file: **18/18**, exit 0; no remaining blocker in its scope.
+- `tests/review-compatibility.test.mjs` adds 18 cases: the four browser regression
+  equivalents, six unrelated-coin controls, ordinary sale/buyback movement,
+  guest/deduplicated restore notices, independently delayed recovery delivery,
+  retained quests/completion notification, inheritance refresh/cancellation,
+  changed preparation deck refusal and frozen-run supply after a future-deck edit.
+- `tests/review-fixes.test.mjs` keeps **37** cases (31 F1, five F5, one F2).
+  Four overbroad queued-action cases now mutate their own target, rather than
+  treating coins alone as stale. The recovery-only case now asserts preservation;
+  identical-copy invalidation now requires an actual completion notice. The
+  sale identity, same-tab cloud restore and cross-tab wrong-card cases remain.
+- Archived runtime comparison in `/private/tmp/mythseal-r2-before-1pezxflv`:
+  the four regression-equivalent tests all **fail** the preserved first-pass
+  app (exit 1). In `/private/tmp/mythseal-r2-998b614-5f04cae_`, all four **pass**
+  untouched `998b614` (exit 0). Current tests/support code alone was copied
+  into those scratch directories; the live checkout was never reverted.
+- Final original-runtime comparison (review-fixes, compatibility, navigation,
+  save-durability): **97 tests, 56 pass, 41 fail**, exit 1. All are assertions,
+  with no ReferenceError/TypeError/SyntaxError substituting for regression
+  evidence. By category: F1 **28 fail / 3 controls pass**; F2 **1 fail**;
+  F5 **4 fail / 1 control passes**; N25/N26 **fail**, N27 **passes**;
+  new compatibility cases **4 F1-extension failures / 14 preservation passes**.
+  The remaining failures are the two existing source-conformance tests updated
+  for generation invalidation and the shared restore hook; they are not counted
+  as behavioral regression proof. Original `app.mjs`, `nav-stack.mjs` and
+  `engine.mjs` bytes were compared with `git show 998b614:...` and SHA-256 recorded.
+- `npm run build`: **exit 0**, **90 public files**, manifest
+  `be4085fe380ec233571cb0531df07242882452b358f38a207e377b06ba3b2ac8`.
+  `node --check` on app and both smoke scripts: exit 0. Smoke/S13 byte comparisons
+  and `.team-work/` absence checks passed.
+
+**Not run here:** browsers or a server in this round. The earlier allowed-port
+4251 bind was denied by the sandbox; no workaround was attempted. Claude will
+rerun browser smokes on this revised candidate. No network, hosted database,
+Supabase dump/read-back, CI, deploy or live account/retention check was run.
+F3 remains documentation awaiting its owner-run hosted gate. No commit/push/PR.
+
+**Limits:** the Node controller stubs DOM geometry and browser scheduling, so
+its passes do not establish real-browser smoke passes. Completion notification
+is best effort; absent/delayed channels can leave a view open when a replacement
+has no immutable UID remap, but changed targets still refuse under the lock.
+An identical no-ledger copy cannot reveal its lineage until notice delivery;
+no persistent epoch was added. Quoted writes require Web Locks and a settled
+IndexedDB fence. No engine, AI, save-format, reward, art, dependency, service or
+migration change. Earlier dated records below stay unchanged.
+
+## Cross-model review fixes · 2026-10-15
+
+Local, uncommitted changes on `r1/astra-review-fixes`, from
+`998b614e6630401db6d1e43d91877287fe2fbfc7`. No commit, push, PR or deployment.
+The owner-relayed review was by **Codex (`gpt-6-astra`)**; **Claude (Opus 5.5)**
+then coordinated **15 independent verifiers, three per finding**: reproduction,
+player reachability, and scope/severity. All five mechanisms were confirmed.
+Those are supplied results, not 15 checks repeated in this pass. Their scripts
+under the supplied temporary `astra/verify/F*-repro/` directories were reference
+inputs only and were not edited or executed here.
+
+The corrected scopes remain: F1 is pre-existing and has the widest impact,
+with same-tab/cross-tab Chromium and WebKit reproductions supplied; F2 is D2
+boundary hardening for an edited save with long CJK origins, practically
+unreachable in normal play and reproduced only in Chromium; F3 is a
+pre-existing documentation gate defect; F4 is a low-severity D1 issue observed
+in real WebKit only after more than 100 history-state writes within ten seconds;
+F5 is a low-severity D2 race between file reads.
+
+| Finding | Implemented change | New Node cases and result on `998b614` |
+| --- | --- | --- |
+| F1 | `app.mjs` captures transient displayed-profile/recovery proofs, checks them under the strict writer fence, refuses stale actions with a Chinese toast and closes their originating dialog. Restore/import/storage reload invalidate views and drafts. Buyback binds the painted screen; deck drafts retain their creation profile, and deletion checks its source list and names the deck. Care retains Q1 receipt semantics. | `tests/review-fixes.test.mjs`: **31** F1 cases; **29 fail** on the original. Unchanged-sale and ordinary duplicate-care controls pass on both. |
+| F2 | Recovery download uses the existing `exportText` compact fallback, preserving the filename and raw-profile format. | One near-envelope recovery-download/import round-trip; **fails** on the original because indented output exceeds 4,194,304 bytes. |
+| F3 | `RELEASE-NEXT.md` requires separate schema and `private_backup` data dumps for each method, corrects/flags the generated shell quoting, and requires restored journeys counts to match live counts. B0, GO/NO-GO and retention text agree. | Docs only; no new unit test or database execution. Supplied offline CLI output and the old text establish the defect. |
+| F4 | `nav-stack.mjs` changes its known forward-history top only when a push succeeds. | `tests/nav-stack.test.mjs` N25/N26 (Back and ×) **fail** on the original; N27 partial-success/truncation control passes on both. |
+| F5 | Each pick has a generation; re-pick, cancel, close or replacement invalidate it. The post-await check drops stale valid and invalid results before either can affect the current dialog. | Five cases: late valid A after re-pick/close/cancel and late invalid A **fail** on the original; close-without-reopen control passes on both. |
+
+**Checks completed on the final runtime/test candidate:**
+
+- `node --test tests/*.test.mjs`: exit **0**, **643/643**, no failures,
+  skips or cancellations. The focused app regression file also passed **37/37**.
+- Original-source proof: a `git archive` scratch copy under
+  `/private/tmp/mythseal-review-998b614-jht_m1pi`, with the current regression
+  tests and their support adapter copied in. SHA-256 comparisons with
+  `git show 998b614:app.mjs` and `git show 998b614:nav-stack.mjs` confirm that
+  both runtime files remained original. `node --test --test-reporter=tap
+  tests/review-fixes.test.mjs tests/nav-stack.test.mjs` there exits **1**:
+  **64 tests, 36 intended regression failures, 28 passes**. The 28 comprise
+  24 existing navigation tests and four new preservation controls. No
+  `ReferenceError`, `TypeError` or `SyntaxError` substitutes for a regression.
+  The live checkout was never reverted to make this comparison.
+- `npm run build`: exit **0**, **90 public files**, manifest
+  `c15485d089a3671266d0426d870ff2f0e5503bc503b365a966fb3b9a4eb06ef7`.
+- `node --check` on both changed smoke scripts: exit **0**. The F4 worker's
+  focused navigation suite passed **27/27**; its separate original-runtime
+  scratch comparison failed N25/N26 as expected. Documentation whitespace
+  checks passed, and the runbook's earlier dated revision/§13 receipts were
+  compared byte-for-byte with the source and preserved.
+
+The Node adapter executes the actual app handlers, store, fenced lock and
+rules. It stubs DOM rendering, geometry, native browser services and account
+transport. Modal-only-read probes are controlled handler tests, not a browser
+reachability claim. Separate read-only review identified a stale source-list
+deletion path; the source guard, named confirmation and regression above
+resolve it. Earlier review also drove the separate screen/draft proofs and
+the guards against delayed care/sale completion replacing a newer dialog.
+
+**Not run:** the one attempted server bind, `127.0.0.1:4251`, failed with
+`PermissionError: [Errno 1] Operation not permitted` (exit **1**). No alternate
+port, browser transport or sandbox workaround was tried. Updated
+`tools/save-durability-smoke.mjs` S13–S15 and `tools/inheritance-smoke.mjs`
+therefore have **no new Chromium/WebKit pass or baseline-failure evidence**.
+No hosted database, Supabase dump/restore, network, CI, preview/deploy or live
+retention/account check ran. F3 remains an owner-run release gate.
+
+**Remaining limits:** full-profile comparison can conservatively refuse after
+an unrelated change. Guarded economy actions now require Web Locks and a
+settled IndexedDB fence. The fence covers profile bytes; it does not make
+`PROFILE_KEY` and `RECOVERY_KEY` atomically visible, and no persistent lineage
+epoch was added. An identical no-ledger restore is indistinguishable until
+its recovery marker/event is observed. The existing pure command adapter's
+no-ledger semantics remain. See the complete
+[modal audit](LOCAL-COMMANDS.md#review-corrections-and-modal-audit--2026-10-15)
+and [navigation correction](NAVIGATION.md#review-corrections--2026-10-15).
+No engine, AI, save-format, dependency, reward, art, service or migration change.
+
+## Landscape scenes · 2026-10-15 (round 4)
+
+Follow-up on the uncommitted `n2/landscape-short-phones` tree from `998b614`.
+The earlier dated records below remain as written.
+
+**Claude's round-3 browser results:** `test:viewport`, `test:shell`,
+`test:battle-table`, `test:back`, `test:coach`, `test:expansion`, `test:wx01`,
+`test:saves` and `test:commands` passed in Chromium and WebKit. Claude also
+reported passing Node tests, build and `audit:content`. **The expanded
+`test:landscape` failed in both engines.** Its activity preparation tab check
+found the close button covering 戰利品 at every tested size. The scratch
+soft-assert runs continued past that fault but stopped when the campaign
+loaner stage was covered by the dock at **568×276 without insets**. Subsequent
+inset cases in that full run were not reached; this was not a completed matrix.
+
+The supplied `soft-r3/<engine>-<size>-<new|base>.json` files (Claude Code
+session `b0e59840`) contain the following counts of individual failure
+messages, including repeated checks after paging or a dock return:
+
+| Soft-assert case | Round-3 CSS | `998b614` CSS |
+| --- | ---: | ---: |
+| Chromium, 701×390 | 17 | 53 |
+| WebKit, 701×390 | 17 | 41 |
+| Chromium and WebKit, 932×430, each | 8 | 20 |
+
+The WebKit 701×390 baseline count above comes from the supplied JSON; the
+handoff's summary used 53. A soft-run process exit of zero does not mean its
+assertions passed. At 701×390, the regular packs' text was clipped with both
+inset sets, and the rewards ticket action was covered by a paragraph with
+0/47/21/47px insets. Those faults and the activity tab overlap also occurred
+with baseline CSS. The 568×276 stage overflow was introduced by round 3.
+
+**Round-4 implementation and local checks:** `expansion.css` now stretches
+lists into their side-pager row, reserves space beside nested dialog tabs for
+the close button, places regular-pack odds in the second column throughout
+short landscape, and puts the rewards ticket footer beside the ticket at
+wider sizes too. Smoke checks and fixtures are unchanged. The CSS SHA-256 is
+`bf1d7538010440904ea3abebf44a6d1d5ab98b4f17544b12fa9a9313ae5a9ae7`.
+`node --test tests/*.test.mjs` passed **606/606**; the focused mobile-shell
+tests passed **14/14**. Both smoke syntax checks, `npm run build` and
+`npm run audit:content` passed. The build contains **90 public files**, with
+manifest `79dbff79dc3daeee29786853ff3edb951f1f67e36d29dbd954d96e80ac8abc95`.
+
+**Pending:** Claude's browser rerun of these four fixes, including the full
+size/inset matrix and baseline negative control. Codex did not retry the
+server or browsers after the recorded sandbox bind/launch failures; this
+round made no network call. Earlier browser passes apply to the earlier CSS.
+The deferred L11 odds-dialog pager overlap at 568×320 / 667×331 with insets,
+modal/text fit below 320px, physical devices and hosting remain outside a
+passing claim. No public file, dependency, service or migration was added.
+
+## Landscape scenes · 2026-10-15 (rounds 2 and 3)
+
+Branch **`n2/landscape-short-phones`**, based on **`998b614`**, uncommitted.
+This is local evidence for RELEASE-NEXT §12 item 17, not CI, a physical-device
+check or a hosted release. No service, save migration or allowlist change.
+Two existing allowlisted stylesheets change; no new public file is added.
+
+**Round 2 — reported by Claude, before the round-3 edits.** Claude's handoff
+on 2026-10-15 records real system-Chrome and Playwright-WebKit runs on loopback,
+using mobile emulation and synthetic saves. Codex did not run those browsers
+inside its sandbox. At the start of round 3 the reviewed CSS fingerprints were
+`expansion.css` SHA-256
+`cde66bb2a2ad66122be692bfa2f034e435a9cb03229e7fec0a7f834093a4f16f`
+and `scene-navigation.css` SHA-256
+`e0e1178b43e51ebe24d35ffa9be9cec5d960f31a4d8669d9311a84f205063574`.
+The then-current landscape smoke SHA-256 was
+`eab28e29ce5587146c7cfeaf22edb980609021cd33173283ac991dc082aa1d4f`.
+
+| Reported round-2 check | Result |
+| --- | --- |
+| `test:landscape`, Chromium and WebKit; 667×375, 640×360, 568×320, 700×390, 667×331; zero and top/right/bottom/left 0/47/21/47px insets | Pass |
+| `LANDSCAPE_CSS_REF=998b614`, both engines | Expected failure on the initial WX-01 `buy-pack` control |
+| `LANDSCAPE_SIZE=701x390`, `844x390`, `932x430`, both engines | Pass |
+| `test:viewport`, `test:shell`, `test:battle-table`, `test:back`, `test:coach`, `test:expansion`, `test:wx01`, `test:saves`, `test:commands`, both engines | Pass |
+| `node --test tests/*.test.mjs`; build; `audit:content` | 603/603; pass; pass |
+
+Claude then reported 19 findings from cascade, screenshot/readability and
+smoke/documentation reviews, each checked by two independent verifiers. Those
+findings exposed states and text the old smoke did not measure; the passes
+above do not imply those unmeasured paths were clean. Review source:
+`landscape-review-r1.md`, Claude Code session `b0e59840`, supplied with the task.
+
+**Round 3 — Codex sandbox checks.** macOS Darwin 25.6.0, Node 26.0.0,
+Python 3.14.6. `node --test tests/*.test.mjs` passed **606/606**, including
+three new mobile-shell guards. The focused mobile-shell tests, both smoke
+syntax checks, `npm run build`, `npm run audit:content` and `git diff --check`
+passed. The build still contains **90 public files**. Temporary-copy mutation
+checks returned the expected test failure when either scene-navigation width
+gate was restored, the compact tier was removed, or the ≤349px wrap was removed.
+Synthetic resume fixtures were exercised in Node: pending practice, unrevealed
+WX-01 receipt and activity supply; the campaign loaner is unlocked and the
+following stage remains locked. These are source/fixture checks, not layout
+measurements.
+
+The final round-3 CSS has `expansion.css` SHA-256
+`f7b2686b9bb179a26718b3923d719b2655512e13db84b46dfcbcce74ff29dd5c`;
+`scene-navigation.css` retains the round-2 fingerprint above. The final local
+build manifest is
+`2c2e327fba439786833b66f686535a46fe4cd14d78b4adb0bdfc8fba3939c683`.
+The 14 focused mobile-shell tests and both smoke syntax checks were repeated
+after the last CSS edits and passed. A source comparison also confirmed every
+previously committed line in the four edited documents remains in order.
+
+`python3 tools/serve.py --port 4211` exited **1** with
+`Could not find a free local port.` The sandbox remains unable to serve the
+page; no browser workaround was attempted. **No round-3 browser smoke or
+negative control ran here.** Claude must rerun the expanded landscape matrix,
+its baseline failure, wider regressions and the round-2 regression suites on
+the new tree. Earlier sandbox launch failures remain historical observations.
+
+The new smoke defaults to the five contract sizes plus **568×276**, each with
+both inset sets. It adds all three resume-strip states, a combined receipt and
+pending case at 568×320 with insets, lobby and arena-path controls, quest pages,
+reward tickets and activity roster text. Main scene pages/dock returns run
+once; resume fixtures inspect each module's first page to avoid multiplying
+the entire list walk. Full prose and modal assertions run at the original
+five sizes; the sub-300px case covers scene controls and resume pressure.
+Additional scene/control cases are `LANDSCAPE_SIZE=701x300` / `740x300` /
+`844x300` / `732x280`, and
+390×300 / 320×300 fallback checks without insets. Transparent controls and
+disabled-control footprints are checked, but this is still a bounded fixture
+suite, not a claim to detect every way CSS can hide content.
+
+**Deferred L11:** the WX-01 odds dialog's 明白了 overlaps 下頁 at **568×320
+and 667×331 with 0/47/21/47px insets**, in both engines on round 2 and baseline
+`998b614`. It needs a separate dialog table/footer change. The expanded smoke
+checks its entry link but does not claim the dialog pager passes. Modal/text
+fit below 320px, other unlisted window sizes, physical phones and live hosting
+remain unverified. Portrait collection/list fit is still item 18. Finding-by-
+finding layout changes are in
+[NAVIGATION](NAVIGATION.md#landscape-review-follow-up--2026-10-15-round-3-pending-review).
+
 ## v0.6.0 integration · 2026-10-13
 
 Branch `docs/v060-integration`, from `origin/main` **`0281798`** (PR #15's
