@@ -16,12 +16,19 @@ export function normalizePreferences(raw) {
   };
 }
 
+// D-major pentatonic (宮 D · 商 E · 角 F# · 徵 A · 羽 B) tactile cues:
+// [startHz, endHz, durationSec, waveform, lowpassCutoffHz]
 const TONES = Object.freeze({
-  step: [240, 155, 0.075, 'triangle'],
-  select: [540, 620, 0.06, 'sine'], pill: [720, 660, 0.045, 'sine'],
-  commit: [180, 125, 0.18, 'sine'], reveal: [460, 640, 0.18, 'sine'],
-  impact: [125, 85, 0.12, 'triangle'], win: [520, 780, 0.28, 'sine'],
-  lose: [260, 220, 0.22, 'sine'], draw: [330, 390, 0.22, 'sine'], recovery: [390, 520, 0.16, 'sine'],
+  step: [293.66, 220.0, 0.085, 'triangle', 920],
+  select: [440.0, 587.33, 0.085, 'sine', 2400],
+  pill: [659.25, 587.33, 0.055, 'sine', 2800],
+  commit: [220.0, 146.83, 0.21, 'triangle', 680],
+  reveal: [440.0, 659.25, 0.2, 'sine', 2600],
+  impact: [146.83, 98.0, 0.15, 'triangle', 460],
+  win: [587.33, 880.0, 0.34, 'sine', 3000],
+  lose: [329.63, 293.66, 0.26, 'sine', 1200],
+  draw: [369.99, 440.0, 0.24, 'sine', 1600],
+  recovery: [493.88, 587.33, 0.2, 'sine', 2200],
 });
 const PHASE_LABELS = { sealed: '雙方落子，準備揭曉。', bids: '仙丹揭曉。', impact: '勝負已定。', recovery: '回合效果結算。', complete: '揭曉完成。' };
 
@@ -47,7 +54,7 @@ export function createExperienceController({ storage, document, window, onPrefer
     voices.delete(voice);
     voice.source.onended = null;
     try { voice.source.stop(); } catch {}
-    disconnect([voice.source, voice.gain]);
+    disconnect([voice.source, voice.filter, voice.gain].filter(Boolean));
   }
   function stopAmbience() {
     if (!ambient) return;
@@ -96,7 +103,7 @@ export function createExperienceController({ storage, document, window, onPrefer
       }
       source = context.createBufferSource(); filter = context.createBiquadFilter(); gain = context.createGain();
       source.buffer = buffer; source.loop = true; filter.type = 'lowpass';
-      filter.frequency.value = 720; filter.Q.value = 0.25;
+      filter.frequency.value = 580; filter.Q.value = 0.35;
       gain.gain.setValueAtTime(0, context.currentTime);
       gain.gain.linearRampToValueAtTime(preferences.ambience * 0.045, context.currentTime + 0.14);
       source.connect(filter); filter.connect(gain); gain.connect(master);
@@ -146,22 +153,29 @@ export function createExperienceController({ storage, document, window, onPrefer
   function cue(kind) {
     const tone = TONES[kind];
     if (!tone || !audioAllowed() || preferences.effects === 0 || context?.state !== 'running') return false;
-    let source, gain;
+    let source, filter = null, gain;
     try {
       while (voices.size >= 6) stopVoice(voices.values().next().value);
-      const [from, to, duration, type] = tone, now = context.currentTime;
+      const [from, to, duration, type, cutoff] = tone, now = context.currentTime;
       source = context.createOscillator(); gain = context.createGain();
       source.type = type; source.frequency.setValueAtTime(from, now); source.frequency.exponentialRampToValueAtTime(to, now + duration);
-      gain.gain.setValueAtTime(0.0001, now); gain.gain.exponentialRampToValueAtTime(0.18, now + 0.012);
+      gain.gain.setValueAtTime(0.0001, now); gain.gain.exponentialRampToValueAtTime(0.16, now + 0.01);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-      source.connect(gain); gain.connect(effects);
-      const voice = { source, gain }; voices.add(voice);
-      source.onended = () => { voices.delete(voice); disconnect([source, gain]); };
+      if (cutoff && typeof context.createBiquadFilter === 'function') {
+        filter = context.createBiquadFilter();
+        filter.type = 'lowpass'; filter.frequency.value = cutoff; filter.Q.value = 0.7;
+        source.connect(filter); filter.connect(gain);
+      } else {
+        source.connect(gain);
+      }
+      gain.connect(effects);
+      const voice = { source, filter, gain }; voices.add(voice);
+      source.onended = () => { voices.delete(voice); disconnect([source, filter, gain].filter(Boolean)); };
       source.start(now); source.stop(now + duration + 0.02); return true;
     } catch {
       const voice = [...voices].find(item => item.source === source);
       if (voice) stopVoice(voice);
-      else { try { source?.stop(); } catch {} disconnect([source, gain].filter(Boolean)); }
+      else { try { source?.stop(); } catch {} disconnect([source, filter, gain].filter(Boolean)); }
       return false;
     }
   }

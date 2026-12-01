@@ -6,8 +6,9 @@
  * and the 2026-10-20 own-art reference rule (only files under assets/ may be referenced).
  */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { posix, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getCard, FACTIONS } from '../engine.mjs';
 
@@ -146,6 +147,93 @@ export function atlasCellRect({ width, height, columns, rows, index }) {
   return freeze({ x, y, width: x1 - x, height: y1 - y, col, row, index });
 }
 
+/**
+ * Read pixel dimensions directly from a PNG's IHDR chunk (pure Node, zero external deps).
+ */
+export function readPngDimensions(buffer) {
+  const PNG_SIG = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (buffer.length < 24 || PNG_SIG.some((byte, i) => buffer[i] !== byte)) {
+    throw new RangeError('Input buffer is not a valid PNG file.');
+  }
+  const type = buffer.toString('ascii', 12, 16);
+  if (type !== 'IHDR') throw new RangeError(`Expected IHDR chunk, found ${type}`);
+  return freeze({
+    width: buffer.readUInt32BE(16),
+    height: buffer.readUInt32BE(20),
+  });
+}
+
+/**
+ * Extract an exact, lossless character-reference crop from a committed Mythseal atlas using ffmpeg.
+ * Avoids macOS sips' (0, 0) center-crop bug and enforces the 2026-10-20 own-art reference rule.
+ */
+export function cropOwnReference({ sourcePath, columns, rows, index, outPath, root = ROOT, ffmpegBin = 'ffmpeg' }) {
+  const ref = resolveOwnReference(sourcePath, { root });
+  const absSource = resolve(root, ref.path);
+  const dims = readPngDimensions(readFileSync(absSource));
+  const rect = atlasCellRect({ width: dims.width, height: dims.height, columns, rows, index });
+  const absOut = resolve(root, outPath);
+  mkdirSync(dirname(absOut), { recursive: true });
+  execFileSync(ffmpegBin, [
+    '-nostdin', '-y', '-loglevel', 'error',
+    '-i', absSource,
+    '-vf', `crop=${rect.width}:${rect.height}:${rect.x}:${rect.y}`,
+    '-frames:v', '1',
+    absOut,
+  ]);
+  const outBytes = readFileSync(absOut);
+  const outDims = readPngDimensions(outBytes);
+  return freeze({
+    sourcePath: ref.path,
+    sourceSHA256: ref.sha256,
+    sourceDims: dims,
+    crop: rect,
+    outPath: absOut,
+    outDims,
+    outBytes: outBytes.length,
+    cropSHA256: sha256Buffer(outBytes),
+  });
+}
+
+/**
+ * Losslessly ingest a generated JPEG/PNG artwork into a committed repository PNG path
+ * without resizing or cropping, returning both original and repository SHA-256 digests.
+ */
+export function ingestGeneratedArt({ inputPath, outputPath, root = ROOT, ffmpegBin = 'ffmpeg' }) {
+  const absIn = resolve(root, inputPath);
+  if (!existsSync(absIn)) throw new RangeError(`Generated input not found: ${inputPath}`);
+  const normalizedOut = posix.normalize(outputPath.replaceAll('\\', '/'));
+  if (!normalizedOut.startsWith('assets/') || normalizedOut.includes('..') || !normalizedOut.endsWith('.png')) {
+    throw new RangeError(`Ingested target must be a .png path under assets/: ${outputPath}`);
+  }
+  const absOut = resolve(root, normalizedOut);
+  if (existsSync(absOut)) {
+    throw new RangeError(`Refusing to overwrite committed artwork bytes at ${normalizedOut}; choose a new filename.`);
+  }
+  const inBytes = readFileSync(absIn);
+  const originalSHA256 = sha256Buffer(inBytes);
+  mkdirSync(dirname(absOut), { recursive: true });
+  // If already PNG, preserve exact bytes; otherwise losslessly transcode pixels to PNG without scaling.
+  const isPng = inBytes.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((b, i) => inBytes[i] === b);
+  if (isPng) {
+    execFileSync('cp', [absIn, absOut]);
+  } else {
+    execFileSync(ffmpegBin, ['-nostdin', '-y', '-loglevel', 'error', '-i', absIn, '-frames:v', '1', absOut]);
+  }
+  const outBytes = readFileSync(absOut);
+  const dims = readPngDimensions(outBytes);
+  return freeze({
+    inputPath: absIn,
+    originalSHA256,
+    originalBytes: inBytes.length,
+    outputPath: normalizedOut,
+    repoSHA256: sha256Buffer(outBytes),
+    repoBytes: outBytes.length,
+    dims,
+    transcoded: !isPng,
+  });
+}
+
 export function buildCardArtBrief({
   cardId = null,
   characterName = null,
@@ -253,19 +341,36 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const idx = args.indexOf(`--${name}`);
     return idx >= 0 && args[idx + 1] ? args[idx + 1] : fallback;
   };
-  const cardId = flag('card') || null;
-  const treatment = flag('treatment', 'aa');
-  const sceneTitle = flag('title', '');
-  const subjectBrief = flag('subject') || (cardId ? `${getCard(cardId).name} (${getCard(cardId).title}). ${getCard(cardId).lore}` : '');
-  const sceneBrief = flag('scene', 'Quiet mythic atmosphere with painterly depth.');
-  const refArg = flag('ref');
-  const brief = buildCardArtBrief({
-    cardId,
-    treatment,
-    sceneTitle,
-    subjectBrief,
-    sceneBrief,
-    references: refArg ? [{ path: refArg }] : [],
-  });
-  console.log(JSON.stringify(brief, null, 2));
+  if (args.includes('--crop')) {
+    const result = cropOwnReference({
+      sourcePath: flag('source', 'assets/portraits.png'),
+      columns: Number(flag('cols', '4')),
+      rows: Number(flag('rows', '3')),
+      index: Number(flag('index', '0')),
+      outPath: flag('out', '/tmp/mythseal-ref-crop.png'),
+    });
+    console.log(JSON.stringify(result, null, 2));
+  } else if (args.includes('--ingest')) {
+    const result = ingestGeneratedArt({
+      inputPath: flag('in'),
+      outputPath: flag('out'),
+    });
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    const cardId = flag('card') || null;
+    const treatment = flag('treatment', 'aa');
+    const sceneTitle = flag('title', '');
+    const subjectBrief = flag('subject') || (cardId ? `${getCard(cardId).name} (${getCard(cardId).title}). ${getCard(cardId).lore}` : '');
+    const sceneBrief = flag('scene', 'Quiet mythic atmosphere with painterly depth.');
+    const refArg = flag('ref');
+    const brief = buildCardArtBrief({
+      cardId,
+      treatment,
+      sceneTitle,
+      subjectBrief,
+      sceneBrief,
+      references: refArg ? [{ path: refArg }] : [],
+    });
+    console.log(JSON.stringify(brief, null, 2));
+  }
 }

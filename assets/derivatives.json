@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "description": "Declarative Mythseal WebP derivative recipe (CONTENT-RELEASE-PIPELINE.md §2–§3, RELEASE-NEXT.md §9 A1). Originals under assets/ are never modified.",
+  "defaults": {
+    "format": "webp",
+    "method": 6,
+    "alphaQuality": 90,
+    "stripMetadata": true,
+    "minSsimY": 0.94
+  },
+  "profiles": {
+    "native": {
+      "description": "Scenario A (RELEASE-NEXT.md §9): native pixel dimensions preserved (zero CSS crop/layout risk), metadata stripped, WebP q80.",
+      "outputRoot": "assets/derived/native"
+    },
+    "display": {
+      "description": "Scenario B (CONTENT-RELEASE-PIPELINE.md §3): display-sized maps (1280w q78 <=350 KiB), detail specials (600w q80 <=160 KiB), and 240w thumbs (q78 <=45 KiB).",
+      "outputRoot": "assets/derived/display"
+    }
+  },
+  "sources": [
+    { "source": "assets/portraits.png", "scope": "public", "use": "atlas", "grid": { "columns": 4, "rows": 3 }, "quality": 80, "budgetBytes": 720000 },
+    { "source": "assets/classics.png", "scope": "public", "use": "atlas", "grid": { "columns": 4, "rows": 3 }, "quality": 80, "budgetBytes": 720000 },
+    { "source": "assets/world-map.png", "scope": "public", "use": "map", "quality": 80, "displayWidth": 1280, "displayQuality": 78, "budgetBytes": 420000, "displayBudgetBytes": 358400 },
+    { "source": "assets/maps/westward.png", "scope": "public", "use": "map", "quality": 80, "displayWidth": 1280, "displayQuality": 78, "budgetBytes": 450000, "displayBudgetBytes": 358400 },
+    { "source": "assets/maps/investiture.png", "scope": "public", "use": "map", "quality": 80, "displayWidth": 1280, "displayQuality": 78, "budgetBytes": 450000, "displayBudgetBytes": 358400 },
+    { "source": "assets/maps/white-snake.png", "scope": "public", "use": "map", "quality": 80, "displayWidth": 1280, "displayQuality": 78, "budgetBytes": 450000, "displayBudgetBytes": 358400 },
+    { "source": "assets/wx01/base-yun.png", "scope": "public", "use": "atlas", "grid": { "columns": 2, "rows": 2 }, "quality": 80, "budgetBytes": 420000 },
+    { "source": "assets/wx01/base-ember.png", "scope": "public", "use": "atlas", "grid": { "columns": 2, "rows": 2 }, "quality": 80, "budgetBytes": 420000 },
+    { "source": "assets/wx01/base-moon.png", "scope": "public", "use": "atlas", "grid": { "columns": 2, "rows": 2 }, "quality": 80, "budgetBytes": 420000 },
+    { "source": "assets/wx01/base-grove.png", "scope": "public", "use": "atlas", "grid": { "columns": 2, "rows": 2 }, "quality": 80, "budgetBytes": 420000 },
+    { "source": "assets/wx01/tang-aa.png", "scope": "public", "use": "special", "quality": 80, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 380000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 },
+    { "source": "assets/wx01/bailong-aa.png", "scope": "public", "use": "special", "quality": 80, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 380000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 },
+    { "source": "assets/wx01/bajie-aa.png", "scope": "public", "use": "special", "quality": 80, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 380000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 },
+    { "source": "assets/wx01/guanyin-aa.png", "scope": "public", "use": "special", "quality": 80, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 380000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 },
+    { "source": "assets/wx01/tieshan-aa.png", "scope": "public", "use": "special", "quality": 80, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 380000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 },
+    { "source": "assets/wx01/tang-leader.png", "scope": "public", "use": "special", "quality": 80, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 380000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 },
+    { "source": "assets/wx01/wukong-leader.png", "scope": "public", "use": "special", "quality": 80, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 380000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 },
+    { "source": "assets/wx01/baigu-leader.png", "scope": "public", "use": "special", "quality": 80, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 380000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 },
+    { "source": "assets/wx01/niumowang-leader.png", "scope": "public", "use": "special", "quality": 80, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 380000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 },
+    { "source": "assets/wx01/liuer-ink.png", "scope": "public", "use": "special", "quality": 80, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 420000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 },
+    { "source": "assets/expansion/wukong-alt.png", "scope": "public", "use": "special", "quality": 80, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 380000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 },
+    { "source": "assets/expansion/wukong-ink.png", "scope": "public", "use": "special", "quality": 80, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 450000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 },
+    { "source": "assets/expansion/wukong-treasure.png", "scope": "public", "use": "special", "quality": 80, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 380000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 },
+    { "source": "assets/studies/qingxiao-aa.png", "scope": "preview", "use": "study", "quality": 80, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 280000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 },
+    { "source": "assets/studies/nezha-ink.png", "scope": "preview", "use": "study", "quality": 80, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 340000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 },
+    { "source": "assets/studies/duying-tr.png", "scope": "preview", "use": "study", "quality": 88, "displayWidth": 600, "thumbWidth": 240, "budgetBytes": 280000, "displayBudgetBytes": 163840, "thumbBudgetBytes": 46080 }
+  ]
+}
