@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { verifyDerivatives } from '../tools/assets/build.mjs';
+import { verifyBrandAssets } from '../tools/assets/brand.mjs';
 import { auditAssetLibrary, inspectPngBuffer, inspectWebpBuffer } from '../tools/assets/inspect.mjs';
 import { FIRST_SCREEN_BUDGET_BYTES, measurePayloadBudget } from '../tools/payload-budget.mjs';
 import { ingestGeneratedArt, readPngDimensions } from '../tools/art-brief.mjs';
@@ -67,4 +68,11 @@ test('art intake helpers read exact PNG dimensions and refuse to overwrite commi
     () => ingestGeneratedArt({ inputPath: 'assets/portraits.png', outputPath: 'docs/bad.png' }),
     /must be a \.png path under assets/,
   );
+});
+
+test('unified platform brand icons and Play/Steam store capsules pass dimension and opacity checks', () => {
+  const result = verifyBrandAssets();
+  assert.deepEqual(result.findings, [], `Unexpected brand asset findings: ${result.findings.join('; ')}`);
+  assert.equal(result.ok, true);
+  assert.equal(result.count, 32);
 });

@@ -15,6 +15,8 @@
     "art:brief": "node tools/art-brief.mjs",
     "assets:build": "node tools/assets/build.mjs",
     "assets:verify": "node tools/assets/build.mjs --verify",
+    "assets:brand": "node tools/assets/brand.mjs",
+    "assets:brand:verify": "node tools/assets/brand.mjs --verify",
     "assets:inspect": "node tools/assets/inspect.mjs",
     "assets:budget": "node tools/payload-budget.mjs",
     "audit:content": "node tools/content-registry.mjs",
