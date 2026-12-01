@@ -984,10 +984,9 @@ function prepareNextEncounter({editDeck=false}={}) {
   prepareEncounter(intent.kind,intent.nodeId,route);
   if(editDeck&&modalKind==='preparation')openPreparationDeck();
 }
-// The privacy policy's public address, linked from the rules once it is live. privacy.html is a
-// draft awaiting the owner's approval and is not served yet (docs/IOS-FIRST-FLIGHT.md), so no
-// link is shown until this names the deployed page. An https link opens Safari in the app.
-const PRIVACY_URL=null;
+// The privacy policy's public address, linked from the rules now that https://mythseal.com/privacy.html
+// is live (v0.5.2 privacy-only deploy, 2026-12-01). An https link opens Safari in the app.
+const PRIVACY_URL='https://mythseal.com/privacy.html';
 /** The rules dialog: 弈道, and since T1 its second module 詞彙 (docs/TUTORIAL-T1.md §3). Opened
  * at a term (the header resources), it opens on 詞彙 at that term, under its own heading. */
 function rulesModal({term=null}={}) {
