@@ -405,6 +405,11 @@ function main(argv) {
   const config = loadSteamConfig(root);
   const packageVersion = () => JSON.parse(readFileSync(path.resolve(root, 'package.json'), 'utf8')).version;
 
+  if (command === 'version') {
+    console.log(releaseVersion(packageVersion()));
+    return;
+  }
+
   if (command === 'preflight') {
     const [stage] = rest;
     const problems = preflightProblems({ stage, env: process.env, version: packageVersion(), config });
