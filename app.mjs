@@ -16,6 +16,7 @@ import { mistGateArrivalMarkup, mistGateBattleMarkup, mistGateResonanceMarkup, m
 import { guardianStyle, styleById, aiOptions } from './guardian-style.mjs';
 import { createExperienceController, detectPlatform } from './experience.mjs';
 import { createSanctuaryStage } from './sanctuary-stage.mjs';
+import { createBattleStage } from './battle-stage.mjs';
 import { battleResourcesMarkup, battleClashMarkup, battleTableMarkup, battleConfrontationMarkup, battleLineupMarkup, revealPairMarkup, battleStatusMarkup, battleHintMarkup, battleCoachMarkup, COACH_SKIP_MARKUP, revealTipMarkup } from './battle-ui.mjs';
 import { createRoundPresentation, paintRoundResources, permittedAnnouncement, createPlanningView, createRevealView } from './battle-presentation.mjs';
 import { createAccountController as createAccountClient } from './account-client.mjs';
@@ -105,6 +106,7 @@ document.body.dataset.os=platformInfo.os;
 document.body.dataset.input=platformInfo.input;
 experience=createExperienceController({storage:{getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)},document,window,onPreferencesChange:applyExperiencePreferences});
 sanctuaryStage=createSanctuaryStage({document,window,reducedMotion:()=>experience.reducedMotion(),getPreferences:()=>experience.getPreferences()});
+const battleStage=createBattleStage({document,window,appRoot:app,overlayRoot:overlay,isBattleScreen:()=>screen==='battle',reducedMotion:()=>experience.reducedMotion(),onSpark:pt=>sanctuaryStage?.onSpark({...pt,fury})});
 applyExperiencePreferences(experience.getPreferences());
 let recoveryDraft=null;
 // The care.upgrade request captured when the card page was painted; a click commits exactly this.
@@ -239,6 +241,7 @@ function syncExperienceScene() {
   const worldId=screen==='world'?getWorldForNode(selectedNode)?.id:(encounter?.nodeId?getWorldForNode(encounter.nodeId)?.id:null);
   const lowHp=screen==='battle'&&match?.player&&match?.opponent?Math.min(match.player.hp,match.opponent.hp):12;
   sanctuaryStage?.setMood({screen,worldId,fury:screen==='battle'&&fury,lowHp,packMode:modalKind==='pack-receipt'?profile?.wx01?.receipt?.mode:null});
+  battleStage?.sync();
 }
 function syncProfile(next){
   // A serial being reassigned proves replacement even before its channel message.
@@ -1475,6 +1478,7 @@ async function commitMove() {
     match=resolveRound(match,playerMove,aiMove);aiMove=null;revealPending=true;coachEvent('commit','',{paint:false,move:playerMove});
     lastRoundPresentation=createRoundPresentation(before,match);
     persistBattle();playTone('commit');
+    sanctuaryStage?.onBattleCommit({playerCost:match.lastResult.player.cost,opponentCost:match.lastResult.opponent.cost,playerFury:match.lastResult.player.fury,opponentFury:match.lastResult.opponent.fury,root:app});
     // The inert table behind the reveal switches to the lastResult view at once.
     // Commit leaves with the planning table, so focus moves to the reveal table's
     // own action first; the dialog records that as its origin instead of <body>.
@@ -1508,7 +1512,7 @@ function resultModal({animate=false}={}) {
     <div class="result-effects"><div><h4>你的技能與共鳴</h4>${effectList('player')}</div><div><h4>對手的技能與共鳴</h4>${effectList('opponent')}</div></div>
     <div class="battle-reveal-footer"><div class="modal-actions"><button class="primary" data-action="next-round">${match.status==='finished'?'查看對局結果':'繼續 · 下一回合'} <span>→</span></button></div><div class="mist-reveal-controls battle-reveal-controls">${revealTeachingMarkup()}<button class="text-button" data-action="skip-reveal">直接看結果</button><button class="text-button" data-action="experience-settings">聲息與節奏</button></div></div>`,`result-modal battle-reveal${mist?' mist-reveal':''}`,false,'round-result',dialog=>experience.reveal(dialog,{animate:Boolean(animate&&presentation?.canAnimate),battle:true,onPhase:(phase,element)=>{
     paintRoundResources(element,presentation,phase);
-    if(phase==='impact')sanctuaryStage?.onBattleImpact({winner:r.winner,damage:r.damage,fury:r[r.winner].fury,factionColor:FACTIONS[r.cards[r.winner].faction]?.color||'#f0ca78'});
+    if(phase==='impact')sanctuaryStage?.onBattleImpact({winner:r.winner,damage:r.damage,fury:r[r.winner].fury,factionColor:FACTIONS[r.cards[r.winner].faction]?.color||'#f0ca78',dialog:element});
     if(phase==='complete'&&coach?.step==='reveal')nav.queue();
     if(phase==='recovery'&&presentation&&['player','opponent'].some(side=>presentation[side].hpRecovered>0||presentation[side].pillsRecovered>0))playTone('recovery');
   }}));
