@@ -2,6 +2,7 @@
  * Opt-in behind env.LEDGER_ENABLED === 'true'; strictly excluded from dist/ store bundles.
  * Actor identity ALWAYS comes from the verified session authenticator, never request body fields. */
 import { assertNotUntrustedClientSave, LedgerError } from './authoritative-ledger.mjs';
+import { MarketError } from '../market-core.mjs';
 
 const MAX_BODY_BYTES = 16 * 1024;
 
@@ -86,7 +87,7 @@ function requireIdempotencyKey(request) {
  * @param {object} deps.ledger - PostgresAuthoritativeLedger or AuthoritativeLedger instance
  * @param {(request: Request, env: object) => Promise<{id: string} | null>} deps.authenticate
  */
-export function createLedgerHandler({ ledger, authenticate }) {
+export function createLedgerHandler({ ledger, market = null, authenticate }) {
   if (!ledger) throw new TypeError('createLedgerHandler requires a ledger instance.');
   if (typeof authenticate !== 'function') throw new TypeError('createLedgerHandler requires an authenticate function.');
 
@@ -240,9 +241,113 @@ export function createLedgerHandler({ ledger, authenticate }) {
         return jsonReply(res, 201);
       }
 
+      // Optional P2P Market v2 endpoints (barter swaps, friend trade codes, escrowed want board).
+      if (market) {
+        if (method === 'GET' && path === '/api/v1/ledger/market/overview') {
+          return jsonReply(
+            {
+              listings: market.browseListings({
+                faction: url.searchParams.get('faction') ?? 'all',
+                rarity: url.searchParams.get('rarity') ?? 'all',
+                treatment: url.searchParams.get('treatment') ?? 'all',
+                minLevel: Number(url.searchParams.get('minLevel') ?? 1),
+                query: url.searchParams.get('q') ?? '',
+                sort: url.searchParams.get('sort') ?? 'newest',
+              }),
+              wants: [...market.wants.values()].filter(w => w.status === 'open'),
+              audit: market.getEconomyAudit(),
+            },
+            200,
+          );
+        }
+
+        if (method === 'POST' && path === '/api/v1/ledger/barters') {
+          const idempotencyKey = requireIdempotencyKey(request);
+          const body = await readJsonObject(request);
+          const res = market.proposeBarterOnListing({
+            actorId,
+            listingId: body.listingId,
+            offeredAssetIds: body.offeredAssetIds,
+            offeredCoins: body.offeredCoins ?? 0,
+            note: body.note ?? '',
+            idempotencyKey,
+          });
+          return jsonReply(res, 201);
+        }
+
+        const acceptBarter = path.match(/^\/api\/v1\/ledger\/barters\/(ms-barter-[0-9]{6,})\/accept$/);
+        if (method === 'POST' && acceptBarter) {
+          const idempotencyKey = requireIdempotencyKey(request);
+          await readJsonObject(request);
+          return jsonReply(market.acceptBarter({ actorId, barterId: acceptBarter[1], idempotencyKey }), 200);
+        }
+
+        const declineBarter = path.match(/^\/api\/v1\/ledger\/barters\/(ms-barter-[0-9]{6,})\/decline$/);
+        if (method === 'POST' && declineBarter) {
+          const idempotencyKey = requireIdempotencyKey(request);
+          await readJsonObject(request);
+          return jsonReply(market.declineBarter({ actorId, barterId: declineBarter[1], idempotencyKey }), 200);
+        }
+
+        if (method === 'POST' && path === '/api/v1/ledger/wants') {
+          const idempotencyKey = requireIdempotencyKey(request);
+          const body = await readJsonObject(request);
+          const res = market.postWantOrder({
+            actorId,
+            templateId: body.templateId,
+            printingId: body.printingId ?? null,
+            treatment: body.treatment ?? null,
+            minLevel: body.minLevel ?? 1,
+            offerCoins: body.offerCoins,
+            note: body.note ?? '',
+            idempotencyKey,
+          });
+          return jsonReply(res, 201);
+        }
+
+        const fulfillWant = path.match(/^\/api\/v1\/ledger\/wants\/(ms-want-[0-9]{6,})\/fulfill$/);
+        if (method === 'POST' && fulfillWant) {
+          const idempotencyKey = requireIdempotencyKey(request);
+          const body = await readJsonObject(request);
+          return jsonReply(
+            market.fulfillWantOrder({ actorId, wantOrderId: fulfillWant[1], assetId: body.assetId, idempotencyKey }),
+            200,
+          );
+        }
+
+        if (method === 'POST' && path === '/api/v1/ledger/friend-codes') {
+          const idempotencyKey = requireIdempotencyKey(request);
+          const body = await readJsonObject(request);
+          const res = market.createFriendTradeCode({
+            actorId,
+            offeredAssetIds: body.offeredAssetIds,
+            wantTemplateId: body.wantTemplateId ?? null,
+            wantMinLevel: body.wantMinLevel ?? 1,
+            note: body.note ?? '',
+            idempotencyKey,
+          });
+          return jsonReply(res, 201);
+        }
+
+        const redeemCode = path.match(/^\/api\/v1\/ledger\/friend-codes\/(MS-[A-Z0-9]{4}-[A-Z0-9]{4})\/redeem$/);
+        if (method === 'POST' && redeemCode) {
+          const idempotencyKey = requireIdempotencyKey(request);
+          const body = await readJsonObject(request);
+          return jsonReply(
+            market.redeemFriendTradeCode({
+              actorId,
+              code: redeemCode[1],
+              counterAssetIds: body.counterAssetIds,
+              idempotencyKey,
+            }),
+            200,
+          );
+        }
+      }
+
       return jsonReply({ error: { code: 'NOT_FOUND', message: 'Ledger route not found.' } }, 404);
     } catch (err) {
-      if (err instanceof LedgerError) {
+      if (err instanceof LedgerError || err instanceof MarketError) {
         return jsonReply({ error: { code: err.code, message: err.message } }, err.status);
       }
       return jsonReply({ error: { code: 'LEDGER_ERROR', message: 'Ledger request could not be completed.' } }, 500);
