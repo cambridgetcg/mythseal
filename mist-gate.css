@@ -1,6 +1,6 @@
 /* Mist Gate: an existing atlas, a drawn lantern and a quiet card table. */
 .mist-arrival{position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr) 160px;align-items:center;gap:22px;min-height:212px;padding:25px 28px;margin:2px 0 22px;border:1px solid #b8c5ae33;border-radius:3px;overflow:hidden;background:#132724}
-.mist-arrival-scene{position:absolute;inset:0;z-index:-2;background:linear-gradient(90deg,#102622ed 8%,#102723c4 54%,#12292396),url('assets/derived/display/world-map.webp') 12% 75%/170% auto;opacity:.92}
+.mist-arrival-scene{position:absolute;inset:0;z-index:-2;background:linear-gradient(90deg,#0c1f1cf0 10%,#0d221ec7 52%,#0f25207d 100%),url('assets/derived/display/scenes/mist-gate.webp') right center/cover no-repeat;opacity:.94}
 .mist-arrival:after{content:"";position:absolute;left:-8%;right:-8%;bottom:-12px;height:60%;z-index:-1;pointer-events:none;background:radial-gradient(ellipse at 15% 86%,#c3d3c419 0,transparent 57%),radial-gradient(ellipse at 74% 70%,#b6cdd91a 0,transparent 65%);transform:translateX(0)}
 .mist-arrival-copy{min-width:0}
 .mist-arrival .eyebrow{font-size:9px;letter-spacing:2px;color:#cbb787}
@@ -8,7 +8,12 @@
 .mist-arrival p{font-size:11px;color:#abbdb3;line-height:1.85;margin:0;max-width:370px;letter-spacing:.4px}
 .mist-arrival blockquote{font:13px var(--serif);line-height:1.8;letter-spacing:.6px;color:#d0cbb3;margin:16px 0 0}
 .mist-guardian-label{display:block;color:#92aba0;font:9px var(--sans);letter-spacing:2px;margin-bottom:5px}
-.mist-arrival-light{position:relative;align-self:stretch;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding-bottom:6px}
+.mist-arrival-light{position:relative;align-self:stretch;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding-bottom:6px}
+.mist-guide-frame{position:relative;width:90px;height:118px;border-radius:46px 46px 6px 6px;padding:3px;background:linear-gradient(160deg,#d8bd8399,#4a6a5c66 48%,#c9a96266);box-shadow:0 10px 24px #020c08a6,0 0 24px #e5bd6726;flex-shrink:0}
+.mist-guide-portrait{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 16%;border-radius:43px 43px 4px 4px;background:#0d211b}
+.mist-guide-frame>.mist-lantern.is-small{position:absolute;right:-11px;bottom:-8px;width:26px;height:40px;filter:drop-shadow(0 3px 10px #e6bc6266)}
+.mist-result-note .mist-result-lantern{display:grid;place-items:center;flex:0 0 46px}
+.mist-result-portrait{display:block;width:44px;height:44px;border-radius:50%;object-fit:cover;object-position:50% 18%;border:1.5px solid #d8bd8388;box-shadow:0 4px 12px #020b0899,0 0 12px #e5bf6928;background:#0e231c}
 .mist-arrival-light>span{font:9px var(--serif);letter-spacing:1.6px;color:#dfd0a8;white-space:nowrap;padding:2px 8px;border-radius:99px;background:#081915cc;border:1px solid #d4bb8138;text-shadow:0 1px 3px #000a}
 .is-mist-prep .text-button,.is-mist-prep .modal-close{min-width:44px;min-height:44px}
 .is-mist-prep .modal-close{z-index:5;top:5px;right:5px;background:#122820e8;border-radius:50%}
@@ -28,7 +33,7 @@
 .mist-lantern-reflection{stroke:#d4c79a8a;stroke-width:1.05;stroke-linecap:round}
 .mist-lantern.is-small{width:29px;height:44px}
 .game-shell.is-mist-gate{position:relative;isolation:isolate}
-.game-shell.is-mist-gate:before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(0deg,#081813f5,#081916e8 45%,#0d2523e8),url('assets/derived/display/world-map.webp') 15% 68%/cover no-repeat}
+.game-shell.is-mist-gate:before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(0deg,#081813f2,#081916db 48%,#0d2523d6),url('assets/derived/display/scenes/mist-gate.webp') right center/cover no-repeat}
 .game-shell.is-mist-gate .arena{padding-top:15px}
 .game-shell.is-mist-gate .move-panel{border-color:#c5b7834d;background:linear-gradient(140deg,#213d315c,#10281f8c)}
 .game-shell.is-mist-gate .attack-preview{padding:10px 0}
@@ -111,14 +116,17 @@
   .mist-resonance>p{margin-left:0;flex-basis:100%}
 }
 @media(max-width:600px){
-  .mist-arrival{grid-template-columns:minmax(0,1fr) 52px;gap:9px;min-height:0;margin:4px 0 18px;padding:19px 16px}
-  .mist-arrival-scene{background:linear-gradient(90deg,#102622f2 4%,#102723ad 85%),url('assets/derived/display/world-map.webp') 10% 75%/210% auto}
+  .mist-arrival{grid-template-columns:minmax(0,1fr) 72px;gap:10px;min-height:0;margin:4px 0 18px;padding:18px 14px}
+  .mist-arrival-scene{background:linear-gradient(90deg,#0c1f1cf2 8%,#0d221ec2 58%,#0f252080 100%),url('assets/derived/display/scenes/mist-gate.webp') right center/cover no-repeat}
   .mist-arrival h2{font-size:27px;letter-spacing:3px;margin:11px 0 8px}
   .mist-arrival .eyebrow{font-size:8px;letter-spacing:1px;gap:7px;line-height:1.8}
   .mist-arrival .eyebrow:before{width:15px;flex-shrink:0}
   .mist-arrival p{font-size:10px;letter-spacing:0;line-height:1.9}
   .mist-arrival blockquote{font-size:12px;letter-spacing:.2px;line-height:1.9;margin-top:14px}
-  .mist-arrival-light{align-self:start;height:107px;margin-top:2px;padding:0}
+  .mist-arrival-light{align-self:center;height:auto;margin-top:0;padding:0}
+  .mist-guide-frame{width:68px;height:90px;border-radius:36px 36px 5px 5px}
+  .mist-guide-portrait{border-radius:33px 33px 3px 3px}
+  .mist-guide-frame>.mist-lantern.is-small{right:-6px;bottom:-6px;width:20px;height:30px}
   .mist-arrival-light>.mist-lantern{width:59px;height:101px}
   .mist-arrival-light>span{display:none}
   .mist-battle-heading{gap:14px;margin-bottom:17px;min-height:65px;padding-bottom:12px}
@@ -144,8 +152,9 @@
   .mist-resonance-faction b{font-size:10px}
   .mist-resonance-faction small{font-size:8px;letter-spacing:0}
   .mist-resonance>p{font-size:8px;letter-spacing:0}
-  .mist-result-note{gap:9px;margin:20px 0;padding:13px 12px}
-  .mist-result-note .mist-result-lantern{flex-basis:28px}
+  .mist-result-note{gap:11px;margin:20px 0;padding:13px 12px}
+  .mist-result-note .mist-result-lantern{flex-basis:38px}
+  .mist-result-portrait{width:36px;height:36px}
   .mist-result-note p{font-size:12px;line-height:1.9;letter-spacing:.2px}
   .mist-result-note small{font-size:9px}
   .mist-result-note .mist-guardian-label{font-size:8px;letter-spacing:1.5px}

@@ -120,3 +120,23 @@ test('experience controller supports directional navStep/navTab, portal, and she
   assert.equal(vibrates.length, 6, 'all 6 navigation cues trigger subtle haptics');
   exp.destroy();
 });
+
+test('lobby sanctuary, Mist Gate ferry-keeper portrait, and pack rarity attributes render cleanly', async () => {
+  const { lobbyMarkup } = await import('../navigation-ui.mjs');
+  const { mistGateArrivalMarkup, mistGateResultMarkup } = await import('../mist-gate-ui.mjs');
+  const { packReceiptMarkup } = await import('../pack-ui.mjs');
+  const profile = createProfile({ now: '2026-12-01T12:00:00.000Z' });
+  const lobby = lobbyMarkup(profile, () => '<div class="card"></div>');
+  assert.match(lobby, /assets\/derived\/display\/scenes\/sanctuary\.webp/);
+  assert.match(lobby, /class="lobby-sanctuary-glow"/);
+  const arrival = mistGateArrivalMarkup();
+  assert.match(arrival, /assets\/derived\/display\/scenes\/ferry-keeper\.webp/);
+  const result = mistGateResultMarkup({ outcome: 'win', firstClear: true, nextName: '青玉森庭' });
+  assert.match(result, /assets\/derived\/display\/scenes\/ferry-keeper\.thumb\.webp/);
+  const receipt = {
+    id: 'rec-1', kind: 'pack', mode: 'ordinary', sealsEarned: 1,
+    cards: [{ cardId: 'wukong', printId: 'wx01-005-base', rarity: 'epic', instanceId: 'card-000099' }],
+  };
+  const packHtml = packReceiptMarkup(receipt, () => '<div class="card"></div>');
+  assert.match(packHtml, /data-rarity="epic"/);
+});

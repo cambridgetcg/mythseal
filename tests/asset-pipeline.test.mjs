@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { verifyDerivatives } from '../tools/assets/build.mjs';
 import { verifyBrandAssets } from '../tools/assets/brand.mjs';
@@ -13,10 +14,10 @@ test('committed WebP derivatives match assets/derivatives.json and assets/derive
   const result = verifyDerivatives();
   assert.deepEqual(result.findings, [], `Unexpected derivative findings: ${result.findings.join('; ')}`);
   assert.equal(result.ok, true);
-  assert.equal(result.checked, 62);
-  assert.equal(result.summary.byVariant.native.count, 26);
-  assert.equal(result.summary.byVariant.display.count, 20);
-  assert.equal(result.summary.byVariant.thumb.count, 16);
+  assert.equal(result.checked, 69);
+  assert.equal(result.summary.byVariant.native.count, 29);
+  assert.equal(result.summary.byVariant.display.count, 23);
+  assert.equal(result.summary.byVariant.thumb.count, 17);
   assert.equal(result.summary.allWithinBudget, true);
   assert(result.summary.publicNativeBytes < result.summary.publicSourceBytes * 0.12, 'expected >88% Scenario A reduction');
   assert(result.summary.publicLiveBytes < result.summary.publicSourceBytes * 0.08, 'expected >92% Scenario B live reduction');
@@ -27,7 +28,7 @@ test('committed WebP derivatives match assets/derivatives.json and assets/derive
 
 test('PNG library audit validates CRC32, dimensions, alpha, and C2PA metadata across all committed originals', () => {
   const audit = auditAssetLibrary();
-  assert.equal(audit.count, 41);
+  assert.equal(audit.count, 44);
   assert.deepEqual(audit.crcFailures, []);
   assert.equal(audit.c2paCount, 38);
   const portraits = audit.items.find(item => item.path === 'assets/portraits.png');
@@ -39,6 +40,11 @@ test('PNG library audit validates CRC32, dimensions, alpha, and C2PA metadata ac
   assert.equal(qingxiao.width, 848);
   assert.equal(qingxiao.height, 1264);
   assert.equal(qingxiao.c2pa.present, false);
+  const onboardingDoc = readFileSync(new URL('docs/ART-ONBOARDING.md', ROOT), 'utf8');
+  for (const rel of ['assets/scenes/sanctuary.png', 'assets/scenes/mist-gate.png', 'assets/scenes/ferry-keeper.png']) {
+    const hash = createHash('sha256').update(readFileSync(new URL(rel, ROOT))).digest('hex');
+    assert.ok(onboardingDoc.includes(rel) && onboardingDoc.includes(hash), `${rel} SHA-256 recorded in docs/ART-ONBOARDING.md`);
+  }
   assert.throws(() => inspectPngBuffer(Buffer.from('not a png')));
   assert.throws(() => inspectWebpBuffer(Buffer.from('not a webp')));
 });
@@ -46,12 +52,17 @@ test('PNG library audit validates CRC32, dimensions, alpha, and C2PA metadata ac
 test('Live Scenario B WebP first-screen payload passes the 1.5 MiB budget at gzip-6 and brotli-11', () => {
   const report = measurePayloadBudget();
   assert.equal(report.budgetBytes, FIRST_SCREEN_BUDGET_BYTES);
-  assert.deepEqual(report.liveImages, ['assets/derived/display/world-map.webp', 'assets/derived/native/portraits.webp']);
+  assert.deepEqual(report.liveImages, [
+    'assets/derived/display/scenes/mist-gate.webp',
+    'assets/derived/display/scenes/sanctuary.webp',
+    'assets/derived/display/world-map.webp',
+    'assets/derived/native/portraits.webp',
+  ]);
   assert.equal(report.scenarios.rawPngBaseline.withinBudgetGzip, false, 'raw PNG baseline remains over budget');
   assert.deepEqual(report.scenarios.liveFirstVisit.missingImages, []);
   assert.equal(report.scenarios.liveFirstVisit.withinBudgetGzip, true);
   assert.equal(report.scenarios.liveFirstVisit.withinBudgetBrotli, true);
-  assert(report.scenarios.liveFirstVisit.headroomGzipBytes > 350_000);
+  assert(report.scenarios.liveFirstVisit.headroomGzipBytes > 180_000);
   assert.deepEqual(report.scenarios.scenarioAFirstVisit.missingImages, []);
   assert.equal(report.scenarios.scenarioAFirstVisit.withinBudgetGzip, true);
   assert.deepEqual(report.scenarios.liveReturning.missingImages, []);

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "recipePath": "assets/derivatives.json",
-  "recipeSHA256": "ccb77e1dbccedf3eaa066e700a6d2da568b66b94b5256814abfbeea946311300",
+  "recipeSHA256": "0f1e7fb2893c59771a81329e5abadd98d209531c887f8827d7ffea4ef31bb173",
   "profile": "all",
   "profiles": [
     "native",
@@ -15,34 +15,34 @@
       "native",
       "display"
     ],
-    "count": 62,
-    "sourceCount": 26,
-    "sourceTotalBytes": 78902035,
-    "derivedTotalBytes": 9983524,
-    "publicSourceBytes": 73418493,
-    "publicNativeBytes": 6938444,
-    "publicLiveBytes": 4687998,
-    "publicLiveCount": 36,
+    "count": 69,
+    "sourceCount": 29,
+    "sourceTotalBytes": 83952589,
+    "derivedTotalBytes": 10464288,
+    "publicSourceBytes": 78469047,
+    "publicNativeBytes": 7240120,
+    "publicLiveBytes": 4867086,
+    "publicLiveCount": 40,
     "byVariant": {
       "native": {
-        "count": 26,
-        "bytes": 7423756,
-        "minSsimY": 0.9569
+        "count": 29,
+        "bytes": 7725432,
+        "minSsimY": 0.9498
       },
       "display": {
-        "count": 20,
-        "bytes": 2276220,
-        "minSsimY": 0.9532
+        "count": 23,
+        "bytes": 2448474,
+        "minSsimY": 0.948
       },
       "thumb": {
-        "count": 16,
-        "bytes": 283548,
+        "count": 17,
+        "bytes": 290382,
         "minSsimY": 0.9549
       }
     },
     "allWithinBudget": true,
-    "minSsimY": 0.9569,
-    "minDisplaySsimY": 0.9532,
+    "minSsimY": 0.9498,
+    "minDisplaySsimY": 0.948,
     "minThumbSsimY": 0.9549
   },
   "entries": [
@@ -243,6 +243,102 @@
       "budgetBytes": 450000,
       "withinBudget": true,
       "savingsPercent": 89
+    },
+    {
+      "source": "assets/scenes/sanctuary.png",
+      "sourceSHA256": "86eb7e526e6d327349ad89dfe7f3cc28d539a0b739d77c5aa312ec552e18f453",
+      "sourceBytes": 1804556,
+      "sourceDims": {
+        "width": 1264,
+        "height": 848
+      },
+      "scope": "public",
+      "use": "scene",
+      "profile": "native",
+      "variant": "native",
+      "targetWidth": null,
+      "grid": null,
+      "output": "assets/derived/native/scenes/sanctuary.webp",
+      "outputSHA256": "413ee2224121e6052b8c688defa8c4d8d9fe6868a36fc393ef80924251cfdb0f",
+      "bytes": 175070,
+      "dims": {
+        "width": 1264,
+        "height": 848
+      },
+      "format": "webp",
+      "quality": 86,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.9424,
+      "ssimY": 0.9598,
+      "budgetBytes": 260000,
+      "withinBudget": true,
+      "savingsPercent": 90.3
+    },
+    {
+      "source": "assets/scenes/mist-gate.png",
+      "sourceSHA256": "0e678e88195c09ddb5ed8b4392380f9b17f9c9872195ae50f3c76ac880978a97",
+      "sourceBytes": 1659859,
+      "sourceDims": {
+        "width": 1264,
+        "height": 848
+      },
+      "scope": "public",
+      "use": "scene",
+      "profile": "native",
+      "variant": "native",
+      "targetWidth": null,
+      "grid": null,
+      "output": "assets/derived/native/scenes/mist-gate.webp",
+      "outputSHA256": "5a1f95e321fc2ee419d4add010852c2a8f2b8d57cfcb576a92eb2428a77edf51",
+      "bytes": 64844,
+      "dims": {
+        "width": 1264,
+        "height": 848
+      },
+      "format": "webp",
+      "quality": 80,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.9267,
+      "ssimY": 0.9498,
+      "budgetBytes": 260000,
+      "withinBudget": true,
+      "savingsPercent": 96.1
+    },
+    {
+      "source": "assets/scenes/ferry-keeper.png",
+      "sourceSHA256": "e3cce5760b2f9cc20667fad9aa06774eaaf8629e90a83ae4517ee28682721896",
+      "sourceBytes": 1586139,
+      "sourceDims": {
+        "width": 848,
+        "height": 1264
+      },
+      "scope": "public",
+      "use": "guide",
+      "profile": "native",
+      "variant": "native",
+      "targetWidth": null,
+      "grid": null,
+      "output": "assets/derived/native/scenes/ferry-keeper.webp",
+      "outputSHA256": "dd588425d110d093c83a66288a08cae1e3b25bd8f15af891d83379c95f8f2204",
+      "bytes": 61762,
+      "dims": {
+        "width": 848,
+        "height": 1264
+      },
+      "format": "webp",
+      "quality": 80,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.9346,
+      "ssimY": 0.9562,
+      "budgetBytes": 220000,
+      "withinBudget": true,
+      "savingsPercent": 96.1
     },
     {
       "source": "assets/wx01/base-yun.png",
@@ -1023,6 +1119,134 @@
       "budgetBytes": 358400,
       "withinBudget": true,
       "savingsPercent": 93.6
+    },
+    {
+      "source": "assets/scenes/sanctuary.png",
+      "sourceSHA256": "86eb7e526e6d327349ad89dfe7f3cc28d539a0b739d77c5aa312ec552e18f453",
+      "sourceBytes": 1804556,
+      "sourceDims": {
+        "width": 1264,
+        "height": 848
+      },
+      "scope": "public",
+      "use": "scene",
+      "profile": "display",
+      "variant": "display",
+      "targetWidth": 1120,
+      "grid": null,
+      "output": "assets/derived/display/scenes/sanctuary.webp",
+      "outputSHA256": "78a48208a1dde705d84e14a0b65184cc3570c567ae83ae2bd8c0c17d6cae4e41",
+      "bytes": 115720,
+      "dims": {
+        "width": 1120,
+        "height": 752
+      },
+      "format": "webp",
+      "quality": 88,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.9288,
+      "ssimY": 0.9481,
+      "budgetBytes": 160000,
+      "withinBudget": true,
+      "savingsPercent": 93.6
+    },
+    {
+      "source": "assets/scenes/mist-gate.png",
+      "sourceSHA256": "0e678e88195c09ddb5ed8b4392380f9b17f9c9872195ae50f3c76ac880978a97",
+      "sourceBytes": 1659859,
+      "sourceDims": {
+        "width": 1264,
+        "height": 848
+      },
+      "scope": "public",
+      "use": "scene",
+      "profile": "display",
+      "variant": "display",
+      "targetWidth": 1120,
+      "grid": null,
+      "output": "assets/derived/display/scenes/mist-gate.webp",
+      "outputSHA256": "d29a7d0346ef7e0a15b117026edc190b3fb1c13655cbb2ab3283b0276d64c7cb",
+      "bytes": 37826,
+      "dims": {
+        "width": 1120,
+        "height": 752
+      },
+      "format": "webp",
+      "quality": 76,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.925,
+      "ssimY": 0.948,
+      "budgetBytes": 160000,
+      "withinBudget": true,
+      "savingsPercent": 97.7
+    },
+    {
+      "source": "assets/scenes/ferry-keeper.png",
+      "sourceSHA256": "e3cce5760b2f9cc20667fad9aa06774eaaf8629e90a83ae4517ee28682721896",
+      "sourceBytes": 1586139,
+      "sourceDims": {
+        "width": 848,
+        "height": 1264
+      },
+      "scope": "public",
+      "use": "guide",
+      "profile": "display",
+      "variant": "display",
+      "targetWidth": 440,
+      "grid": null,
+      "output": "assets/derived/display/scenes/ferry-keeper.webp",
+      "outputSHA256": "ace284bfbeca586a5a6e37935d0eff297958f7ddd096798c6753e8d81205bc00",
+      "bytes": 18708,
+      "dims": {
+        "width": 440,
+        "height": 656
+      },
+      "format": "webp",
+      "quality": 80,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.9374,
+      "ssimY": 0.9627,
+      "budgetBytes": 70000,
+      "withinBudget": true,
+      "savingsPercent": 98.8
+    },
+    {
+      "source": "assets/scenes/ferry-keeper.png",
+      "sourceSHA256": "e3cce5760b2f9cc20667fad9aa06774eaaf8629e90a83ae4517ee28682721896",
+      "sourceBytes": 1586139,
+      "sourceDims": {
+        "width": 848,
+        "height": 1264
+      },
+      "scope": "public",
+      "use": "thumb",
+      "profile": "display",
+      "variant": "thumb",
+      "targetWidth": 240,
+      "grid": null,
+      "output": "assets/derived/display/scenes/ferry-keeper.thumb.webp",
+      "outputSHA256": "0a01b01f2c1fa8f5bb3fdcecc48e24e80e8ccc48b71c3aac31a5b11657350499",
+      "bytes": 6834,
+      "dims": {
+        "width": 240,
+        "height": 358
+      },
+      "format": "webp",
+      "quality": 78,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.9366,
+      "ssimY": 0.9636,
+      "budgetBytes": 46080,
+      "withinBudget": true,
+      "savingsPercent": 99.6
     },
     {
       "source": "assets/wx01/tang-aa.png",
