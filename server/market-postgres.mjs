@@ -1,0 +1,1458 @@
+/** Full transactional PostgreSQL persistence for Mythseal P2P Market v2:
+ *  - Fixed-Price Stalls (5% burned coin sink, 24h trade_lock_until, expiry)
+ *  - Direct Barter Swaps (1-3 escrowed cards + optional coin sweetener, 0% pure swap fee)
+ *  - Cross-Platform Friend Trade Codes (MS-XXXX-XXXX, 0% fee atomic swap)
+ *  - Escrowed Want Board (funded earned-coin bounties)
+ *  - 72h Reciprocal Wash-Trade SQL detection & non-wash percentile_cont(0.5) reference medians
+ *  - Deadlock-free canonical lock ordering: listing -> barter/code/want -> card_assets(id) -> accounts(uuid).
+ * Server-only module (excluded from dist/ web and native store bundles). */
+import { FACTIONS, getCard } from '../engine.mjs';
+import { CARD_RARITIES } from '../progression.mjs';
+import { getPrintForCard } from '../printing-catalogue.mjs';
+import {
+  calculateMarketFee,
+  DEFAULT_TRADE_COOLDOWN_MS,
+  MarketError,
+  MAX_BARTER_CARDS,
+  MAX_LISTING_PRICE,
+  MIN_LISTING_PRICE,
+  PLATFORMS,
+} from '../market-core.mjs';
+import { sha256Canonical } from './collectible-protocol.mjs';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function assertUuid(value, label = 'actorId') {
+  if (typeof value !== 'string' || !UUID_RE.test(value)) {
+    throw new MarketError('INVALID_ACTOR', `${label} must be a valid UUID.`, 400);
+  }
+  return value.toLowerCase();
+}
+
+function assertPlatform(platform) {
+  if (!PLATFORMS.includes(platform)) {
+    throw new MarketError('INVALID_PLATFORM', `Unknown platform: ${platform}`);
+  }
+  return platform;
+}
+
+function formatFriendCode(serial) {
+  const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  let seed = (Number(serial) * 2654435761 + 0x9e3779b9) >>> 0;
+  let chars = '';
+  for (let i = 0; i < 8; i++) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    chars += alphabet[seed % alphabet.length];
+  }
+  return `MS-${chars.slice(0, 4)}-${chars.slice(4)}`;
+}
+
+export class PostgresMarketEngine {
+  constructor({
+    pool,
+    useGameApiRole = true,
+    tradeCooldownMs = DEFAULT_TRADE_COOLDOWN_MS,
+    nowFn = () => new Date(),
+  }) {
+    if (!pool || typeof pool.connect !== 'function') {
+      throw new TypeError('PostgresMarketEngine requires a pg Pool instance.');
+    }
+    this.pool = pool;
+    this.useGameApiRole = useGameApiRole;
+    this.tradeCooldownMs = tradeCooldownMs;
+    this.nowFn = nowFn;
+  }
+
+  async _withTx(fn) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      if (this.useGameApiRole) {
+        await client.query('SET LOCAL ROLE game_api');
+      }
+      const res = await fn(client);
+      await client.query('COMMIT');
+      return res;
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {}
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async _executeIdempotent(actorId, idempotencyKey, payload, fn) {
+    const actor = assertUuid(actorId, 'actorId');
+    if (!idempotencyKey || typeof idempotencyKey !== 'string' || idempotencyKey.length > 128) {
+      throw new MarketError('MISSING_IDEMPOTENCY_KEY', 'An idempotencyKey (1..128 chars) is required.', 400);
+    }
+    const requestHash = sha256Canonical(payload);
+    return this._withTx(async client => {
+      await client.query(
+        'SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 20261202))',
+        [`${actor}:${idempotencyKey}`],
+      );
+      const existing = await client.query(
+        'SELECT request_hash, response FROM game_ledger.command_receipts WHERE actor_id = $1 AND idempotency_key = $2',
+        [actor, idempotencyKey],
+      );
+      if (existing.rows.length) {
+        if (existing.rows[0].request_hash !== requestHash) {
+          throw new MarketError('IDEMPOTENCY_CONFLICT', 'Idempotency key reused with a different payload.', 409);
+        }
+        return existing.rows[0].response;
+      }
+      const response = await fn(client, actor);
+      await client.query(
+        `INSERT INTO game_ledger.command_receipts (actor_id, idempotency_key, request_hash, response)
+         VALUES ($1, $2, $3, $4::jsonb)`,
+        [actor, idempotencyKey, requestHash, JSON.stringify(response)],
+      );
+      return response;
+    });
+  }
+
+  async _nextId(client, seqName, prefix) {
+    const res = await client.query(`SELECT nextval('game_ledger.${seqName}') AS n`);
+    return `${prefix}-${String(res.rows[0].n).padStart(6, '0')}`;
+  }
+
+  async _isReciprocalWash(client, sellerId, buyerId, nowIso) {
+    const res = await client.query(
+      `SELECT 1 FROM game_ledger.market_trade_history
+       WHERE seller_id = $1 AND buyer_id = $2
+         AND created_at >= ($3::timestamptz - interval '72 hours')
+       LIMIT 1`,
+      [buyerId, sellerId, nowIso],
+    );
+    return res.rows.length > 0;
+  }
+
+  _nextLockIso(now) {
+    return this.tradeCooldownMs > 0 ? new Date(now.getTime() + this.tradeCooldownMs).toISOString() : null;
+  }
+
+  async _lockAndAssertTradableAssets(client, actorId, assetIds, nowMs) {
+    const uniqueSorted = [...new Set(assetIds)].sort();
+    if (uniqueSorted.length !== assetIds.length) {
+      throw new MarketError('DUPLICATE_OFFER_ASSET', 'Offered cards must be distinct copies.');
+    }
+    for (const id of uniqueSorted) {
+      if (/^card-\d+$/i.test(id)) {
+        throw new MarketError('LOCAL_UID_REJECTED', 'Local offline card UIDs cannot enter P2P trading.', 400);
+      }
+    }
+    const assetsRes = await client.query(
+      `SELECT asset_id, template_id, printing_id, owner_id, custody, xp, level, provenance, trade_lock_until
+       FROM game_ledger.card_assets
+       WHERE asset_id = ANY($1::text[])
+       ORDER BY asset_id
+       FOR UPDATE`,
+      [uniqueSorted],
+    );
+    const byId = new Map(assetsRes.rows.map(r => [r.asset_id, r]));
+    const acctRes = await client.query(
+      'SELECT active_deck_asset_ids FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE',
+      [actorId],
+    );
+    if (!acctRes.rows.length) throw new MarketError('UNKNOWN_ACCOUNT', `Account not initialized: ${actorId}`, 404);
+    const deck = new Set(acctRes.rows[0].active_deck_asset_ids);
+
+    const ordered = [];
+    for (const id of uniqueSorted) {
+      const a = byId.get(id);
+      if (!a || a.owner_id !== actorId) {
+        throw new MarketError('ASSET_NOT_OWNED', `Account ${actorId} does not own ${id}.`, 403);
+      }
+      if (a.custody !== 'owned') {
+        throw new MarketError('ASSET_UNAVAILABLE', `Card ${id} is currently "${a.custody}".`, 409);
+      }
+      if (deck.has(id)) {
+        throw new MarketError('ASSET_IN_ACTIVE_DECK', 'Remove card from active deck before trading.', 409);
+      }
+      if (a.trade_lock_until && new Date(a.trade_lock_until).getTime() > nowMs) {
+        throw new MarketError('TRADE_COOLDOWN_ACTIVE', `Card ${id} is under post-trade re-list cooldown.`, 409);
+      }
+      ordered.push(a);
+    }
+    return ordered;
+  }
+
+  /** Refunds all open barter offers on a listing (except an accepted one) inside an active transaction. */
+  async _refundCompetingBarters(client, listingId, nextStatus, exceptBarterId = null) {
+    const offersRes = await client.query(
+      `SELECT barter_id, proposer_id, offered_asset_ids, offered_coins
+       FROM game_ledger.barter_offers
+       WHERE listing_id = $1 AND status = 'open' AND ($2::text IS NULL OR barter_id <> $2)
+       ORDER BY barter_id
+       FOR UPDATE`,
+      [listingId, exceptBarterId],
+    );
+    if (!offersRes.rows.length) return 0;
+
+    const allAssetIds = offersRes.rows.flatMap(r => r.offered_asset_ids).sort();
+    const coinRefundByUser = new Map();
+    for (const row of offersRes.rows) {
+      const coins = Number(row.offered_coins);
+      if (coins > 0) {
+        coinRefundByUser.set(row.proposer_id, (coinRefundByUser.get(row.proposer_id) ?? 0) + coins);
+      }
+    }
+
+    if (allAssetIds.length) {
+      await client.query(
+        `UPDATE game_ledger.card_assets
+         SET custody = 'owned', revision = revision + 1, updated_at = pg_catalog.now()
+         WHERE asset_id = ANY($1::text[]) AND custody = 'escrowed'`,
+        [allAssetIds],
+      );
+    }
+
+    const userIds = [...coinRefundByUser.keys()].sort();
+    if (userIds.length) {
+      await client.query(
+        'SELECT user_id FROM game_ledger.accounts WHERE user_id = ANY($1::uuid[]) ORDER BY user_id FOR UPDATE',
+        [userIds],
+      );
+      for (const uid of userIds) {
+        const refund = coinRefundByUser.get(uid);
+        await client.query(
+          'UPDATE game_ledger.accounts SET coins = coins + $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE user_id = $1',
+          [uid, refund],
+        );
+        await client.query(
+          `INSERT INTO game_ledger.currency_entries (account_id, delta, reason)
+           VALUES ($1, $2, $3)`,
+          [uid, refund, `barter-refund:${listingId}`],
+        );
+      }
+    }
+
+    await client.query(
+      `UPDATE game_ledger.barter_offers
+       SET status = $2, resolved_at = pg_catalog.now()
+       WHERE barter_id = ANY($1::text[])`,
+      [offersRes.rows.map(r => r.barter_id), nextStatus],
+    );
+    return offersRes.rows.length;
+  }
+
+  /** 1. Fixed-Price Stall (with 5% burned sink, platform tag, cooldown check, and expiry). */
+  async createListing({
+    actorId,
+    assetId,
+    priceCoins,
+    platform = 'web',
+    durationHours = 72,
+    note = '',
+    idempotencyKey,
+  }) {
+    assertPlatform(platform);
+    if (!Number.isInteger(priceCoins) || priceCoins < MIN_LISTING_PRICE || priceCoins > MAX_LISTING_PRICE) {
+      throw new MarketError('INVALID_PRICE', `Price must be ${MIN_LISTING_PRICE}..${MAX_LISTING_PRICE} earned coins.`);
+    }
+    if (![24, 72, 168].includes(durationHours)) {
+      throw new MarketError('INVALID_DURATION', 'Duration must be 24, 72, or 168 hours.');
+    }
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'pg:createListing', assetId, priceCoins, platform, durationHours, note },
+      async (client, actor) => {
+        const now = this.nowFn();
+        await this._lockAndAssertTradableAssets(client, actor, [assetId], now.getTime());
+        const { feeCoins, netCoins } = calculateMarketFee(priceCoins);
+        const listingId = await this._nextId(client, 'listing_serial_seq', 'ms-trade');
+        const expiresAt = new Date(now.getTime() + durationHours * 3600 * 1000).toISOString();
+        const cleanNote = String(note ?? '').trim().slice(0, 80);
+
+        await client.query(
+          `UPDATE game_ledger.card_assets
+           SET custody = 'listed', revision = revision + 1, updated_at = pg_catalog.now()
+           WHERE asset_id = $1`,
+          [assetId],
+        );
+        await client.query(
+          `INSERT INTO game_ledger.trade_listings
+             (listing_id, asset_id, seller_id, price_coins, fee_coins, seller_net_coins, seller_platform, note, status, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'open', $9)`,
+          [listingId, assetId, actor, priceCoins, feeCoins, netCoins, platform, cleanNote, expiresAt],
+        );
+        return {
+          listingId,
+          assetId,
+          sellerId: actor,
+          sellerPlatform: platform,
+          priceCoins,
+          feeCoins,
+          sellerNetCoins: netCoins,
+          note: cleanNote,
+          status: 'open',
+          expiresAt,
+        };
+      },
+    );
+  }
+
+  async buyListing({ actorId, listingId, buyerPlatform = 'web', idempotencyKey }) {
+    assertPlatform(buyerPlatform);
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'pg:buyListing', listingId, buyerPlatform },
+      async (client, buyerId) => {
+        const now = this.nowFn();
+        const nowIso = now.toISOString();
+        // 1) Lock listing first (matches acceptBarter lock order -> zero deadlocks!).
+        const listRes = await client.query(
+          `SELECT listing_id, asset_id, seller_id, price_coins, fee_coins, seller_net_coins, seller_platform, status, expires_at
+           FROM game_ledger.trade_listings
+           WHERE listing_id = $1
+           FOR UPDATE`,
+          [listingId],
+        );
+        if (!listRes.rows.length) throw new MarketError('UNKNOWN_LISTING', `Unknown listing ${listingId}`, 404);
+        const listing = listRes.rows[0];
+        if (listing.status !== 'open') throw new MarketError('LISTING_NOT_OPEN', `Listing is ${listing.status}.`, 409);
+        if (listing.expires_at && new Date(listing.expires_at).getTime() <= now.getTime()) {
+          throw new MarketError('LISTING_EXPIRED', 'Listing has expired.', 409);
+        }
+        if (listing.seller_id === buyerId) {
+          throw new MarketError('SELF_TRADE_FORBIDDEN', 'Self-trading is forbidden.', 403);
+        }
+
+        // 2) Lock card asset.
+        const assetRes = await client.query(
+          `SELECT asset_id, template_id, printing_id, owner_id, custody, xp, level, provenance
+           FROM game_ledger.card_assets
+           WHERE asset_id = $1
+           FOR UPDATE`,
+          [listing.asset_id],
+        );
+        const asset = assetRes.rows[0];
+        if (!asset || asset.owner_id !== listing.seller_id || asset.custody !== 'listed') {
+          throw new MarketError('LISTING_STATE_CORRUPT', 'Listed asset is unavailable.', 409);
+        }
+
+        // 3) Lock accounts in canonical UUID order.
+        const pair = [buyerId, listing.seller_id].sort();
+        const acctsRes = await client.query(
+          'SELECT user_id, coins FROM game_ledger.accounts WHERE user_id = ANY($1::uuid[]) ORDER BY user_id FOR UPDATE',
+          [pair],
+        );
+        const byUser = new Map(acctsRes.rows.map(r => [r.user_id, Number(r.coins)]));
+        if (!byUser.has(buyerId)) throw new MarketError('UNKNOWN_ACCOUNT', `Buyer not initialized: ${buyerId}`, 404);
+
+        const price = Number(listing.price_coins);
+        const fee = Number(listing.fee_coins) || calculateMarketFee(price).feeCoins;
+        const net = price - fee;
+        if (byUser.get(buyerId) < price) {
+          throw new MarketError('INSUFFICIENT_COINS', 'Not enough earned coins.', 409);
+        }
+
+        const washFlag = await this._isReciprocalWash(client, listing.seller_id, buyerId, nowIso);
+        const platformPair = `${listing.seller_platform}->${buyerPlatform}`;
+        const print = getPrintForCard(asset.template_id, asset.printing_id);
+        const tradeId = await this._nextId(client, 'trade_hist_serial_seq', 'ms-hist');
+        const nextProv = [
+          ...(Array.isArray(asset.provenance) ? asset.provenance : []),
+          { type: 'stall-sale', listingId, platformPair, priceCoins: price, feeBurned: fee, xp: asset.xp, level: asset.level, at: nowIso },
+        ];
+
+        await client.query(
+          'UPDATE game_ledger.accounts SET coins = coins - $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE user_id = $1',
+          [buyerId, price],
+        );
+        await client.query(
+          'UPDATE game_ledger.accounts SET coins = coins + $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE user_id = $1',
+          [listing.seller_id, net],
+        );
+        await client.query(
+          `UPDATE game_ledger.card_assets
+           SET owner_id = $2, custody = 'owned', trade_lock_until = $3, provenance = $4::jsonb,
+               revision = revision + 1, updated_at = pg_catalog.now()
+           WHERE asset_id = $1`,
+          [asset.asset_id, buyerId, this._nextLockIso(now), JSON.stringify(nextProv)],
+        );
+        await client.query(
+          `UPDATE game_ledger.trade_listings
+           SET status = 'filled', buyer_id = $2, buyer_platform = $3, fee_coins = $4, seller_net_coins = $5, filled_at = pg_catalog.now()
+           WHERE listing_id = $1`,
+          [listingId, buyerId, buyerPlatform, fee, net],
+        );
+        await client.query(
+          `INSERT INTO game_ledger.currency_entries (settlement_key, account_id, delta, reason)
+           VALUES ($1, $2, $3, $4), ($5, $6, $7, $8)`,
+          [
+            `stall-buy:${listingId}`,
+            buyerId,
+            -price,
+            `stall-buy:${listingId}`,
+            `stall-sell:${listingId}`,
+            listing.seller_id,
+            net,
+            `stall-sell:${listingId}`,
+          ],
+        );
+        await client.query(
+          `INSERT INTO game_ledger.market_trade_history
+             (trade_id, trade_kind, asset_id, template_id, printing_id, treatment, card_level, card_xp, seller_id, buyer_id, platform_pair, price_coins, fee_burned, wash_flag, created_at)
+           VALUES ($1, 'stall', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+          [
+            tradeId,
+            asset.asset_id,
+            asset.template_id,
+            asset.printing_id,
+            print.treatment,
+            asset.level,
+            asset.xp,
+            listing.seller_id,
+            buyerId,
+            platformPair,
+            price,
+            fee,
+            washFlag,
+            nowIso,
+          ],
+        );
+
+        // Refund any open competing barter offers on this listing!
+        const refundedBarters = await this._refundCompetingBarters(client, listingId, 'declined');
+
+        return {
+          tradeId,
+          kind: 'stall',
+          listingId,
+          assetId: asset.asset_id,
+          sellerId: listing.seller_id,
+          buyerId,
+          platformPair,
+          priceCoins: price,
+          feeBurned: fee,
+          sellerNetCoins: net,
+          washFlag,
+          refundedBarters,
+        };
+      },
+    );
+  }
+
+  /** 2a. Direct Barter Swap Proposal on an open stall (atomic multi-card + coin escrow). */
+  async proposeBarterOnListing({
+    actorId,
+    listingId,
+    offeredAssetIds,
+    offeredCoins = 0,
+    platform = 'web',
+    note = '',
+    durationHours = 48,
+    idempotencyKey,
+  }) {
+    assertPlatform(platform);
+    if (!Array.isArray(offeredAssetIds) || offeredAssetIds.length < 1 || offeredAssetIds.length > MAX_BARTER_CARDS) {
+      throw new MarketError('INVALID_OFFER', `Barter offer requires 1 to ${MAX_BARTER_CARDS} cards.`);
+    }
+    if (!Number.isInteger(offeredCoins) || offeredCoins < 0 || offeredCoins > MAX_LISTING_PRICE) {
+      throw new MarketError('INVALID_PRICE', 'Optional coin sweetener must be a non-negative integer.');
+    }
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'pg:proposeBarter', listingId, offeredAssetIds, offeredCoins, platform, note },
+      async (client, proposerId) => {
+        const now = this.nowFn();
+        const listRes = await client.query(
+          'SELECT listing_id, asset_id, seller_id, status FROM game_ledger.trade_listings WHERE listing_id = $1 FOR UPDATE',
+          [listingId],
+        );
+        if (!listRes.rows.length) throw new MarketError('UNKNOWN_LISTING', `Unknown listing ${listingId}`, 404);
+        const listing = listRes.rows[0];
+        if (listing.status !== 'open') throw new MarketError('LISTING_NOT_OPEN', `Listing is ${listing.status}.`, 409);
+        if (listing.seller_id === proposerId) {
+          throw new MarketError('SELF_TRADE_FORBIDDEN', 'Cannot barter on your own listing.', 403);
+        }
+
+        const offeredAssets = await this._lockAndAssertTradableAssets(client, proposerId, offeredAssetIds, now.getTime());
+        const acctRes = await client.query('SELECT coins FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE', [proposerId]);
+        if (Number(acctRes.rows[0].coins) < offeredCoins) {
+          throw new MarketError('INSUFFICIENT_COINS', 'Not enough earned coins for sweetener escrow.', 409);
+        }
+
+        const { feeCoins } = calculateMarketFee(offeredCoins);
+        const barterId = await this._nextId(client, 'barter_serial_seq', 'ms-barter');
+        const expiresAt = new Date(now.getTime() + durationHours * 3600 * 1000).toISOString();
+        const cleanNote = String(note ?? '').trim().slice(0, 80);
+
+        await client.query(
+          `UPDATE game_ledger.card_assets
+           SET custody = 'escrowed', revision = revision + 1, updated_at = pg_catalog.now()
+           WHERE asset_id = ANY($1::text[])`,
+          [offeredAssets.map(a => a.asset_id)],
+        );
+        if (offeredCoins > 0) {
+          await client.query(
+            'UPDATE game_ledger.accounts SET coins = coins - $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE user_id = $1',
+            [proposerId, offeredCoins],
+          );
+          await client.query(
+            `INSERT INTO game_ledger.currency_entries (settlement_key, account_id, delta, reason)
+             VALUES ($1, $2, $3, $4)`,
+            [`barter-escrow:${barterId}`, proposerId, -offeredCoins, `barter-escrow:${barterId}`],
+          );
+        }
+        await client.query(
+          `INSERT INTO game_ledger.barter_offers
+             (barter_id, listing_id, target_asset_id, seller_id, proposer_id, proposer_platform, offered_asset_ids, offered_coins, fee_coins, note, status, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'open', $11)`,
+          [
+            barterId,
+            listingId,
+            listing.asset_id,
+            listing.seller_id,
+            proposerId,
+            platform,
+            offeredAssets.map(a => a.asset_id),
+            offeredCoins,
+            feeCoins,
+            cleanNote,
+            expiresAt,
+          ],
+        );
+
+        return {
+          barterId,
+          listingId,
+          targetAssetId: listing.asset_id,
+          sellerId: listing.seller_id,
+          proposerId,
+          proposerPlatform: platform,
+          offeredAssetIds: offeredAssets.map(a => a.asset_id),
+          offeredCoins,
+          feeCoins,
+          status: 'open',
+          expiresAt,
+        };
+      },
+    );
+  }
+
+  /** Atomic Barter Acceptance — uses identical lock order to buyListing (listing -> barter -> assets -> accounts). */
+  async acceptBarter({ actorId, barterId, idempotencyKey }) {
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'pg:acceptBarter', barterId },
+      async (client, sellerId) => {
+        const now = this.nowFn();
+        const nowIso = now.toISOString();
+
+        // Peek listing_id first (immutable column) so we lock trade_listings BEFORE barter_offers -> ZERO deadlocks vs buyListing!
+        const peek = await client.query('SELECT listing_id FROM game_ledger.barter_offers WHERE barter_id = $1', [barterId]);
+        if (!peek.rows.length) throw new MarketError('UNKNOWN_BARTER', `Unknown barter offer ${barterId}`, 404);
+        const listingId = peek.rows[0].listing_id;
+
+        const listRes = await client.query(
+          'SELECT listing_id, asset_id, seller_id, seller_platform, status FROM game_ledger.trade_listings WHERE listing_id = $1 FOR UPDATE',
+          [listingId],
+        );
+        const listing = listRes.rows[0];
+        if (!listing || listing.status !== 'open') {
+          throw new MarketError('LISTING_NOT_OPEN', 'Target listing is no longer open.', 409);
+        }
+
+        const offerRes = await client.query(
+          `SELECT barter_id, target_asset_id, seller_id, proposer_id, proposer_platform, offered_asset_ids, offered_coins, fee_coins, status, expires_at
+           FROM game_ledger.barter_offers WHERE barter_id = $1 FOR UPDATE`,
+          [barterId],
+        );
+        const offer = offerRes.rows[0];
+        if (offer.seller_id !== sellerId) throw new MarketError('FORBIDDEN', 'Only the seller may accept.', 403);
+        if (offer.status !== 'open') throw new MarketError('BARTER_NOT_OPEN', `Barter offer is ${offer.status}.`, 409);
+        if (new Date(offer.expires_at).getTime() <= now.getTime()) {
+          throw new MarketError('BARTER_EXPIRED', 'Barter offer has expired.', 409);
+        }
+
+        const allAssetIds = [offer.target_asset_id, ...offer.offered_asset_ids].sort();
+        const assetsRes = await client.query(
+          `SELECT asset_id, template_id, printing_id, owner_id, custody, xp, level, provenance
+           FROM game_ledger.card_assets WHERE asset_id = ANY($1::text[]) ORDER BY asset_id FOR UPDATE`,
+          [allAssetIds],
+        );
+        const byId = new Map(assetsRes.rows.map(r => [r.asset_id, r]));
+        const target = byId.get(offer.target_asset_id);
+        if (!target || target.owner_id !== sellerId || target.custody !== 'listed') {
+          throw new MarketError('LISTING_STATE_CORRUPT', 'Target card is unavailable.', 409);
+        }
+
+        const pair = [sellerId, offer.proposer_id].sort();
+        await client.query(
+          'SELECT user_id FROM game_ledger.accounts WHERE user_id = ANY($1::uuid[]) ORDER BY user_id FOR UPDATE',
+          [pair],
+        );
+
+        const offeredCoins = Number(offer.offered_coins);
+        const fee = Number(offer.fee_coins);
+        const net = offeredCoins - fee;
+        const lockIso = this._nextLockIso(now);
+        const platformPair = `${listing.seller_platform}<->${offer.proposer_platform}`;
+        const washFlag = await this._isReciprocalWash(client, sellerId, offer.proposer_id, nowIso);
+        const tradeId = await this._nextId(client, 'trade_hist_serial_seq', 'ms-hist');
+
+        if (net > 0) {
+          await client.query(
+            'UPDATE game_ledger.accounts SET coins = coins + $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE user_id = $1',
+            [sellerId, net],
+          );
+          await client.query(
+            `INSERT INTO game_ledger.currency_entries (settlement_key, account_id, delta, reason)
+             VALUES ($1, $2, $3, $4)`,
+            [`barter-net:${barterId}`, sellerId, net, `barter-net:${barterId}`],
+          );
+        }
+
+        const targetProv = [
+          ...(Array.isArray(target.provenance) ? target.provenance : []),
+          { type: 'barter-swap', barterId, platformPair, sweetenerCoins: offeredCoins, xp: target.xp, level: target.level, at: nowIso },
+        ];
+        await client.query(
+          `UPDATE game_ledger.card_assets
+           SET owner_id = $2, custody = 'owned', trade_lock_until = $3, provenance = $4::jsonb,
+               revision = revision + 1, updated_at = pg_catalog.now()
+           WHERE asset_id = $1`,
+          [target.asset_id, offer.proposer_id, lockIso, JSON.stringify(targetProv)],
+        );
+
+        for (const oid of offer.offered_asset_ids) {
+          const oa = byId.get(oid);
+          const oProv = [
+            ...(Array.isArray(oa.provenance) ? oa.provenance : []),
+            { type: 'barter-swap', barterId, platformPair, xp: oa.xp, level: oa.level, at: nowIso },
+          ];
+          await client.query(
+            `UPDATE game_ledger.card_assets
+             SET owner_id = $2, custody = 'owned', trade_lock_until = $3, provenance = $4::jsonb,
+                 revision = revision + 1, updated_at = pg_catalog.now()
+             WHERE asset_id = $1`,
+            [oid, sellerId, lockIso, JSON.stringify(oProv)],
+          );
+        }
+
+        await client.query(
+          `UPDATE game_ledger.barter_offers SET status = 'accepted', resolved_at = pg_catalog.now() WHERE barter_id = $1`,
+          [barterId],
+        );
+        await client.query(
+          `UPDATE game_ledger.trade_listings
+           SET status = 'filled', buyer_id = $2, buyer_platform = $3, filled_at = pg_catalog.now()
+           WHERE listing_id = $1`,
+          [listingId, offer.proposer_id, offer.proposer_platform],
+        );
+
+        const print = getPrintForCard(target.template_id, target.printing_id);
+        await client.query(
+          `INSERT INTO game_ledger.market_trade_history
+             (trade_id, trade_kind, asset_id, template_id, printing_id, treatment, card_level, card_xp, seller_id, buyer_id, platform_pair, price_coins, fee_burned, wash_flag, created_at)
+           VALUES ($1, 'barter', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+          [
+            tradeId,
+            target.asset_id,
+            target.template_id,
+            target.printing_id,
+            print.treatment,
+            target.level,
+            target.xp,
+            sellerId,
+            offer.proposer_id,
+            platformPair,
+            offeredCoins,
+            fee,
+            washFlag,
+            nowIso,
+          ],
+        );
+
+        const refundedBarters = await this._refundCompetingBarters(client, listingId, 'declined', barterId);
+        return {
+          tradeId,
+          kind: 'barter',
+          barterId,
+          listingId,
+          assetId: target.asset_id,
+          offeredAssetIds: offer.offered_asset_ids,
+          platformPair,
+          priceCoins: offeredCoins,
+          feeBurned: fee,
+          washFlag,
+          refundedBarters,
+        };
+      },
+    );
+  }
+
+  /** 2b. Cross-Platform Friend Trade Codes (MS-XXXX-XXXX, 0% fee). */
+  async createFriendTradeCode({
+    actorId,
+    offeredAssetIds,
+    wantTemplateId = null,
+    wantMinLevel = 1,
+    platform = 'web',
+    note = '',
+    durationHours = 24,
+    idempotencyKey,
+  }) {
+    assertPlatform(platform);
+    if (!Array.isArray(offeredAssetIds) || offeredAssetIds.length < 1 || offeredAssetIds.length > MAX_BARTER_CARDS) {
+      throw new MarketError('INVALID_OFFER', `Friend code requires 1 to ${MAX_BARTER_CARDS} offered cards.`);
+    }
+    if (wantTemplateId) getCard(wantTemplateId);
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'pg:createFriendCode', offeredAssetIds, wantTemplateId, wantMinLevel, platform, note },
+      async (client, creatorId) => {
+        const now = this.nowFn();
+        const offered = await this._lockAndAssertTradableAssets(client, creatorId, offeredAssetIds, now.getTime());
+        const seqRes = await client.query(`SELECT nextval('game_ledger.friend_code_serial_seq') AS n`);
+        const code = formatFriendCode(seqRes.rows[0].n);
+        const expiresAt = new Date(now.getTime() + durationHours * 3600 * 1000).toISOString();
+
+        await client.query(
+          `UPDATE game_ledger.card_assets
+           SET custody = 'escrowed', revision = revision + 1, updated_at = pg_catalog.now()
+           WHERE asset_id = ANY($1::text[])`,
+          [offered.map(a => a.asset_id)],
+        );
+        await client.query(
+          `INSERT INTO game_ledger.friend_trade_codes
+             (code, creator_id, creator_platform, offered_asset_ids, want_template_id, want_min_level, note, status, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'open', $8)`,
+          [
+            code,
+            creatorId,
+            platform,
+            offered.map(a => a.asset_id),
+            wantTemplateId,
+            wantMinLevel,
+            String(note ?? '').trim().slice(0, 80),
+            expiresAt,
+          ],
+        );
+        return {
+          code,
+          creatorId,
+          creatorPlatform: platform,
+          offeredAssetIds: offered.map(a => a.asset_id),
+          wantTemplateId,
+          wantMinLevel,
+          status: 'open',
+          expiresAt,
+        };
+      },
+    );
+  }
+
+  async redeemFriendTradeCode({ actorId, code, counterAssetIds, platform = 'web', idempotencyKey }) {
+    assertPlatform(platform);
+    const normalized = String(code ?? '').trim().toUpperCase();
+    if (!Array.isArray(counterAssetIds) || counterAssetIds.length < 1 || counterAssetIds.length > MAX_BARTER_CARDS) {
+      throw new MarketError('INVALID_OFFER', `Provide 1 to ${MAX_BARTER_CARDS} cards to complete swap.`);
+    }
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'pg:redeemFriendCode', code: normalized, counterAssetIds, platform },
+      async (client, redeemerId) => {
+        const now = this.nowFn();
+        const nowIso = now.toISOString();
+        const fcRes = await client.query(
+          `SELECT code, creator_id, creator_platform, offered_asset_ids, want_template_id, want_min_level, status, expires_at
+           FROM game_ledger.friend_trade_codes WHERE code = $1 FOR UPDATE`,
+          [normalized],
+        );
+        if (!fcRes.rows.length) throw new MarketError('UNKNOWN_CODE', `Trade code ${normalized} not found.`, 404);
+        const fc = fcRes.rows[0];
+        if (fc.status !== 'open') throw new MarketError('CODE_NOT_OPEN', `Trade code is ${fc.status}.`, 409);
+        if (new Date(fc.expires_at).getTime() <= now.getTime()) {
+          throw new MarketError('CODE_EXPIRED', 'Trade code has expired.', 409);
+        }
+        if (fc.creator_id === redeemerId) {
+          throw new MarketError('SELF_TRADE_FORBIDDEN', 'Cannot redeem your own trade code.', 403);
+        }
+
+        const counterAssets = await this._lockAndAssertTradableAssets(client, redeemerId, counterAssetIds, now.getTime());
+        if (fc.want_template_id) {
+          const matched = counterAssets.some(
+            a => a.template_id === fc.want_template_id && a.level >= fc.want_min_level,
+          );
+          if (!matched) {
+            throw new MarketError('WANT_CRITERIA_UNMET', `Code requires ${fc.want_template_id} Lv.${fc.want_min_level}+.`);
+          }
+        }
+
+        const offeredRes = await client.query(
+          `SELECT asset_id, template_id, printing_id, xp, level, provenance
+           FROM game_ledger.card_assets WHERE asset_id = ANY($1::text[]) ORDER BY asset_id FOR UPDATE`,
+          [[...fc.offered_asset_ids].sort()],
+        );
+        const lockIso = this._nextLockIso(now);
+        const platformPair = `${fc.creator_platform}<->${platform}`;
+        const tradeId = await this._nextId(client, 'trade_hist_serial_seq', 'ms-hist');
+
+        for (const oa of offeredRes.rows) {
+          const prov = [
+            ...(Array.isArray(oa.provenance) ? oa.provenance : []),
+            { type: 'friend-code-swap', code: normalized, platformPair, xp: oa.xp, level: oa.level, at: nowIso },
+          ];
+          await client.query(
+            `UPDATE game_ledger.card_assets
+             SET owner_id = $2, custody = 'owned', trade_lock_until = $3, provenance = $4::jsonb,
+                 revision = revision + 1, updated_at = pg_catalog.now()
+             WHERE asset_id = $1`,
+            [oa.asset_id, redeemerId, lockIso, JSON.stringify(prov)],
+          );
+        }
+        for (const ca of counterAssets) {
+          const prov = [
+            ...(Array.isArray(ca.provenance) ? ca.provenance : []),
+            { type: 'friend-code-swap', code: normalized, platformPair, xp: ca.xp, level: ca.level, at: nowIso },
+          ];
+          await client.query(
+            `UPDATE game_ledger.card_assets
+             SET owner_id = $2, custody = 'owned', trade_lock_until = $3, provenance = $4::jsonb,
+                 revision = revision + 1, updated_at = pg_catalog.now()
+             WHERE asset_id = $1`,
+            [ca.asset_id, fc.creator_id, lockIso, JSON.stringify(prov)],
+          );
+        }
+
+        await client.query(
+          `UPDATE game_ledger.friend_trade_codes
+           SET status = 'filled', redeemer_id = $2, redeemer_platform = $3, filled_at = pg_catalog.now()
+           WHERE code = $1`,
+          [normalized, redeemerId, platform],
+        );
+
+        const first = offeredRes.rows[0];
+        const print = getPrintForCard(first.template_id, first.printing_id);
+        await client.query(
+          `INSERT INTO game_ledger.market_trade_history
+             (trade_id, trade_kind, asset_id, template_id, printing_id, treatment, card_level, card_xp, seller_id, buyer_id, platform_pair, price_coins, fee_burned, wash_flag, created_at)
+           VALUES ($1, 'friend-code', $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, 0, false, $11)`,
+          [
+            tradeId,
+            first.asset_id,
+            first.template_id,
+            first.printing_id,
+            print.treatment,
+            first.level,
+            first.xp,
+            fc.creator_id,
+            redeemerId,
+            platformPair,
+            nowIso,
+          ],
+        );
+        return {
+          tradeId,
+          kind: 'friend-code',
+          code: normalized,
+          offeredAssetIds: fc.offered_asset_ids,
+          counterAssetIds: counterAssets.map(a => a.asset_id),
+          platformPair,
+          priceCoins: 0,
+          feeBurned: 0,
+        };
+      },
+    );
+  }
+
+  /** 3. Escrowed Want Board (funded buy orders). */
+  async postWantOrder({
+    actorId,
+    templateId,
+    printingId = null,
+    treatment = null,
+    minLevel = 1,
+    offerCoins,
+    platform = 'web',
+    durationHours = 72,
+    note = '',
+    idempotencyKey,
+  }) {
+    assertPlatform(platform);
+    getCard(templateId);
+    if (printingId) getPrintForCard(templateId, printingId);
+    if (!Number.isInteger(offerCoins) || offerCoins < MIN_LISTING_PRICE || offerCoins > MAX_LISTING_PRICE) {
+      throw new MarketError('INVALID_PRICE', `Bounty must be ${MIN_LISTING_PRICE}..${MAX_LISTING_PRICE} earned coins.`);
+    }
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'pg:postWantOrder', templateId, printingId, treatment, minLevel, offerCoins, platform, note },
+      async (client, seekerId) => {
+        const now = this.nowFn();
+        const acctRes = await client.query('SELECT coins FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE', [seekerId]);
+        if (!acctRes.rows.length) throw new MarketError('UNKNOWN_ACCOUNT', `Account not initialized: ${seekerId}`, 404);
+        if (Number(acctRes.rows[0].coins) < offerCoins) {
+          throw new MarketError('INSUFFICIENT_COINS', 'Not enough earned coins to escrow bounty.', 409);
+        }
+        const { feeCoins, netCoins } = calculateMarketFee(offerCoins);
+        const wantOrderId = await this._nextId(client, 'want_serial_seq', 'ms-want');
+        const expiresAt = new Date(now.getTime() + durationHours * 3600 * 1000).toISOString();
+
+        await client.query(
+          'UPDATE game_ledger.accounts SET coins = coins - $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE user_id = $1',
+          [seekerId, offerCoins],
+        );
+        await client.query(
+          `INSERT INTO game_ledger.currency_entries (settlement_key, account_id, delta, reason)
+           VALUES ($1, $2, $3, $4)`,
+          [`want-escrow:${wantOrderId}`, seekerId, -offerCoins, `want-escrow:${wantOrderId}`],
+        );
+        await client.query(
+          `INSERT INTO game_ledger.want_orders
+             (want_order_id, seeker_id, seeker_platform, template_id, printing_id, treatment, min_level, offer_coins, fee_coins, note, status, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'open', $11)`,
+          [
+            wantOrderId,
+            seekerId,
+            platform,
+            templateId,
+            printingId,
+            treatment,
+            minLevel,
+            offerCoins,
+            feeCoins,
+            String(note ?? '').trim().slice(0, 80),
+            expiresAt,
+          ],
+        );
+        return {
+          wantOrderId,
+          seekerId,
+          seekerPlatform: platform,
+          templateId,
+          printingId,
+          treatment,
+          minLevel,
+          offerCoins,
+          feeCoins,
+          sellerNetCoins: netCoins,
+          status: 'open',
+          expiresAt,
+        };
+      },
+    );
+  }
+
+  async fulfillWantOrder({ actorId, wantOrderId, assetId, sellerPlatform = 'web', idempotencyKey }) {
+    assertPlatform(sellerPlatform);
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'pg:fulfillWantOrder', wantOrderId, assetId, sellerPlatform },
+      async (client, sellerId) => {
+        const now = this.nowFn();
+        const nowIso = now.toISOString();
+        const wantRes = await client.query(
+          `SELECT want_order_id, seeker_id, seeker_platform, template_id, printing_id, treatment, min_level, offer_coins, fee_coins, status, expires_at
+           FROM game_ledger.want_orders WHERE want_order_id = $1 FOR UPDATE`,
+          [wantOrderId],
+        );
+        if (!wantRes.rows.length) throw new MarketError('UNKNOWN_WANT', `Unknown want order ${wantOrderId}`, 404);
+        const want = wantRes.rows[0];
+        if (want.status !== 'open') throw new MarketError('WANT_NOT_OPEN', `Want order is ${want.status}.`, 409);
+        if (new Date(want.expires_at).getTime() <= now.getTime()) {
+          throw new MarketError('WANT_EXPIRED', 'Want order has expired.', 409);
+        }
+        if (want.seeker_id === sellerId) {
+          throw new MarketError('SELF_TRADE_FORBIDDEN', 'Cannot fulfill your own want order.', 403);
+        }
+
+        const [asset] = await this._lockAndAssertTradableAssets(client, sellerId, [assetId], now.getTime());
+        const print = getPrintForCard(asset.template_id, asset.printing_id);
+        if (
+          asset.template_id !== want.template_id ||
+          (want.printing_id && asset.printing_id !== want.printing_id) ||
+          (want.treatment && print.treatment !== want.treatment) ||
+          asset.level < want.min_level
+        ) {
+          throw new MarketError('WANT_MISMATCH', 'Card does not satisfy want order specification.');
+        }
+
+        const offerCoins = Number(want.offer_coins);
+        const fee = Number(want.fee_coins);
+        const net = offerCoins - fee;
+        const platformPair = `${sellerPlatform}->${want.seeker_platform}`;
+        const washFlag = await this._isReciprocalWash(client, sellerId, want.seeker_id, nowIso);
+        const tradeId = await this._nextId(client, 'trade_hist_serial_seq', 'ms-hist');
+        const nextProv = [
+          ...(Array.isArray(asset.provenance) ? asset.provenance : []),
+          { type: 'want-fulfill', wantOrderId, platformPair, priceCoins: offerCoins, feeBurned: fee, xp: asset.xp, level: asset.level, at: nowIso },
+        ];
+
+        await client.query(
+          'UPDATE game_ledger.accounts SET coins = coins + $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE user_id = $1',
+          [sellerId, net],
+        );
+        await client.query(
+          `INSERT INTO game_ledger.currency_entries (settlement_key, account_id, delta, reason)
+           VALUES ($1, $2, $3, $4)`,
+          [`want-fill:${wantOrderId}`, sellerId, net, `want-fill:${wantOrderId}`],
+        );
+        await client.query(
+          `UPDATE game_ledger.card_assets
+           SET owner_id = $2, custody = 'owned', trade_lock_until = $3, provenance = $4::jsonb,
+               revision = revision + 1, updated_at = pg_catalog.now()
+           WHERE asset_id = $1`,
+          [asset.asset_id, want.seeker_id, this._nextLockIso(now), JSON.stringify(nextProv)],
+        );
+        await client.query(
+          `UPDATE game_ledger.want_orders
+           SET status = 'filled', seller_id = $2, fulfilled_asset_id = $3, filled_at = pg_catalog.now()
+           WHERE want_order_id = $1`,
+          [wantOrderId, sellerId, asset.asset_id],
+        );
+        await client.query(
+          `INSERT INTO game_ledger.market_trade_history
+             (trade_id, trade_kind, asset_id, template_id, printing_id, treatment, card_level, card_xp, seller_id, buyer_id, platform_pair, price_coins, fee_burned, wash_flag, created_at)
+           VALUES ($1, 'want', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+          [
+            tradeId,
+            asset.asset_id,
+            asset.template_id,
+            asset.printing_id,
+            print.treatment,
+            asset.level,
+            asset.xp,
+            sellerId,
+            want.seeker_id,
+            platformPair,
+            offerCoins,
+            fee,
+            washFlag,
+            nowIso,
+          ],
+        );
+
+        return {
+          tradeId,
+          kind: 'want',
+          wantOrderId,
+          assetId: asset.asset_id,
+          sellerId,
+          buyerId: want.seeker_id,
+          platformPair,
+          priceCoins: offerCoins,
+          feeBurned: fee,
+          sellerNetCoins: net,
+          washFlag,
+        };
+      },
+    );
+  }
+
+  /** Lifecycle cancellations & refunds (preserves global lock ordering: listing -> barter -> code -> want -> assets -> accounts). */
+  async cancelListing({ actorId, listingId, idempotencyKey }) {
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'pg:cancelListing', listingId },
+      async (client, sellerId) => {
+        const listRes = await client.query(
+          'SELECT listing_id, asset_id, seller_id, status FROM game_ledger.trade_listings WHERE listing_id = $1 FOR UPDATE',
+          [listingId],
+        );
+        if (!listRes.rows.length) throw new MarketError('UNKNOWN_LISTING', `Unknown listing ${listingId}`, 404);
+        const listing = listRes.rows[0];
+        if (listing.seller_id !== sellerId) throw new MarketError('FORBIDDEN', 'Only the seller may cancel.', 403);
+        if (listing.status !== 'open') throw new MarketError('LISTING_NOT_OPEN', `Listing is ${listing.status}.`, 409);
+
+        const refundedBarters = await this._refundCompetingBarters(client, listingId, 'declined');
+        await client.query(
+          `UPDATE game_ledger.card_assets
+           SET custody = 'owned', revision = revision + 1, updated_at = pg_catalog.now()
+           WHERE asset_id = $1 AND custody = 'listed'`,
+          [listing.asset_id],
+        );
+        await client.query(
+          `UPDATE game_ledger.trade_listings SET status = 'cancelled' WHERE listing_id = $1`,
+          [listingId],
+        );
+        return { listingId, assetId: listing.asset_id, status: 'cancelled', refundedBarters };
+      },
+    );
+  }
+
+  async _resolveSingleBarter({ actorId, barterId, nextStatus, expectedRole, idempotencyKey }) {
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: `pg:${nextStatus}Barter`, barterId },
+      async (client, actor) => {
+        const peek = await client.query('SELECT listing_id FROM game_ledger.barter_offers WHERE barter_id = $1', [barterId]);
+        if (!peek.rows.length) throw new MarketError('UNKNOWN_BARTER', `Unknown barter offer ${barterId}`, 404);
+        // Lock listing first so decline/withdraw NEVER deadlocks against buyListing/acceptBarter.
+        await client.query('SELECT listing_id FROM game_ledger.trade_listings WHERE listing_id = $1 FOR UPDATE', [
+          peek.rows[0].listing_id,
+        ]);
+
+        const offerRes = await client.query(
+          `SELECT barter_id, seller_id, proposer_id, offered_asset_ids, offered_coins, status
+           FROM game_ledger.barter_offers WHERE barter_id = $1 FOR UPDATE`,
+          [barterId],
+        );
+        const offer = offerRes.rows[0];
+        if (expectedRole === 'seller' && offer.seller_id !== actor) {
+          throw new MarketError('FORBIDDEN', 'Only the listing seller may decline this offer.', 403);
+        }
+        if (expectedRole === 'proposer' && offer.proposer_id !== actor) {
+          throw new MarketError('FORBIDDEN', 'Only the proposer may withdraw this offer.', 403);
+        }
+        if (offer.status !== 'open') throw new MarketError('BARTER_NOT_OPEN', `Barter offer is ${offer.status}.`, 409);
+
+        await client.query(
+          `UPDATE game_ledger.card_assets
+           SET custody = 'owned', revision = revision + 1, updated_at = pg_catalog.now()
+           WHERE asset_id = ANY($1::text[]) AND custody = 'escrowed'`,
+          [[...offer.offered_asset_ids].sort()],
+        );
+        const coins = Number(offer.offered_coins);
+        if (coins > 0) {
+          await client.query(
+            'UPDATE game_ledger.accounts SET coins = coins + $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE user_id = $1',
+            [offer.proposer_id, coins],
+          );
+          await client.query(
+            `INSERT INTO game_ledger.currency_entries (settlement_key, account_id, delta, reason)
+             VALUES ($1, $2, $3, $4)`,
+            [`barter-${nextStatus}:${barterId}`, offer.proposer_id, coins, `barter-${nextStatus}:${barterId}`],
+          );
+        }
+        await client.query(
+          `UPDATE game_ledger.barter_offers SET status = $2, resolved_at = pg_catalog.now() WHERE barter_id = $1`,
+          [barterId, nextStatus],
+        );
+        return { barterId, status: nextStatus, refundedCoins: coins, refundedAssetIds: offer.offered_asset_ids };
+      },
+    );
+  }
+
+  async declineBarter({ actorId, barterId, idempotencyKey }) {
+    return this._resolveSingleBarter({ actorId, barterId, nextStatus: 'declined', expectedRole: 'seller', idempotencyKey });
+  }
+
+  async withdrawBarter({ actorId, barterId, idempotencyKey }) {
+    return this._resolveSingleBarter({ actorId, barterId, nextStatus: 'withdrawn', expectedRole: 'proposer', idempotencyKey });
+  }
+
+  async cancelFriendTradeCode({ actorId, code, idempotencyKey }) {
+    const normalized = String(code ?? '').trim().toUpperCase();
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'pg:cancelFriendCode', code: normalized },
+      async (client, creatorId) => {
+        const fcRes = await client.query(
+          'SELECT code, creator_id, offered_asset_ids, status FROM game_ledger.friend_trade_codes WHERE code = $1 FOR UPDATE',
+          [normalized],
+        );
+        if (!fcRes.rows.length) throw new MarketError('UNKNOWN_CODE', `Trade code ${normalized} not found.`, 404);
+        const fc = fcRes.rows[0];
+        if (fc.creator_id !== creatorId) throw new MarketError('FORBIDDEN', 'Only the creator may cancel this code.', 403);
+        if (fc.status !== 'open') throw new MarketError('CODE_NOT_OPEN', `Trade code is ${fc.status}.`, 409);
+
+        await client.query(
+          `UPDATE game_ledger.card_assets
+           SET custody = 'owned', revision = revision + 1, updated_at = pg_catalog.now()
+           WHERE asset_id = ANY($1::text[]) AND custody = 'escrowed'`,
+          [[...fc.offered_asset_ids].sort()],
+        );
+        await client.query(`UPDATE game_ledger.friend_trade_codes SET status = 'cancelled' WHERE code = $1`, [normalized]);
+        return { code: normalized, status: 'cancelled', refundedAssetIds: fc.offered_asset_ids };
+      },
+    );
+  }
+
+  async cancelWantOrder({ actorId, wantOrderId, idempotencyKey }) {
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'pg:cancelWantOrder', wantOrderId },
+      async (client, seekerId) => {
+        const wantRes = await client.query(
+          'SELECT want_order_id, seeker_id, offer_coins, status FROM game_ledger.want_orders WHERE want_order_id = $1 FOR UPDATE',
+          [wantOrderId],
+        );
+        if (!wantRes.rows.length) throw new MarketError('UNKNOWN_WANT', `Unknown want order ${wantOrderId}`, 404);
+        const want = wantRes.rows[0];
+        if (want.seeker_id !== seekerId) throw new MarketError('FORBIDDEN', 'Only the seeker may cancel.', 403);
+        if (want.status !== 'open') throw new MarketError('WANT_NOT_OPEN', `Want order is ${want.status}.`, 409);
+
+        const refund = Number(want.offer_coins);
+        await client.query(
+          'UPDATE game_ledger.accounts SET coins = coins + $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE user_id = $1',
+          [seekerId, refund],
+        );
+        await client.query(
+          `INSERT INTO game_ledger.currency_entries (settlement_key, account_id, delta, reason)
+           VALUES ($1, $2, $3, $4)`,
+          [`want-cancel:${wantOrderId}`, seekerId, refund, `want-cancel:${wantOrderId}`],
+        );
+        await client.query(`UPDATE game_ledger.want_orders SET status = 'cancelled' WHERE want_order_id = $1`, [wantOrderId]);
+        return { wantOrderId, status: 'cancelled', refundedCoins: refund };
+      },
+    );
+  }
+
+  /** Atomically expires stale listings, barters, friend codes, and want orders, returning 100% of escrowed cards & coins. */
+  async sweepExpired() {
+    return this._withTx(async client => {
+      const nowIso = this.nowFn().toISOString();
+      let expiredListings = 0;
+      let expiredBarters = 0;
+      let expiredCodes = 0;
+      let expiredWants = 0;
+
+      // 1) Listings (and any open barter offers sitting on them)
+      const listRes = await client.query(
+        `SELECT listing_id, asset_id FROM game_ledger.trade_listings
+         WHERE status = 'open' AND expires_at IS NOT NULL AND expires_at <= $1::timestamptz
+         ORDER BY listing_id FOR UPDATE`,
+        [nowIso],
+      );
+      for (const l of listRes.rows) {
+        expiredBarters += await this._refundCompetingBarters(client, l.listing_id, 'expired');
+        await client.query(
+          `UPDATE game_ledger.card_assets SET custody = 'owned', revision = revision + 1, updated_at = pg_catalog.now()
+           WHERE asset_id = $1 AND custody = 'listed'`,
+          [l.asset_id],
+        );
+        await client.query(`UPDATE game_ledger.trade_listings SET status = 'expired' WHERE listing_id = $1`, [l.listing_id]);
+        expiredListings++;
+      }
+
+      // 2) Standalone expired barter offers on still-open listings
+      const barterRes = await client.query(
+        `SELECT barter_id, proposer_id, offered_asset_ids, offered_coins
+         FROM game_ledger.barter_offers
+         WHERE status = 'open' AND expires_at <= $1::timestamptz
+         ORDER BY barter_id FOR UPDATE`,
+        [nowIso],
+      );
+      for (const b of barterRes.rows) {
+        await client.query(
+          `UPDATE game_ledger.card_assets SET custody = 'owned', revision = revision + 1, updated_at = pg_catalog.now()
+           WHERE asset_id = ANY($1::text[]) AND custody = 'escrowed'`,
+          [[...b.offered_asset_ids].sort()],
+        );
+        const coins = Number(b.offered_coins);
+        if (coins > 0) {
+          await client.query(
+            'UPDATE game_ledger.accounts SET coins = coins + $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE user_id = $1',
+            [b.proposer_id, coins],
+          );
+          await client.query(
+            `INSERT INTO game_ledger.currency_entries (settlement_key, account_id, delta, reason)
+             VALUES ($1, $2, $3, $4)`,
+            [`barter-expire:${b.barter_id}`, b.proposer_id, coins, `barter-expire:${b.barter_id}`],
+          );
+        }
+        await client.query(
+          `UPDATE game_ledger.barter_offers SET status = 'expired', resolved_at = pg_catalog.now() WHERE barter_id = $1`,
+          [b.barter_id],
+        );
+        expiredBarters++;
+      }
+
+      // 3) Expired friend trade codes
+      const fcRes = await client.query(
+        `SELECT code, offered_asset_ids FROM game_ledger.friend_trade_codes
+         WHERE status = 'open' AND expires_at <= $1::timestamptz
+         ORDER BY code FOR UPDATE`,
+        [nowIso],
+      );
+      for (const fc of fcRes.rows) {
+        await client.query(
+          `UPDATE game_ledger.card_assets SET custody = 'owned', revision = revision + 1, updated_at = pg_catalog.now()
+           WHERE asset_id = ANY($1::text[]) AND custody = 'escrowed'`,
+          [[...fc.offered_asset_ids].sort()],
+        );
+        await client.query(`UPDATE game_ledger.friend_trade_codes SET status = 'expired' WHERE code = $1`, [fc.code]);
+        expiredCodes++;
+      }
+
+      // 4) Expired want orders
+      const wantRes = await client.query(
+        `SELECT want_order_id, seeker_id, offer_coins FROM game_ledger.want_orders
+         WHERE status = 'open' AND expires_at <= $1::timestamptz
+         ORDER BY want_order_id FOR UPDATE`,
+        [nowIso],
+      );
+      for (const w of wantRes.rows) {
+        const coins = Number(w.offer_coins);
+        await client.query(
+          'UPDATE game_ledger.accounts SET coins = coins + $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE user_id = $1',
+          [w.seeker_id, coins],
+        );
+        await client.query(
+          `INSERT INTO game_ledger.currency_entries (settlement_key, account_id, delta, reason)
+           VALUES ($1, $2, $3, $4)`,
+          [`want-expire:${w.want_order_id}`, w.seeker_id, coins, `want-expire:${w.want_order_id}`],
+        );
+        await client.query(`UPDATE game_ledger.want_orders SET status = 'expired' WHERE want_order_id = $1`, [w.want_order_id]);
+        expiredWants++;
+      }
+
+      return { expiredListings, expiredBarters, expiredCodes, expiredWants };
+    });
+  }
+
+  async listOpenWants({ limit = 50 } = {}) {
+    return this._withTx(async client => {
+      const res = await client.query(
+        `SELECT want_order_id, seeker_id, seeker_platform, template_id, printing_id, treatment, min_level, offer_coins, fee_coins, note, created_at, expires_at
+         FROM game_ledger.want_orders
+         WHERE status = 'open'
+         ORDER BY offer_coins DESC, created_at DESC
+         LIMIT $1`,
+        [Math.max(1, Math.min(100, Number(limit) || 50))],
+      );
+      return res.rows.map(w => ({
+        wantOrderId: w.want_order_id,
+        seekerId: w.seeker_id,
+        seekerPlatform: w.seeker_platform,
+        templateId: w.template_id,
+        printingId: w.printing_id,
+        treatment: w.treatment,
+        minLevel: w.min_level,
+        offerCoins: Number(w.offer_coins),
+        feeCoins: Number(w.fee_coins),
+        sellerNetCoins: Number(w.offer_coins) - Number(w.fee_coins),
+        note: w.note,
+        createdAt: w.created_at,
+        expiresAt: w.expires_at,
+        status: 'open',
+      }));
+    });
+  }
+
+  /** Honest non-wash median price computed directly inside Postgres via percentile_cont(0.5)
+   *  with symmetric 72h reciprocal pair quarantine (excludes BOTH opening and return legs of A<->B ping-pongs
+   *  without mutating append-only market_trade_history rows). */
+  async getReferenceBand(templateId, treatment = null) {
+    return this._withTx(async client => {
+      const res = await client.query(
+        `SELECT
+           COUNT(*)::int AS cnt,
+           MIN(h.price_coins)::bigint AS min_price,
+           ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY h.price_coins))::bigint AS median_price,
+           MAX(h.price_coins)::bigint AS max_price
+         FROM game_ledger.market_trade_history h
+         WHERE NOT h.wash_flag
+           AND h.price_coins > 0
+           AND h.template_id = $1
+           AND ($2::text IS NULL OR h.treatment = $2)
+           AND NOT EXISTS (
+             SELECT 1
+             FROM game_ledger.market_trade_history r
+             WHERE r.seller_id = h.buyer_id
+               AND r.buyer_id = h.seller_id
+               AND r.created_at BETWEEN h.created_at - interval '72 hours' AND h.created_at + interval '72 hours'
+           )`,
+        [templateId, treatment],
+      );
+      const row = res.rows[0];
+      if (!row || row.cnt === 0) return null;
+      return {
+        count: row.cnt,
+        min: Number(row.min_price),
+        median: Number(row.median_price),
+        max: Number(row.max_price),
+      };
+    });
+  }
+
+  async browseListings({ faction = 'all', treatment = 'all', minLevel = 1, limit = 50 } = {}) {
+    return this._withTx(async client => {
+      const res = await client.query(
+        `SELECT l.listing_id, l.asset_id, l.seller_id, l.seller_platform, l.price_coins, l.fee_coins, l.seller_net_coins, l.note, l.created_at, l.expires_at,
+                a.template_id, a.printing_id, a.xp, a.level, a.appearances, a.wins, a.provenance
+         FROM game_ledger.trade_listings l
+         JOIN game_ledger.card_assets a ON a.asset_id = l.asset_id
+         WHERE l.status = 'open' AND a.level >= $1
+         ORDER BY l.created_at DESC
+         LIMIT $2`,
+        [Number(minLevel) || 1, Math.max(1, Math.min(100, Number(limit) || 50))],
+      );
+      return res.rows
+        .map(r => {
+          const card = getCard(r.template_id);
+          const print = getPrintForCard(r.template_id, r.printing_id);
+          return {
+            listingId: r.listing_id,
+            assetId: r.asset_id,
+            sellerId: r.seller_id,
+            sellerPlatform: r.seller_platform,
+            priceCoins: Number(r.price_coins),
+            feeCoins: Number(r.fee_coins),
+            sellerNetCoins: Number(r.seller_net_coins),
+            note: r.note,
+            createdAt: r.created_at,
+            expiresAt: r.expires_at,
+            card: {
+              assetId: r.asset_id,
+              templateId: r.template_id,
+              printingId: r.printing_id,
+              treatment: print.treatment,
+              rarity: CARD_RARITIES[r.template_id] ?? 'common',
+              xp: r.xp,
+              level: r.level,
+              appearances: r.appearances,
+              wins: r.wins,
+              provenance: r.provenance,
+            },
+            cardMeta: {
+              name: card.name,
+              faction: card.faction,
+              factionName: FACTIONS[card.faction].name,
+              stars: card.stars,
+            },
+          };
+        })
+        .filter(item => (faction === 'all' || item.cardMeta.faction === faction) && (treatment === 'all' || item.card.treatment === treatment));
+    });
+  }
+
+  /** Live SQL conservation audit across accounts, open escrows, and burned market fees. */
+  async getEconomyAudit() {
+    return this._withTx(async client => {
+      const acctRes = await client.query('SELECT COALESCE(SUM(coins), 0)::bigint AS s FROM game_ledger.accounts');
+      const barterEscrow = await client.query(
+        `SELECT COALESCE(SUM(offered_coins), 0)::bigint AS s FROM game_ledger.barter_offers WHERE status = 'open'`,
+      );
+      const wantEscrow = await client.query(
+        `SELECT COALESCE(SUM(offer_coins), 0)::bigint AS s FROM game_ledger.want_orders WHERE status = 'open'`,
+      );
+      const histRes = await client.query(
+        `SELECT COUNT(*)::int AS total, COALESCE(SUM(fee_burned), 0)::bigint AS burned, COUNT(*) FILTER (WHERE wash_flag)::int AS washes FROM game_ledger.market_trade_history`,
+      );
+      const ledgerRes = await client.query('SELECT COALESCE(SUM(delta), 0)::bigint AS net_entries FROM game_ledger.currency_entries');
+      const accountCoinsSum = Number(acctRes.rows[0].s);
+      const escrowedCoinsTotal = Number(barterEscrow.rows[0].s) + Number(wantEscrow.rows[0].s);
+      const burnedCoinsTotal = Number(histRes.rows[0].burned);
+      const netCurrencyEntries = Number(ledgerRes.rows[0].net_entries);
+      return {
+        accountCoinsSum,
+        escrowedCoinsTotal,
+        burnedCoinsTotal,
+        netCurrencyEntries,
+        ledgerBalanced: accountCoinsSum === netCurrencyEntries,
+        completedTrades: histRes.rows[0].total,
+        washExcludedTrades: histRes.rows[0].washes,
+      };
+    });
+  }
+}

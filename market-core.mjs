@@ -36,12 +36,15 @@ export class MarketError extends Error {
   }
 }
 
-export function calculateMarketFee(grossCoins) {
+export function calculateMarketFee(grossCoins, feeBps = MARKET_FEE_BPS) {
   if (!Number.isInteger(grossCoins) || grossCoins < 0) {
     throw new MarketError('INVALID_PRICE', 'Coin amount must be a non-negative integer.');
   }
-  if (grossCoins === 0) return { grossCoins: 0, feeCoins: 0, netCoins: 0 };
-  const feeCoins = Math.max(1, Math.floor((grossCoins * MARKET_FEE_BPS) / 10_000));
+  if (!Number.isInteger(feeBps) || feeBps < 0 || feeBps > 2500) {
+    throw new MarketError('INVALID_FEE_BPS', 'Fee bps must be an integer between 0 and 2500.');
+  }
+  if (grossCoins === 0 || feeBps === 0) return { grossCoins, feeCoins: 0, netCoins: grossCoins };
+  const feeCoins = Math.max(1, Math.floor((grossCoins * feeBps) / 10_000));
   return { grossCoins, feeCoins, netCoins: grossCoins - feeCoins };
 }
 
@@ -70,10 +73,12 @@ export class CrossPlatformMarket {
     nowFn = () => new Date(),
     tradeCooldownMs = DEFAULT_TRADE_COOLDOWN_MS,
     minMatchesToTrade = 1,
+    feeBps = MARKET_FEE_BPS,
   } = {}) {
     this.nowFn = nowFn;
     this.tradeCooldownMs = tradeCooldownMs;
     this.minMatchesToTrade = minMatchesToTrade;
+    this.feeBps = feeBps;
 
     this.assetSerial = 0;
     this.listingSerial = 0;
@@ -93,6 +98,7 @@ export class CrossPlatformMarket {
     this.wants = new Map();
     this.friendCodes = new Map(); // code -> record
     this.tradeHistory = [];
+    this._pairTradeTimes = new Map(); // `${sellerId}|${buyerId}` -> number[] (epoch ms)
     this.receipts = new Map(); // `${actorId}:${idempotencyKey}` -> { hash, response }
   }
 
@@ -165,13 +171,26 @@ export class CrossPlatformMarket {
     return asset;
   }
 
+  _recordTrade(record) {
+    this.tradeHistory.push(record);
+    const key = `${record.sellerId}|${record.buyerId}`;
+    let list = this._pairTradeTimes.get(key);
+    if (!list) {
+      list = [];
+      this._pairTradeTimes.set(key, list);
+    }
+    list.push(Date.parse(record.at));
+  }
+
   _detectReciprocalWash(actorA, actorB) {
+    const times = this._pairTradeTimes.get(`${actorB}|${actorA}`);
+    if (!times || !times.length) return false;
     const cutoff = this._nowMs() - WASH_WINDOW_MS;
-    return this.tradeHistory.some(t => {
-      const ts = Date.parse(t.at);
-      if (ts < cutoff) return false;
-      return t.sellerId === actorB && t.buyerId === actorA;
-    });
+    for (let i = times.length - 1; i >= 0; i--) {
+      if (times[i] >= cutoff) return true;
+      if (times[i] < cutoff) break;
+    }
+    return false;
   }
 
   _applyTradeLock(asset) {
@@ -324,7 +343,7 @@ export class CrossPlatformMarket {
           throw new MarketError('INVALID_DURATION', 'Duration must be 24, 72, or 168 hours.');
         }
         const asset = this._assertTradableAsset(seller, assetId);
-        const { feeCoins, netCoins } = calculateMarketFee(priceCoins);
+        const { feeCoins, netCoins } = calculateMarketFee(priceCoins, this.feeBps);
         const listingId = `ms-trade-${String(++this.listingSerial).padStart(6, '0')}`;
         const createdAt = this._nowIso();
         const expiresAt = new Date(this._nowMs() + durationHours * 3600 * 1000).toISOString();
@@ -440,7 +459,7 @@ export class CrossPlatformMarket {
         washFlag,
         at,
       };
-      this.tradeHistory.push(record);
+      this._recordTrade(record);
       return structuredClone(record);
     });
   }
@@ -490,7 +509,7 @@ export class CrossPlatformMarket {
         proposer.coins -= offeredCoins;
         this.escrowedCoinsTotal += offeredCoins;
 
-        const { feeCoins, netCoins } = calculateMarketFee(offeredCoins);
+        const { feeCoins, netCoins } = calculateMarketFee(offeredCoins, this.feeBps);
         const barterId = `ms-barter-${String(++this.barterSerial).padStart(6, '0')}`;
         const offer = {
           barterId,
@@ -635,7 +654,7 @@ export class CrossPlatformMarket {
         washFlag,
         at,
       };
-      this.tradeHistory.push(record);
+      this._recordTrade(record);
       return structuredClone(record);
     });
   }
@@ -827,7 +846,7 @@ export class CrossPlatformMarket {
           washFlag: false,
           at,
         };
-        this.tradeHistory.push(record);
+        this._recordTrade(record);
         return structuredClone(record);
       },
     );
@@ -869,7 +888,7 @@ export class CrossPlatformMarket {
 
         seeker.coins -= offerCoins;
         this.escrowedCoinsTotal += offerCoins;
-        const { feeCoins, netCoins } = calculateMarketFee(offerCoins);
+        const { feeCoins, netCoins } = calculateMarketFee(offerCoins, this.feeBps);
         const wantOrderId = `ms-want-${String(++this.wantSerial).padStart(6, '0')}`;
         const order = {
           wantOrderId,
@@ -985,17 +1004,29 @@ export class CrossPlatformMarket {
         washFlag,
         at,
       };
-      this.tradeHistory.push(record);
+      this._recordTrade(record);
       return structuredClone(record);
     });
   }
 
-  /** Honest recent reference band computed strictly from non-wash coin trades. */
+  /** Symmetric 72h reciprocal pair check: quarantines BOTH the opening leg and return leg of an A<->B wash cycle. */
+  _isSymmetricWashTrade(trade) {
+    if (trade.washFlag) return true;
+    const rev = this._pairTradeTimes.get(`${trade.buyerId}|${trade.sellerId}`);
+    if (!rev || !rev.length) return false;
+    const ts = Date.parse(trade.at);
+    for (let i = 0; i < rev.length; i++) {
+      if (Math.abs(rev[i] - ts) <= WASH_WINDOW_MS) return true;
+    }
+    return false;
+  }
+
+  /** Honest recent reference band computed strictly from non-wash coin trades (symmetric 72h pair quarantine). */
   getReferenceBand(templateId, treatment = null) {
     const samples = this.tradeHistory
       .filter(
         t =>
-          !t.washFlag &&
+          !this._isSymmetricWashTrade(t) &&
           t.priceCoins > 0 &&
           t.templateId === templateId &&
           (treatment === null || t.treatment === treatment),
@@ -1064,7 +1095,7 @@ export class CrossPlatformMarket {
       ownerCounts.set(asset.assetId, (ownerCounts.get(asset.assetId) ?? 0) + 1);
     }
     const cardsConserved = [...ownerCounts.values()].every(c => c === 1);
-    const washCount = this.tradeHistory.filter(t => t.washFlag).length;
+    const washCount = this.tradeHistory.filter(t => this._isSymmetricWashTrade(t)).length;
     return {
       mintedCoinsTotal: this.mintedCoinsTotal,
       accountCoinsSum,
@@ -1075,6 +1106,115 @@ export class CrossPlatformMarket {
       cardsConserved,
       completedTrades: this.tradeHistory.length,
       washExcludedTrades: washCount,
+    };
+  }
+
+  /** Aggregated cross-platform market pulse: honest reference medians, platform flow matrix, and wash-defense stats. */
+  getMarketPulse() {
+    const groups = new Map();
+    const flows = new Map();
+    const kinds = { stall: 0, barter: 0, want: 0, friendCode: 0 };
+    let pureZeroFeeSwaps = 0;
+    let totalCoinVolume = 0;
+    let honestCoinSum = 0;
+    let honestCoinCount = 0;
+    let washCoinSum = 0;
+    let washCoinCount = 0;
+
+    for (const t of this.tradeHistory) {
+      if (t.kind === 'stall') kinds.stall++;
+      else if (t.kind === 'barter') kinds.barter++;
+      else if (t.kind === 'want') kinds.want++;
+      else if (t.kind === 'friend-code') kinds.friendCode++;
+
+      if (t.priceCoins === 0 && (t.kind === 'barter' || t.kind === 'friend-code')) {
+        pureZeroFeeSwaps++;
+      }
+      const isWash = this._isSymmetricWashTrade(t);
+      if (t.priceCoins > 0) {
+        totalCoinVolume += t.priceCoins;
+        if (isWash) {
+          washCoinSum += t.priceCoins;
+          washCoinCount++;
+        } else {
+          honestCoinSum += t.priceCoins;
+          honestCoinCount++;
+        }
+      }
+
+      const rawPair = String(t.platformPair || 'web->web');
+      const parts = rawPair.split(/<->|->/);
+      const crossPlatform = parts.length === 2 && parts[0] !== parts[1];
+      const flowEntry = flows.get(rawPair) ?? { pair: rawPair, count: 0, coinVolume: 0, crossPlatform };
+      flowEntry.count++;
+      flowEntry.coinVolume += t.priceCoins;
+      flows.set(rawPair, flowEntry);
+
+      if (t.priceCoins > 0) {
+        const key = `${t.templateId}|${t.treatment}`;
+        const g = groups.get(key) ?? {
+          templateId: t.templateId,
+          treatment: t.treatment,
+          honestPrices: [],
+          washFilteredCount: 0,
+        };
+        if (isWash) g.washFilteredCount++;
+        else g.honestPrices.push(t.priceCoins);
+        groups.set(key, g);
+      }
+    }
+
+    const referenceBands = [];
+    for (const g of groups.values()) {
+      if (!g.honestPrices.length) continue;
+      g.honestPrices.sort((a, b) => a - b);
+      const mid = Math.floor(g.honestPrices.length / 2);
+      const median =
+        g.honestPrices.length % 2 === 1
+          ? g.honestPrices[mid]
+          : Math.round((g.honestPrices[mid - 1] + g.honestPrices[mid]) / 2);
+      const card = getCard(g.templateId);
+      referenceBands.push({
+        templateId: g.templateId,
+        name: card.name,
+        faction: card.faction,
+        factionName: FACTIONS[card.faction].name,
+        rarity: CARD_RARITIES[g.templateId] ?? 'common',
+        treatment: g.treatment,
+        count: g.honestPrices.length,
+        min: g.honestPrices[0],
+        median,
+        max: g.honestPrices.at(-1),
+        washFilteredCount: g.washFilteredCount,
+      });
+    }
+    referenceBands.sort((a, b) => b.count - a.count || b.median - a.median);
+
+    const platformFlows = [...flows.values()].sort((a, b) => b.count - a.count || b.coinVolume - a.coinVolume);
+    const totalTrades = this.tradeHistory.length;
+    const crossPlatformTrades = platformFlows.filter(f => f.crossPlatform).reduce((s, f) => s + f.count, 0);
+    const honestAvg = honestCoinCount ? honestCoinSum / honestCoinCount : 0;
+    const washAvg = washCoinCount ? washCoinSum / washCoinCount : 0;
+
+    return {
+      feeBps: this.feeBps,
+      totalTrades,
+      totalCoinVolume,
+      crossPlatformTrades,
+      crossPlatformSharePct: totalTrades ? Math.round((crossPlatformTrades / totalTrades) * 1000) / 10 : 0,
+      pureZeroFeeSwaps,
+      pureBarterSharePct: totalTrades ? Math.round((pureZeroFeeSwaps / totalTrades) * 1000) / 10 : 0,
+      kinds,
+      referenceBands,
+      platformFlows,
+      washDefense: {
+        honestCoinTrades: honestCoinCount,
+        flaggedWashTrades: washCoinCount,
+        honestAveragePrice: Math.round(honestAvg),
+        washAveragePrice: Math.round(washAvg),
+        washOverstatementPct: honestAvg > 0 && washCoinCount > 0 ? Math.round(((washAvg - honestAvg) / honestAvg) * 1000) / 10 : 0,
+      },
+      audit: this.getEconomyAudit(),
     };
   }
 }

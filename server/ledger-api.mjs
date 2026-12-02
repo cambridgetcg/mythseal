@@ -241,22 +241,69 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         return jsonReply(res, 201);
       }
 
-      // Optional P2P Market v2 endpoints (barter swaps, friend trade codes, escrowed want board).
+      // Optional P2P Market v2 endpoints (supports both in-memory CrossPlatformMarket and async PostgresMarketEngine).
       if (market) {
         if (method === 'GET' && path === '/api/v1/ledger/market/overview') {
+          const [listings, wants, audit] = await Promise.all([
+            market.browseListings({
+              faction: url.searchParams.get('faction') ?? 'all',
+              rarity: url.searchParams.get('rarity') ?? 'all',
+              treatment: url.searchParams.get('treatment') ?? 'all',
+              minLevel: Number(url.searchParams.get('minLevel') ?? 1),
+              query: url.searchParams.get('q') ?? '',
+              sort: url.searchParams.get('sort') ?? 'newest',
+            }),
+            typeof market.listOpenWants === 'function'
+              ? market.listOpenWants()
+              : Promise.resolve(market.wants ? [...market.wants.values()].filter(w => w.status === 'open') : []),
+            market.getEconomyAudit(),
+          ]);
+          const history = Array.isArray(market.tradeHistory) ? market.tradeHistory.slice(-40).reverse() : [];
+          return jsonReply({ listings, wants, audit, history }, 200);
+        }
+
+        const refMatch = path.match(/^\/api\/v1\/ledger\/market\/reference\/([a-z0-9_-]{1,64})$/);
+        if (method === 'GET' && refMatch) {
+          const treatment = url.searchParams.get('treatment') || null;
+          const band = await market.getReferenceBand(refMatch[1], treatment);
+          return jsonReply({ templateId: refMatch[1], treatment, band }, 200);
+        }
+
+        if (method === 'POST' && path === '/api/v1/ledger/market/listings') {
+          const idempotencyKey = requireIdempotencyKey(request);
+          const body = await readJsonObject(request);
+          const res = await market.createListing({
+            actorId,
+            assetId: body.assetId,
+            priceCoins: body.priceCoins,
+            platform: body.platform ?? 'web',
+            durationHours: body.durationHours ?? 72,
+            note: body.note ?? '',
+            idempotencyKey,
+          });
+          return jsonReply(res, 201);
+        }
+
+        const buyMarketListing = path.match(/^\/api\/v1\/ledger\/market\/listings\/(ms-trade-[0-9]{6,})\/buy$/);
+        if (method === 'POST' && buyMarketListing) {
+          const idempotencyKey = requireIdempotencyKey(request);
+          const body = await readJsonObject(request);
           return jsonReply(
-            {
-              listings: market.browseListings({
-                faction: url.searchParams.get('faction') ?? 'all',
-                rarity: url.searchParams.get('rarity') ?? 'all',
-                treatment: url.searchParams.get('treatment') ?? 'all',
-                minLevel: Number(url.searchParams.get('minLevel') ?? 1),
-                query: url.searchParams.get('q') ?? '',
-                sort: url.searchParams.get('sort') ?? 'newest',
-              }),
-              wants: [...market.wants.values()].filter(w => w.status === 'open'),
-              audit: market.getEconomyAudit(),
-            },
+            await market.buyListing({
+              actorId,
+              listingId: buyMarketListing[1],
+              buyerPlatform: body.platform ?? 'web',
+              idempotencyKey,
+            }),
+            200,
+          );
+        }
+
+        const cancelMarketListing = path.match(/^\/api\/v1\/ledger\/market\/listings\/(ms-trade-[0-9]{6,})$/);
+        if (method === 'DELETE' && cancelMarketListing) {
+          const idempotencyKey = requireIdempotencyKey(request);
+          return jsonReply(
+            await market.cancelListing({ actorId, listingId: cancelMarketListing[1], idempotencyKey }),
             200,
           );
         }
@@ -264,11 +311,12 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         if (method === 'POST' && path === '/api/v1/ledger/barters') {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
-          const res = market.proposeBarterOnListing({
+          const res = await market.proposeBarterOnListing({
             actorId,
             listingId: body.listingId,
             offeredAssetIds: body.offeredAssetIds,
             offeredCoins: body.offeredCoins ?? 0,
+            platform: body.platform ?? 'web',
             note: body.note ?? '',
             idempotencyKey,
           });
@@ -279,26 +327,33 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         if (method === 'POST' && acceptBarter) {
           const idempotencyKey = requireIdempotencyKey(request);
           await readJsonObject(request);
-          return jsonReply(market.acceptBarter({ actorId, barterId: acceptBarter[1], idempotencyKey }), 200);
+          return jsonReply(await market.acceptBarter({ actorId, barterId: acceptBarter[1], idempotencyKey }), 200);
         }
 
         const declineBarter = path.match(/^\/api\/v1\/ledger\/barters\/(ms-barter-[0-9]{6,})\/decline$/);
         if (method === 'POST' && declineBarter) {
           const idempotencyKey = requireIdempotencyKey(request);
           await readJsonObject(request);
-          return jsonReply(market.declineBarter({ actorId, barterId: declineBarter[1], idempotencyKey }), 200);
+          return jsonReply(await market.declineBarter({ actorId, barterId: declineBarter[1], idempotencyKey }), 200);
+        }
+
+        const withdrawBarter = path.match(/^\/api\/v1\/ledger\/barters\/(ms-barter-[0-9]{6,})$/);
+        if (method === 'DELETE' && withdrawBarter) {
+          const idempotencyKey = requireIdempotencyKey(request);
+          return jsonReply(await market.withdrawBarter({ actorId, barterId: withdrawBarter[1], idempotencyKey }), 200);
         }
 
         if (method === 'POST' && path === '/api/v1/ledger/wants') {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
-          const res = market.postWantOrder({
+          const res = await market.postWantOrder({
             actorId,
             templateId: body.templateId,
             printingId: body.printingId ?? null,
             treatment: body.treatment ?? null,
             minLevel: body.minLevel ?? 1,
             offerCoins: body.offerCoins,
+            platform: body.platform ?? 'web',
             note: body.note ?? '',
             idempotencyKey,
           });
@@ -310,19 +365,32 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
           return jsonReply(
-            market.fulfillWantOrder({ actorId, wantOrderId: fulfillWant[1], assetId: body.assetId, idempotencyKey }),
+            await market.fulfillWantOrder({
+              actorId,
+              wantOrderId: fulfillWant[1],
+              assetId: body.assetId,
+              sellerPlatform: body.platform ?? 'web',
+              idempotencyKey,
+            }),
             200,
           );
+        }
+
+        const cancelWant = path.match(/^\/api\/v1\/ledger\/wants\/(ms-want-[0-9]{6,})$/);
+        if (method === 'DELETE' && cancelWant) {
+          const idempotencyKey = requireIdempotencyKey(request);
+          return jsonReply(await market.cancelWantOrder({ actorId, wantOrderId: cancelWant[1], idempotencyKey }), 200);
         }
 
         if (method === 'POST' && path === '/api/v1/ledger/friend-codes') {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
-          const res = market.createFriendTradeCode({
+          const res = await market.createFriendTradeCode({
             actorId,
             offeredAssetIds: body.offeredAssetIds,
             wantTemplateId: body.wantTemplateId ?? null,
             wantMinLevel: body.wantMinLevel ?? 1,
+            platform: body.platform ?? 'web',
             note: body.note ?? '',
             idempotencyKey,
           });
@@ -334,14 +402,21 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
           return jsonReply(
-            market.redeemFriendTradeCode({
+            await market.redeemFriendTradeCode({
               actorId,
               code: redeemCode[1],
               counterAssetIds: body.counterAssetIds,
+              platform: body.platform ?? 'web',
               idempotencyKey,
             }),
             200,
           );
+        }
+
+        const cancelCode = path.match(/^\/api\/v1\/ledger\/friend-codes\/(MS-[A-Z0-9]{4}-[A-Z0-9]{4})$/);
+        if (method === 'DELETE' && cancelCode) {
+          const idempotencyKey = requireIdempotencyKey(request);
+          return jsonReply(await market.cancelFriendTradeCode({ actorId, code: cancelCode[1], idempotencyKey }), 200);
         }
       }
 

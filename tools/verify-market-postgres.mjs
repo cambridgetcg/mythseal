@@ -1,0 +1,416 @@
+/** Live PostgreSQL 17 multi-connection concurrency, wash-trade SQL, and escrow-expiry verifier
+ *  for PostgresMarketEngine (P2P Market v2).
+ *  Requires loopback TEST_DATABASE_URL pointing at disposable database mythseal_test (after migrations). */
+import assert from 'node:assert/strict';
+import pg from 'pg';
+import { PostgresAuthoritativeLedger } from '../server/ledger-postgres.mjs';
+import { PostgresMarketEngine } from '../server/market-postgres.mjs';
+
+const { Pool } = pg;
+
+function assertLoopbackTestDb(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('TEST_DATABASE_URL must be a valid loopback PostgreSQL URL for mythseal_test.');
+  }
+  const okHost = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
+  if (!['postgres:', 'postgresql:'].includes(parsed.protocol) || !okHost || parsed.pathname !== '/mythseal_test' || parsed.search || parsed.hash) {
+    throw new Error('Refusing non-loopback or non-mythseal_test TEST_DATABASE_URL.');
+  }
+}
+
+async function run() {
+  const url = process.env.TEST_DATABASE_URL || '';
+  assertLoopbackTestDb(url);
+
+  const pool = new Pool({ connectionString: url, max: 8 });
+  const uIos = 'de73b050-00b6-4f47-966c-2a9ce7000001';
+  const uSteam = 'de73b050-00b6-4f47-966c-2a9ce7000002';
+  const uWeb = 'de73b050-00b6-4f47-966c-2a9ce7000003';
+  const uAndroid = 'de73b050-00b6-4f47-966c-2a9ce7000004';
+  const allUsers = [uIos, uSteam, uWeb, uAndroid];
+
+  let clockMs = Date.parse('2026-12-02T12:00:00Z');
+  const nowFn = () => new Date(clockMs);
+
+  try {
+    await pool.query(
+      `INSERT INTO auth.users(id, email)
+       VALUES ($1, 'ios@market.local'), ($2, 'steam@market.local'), ($3, 'web@market.local'), ($4, 'android@market.local')
+       ON CONFLICT (id) DO NOTHING`,
+      allUsers,
+    );
+
+    const ledger = new PostgresAuthoritativeLedger({ pool, useGameApiRole: true, chainId: 84532, nowFn });
+    const market = new PostgresMarketEngine({ pool, useGameApiRole: true, nowFn });
+
+    for (const [idx, uid] of allUsers.entries()) {
+      await ledger.grantStarterRoster({ actorId: uid, idempotencyKey: `mkt-init-${idx}`, startingCoins: 2000 });
+    }
+
+    // Seed earned tradable copies (outside active deck) across platforms.
+    const wkIos = await ledger.grantEarnedAsset({
+      actorId: uIos,
+      templateId: 'wukong',
+      printingId: 'wx01-005-aa1',
+      origin: 'mkt-pg-test',
+      idempotencyKey: 'grant-wk-ios',
+    });
+    const bgSteam = await ledger.grantEarnedAsset({
+      actorId: uSteam,
+      templateId: 'baigu',
+      printingId: 'wx01-009-laa1',
+      origin: 'mkt-pg-test',
+      idempotencyKey: 'grant-bg-steam',
+    });
+    const tsSteam = await ledger.grantEarnedAsset({
+      actorId: uSteam,
+      templateId: 'tieshan',
+      printingId: 'wx01-010-aa1',
+      origin: 'mkt-pg-test',
+      idempotencyKey: 'grant-ts-steam',
+    });
+    const tsAndroid = await ledger.grantEarnedAsset({
+      actorId: uAndroid,
+      templateId: 'tieshan',
+      printingId: 'wx01-010-aa1',
+      origin: 'mkt-pg-test',
+      idempotencyKey: 'grant-ts-android',
+    });
+    const gySteam = await ledger.grantEarnedAsset({
+      actorId: uSteam,
+      templateId: 'guanyin',
+      printingId: 'wx01-003-aa1',
+      origin: 'mkt-pg-test',
+      idempotencyKey: 'grant-gy-steam',
+    });
+    const gyAndroid = await ledger.grantEarnedAsset({
+      actorId: uAndroid,
+      templateId: 'guanyin',
+      printingId: 'wx01-003-aa1',
+      origin: 'mkt-pg-test',
+      idempotencyKey: 'grant-gy-android',
+    });
+    const fcOfferWeb = await ledger.grantEarnedAsset({
+      actorId: uWeb,
+      templateId: 'wukong',
+      printingId: 'wx01-005-tr1',
+      origin: 'mkt-pg-test',
+      idempotencyKey: 'grant-fc-web',
+    });
+    const washInkIos = await ledger.grantEarnedAsset({
+      actorId: uIos,
+      templateId: 'liuer',
+      printingId: 'wx01-012-ink1',
+      origin: 'mkt-pg-test',
+      idempotencyKey: 'grant-wash-ios',
+    });
+
+    // -------------------------------------------------------------------------
+    // 1. CONCURRENT RACE: Buy Now (Web) vs Accept Barter (iOS seller) on SAME listing!
+    // -------------------------------------------------------------------------
+    const listing = await market.createListing({
+      actorId: uIos,
+      assetId: wkIos.assetId,
+      priceCoins: 400,
+      platform: 'ios',
+      note: 'Alt-Art Wukong from iOS',
+      idempotencyKey: 'list-wk-race',
+    });
+    const barter = await market.proposeBarterOnListing({
+      actorId: uSteam,
+      listingId: listing.listingId,
+      offeredAssetIds: [bgSteam.assetId],
+      offeredCoins: 100,
+      platform: 'steam',
+      note: 'Baigu Leader + 100 coins',
+      idempotencyKey: 'barter-wk-race',
+    });
+
+    const buyVsBarter = await Promise.allSettled([
+      market.buyListing({ actorId: uWeb, listingId: listing.listingId, buyerPlatform: 'web', idempotencyKey: 'race-buy-web' }),
+      market.acceptBarter({ actorId: uIos, barterId: barter.barterId, idempotencyKey: 'race-accept-ios' }),
+    ]);
+    const bbWins = buyVsBarter.filter(r => r.status === 'fulfilled');
+    const bbFails = buyVsBarter.filter(r => r.status === 'rejected');
+    assert.equal(bbWins.length, 1, 'Exactly one of Buy Now vs Accept Barter must win');
+    assert.equal(bbFails.length, 1, 'Competing Buy Now / Accept Barter must be rejected');
+    assert.equal(bbFails[0].reason.code, 'LISTING_NOT_OPEN');
+
+    const winnerKind = bbWins[0].value.kind;
+    const bgAfter = (await pool.query('SELECT owner_id, custody FROM game_ledger.card_assets WHERE asset_id = $1', [bgSteam.assetId])).rows[0];
+    if (winnerKind === 'stall') {
+      // Barter lost -> proposer card and 100-coin escrow must both be refunded!
+      assert.equal(bgAfter.owner_id, uSteam);
+      assert.equal(bgAfter.custody, 'owned');
+      assert.equal((await ledger.getAccountSnapshot(uSteam)).coins, 2000);
+    } else {
+      // Barter won -> cards swapped atomically!
+      assert.equal(bgAfter.owner_id, uIos);
+      assert.equal(bgAfter.custody, 'owned');
+      assert.equal((await ledger.getAccountSnapshot(uWeb)).coins, 2000);
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. CONCURRENT RACE: Dual Friend Trade Code redeem (MS-XXXX-XXXX, 0% fee)
+    // -------------------------------------------------------------------------
+    const fc = await market.createFriendTradeCode({
+      actorId: uWeb,
+      offeredAssetIds: [fcOfferWeb.assetId],
+      wantTemplateId: 'guanyin',
+      platform: 'web',
+      note: 'Zero-fee friend swap',
+      idempotencyKey: 'fc-create-1',
+    });
+    assert.match(fc.code, /^MS-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$/);
+
+    const fcRace = await Promise.allSettled([
+      market.redeemFriendTradeCode({
+        actorId: uSteam,
+        code: fc.code,
+        counterAssetIds: [gySteam.assetId],
+        platform: 'steam',
+        idempotencyKey: 'fc-redeem-steam',
+      }),
+      market.redeemFriendTradeCode({
+        actorId: uAndroid,
+        code: fc.code,
+        counterAssetIds: [gyAndroid.assetId],
+        platform: 'android',
+        idempotencyKey: 'fc-redeem-android',
+      }),
+    ]);
+    const fcWins = fcRace.filter(r => r.status === 'fulfilled');
+    const fcFails = fcRace.filter(r => r.status === 'rejected');
+    assert.equal(fcWins.length, 1, 'Exactly one friend may redeem a code');
+    assert.equal(fcFails.length, 1);
+    assert.equal(fcFails[0].reason.code, 'CODE_NOT_OPEN');
+    assert.equal(fcWins[0].value.feeBurned, 0);
+
+    // -------------------------------------------------------------------------
+    // 3. CONCURRENT RACE: Dual Want Order fill (escrowed bounty)
+    // -------------------------------------------------------------------------
+    const want = await market.postWantOrder({
+      actorId: uIos,
+      templateId: 'tieshan',
+      treatment: 'aa',
+      offerCoins: 200,
+      platform: 'ios',
+      note: 'Looking for Alt-Art Tieshan',
+      idempotencyKey: 'want-post-1',
+    });
+    const wantRace = await Promise.allSettled([
+      market.fulfillWantOrder({
+        actorId: uSteam,
+        wantOrderId: want.wantOrderId,
+        assetId: tsSteam.assetId,
+        sellerPlatform: 'steam',
+        idempotencyKey: 'want-fill-steam',
+      }),
+      market.fulfillWantOrder({
+        actorId: uAndroid,
+        wantOrderId: want.wantOrderId,
+        assetId: tsAndroid.assetId,
+        sellerPlatform: 'android',
+        idempotencyKey: 'want-fill-android',
+      }),
+    ]);
+    const wantWins = wantRace.filter(r => r.status === 'fulfilled');
+    const wantFails = wantRace.filter(r => r.status === 'rejected');
+    assert.equal(wantWins.length, 1, 'Exactly one seller may fill a Want Order');
+    assert.equal(wantFails.length, 1);
+    assert.equal(wantFails[0].reason.code, 'WANT_NOT_OPEN');
+    assert.equal(wantWins[0].value.feeBurned, 10);
+    assert.equal(wantWins[0].value.sellerNetCoins, 190);
+
+    // -------------------------------------------------------------------------
+    // 4. 24h RE-LIST COOLDOWN + SYMMETRIC 72h RECIPROCAL WASH-TRADE SQL EXCLUSION
+    // -------------------------------------------------------------------------
+    const honestInkWeb = await ledger.grantEarnedAsset({
+      actorId: uWeb,
+      templateId: 'liuer',
+      printingId: 'wx01-012-ink1',
+      origin: 'mkt-pg-honest',
+      idempotencyKey: 'grant-honest-web',
+    });
+    const honestList = await market.createListing({
+      actorId: uWeb,
+      assetId: honestInkWeb.assetId,
+      priceCoins: 300,
+      platform: 'web',
+      idempotencyKey: 'honest-list-1',
+    });
+    const honestSale = await market.buyListing({
+      actorId: uSteam,
+      listingId: honestList.listingId,
+      buyerPlatform: 'steam',
+      idempotencyKey: 'honest-buy-1',
+    });
+    assert.equal(honestSale.washFlag, false);
+
+    // Colluding pair uIos <-> uAndroid tries 1400 opening leg + 1500 return leg after 25h!
+    const washList1 = await market.createListing({
+      actorId: uIos,
+      assetId: washInkIos.assetId,
+      priceCoins: 1400,
+      platform: 'ios',
+      idempotencyKey: 'wash-list-1',
+    });
+    const washLeg1 = await market.buyListing({
+      actorId: uAndroid,
+      listingId: washList1.listingId,
+      buyerPlatform: 'android',
+      idempotencyKey: 'wash-buy-1',
+    });
+    assert.equal(washLeg1.washFlag, false);
+
+    // Immediate re-list blocked by 24h cooldown!
+    await assert.rejects(
+      () =>
+        market.createListing({
+          actorId: uAndroid,
+          assetId: washInkIos.assetId,
+          priceCoins: 1500,
+          platform: 'android',
+          idempotencyKey: 'wash-list-too-soon',
+        }),
+      err => err.code === 'TRADE_COOLDOWN_ACTIVE' && err.status === 409,
+    );
+
+    // Advance virtual clock +25h (past 24h cooldown, inside 72h wash window).
+    clockMs += 25 * 3600 * 1000;
+    const washList2 = await market.createListing({
+      actorId: uAndroid,
+      assetId: washInkIos.assetId,
+      priceCoins: 1500,
+      platform: 'android',
+      idempotencyKey: 'wash-list-2',
+    });
+    const washSale = await market.buyListing({
+      actorId: uIos,
+      listingId: washList2.listingId,
+      buyerPlatform: 'ios',
+      idempotencyKey: 'wash-buy-2',
+    });
+    assert.equal(washSale.washFlag, true, 'Reciprocal B->A trade within 72h must set wash_flag = true');
+
+    const refBand = await market.getReferenceBand('liuer', 'ink');
+    assert.deepEqual(
+      refBand,
+      { count: 1, min: 300, median: 300, max: 300 },
+      'SQL percentile_cont(0.5) symmetric pair quarantine must exclude BOTH 1400 opening and 1500 return legs',
+    );
+
+    // -------------------------------------------------------------------------
+    // 5. CANCELLATIONS & EXPIRY SWEEP (100% ESCROW REFUND + LEDGER CONSERVATION)
+    // -------------------------------------------------------------------------
+    const expAsset1 = await ledger.grantEarnedAsset({
+      actorId: uWeb,
+      templateId: 'nezha',
+      origin: 'mkt-pg-expiry',
+      idempotencyKey: 'grant-exp-1',
+    });
+    const expAsset2 = await ledger.grantEarnedAsset({
+      actorId: uSteam,
+      templateId: 'niumowang',
+      origin: 'mkt-pg-expiry',
+      idempotencyKey: 'grant-exp-2',
+    });
+    const expAsset3 = await ledger.grantEarnedAsset({
+      actorId: uAndroid,
+      templateId: 'bajie',
+      origin: 'mkt-pg-expiry',
+      idempotencyKey: 'grant-exp-3',
+    });
+
+    // Test manual cancel Want Order & cancel Friend Code refunds first.
+    const cancelWant = await market.postWantOrder({
+      actorId: uWeb,
+      templateId: 'wukong',
+      offerCoins: 150,
+      platform: 'web',
+      idempotencyKey: 'want-to-cancel',
+    });
+    const wantCancelled = await market.cancelWantOrder({
+      actorId: uWeb,
+      wantOrderId: cancelWant.wantOrderId,
+      idempotencyKey: 'want-cancel-exec',
+    });
+    assert.equal(wantCancelled.refundedCoins, 150);
+
+    // Create 1 of each primitive to expire via sweepExpired().
+    const expListing = await market.createListing({
+      actorId: uWeb,
+      assetId: expAsset1.assetId,
+      priceCoins: 220,
+      platform: 'web',
+      durationHours: 24,
+      idempotencyKey: 'exp-list',
+    });
+    await market.proposeBarterOnListing({
+      actorId: uSteam,
+      listingId: expListing.listingId,
+      offeredAssetIds: [expAsset2.assetId],
+      offeredCoins: 80,
+      platform: 'steam',
+      durationHours: 48,
+      idempotencyKey: 'exp-barter',
+    });
+    await market.createFriendTradeCode({
+      actorId: uAndroid,
+      offeredAssetIds: [expAsset3.assetId],
+      platform: 'android',
+      durationHours: 24,
+      idempotencyKey: 'exp-fc',
+    });
+    await market.postWantOrder({
+      actorId: uIos,
+      templateId: 'guanyin',
+      offerCoins: 120,
+      platform: 'ios',
+      durationHours: 24,
+      idempotencyKey: 'exp-want',
+    });
+
+    clockMs += 96 * 3600 * 1000;
+    const sweep = await market.sweepExpired();
+    assert.equal(sweep.expiredListings, 1);
+    assert.equal(sweep.expiredBarters, 1);
+    assert.equal(sweep.expiredCodes, 1);
+    assert.equal(sweep.expiredWants, 1);
+
+    // Verify all 3 cards returned cleanly to custody='owned' and zero coins remain stuck in escrow.
+    const expCustodies = await pool.query(
+      'SELECT asset_id, custody FROM game_ledger.card_assets WHERE asset_id = ANY($1::text[])',
+      [[expAsset1.assetId, expAsset2.assetId, expAsset3.assetId]],
+    );
+    assert.ok(expCustodies.rows.every(r => r.custody === 'owned'), 'All expired escrowed/listed cards must return to owned');
+
+    const audit = await market.getEconomyAudit();
+    assert.equal(audit.escrowedCoinsTotal, 0, 'Zero coins may remain stuck in escrow after sweepExpired');
+    assert.equal(audit.ledgerBalanced, true, 'accounts SUM(coins) must equal currency_entries SUM(delta)');
+    assert.equal(audit.washExcludedTrades, 1);
+    assert.ok(audit.burnedCoinsTotal > 0, 'Burned market coin sink must be positive');
+
+    console.log(
+      `READY: PostgresMarketEngine v2 verified (buyVsBarterWinner=${winnerKind}, friendCodeRace=1win/1conflict, wantRace=1win/1conflict, washRefMedian=${refBand.median}, sweep=1/1/1/1, burnedCoins=${audit.burnedCoinsTotal}, ledgerBalanced=${audit.ledgerBalanced})`,
+    );
+  } finally {
+    await pool.query('DELETE FROM game_ledger.market_trade_history WHERE seller_id = ANY($1::uuid[]) OR buyer_id = ANY($1::uuid[])', [allUsers]);
+    await pool.query('DELETE FROM game_ledger.barter_offers WHERE seller_id = ANY($1::uuid[]) OR proposer_id = ANY($1::uuid[])', [allUsers]);
+    await pool.query('DELETE FROM game_ledger.friend_trade_codes WHERE creator_id = ANY($1::uuid[])', [allUsers]);
+    await pool.query('DELETE FROM game_ledger.want_orders WHERE seeker_id = ANY($1::uuid[])', [allUsers]);
+    await pool.query('DELETE FROM game_ledger.trade_listings WHERE seller_id = ANY($1::uuid[])', [allUsers]);
+    await pool.query('DELETE FROM game_ledger.currency_entries WHERE account_id = ANY($1::uuid[])', [allUsers]);
+    await pool.query('DELETE FROM game_ledger.command_receipts WHERE actor_id = ANY($1::uuid[])', [allUsers]);
+    await pool.query('DELETE FROM auth.users WHERE id = ANY($1::uuid[])', [allUsers]);
+    await pool.end();
+  }
+}
+
+run().catch(err => {
+  console.error(err);
+  process.exit(1);
+});

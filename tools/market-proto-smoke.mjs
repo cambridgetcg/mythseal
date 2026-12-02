@@ -77,10 +77,25 @@ async function run() {
     assert.match(await page.locator('.history-strip').innerText(), /steam<->ios/);
     assert.match(await page.locator('.audit-bar').innerText(), /成交筆數 3/);
 
+    // Audio toggle button flips aria-pressed cleanly without audio context errors.
+    const audioBtn = page.locator('[data-action="toggle-audio"]');
+    const beforePressed = await audioBtn.getAttribute('aria-pressed');
+    await audioBtn.click();
+    assert.notEqual(await audioBtn.getAttribute('aria-pressed'), beforePressed);
+
+    // Market Pulse tab: run 1-click cross-platform + wash-defense stress wave and verify reference table & flow bars!
+    await page.click('[data-tab="pulse"]');
+    await page.click('[data-action="simulate-wave"]');
+    await page.waitForSelector('.ref-table tbody tr');
+    await page.waitForSelector('.flow-row');
+    const pulseText = await page.locator('main').innerText();
+    assert.match(pulseText, /已隔離 2 筆/, 'Wash-defense pill must confirm both reciprocal wash legs quarantined');
+    assert.match(await page.locator('.audit-bar').innerText(), /靈幣與卡牌唯一持有嚴格守恆/);
+
     const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(desktopOverflow <= 1, `Desktop overflow: ${desktopOverflow}px`);
 
-    // 2. Mobile Portrait 390x844 layout & zero-overflow check.
+    // 2. Mobile Portrait 390x844 layout & zero-overflow check across ALL 5 tabs (including populated Market Pulse!).
     const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });
     mobile.on('pageerror', e => errors.push(`mobile pageerror: ${e.message}`));
     mobile.on('console', m => { if (m.type() === 'error') errors.push(`mobile console.error: ${m.text()}`); });
@@ -88,14 +103,46 @@ async function run() {
 
     await mobile.goto(PAGE_URL, { waitUntil: 'networkidle' });
     await mobile.waitForSelector('.stall-card');
-    for (const tab of ['stalls', 'barter', 'wants', 'bag']) {
+    for (const tab of ['stalls', 'barter', 'wants', 'bag', 'pulse']) {
       await mobile.click(`[data-tab="${tab}"]`);
+      if (tab === 'pulse') {
+        await mobile.click('[data-action="simulate-wave"]');
+        await mobile.waitForSelector('.ref-table tbody tr');
+      }
       const ov = await mobile.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       assert.ok(ov <= 1, `Mobile overflow on tab ${tab}: ${ov}px`);
     }
 
+    // 3. Live Market Dev Server (/api/v1/dev/health + /api/v1/ledger/market/overview + ?api=1 badge).
+    const { startMarketDevServer } = await import('./market-dev-server.mjs');
+    const devSrv = await startMarketDevServer({ port: PORT + 1 });
+    try {
+      const healthRes = await fetch(`${devSrv.origin}/api/v1/dev/health`);
+      assert.equal(healthRes.status, 200);
+      const health = await healthRes.json();
+      assert.equal(health.ok, true);
+      assert.equal(health.backend, 'memory');
+
+      const ovRes = await fetch(`${devSrv.origin}/api/v1/ledger/market/overview`, {
+        headers: { 'x-dev-actor': 'ios-player' },
+      });
+      assert.equal(ovRes.status, 200);
+      const ov = await ovRes.json();
+      assert.ok(ov.listings.length >= 2);
+      assert.equal(ov.audit.coinsConserved, true);
+
+      const apiPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+      apiPage.on('pageerror', e => errors.push(`api pageerror: ${e.message}`));
+      apiPage.on('response', r => { if (r.status() >= 400) errors.push(`api http ${r.status()} ${r.url()}`); });
+      await apiPage.goto(`${devSrv.origin}/market-proto.html?api=1`, { waitUntil: 'networkidle' });
+      await apiPage.waitForFunction(() => document.body.innerText.includes('LIVE API (MEMORY)'));
+      await apiPage.close();
+    } finally {
+      await devSrv.stop();
+    }
+
     assert.deepEqual(errors, [], `Browser errors observed: ${errors.join('; ')}`);
-    console.log('READY: /market-proto.html verified on Desktop 1280x800 + Mobile 390x844 (0 errors, 0 overflow, 3 cross-platform trades conserved)');
+    console.log('READY: /market-proto.html + Market Pulse + market-dev-server verified on Desktop 1280x800 + Mobile 390x844 (0 errors, 0 overflow, wash quarantine & live API confirmed)');
   } finally {
     if (browser) await browser.close();
     srv.kill('SIGTERM');

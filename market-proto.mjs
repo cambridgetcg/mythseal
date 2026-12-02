@@ -172,14 +172,200 @@ function createSeededMarket() {
 }
 
 const ctx = createSeededMarket();
+const reducedMotion =
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 const state = {
   activeActor: 'ios-player',
-  activeTab: 'stalls', // 'stalls' | 'barter' | 'wants' | 'bag'
+  activeTab: 'stalls', // 'stalls' | 'barter' | 'wants' | 'bag' | 'pulse'
   filters: { faction: 'all', treatment: 'all', minLevel: 1, query: '', sort: 'newest' },
   modal: null, // { type: 'provenance', assetId } | { type: 'propose-barter', listingId }
   redeemCodeInput: ctx.seedCode,
   toastTimer: null,
+  audioMuted: reducedMotion,
+  waveCount: 0,
+  liveApiBackend: null,
 };
+
+let audioCtx = null;
+const PENTATONIC_D = [293.66, 329.63, 369.99, 440.0, 493.88, 587.33]; // D4 E4 F#4 A4 B4 D5
+
+function playStampFoley(kind = 'tab') {
+  if (state.audioMuted || typeof window === 'undefined') return;
+  const Ctor = window.AudioContext || window.webkitAudioContext;
+  if (!Ctor) return;
+  try {
+    if (!audioCtx) audioCtx = new Ctor();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    const now = audioCtx.currentTime;
+
+    const note = (freq, startOffset, dur, gainPeak, type = 'triangle') => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      gain.gain.setValueAtTime(0.0001, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(gainPeak, now + startOffset + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + dur + 0.02);
+    };
+
+    const sealThump = (startOffset = 0) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(102, now + startOffset);
+      osc.frequency.exponentialRampToValueAtTime(46, now + startOffset + 0.085);
+      gain.gain.setValueAtTime(0.0001, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(0.09, now + startOffset + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + 0.095);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + 0.11);
+    };
+
+    if (kind === 'settle') {
+      sealThump(0);
+      note(PENTATONIC_D[0], 0.03, 0.22, 0.045, 'triangle');
+      note(PENTATONIC_D[3], 0.085, 0.28, 0.05, 'triangle');
+      note(PENTATONIC_D[5], 0.145, 0.36, 0.055, 'sine');
+    } else if (kind === 'swap') {
+      sealThump(0);
+      note(PENTATONIC_D[1], 0.025, 0.2, 0.04, 'triangle');
+      note(PENTATONIC_D[4], 0.09, 0.3, 0.048, 'sine');
+    } else if (kind === 'pulse') {
+      note(PENTATONIC_D[2], 0, 0.18, 0.035, 'triangle');
+      note(PENTATONIC_D[3], 0.06, 0.2, 0.04, 'triangle');
+      note(PENTATONIC_D[5], 0.12, 0.32, 0.045, 'sine');
+    } else if (kind === 'cancel') {
+      note(PENTATONIC_D[1], 0, 0.12, 0.03, 'sine');
+      note(PENTATONIC_D[0], 0.06, 0.16, 0.025, 'sine');
+    } else {
+      note(PENTATONIC_D[3], 0, 0.09, 0.022, 'sine');
+    }
+  } catch {}
+}
+
+/** Runs one live deterministic wave of cross-platform honest trades + a 5x wash-trade attack pair
+ *  so designers/players can verify honest reference medians & strict conservation live in /market-proto.html. */
+function runInteractiveMarketWave() {
+  const wave = ++state.waveCount;
+  const m = ctx.market;
+  const androidId = 'android-player';
+  if (!m.accounts.has(androidId)) {
+    m.registerAccount({
+      accountId: androidId,
+      handle: '赤焰游俠',
+      platform: 'android',
+      startingCoins: 640,
+      completedMatches: 12,
+    });
+  }
+  const washA = 'wash-ring-a';
+  const washB = 'wash-ring-b';
+  if (!m.accounts.has(washA)) {
+    m.registerAccount({ accountId: washA, handle: '暗帳甲（洗售測試）', platform: 'steam', startingCoins: 5000, completedMatches: 5 });
+    m.registerAccount({ accountId: washB, handle: '暗帳乙（洗售測試）', platform: 'android', startingCoins: 5000, completedMatches: 5 });
+  }
+
+  // 1) Honest cross-platform stall trades (Web -> iOS & Android -> Steam) for Wukong AA and Liuer INK.
+  const honestWk = m.grantCard({
+    ownerId: 'web-player',
+    templateId: 'wukong',
+    printingId: 'wx01-005-aa1',
+    xp: 240 + (wave % 3) * 40,
+    appearances: 8,
+    wins: 6,
+    origin: `跨平台波次 #${wave}`,
+  });
+  const honestPriceWk = 300 + ((wave * 17) % 50);
+  const lWk = m.createListing({
+    actorId: 'web-player',
+    assetId: honestWk.assetId,
+    priceCoins: honestPriceWk,
+    note: `誠實行情測試 #${wave}`,
+    idempotencyKey: `wave-${wave}-wk-list`,
+  });
+  m.accounts.get('ios-player').coins += honestPriceWk;
+  m.mintedCoinsTotal += honestPriceWk;
+  m.buyListing({ actorId: 'ios-player', listingId: lWk.listingId, idempotencyKey: `wave-${wave}-wk-buy` });
+
+  const honestLiuer = m.grantCard({
+    ownerId: androidId,
+    templateId: 'liuer',
+    printingId: 'wx01-012-ink1',
+    xp: 200,
+    appearances: 6,
+    wins: 4,
+    origin: `跨平台波次 #${wave}`,
+  });
+  const honestPriceLiuer = 380 + ((wave * 23) % 60);
+  const lLiuer = m.createListing({
+    actorId: androidId,
+    assetId: honestLiuer.assetId,
+    priceCoins: honestPriceLiuer,
+    note: `Android 墨卷實戰卡 #${wave}`,
+    idempotencyKey: `wave-${wave}-liuer-list`,
+  });
+  m.accounts.get('steam-player').coins += honestPriceLiuer;
+  m.mintedCoinsTotal += honestPriceLiuer;
+  m.buyListing({ actorId: 'steam-player', listingId: lLiuer.listingId, idempotencyKey: `wave-${wave}-liuer-buy` });
+
+  // 2) Zero-fee cross-platform Friend Trade Code swap (iOS <-> Android).
+  const fcA = m.grantCard({ ownerId: 'ios-player', templateId: 'guanyu', xp: 160, origin: `跨平台波次 #${wave}` });
+  const fcB = m.grantCard({ ownerId: androidId, templateId: 'nezha', xp: 160, origin: `跨平台波次 #${wave}` });
+  const code = m.createFriendTradeCode({
+    actorId: 'ios-player',
+    offeredAssetIds: [fcA.assetId],
+    wantTemplateId: 'nezha',
+    note: `零契稅跨平台暗號 #${wave}`,
+    idempotencyKey: `wave-${wave}-fc-c`,
+  });
+  m.redeemFriendTradeCode({
+    actorId: androidId,
+    code: code.code,
+    counterAssetIds: [fcB.assetId],
+    idempotencyKey: `wave-${wave}-fc-r`,
+  });
+
+  // 3) Adversarial 5x wash-trade ping-pong pair on Wukong AA (+25h past cooldown, inside 72h symmetric quarantine!).
+  const washCard = m.grantCard({
+    ownerId: washA,
+    templateId: 'wukong',
+    printingId: 'wx01-005-aa1',
+    xp: 300,
+    origin: `洗售攻防測試 #${wave}`,
+  });
+  const washPrice = 1650 + wave * 50;
+  m.accounts.get(washB).coins += washPrice;
+  m.mintedCoinsTotal += washPrice;
+  const wl1 = m.createListing({
+    actorId: washA,
+    assetId: washCard.assetId,
+    priceCoins: washPrice,
+    idempotencyKey: `wave-${wave}-w1-l`,
+  });
+  m.buyListing({ actorId: washB, listingId: wl1.listingId, idempotencyKey: `wave-${wave}-w1-b` });
+
+  ctx.advanceClockHours(25);
+  m.accounts.get(washA).coins += washPrice + 100;
+  m.mintedCoinsTotal += washPrice + 100;
+  const wl2 = m.createListing({
+    actorId: washB,
+    assetId: washCard.assetId,
+    priceCoins: washPrice + 100,
+    idempotencyKey: `wave-${wave}-w2-l`,
+  });
+  m.buyListing({ actorId: washA, listingId: wl2.listingId, idempotencyKey: `wave-${wave}-w2-b` });
+
+  return { wave, honestPriceWk, honestPriceLiuer, washPrice: washPrice + 100 };
+}
 
 const appEl = document.getElementById('market-app');
 const modalRoot = document.getElementById('market-modal-root');
@@ -618,6 +804,109 @@ function renderBagTab() {
   `;
 }
 
+function renderPulseTab() {
+  const pulse = ctx.market.getMarketPulse();
+  const maxFlow = Math.max(1, ...pulse.platformFlows.map(f => f.count));
+
+  return `
+    <div class="pulse-toolbar">
+      <div>
+        <strong>跨平台行情脈動 · 反洗售中位價指南</strong>
+        <div class="stat-line">對稱 72h 往返洗售隔離（首筆與回筆同步排除，不污染誠實行情）；純以卡易卡與好友暗號永遠 0% 契稅。</div>
+      </div>
+      <button type="button" class="btn-sm gold" data-action="simulate-wave">模擬一輪跨平台行情（含洗售攻防）</button>
+    </div>
+
+    <div class="pulse-kpi-grid">
+      <div class="pulse-kpi">
+        <span>總成交筆數</span>
+        <strong>${pulse.totalTrades}</strong>
+        <small>攤位 ${pulse.kinds.stall} · 易契 ${pulse.kinds.barter} · 暗號 ${pulse.kinds.friendCode} · 求購 ${pulse.kinds.want}</small>
+      </div>
+      <div class="pulse-kpi">
+        <span>跨平台流通比例</span>
+        <strong>${pulse.crossPlatformSharePct}%</strong>
+        <small>${pulse.crossPlatformTrades} / ${pulse.totalTrades} 筆跨越不同裝置</small>
+      </div>
+      <div class="pulse-kpi">
+        <span>0% 契稅互換比例</span>
+        <strong>${pulse.pureBarterSharePct}%</strong>
+        <small>${pulse.pureZeroFeeSwaps} 筆純以卡易卡零手續費</small>
+      </div>
+      <div class="pulse-kpi">
+        <span>5% 契稅燒毀回收</span>
+        <strong>${pulse.audit.burnedCoinsTotal}</strong>
+        <small>靈幣成交總量 ${pulse.totalCoinVolume}</small>
+      </div>
+      <div class="pulse-kpi">
+        <span>洗售往返已隔離</span>
+        <strong>${pulse.audit.washExcludedTrades}</strong>
+        <small>${pulse.washDefense.flaggedWashTrades > 0 ? `阻擋均價虛抬 +${pulse.washDefense.washOverstatementPct}%` : '目前尚無異常洗售紀錄'}</small>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <section class="panel">
+        <h2>誠實行情參考表（排除洗售）</h2>
+        ${
+          pulse.referenceBands.length
+            ? `<div class="ref-table-wrap">
+                 <table class="ref-table">
+                   <thead>
+                     <tr>
+                       <th>角色與版別</th>
+                       <th>誠實成交</th>
+                       <th>中位靈幣</th>
+                       <th>區間</th>
+                       <th>隔離洗售</th>
+                     </tr>
+                   </thead>
+                   <tbody>
+                     ${pulse.referenceBands
+                       .map(
+                         b => `
+                         <tr>
+                           <td>${esc(b.name)} · ${esc(PRINT_TREATMENTS[b.treatment]?.name ?? b.treatment)}</td>
+                           <td>${b.count} 筆</td>
+                           <td><strong>${b.median}</strong></td>
+                           <td>${b.min} – ${b.max}</td>
+                           <td>${b.washFilteredCount > 0 ? `<span class="wash-pill">已隔離 ${b.washFilteredCount} 筆</span>` : '<span class="stat-line">0</span>'}</td>
+                         </tr>`,
+                       )
+                       .join('')}
+                   </tbody>
+                 </table>
+               </div>`
+            : '<div class="empty-state">尚無靈幣成交紀錄：點上方「模擬一輪跨平台行情」或在攤位成交後，即時顯示誠實中位價與洗售攻防結果。</div>'
+        }
+      </section>
+
+      <section class="panel">
+        <h2>跨平台流通矩陣</h2>
+        ${
+          pulse.platformFlows.length
+            ? `<div class="flow-list">
+                 ${pulse.platformFlows
+                   .slice(0, 8)
+                   .map(
+                     f => `
+                     <div class="flow-row">
+                       <div class="flow-head">
+                         <span><strong>${esc(f.pair)}</strong> ${f.crossPlatform ? '<span class="status-chip owned">跨平台</span>' : '<span class="status-chip">同平台</span>'}</span>
+                         <span class="stat-line">${f.count} 筆 · ${f.coinVolume > 0 ? `${f.coinVolume} 靈幣` : '純換卡'}</span>
+                       </div>
+                       <div class="flow-track"><div class="flow-fill" style="width:${Math.max(8, Math.round((f.count / maxFlow) * 100))}%"></div></div>
+                     </div>`,
+                   )
+                   .join('')}
+               </div>`
+            : '<div class="empty-state">尚無跨平台流通紀錄：點上方「模擬一輪跨平台行情」即可實測 Web / iOS / Android / Steam 四端流通。</div>'
+        }
+      </section>
+    </div>
+  `;
+}
+
 function renderModal() {
   if (!state.modal) {
     modalRoot.innerHTML = '';
@@ -727,17 +1016,19 @@ function render() {
   if (state.activeTab === 'stalls') bodyHtml = renderStallsTab();
   else if (state.activeTab === 'barter') bodyHtml = renderBarterTab();
   else if (state.activeTab === 'wants') bodyHtml = renderWantsTab();
+  else if (state.activeTab === 'pulse') bodyHtml = renderPulseTab();
   else bodyHtml = renderBagTab();
 
   appEl.innerHTML = `
     <header class="market-header">
       <div class="market-brand">
-        <div class="eyebrow">MYTHSEAL T0 CROSS-PLATFORM TRADING POST</div>
+        <div class="eyebrow">MYTHSEAL T0 CROSS-PLATFORM TRADING POST${state.liveApiBackend ? ` · LIVE API (${esc(state.liveApiBackend.toUpperCase())})` : ''}</div>
         <h1>萬象集市 · 跨平台交易原型</h1>
-        <span class="market-sub">切換不同平台帳號，即時實測 iOS ↔ Steam ↔ Web 原子卡牌交易與靈幣守恆</span>
+        <span class="market-sub">切換不同平台帳號，即時實測 iOS ↔ Steam ↔ Web ↔ Android 原子卡牌交易與靈幣守恆</span>
       </div>
       <div class="persona-bar" role="group" aria-label="切換模擬平台帳號">
         ${[...ctx.market.accounts.values()]
+          .filter(acct => !acct.accountId.startsWith('wash-ring-'))
           .map(
             acct => `
             <button type="button" class="persona-btn ${acct.accountId === state.activeActor ? 'active' : ''}" data-action="switch-actor" data-actor="${esc(acct.accountId)}">
@@ -756,7 +1047,10 @@ function render() {
         <span>持有卡牌<strong>${myCardsCount}</strong></span>
         <span>${policy.canSealOnChain ? 'T0 跨平台交易 + 網頁限定封印通道（不影響商店版）' : 'T0 閉環賺取靈幣交易（零加密貨幣 · 符合 Apple / Google / Steam 政策）'}</span>
       </div>
-      <button type="button" class="btn-sm" data-action="advance-clock">+24h 測試冷卻到期</button>
+      <div class="banner-actions">
+        <button type="button" class="btn-sm" data-action="toggle-audio" aria-pressed="${!state.audioMuted}">${state.audioMuted ? '靜音中' : '印記音效開'}</button>
+        <button type="button" class="btn-sm" data-action="advance-clock">+24h 測試冷卻到期</button>
+      </div>
     </section>
 
     <nav class="market-tabs" role="tablist" aria-label="集市分頁">
@@ -771,6 +1065,9 @@ function render() {
       </button>
       <button type="button" role="tab" aria-selected="${state.activeTab === 'bag'}" class="market-tab ${state.activeTab === 'bag' ? 'active' : ''}" data-action="switch-tab" data-tab="bag">
         我的行囊 <span class="tab-badge">${myCardsCount}</span>
+      </button>
+      <button type="button" role="tab" aria-selected="${state.activeTab === 'pulse'}" class="market-tab ${state.activeTab === 'pulse' ? 'active' : ''}" data-action="switch-tab" data-tab="pulse">
+        行情脈動 <span class="tab-badge">${audit.completedTrades}</span>
       </button>
     </nav>
 
@@ -827,13 +1124,28 @@ document.addEventListener('click', event => {
   if (action === 'switch-actor') {
     state.activeActor = target.dataset.actor;
     state.modal = null;
+    playStampFoley('tab');
     render();
   } else if (action === 'switch-tab') {
     state.activeTab = target.dataset.tab;
+    playStampFoley('tab');
     render();
+  } else if (action === 'toggle-audio') {
+    state.audioMuted = !state.audioMuted;
+    if (!state.audioMuted) playStampFoley('tab');
+    render();
+  } else if (action === 'simulate-wave') {
+    handleAction(() => {
+      const res = runInteractiveMarketWave();
+      playStampFoley('pulse');
+      showToast(
+        `波次 #${res.wave} 完成：跨平台誠實成交（${res.honestPriceWk}/${res.honestPriceLiuer} 靈幣）+ 0% 暗號互換，且隔離 ${res.washPrice} 靈幣洗售攻防！`,
+      );
+    });
   } else if (action === 'advance-clock') {
     ctx.advanceClockHours(24);
     const expired = ctx.market.sweepExpired();
+    playStampFoley('tab');
     showToast(`模擬時間推進 24 小時（冷卻解除，過期清理 ${expired} 筆）`);
     render();
   } else if (action === 'inspect-provenance') {
@@ -848,40 +1160,48 @@ document.addEventListener('click', event => {
   } else if (action === 'buy-listing') {
     handleAction(() => {
       const rec = ctx.market.buyListing({ actorId: state.activeActor, listingId: target.dataset.listingId });
+      playStampFoley('settle');
       showToast(`成交！跨平台（${rec.platformPair}）承接成功，保留 Lv.${rec.level} (${rec.xp} XP)`);
     });
   } else if (action === 'cancel-listing') {
     handleAction(() => {
       ctx.market.cancelListing({ actorId: state.activeActor, listingId: target.dataset.listingId });
+      playStampFoley('cancel');
       showToast('已撤回攤位，卡牌回到行囊。');
     });
   } else if (action === 'accept-barter') {
     handleAction(() => {
       const rec = ctx.market.acceptBarter({ actorId: state.activeActor, barterId: target.dataset.barterId });
+      playStampFoley('swap');
       showToast(`以契易契成交（${rec.platformPair}）！雙方卡牌已原子互換。`);
     });
   } else if (action === 'decline-barter') {
     handleAction(() => {
       ctx.market.declineBarter({ actorId: state.activeActor, barterId: target.dataset.barterId });
+      playStampFoley('cancel');
       showToast('已婉拒提案，對方託管的卡牌與靈幣全數退還。');
     });
   } else if (action === 'withdraw-barter') {
     handleAction(() => {
       ctx.market.withdrawBarter({ actorId: state.activeActor, barterId: target.dataset.barterId });
+      playStampFoley('cancel');
       showToast('已撤回提案，託管資產全數退還。');
     });
   } else if (action === 'fill-code') {
     state.redeemCodeInput = target.dataset.code;
+    playStampFoley('tab');
     render();
     showToast(`已帶入契書暗號 ${target.dataset.code}`);
   } else if (action === 'cancel-code') {
     handleAction(() => {
       ctx.market.cancelFriendTradeCode({ actorId: state.activeActor, code: target.dataset.code });
+      playStampFoley('cancel');
       showToast(`已撤銷暗號 ${target.dataset.code} 並解鎖卡牌。`);
     });
   } else if (action === 'cancel-want') {
     handleAction(() => {
       const order = ctx.market.cancelWantOrder({ actorId: state.activeActor, wantOrderId: target.dataset.wantId });
+      playStampFoley('cancel');
       showToast(`已取消求購，退還託管 ${order.offerCoins} 靈幣。`);
     });
   } else if (action === 'fulfill-want') {
@@ -893,6 +1213,7 @@ document.addEventListener('click', event => {
         wantOrderId: wantId,
         assetId: sel?.value,
       });
+      playStampFoley('settle');
       showToast(`求購交付完成（${rec.platformPair}）！獲得 ${rec.priceCoins - rec.feeBurned} 靈幣。`);
     });
   } else if (action === 'toggle-deck') {
@@ -964,6 +1285,7 @@ document.addEventListener('submit', event => {
         code: form.elements.code.value,
         counterAssetIds: [form.elements.counterAssetId.value],
       });
+      playStampFoley('swap');
       showToast(`暗號互換成功（${rec.platformPair}）！0% 契稅完成跨平台交割。`);
     });
   } else if (form.id === 'want-create-form') {
@@ -999,3 +1321,16 @@ document.addEventListener('keydown', event => {
 });
 
 render();
+
+// Optional live dev-server detection ONLY when explicitly launched with ?api=1 (zero extra requests under tools/serve.py).
+if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('api') === '1') {
+  fetch('/api/v1/dev/health')
+    .then(r => (r.ok ? r.json() : null))
+    .then(data => {
+      if (data?.ok) {
+        state.liveApiBackend = data.backend || 'memory';
+        render();
+      }
+    })
+    .catch(() => {});
+}
