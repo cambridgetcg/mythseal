@@ -1,0 +1,251 @@
+/** Web-only authoritative ledger & T0 off-chain trading HTTP boundary (/api/v1/ledger/*).
+ * Opt-in behind env.LEDGER_ENABLED === 'true'; strictly excluded from dist/ store bundles.
+ * Actor identity ALWAYS comes from the verified session authenticator, never request body fields. */
+import { assertNotUntrustedClientSave, LedgerError } from './authoritative-ledger.mjs';
+
+const MAX_BODY_BYTES = 16 * 1024;
+
+function jsonReply(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store, private',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+    },
+  });
+}
+
+function checkOrigin(request, env) {
+  let allowed;
+  try {
+    allowed = new URL(env?.APP_ORIGIN);
+  } catch {
+    throw new LedgerError('LEDGER_UNAVAILABLE', 'Ledger origin is not configured.', 503);
+  }
+  const local =
+    env?.ALLOW_INSECURE_LOCAL_AUTH === 'true' &&
+    allowed.protocol === 'http:' &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(allowed.hostname);
+  if (allowed.origin !== env.APP_ORIGIN || (!local && allowed.protocol !== 'https:')) {
+    throw new LedgerError('LEDGER_UNAVAILABLE', 'Ledger origin is not configured.', 503);
+  }
+  const reqOrigin = new URL(request.url).origin;
+  if (reqOrigin !== allowed.origin) {
+    throw new LedgerError('ORIGIN_REJECTED', 'Use the configured game origin.', 403);
+  }
+  if (request.method !== 'GET') {
+    if (request.headers.get('origin') !== allowed.origin) {
+      throw new LedgerError('ORIGIN_REJECTED', 'Cross-origin ledger mutation rejected.', 403);
+    }
+  }
+  return allowed.origin;
+}
+
+async function readJsonObject(request) {
+  const ct = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (ct !== 'application/json') {
+    throw new LedgerError('JSON_REQUIRED', 'Send Content-Type: application/json.', 415);
+  }
+  const raw = await request.text();
+  if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) {
+    throw new LedgerError('REQUEST_TOO_LARGE', 'Request exceeds 16 KiB ledger limit.', 413);
+  }
+  let parsed;
+  try {
+    parsed = raw.trim() ? JSON.parse(raw) : {};
+  } catch {
+    throw new LedgerError('INVALID_JSON', 'Request body must be valid JSON.', 400);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new LedgerError('INVALID_JSON', 'Request body must be a JSON object.', 400);
+  }
+  assertNotUntrustedClientSave(parsed);
+  if (Object.hasOwn(parsed, 'actorId') || Object.hasOwn(parsed, 'playerId') || Object.hasOwn(parsed, 'ownerId')) {
+    throw new LedgerError(
+      'UNTRUSTED_IDENTITY_FIELD',
+      'Caller-supplied actorId/playerId/ownerId fields are rejected; identity comes solely from the verified session.',
+      400,
+    );
+  }
+  return parsed;
+}
+
+function requireIdempotencyKey(request) {
+  const key = request.headers.get('idempotency-key')?.trim();
+  if (!key || key.length > 128) {
+    throw new LedgerError('MISSING_IDEMPOTENCY_KEY', 'Provide an Idempotency-Key header (1..128 chars).', 400);
+  }
+  return key;
+}
+
+/**
+ * Creates a same-origin Request -> Response handler for `/api/v1/ledger/*`.
+ * @param {object} deps
+ * @param {object} deps.ledger - PostgresAuthoritativeLedger or AuthoritativeLedger instance
+ * @param {(request: Request, env: object) => Promise<{id: string} | null>} deps.authenticate
+ */
+export function createLedgerHandler({ ledger, authenticate }) {
+  if (!ledger) throw new TypeError('createLedgerHandler requires a ledger instance.');
+  if (typeof authenticate !== 'function') throw new TypeError('createLedgerHandler requires an authenticate function.');
+
+  return async function handleLedger(request, env = {}) {
+    try {
+      if (env.LEDGER_ENABLED !== 'true') {
+        throw new LedgerError('LEDGER_DISABLED', 'Authoritative online ledger is disabled in this environment.', 503);
+      }
+      const allowedOrigin = checkOrigin(request, env);
+      const url = new URL(request.url);
+      const path = url.pathname;
+      const method = request.method.toUpperCase();
+
+      // Public read-only open listings projection for signed-in or browsing Web players.
+      if (method === 'GET' && path === '/api/v1/ledger/listings') {
+        const limit = Number(url.searchParams.get('limit') ?? 50);
+        const listings =
+          typeof ledger.listOpenListings === 'function'
+            ? await ledger.listOpenListings({ limit })
+            : [...ledger.listings.values()].filter(l => l.status === 'open').slice(0, limit);
+        return jsonReply({ listings }, 200);
+      }
+
+      const user = await authenticate(request, env);
+      if (!user || typeof user.id !== 'string' || !user.id.trim()) {
+        throw new LedgerError('UNAUTHORIZED', 'Verified session sign-in is required.', 401);
+      }
+      const actorId = user.id;
+
+      if (method === 'GET' && path === '/api/v1/ledger/account') {
+        const snapshot = await ledger.getAccountSnapshot(actorId);
+        return jsonReply(snapshot, 200);
+      }
+
+      if (method === 'POST' && path === '/api/v1/ledger/starter') {
+        const idempotencyKey = requireIdempotencyKey(request);
+        const body = await readJsonObject(request);
+        const res = await ledger.grantStarterRoster({ actorId, idempotencyKey, payload: body });
+        return jsonReply(res, 201);
+      }
+
+      if (method === 'POST' && path === '/api/v1/ledger/matches') {
+        const idempotencyKey = requireIdempotencyKey(request);
+        const body = await readJsonObject(request);
+        const res = await ledger.startMatch({
+          actorId,
+          deckAssetIds: body.deckAssetIds,
+          mode: body.mode ?? 'expedition',
+          idempotencyKey,
+          rawPayload: body,
+        });
+        return jsonReply(res, 201);
+      }
+
+      const turnMatch = path.match(/^\/api\/v1\/ledger\/matches\/(ms-match-[0-9]{6,})\/turn$/);
+      if (method === 'POST' && turnMatch) {
+        const idempotencyKey = requireIdempotencyKey(request);
+        const body = await readJsonObject(request);
+        const res = await ledger.submitTurn({
+          actorId,
+          matchId: turnMatch[1],
+          move: body.move,
+          idempotencyKey,
+          rawPayload: body,
+        });
+        return jsonReply(res, 200);
+      }
+
+      const settleMatch = path.match(/^\/api\/v1\/ledger\/matches\/(ms-match-[0-9]{6,})\/settle$/);
+      if (method === 'POST' && settleMatch) {
+        const idempotencyKey = requireIdempotencyKey(request);
+        const body = await readJsonObject(request);
+        const res = await ledger.settleMatch({
+          actorId,
+          matchId: settleMatch[1],
+          idempotencyKey,
+          rawPayload: body,
+        });
+        return jsonReply(res, 200);
+      }
+
+      if (method === 'POST' && path === '/api/v1/ledger/listings') {
+        const idempotencyKey = requireIdempotencyKey(request);
+        const body = await readJsonObject(request);
+        const res = await ledger.createTradeListing({
+          actorId,
+          assetId: body.assetId,
+          priceCoins: body.priceCoins,
+          idempotencyKey,
+        });
+        return jsonReply(res, 201);
+      }
+
+      const cancelMatch = path.match(/^\/api\/v1\/ledger\/listings\/(ms-trade-[0-9]{6,})$/);
+      if (method === 'DELETE' && cancelMatch) {
+        const idempotencyKey = requireIdempotencyKey(request);
+        const res = await ledger.cancelTradeListing({
+          actorId,
+          listingId: cancelMatch[1],
+          idempotencyKey,
+        });
+        return jsonReply(res, 200);
+      }
+
+      const fillMatch = path.match(/^\/api\/v1\/ledger\/listings\/(ms-trade-[0-9]{6,})\/fill$/);
+      if (method === 'POST' && fillMatch) {
+        const idempotencyKey = requireIdempotencyKey(request);
+        await readJsonObject(request);
+        const res = await ledger.fillTradeListing({
+          actorId,
+          listingId: fillMatch[1],
+          idempotencyKey,
+        });
+        return jsonReply(res, 200);
+      }
+
+      if (method === 'POST' && path === '/api/v1/ledger/wallet/challenge') {
+        const body = await readJsonObject(request);
+        const originUrl = new URL(allowedOrigin);
+        const res = await ledger.issueWalletLinkChallenge({
+          actorId,
+          address: body.address,
+          domain: originUrl.host,
+          uri: `${allowedOrigin}/api/v1/ledger/wallet/link`,
+        });
+        return jsonReply(res, 200);
+      }
+
+      if (method === 'POST' && path === '/api/v1/ledger/wallet/link') {
+        const body = await readJsonObject(request);
+        const res = await ledger.confirmWalletLink({
+          actorId,
+          nonce: body.nonce,
+          message: body.message,
+          signature: body.signature,
+        });
+        return jsonReply(res, 200);
+      }
+
+      if (method === 'POST' && path === '/api/v1/ledger/seal') {
+        const idempotencyKey = requireIdempotencyKey(request);
+        const body = await readJsonObject(request);
+        const res = await ledger.requestSealToCollectible({
+          actorId,
+          assetId: body.assetId,
+          editionId: body.editionId,
+          recipientWallet: body.recipientWallet,
+          initialMetadataUri: body.initialMetadataUri,
+          idempotencyKey,
+        });
+        return jsonReply(res, 201);
+      }
+
+      return jsonReply({ error: { code: 'NOT_FOUND', message: 'Ledger route not found.' } }, 404);
+    } catch (err) {
+      if (err instanceof LedgerError) {
+        return jsonReply({ error: { code: err.code, message: err.message } }, err.status);
+      }
+      return jsonReply({ error: { code: 'LEDGER_ERROR', message: 'Ledger request could not be completed.' } }, 500);
+    }
+  };
+}
