@@ -36,4 +36,5 @@ html,body{overscroll-behavior:none}
 .modal-backdrop{border:0 solid transparent;border-width:var(--safe-area-inset-top) var(--safe-area-inset-right) var(--safe-area-inset-bottom) var(--safe-area-inset-left)}
 /* A narrow header (folded cover screens, 320px phones, or side insets) keeps the mark and drops the brand words, so the wallet, account and settings still fit without widening the page. */
 .game-shell .game-header{container-type:inline-size}
-@container (max-width:329px){.game-shell .game-header .game-brand{min-width:44px;justify-content:center}.game-shell .game-header .game-brand>span{display:none}}
+@media(max-width:350px){.game-shell .game-header{gap:4px}}
+@container (max-width:329px){.game-shell .game-header .game-brand{min-width:44px;justify-content:center}.game-shell .game-header .game-brand>span{display:none}.game-shell .game-header .game-header-resources{gap:4px}.game-shell .game-header .game-header-resources>span{gap:2px}.game-shell .game-header .wallet-icon{width:12px;height:12px}}
