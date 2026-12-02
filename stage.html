@@ -16,7 +16,8 @@
       <img src="assets/mark.svg" alt="" width="24" height="24">
       <span>萬象契</span>
     </a>
-    <div class="stage-mode-switch" role="group" aria-label="切換對決與開包">
+    <div class="stage-mode-switch" role="group" aria-label="切換星圖、對決與開包">
+      <button type="button" data-mode="map">星圖</button>
       <button type="button" data-mode="battle" class="is-active">對決</button>
       <button type="button" data-mode="pack">啟封開包</button>
     </div>
@@ -28,6 +29,7 @@
   </nav>
 
   <div class="stage-corner stage-corner-tr" role="group" aria-label="弈境控制">
+    <span id="stage-coins" class="stage-coin-pill" title="旅途靈錢（通關星圖獲得）"><i aria-hidden="true">◉</i> <b>600</b></span>
     <button type="button" id="stage-mat-trigger" class="stage-mat-btn" aria-expanded="false" aria-controls="mat-binder" title="開啟典藏裝扮匣 (M) · 按 C 快速換席">
       <i class="mat-swatch-dot" aria-hidden="true"></i>
       <span id="stage-mat-label">典藏 · 玄漆金墨</span>
@@ -61,7 +63,7 @@
     </div>
   </aside>
 
-  <p id="stage-whisper" class="stage-whisper" aria-hidden="true">拖曳戰卡至弈壇 · 滑動仙丹盤注丹 · 按 M 開啟典藏匣 · 按 P 切換開包 · 右鍵賞卡</p>
+  <p id="stage-whisper" class="stage-whisper" aria-hidden="true">拖曳戰卡至弈壇 · 滑動仙丹盤注丹 · W 星圖 · P 開包 · M 典藏匣 · 右鍵賞卡</p>
   <div id="stage-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
   <script type="module" src="stage/arena-stage.mjs"></script>

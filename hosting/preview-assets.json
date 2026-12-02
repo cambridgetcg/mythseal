@@ -39,5 +39,6 @@
   "stage/vfx.mjs",
   "stage/card-entity.mjs",
   "stage/pack-scene.mjs",
+  "stage/map-scene.mjs",
   "stage/arena-stage.mjs"
 ]

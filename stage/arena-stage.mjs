@@ -19,6 +19,7 @@ import {
   CARD_SLEEVES, SLEEVE_ORDER, DEFAULT_SLEEVE,
 } from './palettes.mjs';
 import { PackOpeningScene } from './pack-scene.mjs';
+import { WorldMapScene } from './map-scene.mjs';
 
 const SERIF = '"Songti TC", "Noto Serif TC", "STSong", Georgia, serif';
 const SANS = '"PingFang TC", "Noto Sans TC", -apple-system, sans-serif';
@@ -68,6 +69,7 @@ const PRESETS = {
 const MAT_STORAGE_KEY = 'mythseal-stage-mats-v1';
 const SLEEVE_STORAGE_KEY = 'mythseal-stage-sleeves-v1';
 const PULLS_STORAGE_KEY = 'mythseal-stage-pulls-v1';
+const PROGRESS_STORAGE_KEY = 'mythseal-stage-progress-v1';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -129,8 +131,12 @@ class MythsealStage {
     this.ownedMats = this._loadOwnedMats();
     this.ownedSleeves = this._loadOwnedSleeves();
     this.collectedPrints = this._loadCollectedPrints();
+    const prog = this._loadProgress();
+    this.clearedNodes = prog.cleared;
+    this.coins = prog.coins;
+    this.activeEncounter = null;
     this.preferredPrints = {};
-    this.mode = 'battle'; // 'battle' | 'pack'
+    this.mode = 'battle'; // 'map' | 'battle' | 'pack'
     this.binderTab = 'mats'; // 'mats' | 'sleeves' | 'pulls'
     this.deckSync = false;
     this.binderOpen = false;
@@ -210,11 +216,13 @@ class MythsealStage {
     this.battleLayer.addChild(this.altarLayer, this.hudLayer, this.cardLayer);
 
     this.packScene = new PackOpeningScene(this);
+    this.mapScene = new WorldMapScene(this);
     this.overlayLayer = new PIXI.Container();
 
     this.world.addChild(
       this.tableLayer,
       this.vfx.ambientLayer,
+      this.mapScene.root,
       this.battleLayer,
       this.packScene.root,
       this.vfx.fxLayer,
@@ -225,6 +233,7 @@ class MythsealStage {
     this._buildTableAndHud();
     this._bindGlobalEvents();
     this._bindDomControls();
+    this._updateCoinHud();
 
     this.app.renderer.on('resize', () => this._relayout());
     this.applyPalette(this.paletteKey);
@@ -235,6 +244,36 @@ class MythsealStage {
     await this.startMatch(this.presetKey);
 
     window.__mythsealStage = this;
+  }
+
+  _loadProgress() {
+    let coins = 600;
+    const cleared = new Set();
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(PROGRESS_STORAGE_KEY) || 'null');
+      if (saved && typeof saved === 'object') {
+        if (Number.isFinite(saved.coins)) coins = Math.max(0, Math.floor(saved.coins));
+        if (Array.isArray(saved.cleared)) {
+          for (const id of saved.cleared) if (typeof id === 'string') cleared.add(id);
+        }
+      }
+    } catch {}
+    return { coins, cleared };
+  }
+
+  _saveProgress() {
+    try {
+      window.localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify({
+        coins: this.coins,
+        cleared: [...this.clearedNodes],
+      }));
+    } catch {}
+    this._updateCoinHud();
+  }
+
+  _updateCoinHud() {
+    const el = document.querySelector('#stage-coins b');
+    if (el) el.textContent = String(this.coins);
   }
 
   _loadOwnedMats() {
@@ -329,7 +368,7 @@ class MythsealStage {
   }
 
   setMode(nextMode) {
-    const target = nextMode === 'pack' ? 'pack' : 'battle';
+    const target = ['map', 'battle', 'pack'].includes(nextMode) ? nextMode : 'battle';
     if (target === this.mode) return;
     this.mode = target;
     this._closeInspect();
@@ -341,20 +380,37 @@ class MythsealStage {
     const rematchBtn = document.getElementById('stage-rematch');
     if (rematchBtn) rematchBtn.textContent = target === 'pack' ? '新包' : '新局';
 
+    this.battleLayer.visible = target === 'battle';
     if (target === 'pack') {
-      this.battleLayer.visible = false;
+      this.mapScene.hide();
       this.finishOverlay.group.visible = false;
       this.packScene.show();
       this.vfx.unrollSweep(this.palette.matBorderColor || 0xf0c975, this.palette.lightMode);
       this._announce('已切換至 WX-01 西行奇譚啟封開包。');
-    } else {
+    } else if (target === 'map') {
       this.packScene.hide();
-      this.battleLayer.visible = true;
+      this.finishOverlay.group.visible = false;
+      this.mapScene.show();
+      this.vfx.unrollSweep(this.palette.matBorderColor || 0xf0c975, this.palette.lightMode);
+      this._announce('已展開九州星圖，點選星點移動行棋或按 Enter 赴約開戰。');
+    } else {
+      this.mapScene.hide();
+      this.packScene.hide();
       if (this.phase === 'finished') this.finishOverlay.group.visible = true;
       this._syncCardTargets();
       this.vfx.unrollSweep(this.palette.matBorderColor || 0xf0c975, this.palette.lightMode);
       this._announce('已返回萬象契對決弈壇。');
     }
+  }
+
+  async startMapEncounter(enc) {
+    if (!enc) return;
+    this.activeEncounter = enc;
+    if (enc.matKey && STAGE_PALETTES[enc.matKey]) {
+      this.applyPalette(enc.matKey, { announce: false, sweep: true });
+    }
+    this.setMode('battle');
+    await this.startMatch(enc.presetFallback || this.presetKey, { encounter: enc });
   }
 
   _toggleBinder(force) {
@@ -568,6 +624,7 @@ class MythsealStage {
     if (matLabel) matLabel.textContent = `典藏 · ${p.shortTitle}`;
     if (this.binderOpen) this._renderMatBinder();
     if (this.packScene) this.packScene.applyPalette();
+    if (this.mapScene) this.mapScene.applyPalette();
 
     // 2. Repaint PixiJS table surfaces & VFX motes
     this.spotlight.texture = this._getSpotlightTexture(p);
@@ -636,17 +693,23 @@ class MythsealStage {
     this.inspectOverlay.lore.style.fill = p.plaqueLoreFill;
 
     this.finishOverlay.plate.clear();
-    this.finishOverlay.plate.roundRect(-190, -118, 380, 236, 22)
+    this.finishOverlay.plate.roundRect(-220, -132, 440, 264, 22)
       .fill({ color: p.plaqueFill, alpha: 0.95 })
       .stroke({ width: 2, color: p.plaqueBorder, alpha: 0.78 });
-    this.finishOverlay.plate.roundRect(-182, -110, 364, 220, 17)
+    this.finishOverlay.plate.roundRect(-212, -124, 424, 248, 17)
       .stroke({ width: 1, color: p.plaqueBorder, alpha: 0.3 });
     this.finishOverlay.score.style.fill = p.hudSubFill;
+    this.finishOverlay.unlockNote.style.fill = p.lightMode ? '#9e4516' : p.pillTextFill;
     this.finishOverlay.btnBg.clear();
-    this.finishOverlay.btnBg.roundRect(-84, -22, 168, 44, 22)
+    this.finishOverlay.btnBg.roundRect(-78, -22, 156, 44, 22)
       .fill({ color: p.gongReadyFill, alpha: 0.98 })
       .stroke({ width: 1.8, color: p.gongReadyBorder, alpha: 0.95 });
     this.finishOverlay.btnTxt.style.fill = p.gongReadyText;
+    this.finishOverlay.mapBtnBg.clear();
+    this.finishOverlay.mapBtnBg.roundRect(-78, -22, 156, 44, 22)
+      .fill({ color: p.hudFill, alpha: 0.94 })
+      .stroke({ width: 1.5, color: p.hudBorder, alpha: 0.72 });
+    this.finishOverlay.mapBtnTxt.style.fill = p.hudTitleFill;
 
     // Update live cards' orbiting pill color
     for (const c of [...this.playerCards, ...this.opponentCards]) {
@@ -1250,13 +1313,13 @@ class MythsealStage {
     const skillTitle = new PIXI.Text({ text: '', style: { fontFamily: SERIF, fontSize: 15, fontWeight: '700', fill: '#8ef2c5' } });
     skillTitle.position.set(24, -44);
 
-    const skillBody = new PIXI.Text({ text: '', style: { fontFamily: SANS, fontSize: 12.5, fill: '#e5dec8', wordWrap: true, wordWrapWidth: 252, lineHeight: 20 } });
+    const skillBody = new PIXI.Text({ text: '', style: { fontFamily: SANS, fontSize: 12.5, fill: '#e5dec8', wordWrap: true, breakWords: true, wordWrapWidth: 252, lineHeight: 20 } });
     skillBody.position.set(24, -18);
 
-    const bonusBody = new PIXI.Text({ text: '', style: { fontFamily: SANS, fontSize: 12, fill: '#f2d992', wordWrap: true, wordWrapWidth: 252, lineHeight: 19 } });
+    const bonusBody = new PIXI.Text({ text: '', style: { fontFamily: SANS, fontSize: 12, fill: '#f2d992', wordWrap: true, breakWords: true, wordWrapWidth: 252, lineHeight: 19 } });
     bonusBody.position.set(24, 42);
 
-    const lore = new PIXI.Text({ text: '', style: { fontFamily: SERIF, fontSize: 12.5, fill: '#b8aa88', wordWrap: true, wordWrapWidth: 252, lineHeight: 20 } });
+    const lore = new PIXI.Text({ text: '', style: { fontFamily: SERIF, fontSize: 12.5, fill: '#b8aa88', wordWrap: true, breakWords: true, wordWrapWidth: 252, lineHeight: 20 } });
     lore.position.set(24, 84);
 
     panel.addChild(plaqueBg, name, meta, skillTitle, skillBody, bonusBody, lore);
@@ -1275,37 +1338,44 @@ class MythsealStage {
     const crest = new PIXI.Container();
 
     const plate = new PIXI.Graphics();
-    plate.roundRect(-190, -118, 380, 236, 22)
+    plate.roundRect(-220, -132, 440, 264, 22)
       .fill({ color: 0x071510, alpha: 0.92 })
       .stroke({ width: 2, color: 0xe7cf96, alpha: 0.72 });
-    plate.roundRect(-182, -110, 364, 220, 17)
+    plate.roundRect(-212, -124, 424, 248, 17)
       .stroke({ width: 1, color: 0xe7cf96, alpha: 0.28 });
 
     const title = new PIXI.Text({
       text: '大勝',
-      style: { fontFamily: SERIF, fontSize: 58, fontWeight: '800', letterSpacing: 12, fill: '#f9e5a8', dropShadow: { color: 0x000000, blur: 12, distance: 3, alpha: 0.9 } },
+      style: { fontFamily: SERIF, fontSize: 56, fontWeight: '800', letterSpacing: 12, fill: '#f9e5a8', dropShadow: { color: 0x000000, blur: 12, distance: 3, alpha: 0.9 } },
     });
     title.anchor.set(0.5);
-    title.position.set(0, -44);
+    title.position.set(0, -64);
 
     const score = new PIXI.Text({
       text: '',
-      style: { fontFamily: SERIF, fontSize: 17, letterSpacing: 2, fill: '#d6ccb4' },
+      style: { fontFamily: SERIF, fontSize: 16, letterSpacing: 2, fill: '#d6ccb4' },
     });
     score.anchor.set(0.5);
-    score.position.set(0, 16);
+    score.position.set(0, -4);
+
+    const unlockNote = new PIXI.Text({
+      text: '',
+      style: { fontFamily: SANS, fontSize: 12, fontWeight: '600', fill: '#ffd778', letterSpacing: 0.6 },
+    });
+    unlockNote.anchor.set(0.5);
+    unlockNote.position.set(0, 28);
 
     const btn = new PIXI.Container();
-    btn.position.set(0, 72);
+    btn.position.set(-88, 82);
     btn.eventMode = 'static';
     btn.cursor = 'pointer';
     const btnBg = new PIXI.Graphics();
-    btnBg.roundRect(-84, -22, 168, 44, 22)
+    btnBg.roundRect(-78, -22, 156, 44, 22)
       .fill({ color: 0x163d2d, alpha: 0.98 })
       .stroke({ width: 1.8, color: 0xf2d991, alpha: 0.95 });
     const btnTxt = new PIXI.Text({
       text: '再弈一局',
-      style: { fontFamily: SERIF, fontSize: 17, fontWeight: '700', letterSpacing: 4, fill: '#fff3cf' },
+      style: { fontFamily: SERIF, fontSize: 16, fontWeight: '700', letterSpacing: 3, fill: '#fff3cf' },
     });
     btnTxt.anchor.set(0.5);
     btn.addChild(btnBg, btnTxt);
@@ -1313,12 +1383,33 @@ class MythsealStage {
     btn.on('pointerout', () => btn.scale.set(1.0));
     btn.on('pointertap', () => {
       this.audio.unlock();
-      this.startMatch(this.presetKey);
+      this.startMatch(this.presetKey, { encounter: this.activeEncounter });
     });
 
-    crest.addChild(plate, title, score, btn);
+    const mapBtn = new PIXI.Container();
+    mapBtn.position.set(88, 82);
+    mapBtn.eventMode = 'static';
+    mapBtn.cursor = 'pointer';
+    const mapBtnBg = new PIXI.Graphics();
+    mapBtnBg.roundRect(-78, -22, 156, 44, 22)
+      .fill({ color: 0x120e0b, alpha: 0.94 })
+      .stroke({ width: 1.5, color: 0xd9b36c, alpha: 0.72 });
+    const mapBtnTxt = new PIXI.Text({
+      text: '返回星圖',
+      style: { fontFamily: SERIF, fontSize: 16, fontWeight: '700', letterSpacing: 3, fill: '#f2d28a' },
+    });
+    mapBtnTxt.anchor.set(0.5);
+    mapBtn.addChild(mapBtnBg, mapBtnTxt);
+    mapBtn.on('pointerover', () => mapBtn.scale.set(1.06));
+    mapBtn.on('pointerout', () => mapBtn.scale.set(1.0));
+    mapBtn.on('pointertap', () => {
+      this.audio.unlock();
+      this.setMode('map');
+    });
+
+    crest.addChild(plate, title, score, unlockNote, btn, mapBtn);
     group.addChild(veil, crest);
-    return { group, veil, crest, plate, title, score, btnBg, btnTxt };
+    return { group, veil, crest, plate, title, score, unlockNote, btnBg, btnTxt, mapBtnBg, mapBtnTxt };
   }
 
   _bindDomControls() {
@@ -1460,10 +1551,15 @@ class MythsealStage {
         this.setMode(this.mode === 'pack' ? 'battle' : 'pack');
         return;
       }
+      if (e.key === 'w' || e.key === 'W') {
+        this.audio.unlock();
+        this.setMode(this.mode === 'map' ? 'battle' : 'map');
+        return;
+      }
       if (e.key === 'r' || e.key === 'R') {
         this.audio.unlock();
         if (this.mode === 'pack') this.packScene.prepareFreshPack();
-        else this.startMatch(this.presetKey);
+        else if (this.mode === 'battle') this.startMatch(this.presetKey, { encounter: this.activeEncounter });
         return;
       }
       if (e.key === 'c' || e.key === 'C') {
@@ -1477,6 +1573,10 @@ class MythsealStage {
       if (this.inspectedCard || this.binderOpen) return;
       if (this.mode === 'pack') {
         this.packScene.handleKey(e);
+        return;
+      }
+      if (this.mode === 'map') {
+        this.mapScene.handleKey(e);
         return;
       }
       if (this.phase === 'finished' && (e.key === 'Enter' || e.key === ' ')) {
@@ -1750,11 +1850,13 @@ class MythsealStage {
 
     this._syncCardTargets();
     if (this.packScene) this.packScene.relayout();
+    if (this.mapScene) this.mapScene.relayout();
   }
 
-  async startMatch(presetKey = 'westward') {
+  async startMatch(presetKey = 'westward', { encounter = null } = {}) {
     const seq = ++this.roundSeq;
     this.presetKey = PRESETS[presetKey] ? presetKey : 'westward';
+    this.activeEncounter = encounter;
     const preset = PRESETS[this.presetKey];
 
     this.phase = 'boot';
@@ -1778,11 +1880,15 @@ class MythsealStage {
     this.opponentCards = [];
     this.cardByKey.clear();
 
+    const oppDeck = encounter ? encounter.opponentDeck : preset.opponentDeck;
+    const oppName = encounter ? encounter.opponentName : preset.opponentTitle;
+    const oppPrints = encounter ? (encounter.opponentPrints || {}) : preset.opponentPrints;
+
     // Create genuine deterministic match via engine.mjs
     this.state = createMatch({
       deckIds: preset.playerDeck,
-      opponentDeckIds: preset.opponentDeck,
-      opponentName: preset.opponentTitle,
+      opponentDeckIds: oppDeck,
+      opponentName: oppName,
       mode: 'practice',
     });
     this.displayedPlayerHp = this.state.player.hp;
@@ -1792,7 +1898,7 @@ class MythsealStage {
     // Preload all WebP textures for both hands before spawning cards
     const printsToLoad = [
       ...this.state.player.hand.map((id) => getPrintForCard(id, this.preferredPrints[id] || preset.playerPrints[id])),
-      ...this.state.opponent.hand.map((id) => getPrintForCard(id, preset.opponentPrints[id])),
+      ...this.state.opponent.hand.map((id) => getPrintForCard(id, oppPrints[id])),
     ];
     await preloadPrintTextures(printsToLoad);
     if (seq !== this.roundSeq) return;
@@ -1823,10 +1929,11 @@ class MythsealStage {
       const card = getBattleCard(this.state, 'opponent', id);
       const entity = new CardEntity({
         card,
-        printId: preset.opponentPrints[id],
+        printId: oppPrints[id],
         side: 'opponent',
         slot,
         hasBonus: hasFactionBonus(this.state, 'opponent', id),
+        sleeve: this.sleeve,
       });
       entity.pillColor = this.palette.pillActiveFill;
       entity.setTarget({ x: -120, y: this.layout.enemyHandY - 40, scale: 0.35, rot: -0.35, lift: 0.5 });
@@ -2504,6 +2611,35 @@ class MythsealStage {
     this.finishOverlay.title.style.fill = color;
     this.finishOverlay.title.style.dropShadow.alpha = p.lightMode ? 0.12 : 0.9;
     this.finishOverlay.score.text = `我方生命 ${state.player.hp}  ·  對手生命 ${state.opponent.hp}`;
+
+    // Award campaign rewards & unlock realm Collectible Playmat + Card Sleeve on Victory!
+    let rewardLine = '';
+    if (state.winner === 'player') {
+      const enc = this.activeEncounter;
+      const gain = enc ? enc.rewardCoins : 60;
+      this.coins += gain;
+      const unlockedParts = [];
+      if (enc) {
+        this.clearedNodes.add(enc.id);
+        if (enc.matKey && STAGE_PALETTES[enc.matKey] && !this.ownedMats.has(enc.matKey)) {
+          this.ownedMats.add(enc.matKey);
+          this._saveOwnedMats();
+          unlockedParts.push(`「${STAGE_PALETTES[enc.matKey].shortTitle}」弈席`);
+        }
+        if (enc.sleeveKey && CARD_SLEEVES[enc.sleeveKey] && !this.ownedSleeves.has(enc.sleeveKey)) {
+          this.ownedSleeves.add(enc.sleeveKey);
+          this._saveOwnedSleeves();
+          unlockedParts.push(`「${CARD_SLEEVES[enc.sleeveKey].name}」卡背`);
+        }
+      }
+      this._saveProgress();
+      rewardLine = unlockedParts.length
+        ? `★ 解鎖 ${unlockedParts.join(' ＋ ')} · ＋${gain} 靈錢`
+        : `獲得 ＋${gain} 靈錢`;
+    } else {
+      rewardLine = this.activeEncounter ? `「${this.activeEncounter.title}」尚未破關，可調整仙丹分配再戰` : '';
+    }
+    this.finishOverlay.unlockNote.text = rewardLine;
     this.finishOverlay.group.visible = true;
     this.finishOverlay.crest.scale.set(0.6);
 
@@ -2720,9 +2856,11 @@ class MythsealStage {
       this.finishOverlay.crest.scale.set(ns);
     }
 
-    // 10. Update all physical cards + pack scene + inspect preview + VFX
+    // 10. Update active scene (World Map / Pack Opening / Battle) + inspect preview + VFX
     if (this.mode === 'pack') {
       this.packScene.update(dt, this.time);
+    } else if (this.mode === 'map') {
+      this.mapScene.update(dt, this.time);
     } else {
       for (const c of this.playerCards) c.update(dt, this.time);
       for (const c of this.opponentCards) c.update(dt, this.time);

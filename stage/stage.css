@@ -103,8 +103,40 @@ html, body {
   -webkit-backdrop-filter: blur(8px);
 }
 
-body[data-mode="pack"] .stage-deck-switch {
+body[data-mode="pack"] .stage-deck-switch,
+body[data-mode="map"] .stage-deck-switch {
   display: none;
+}
+
+body[data-mode="map"] #stage-rematch {
+  display: none;
+}
+
+.stage-coin-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--stage-ink);
+  border: 1px solid var(--stage-gold-border);
+  color: var(--stage-gold);
+  font-family: var(--stage-serif);
+  font-size: 12.5px;
+  letter-spacing: 0.8px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.stage-coin-pill i {
+  font-style: normal;
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.stage-coin-pill b {
+  font-weight: 700;
 }
 
 .stage-deck-switch button,
@@ -130,6 +162,11 @@ body[data-mode="pack"] .stage-deck-switch {
 .stage-pill-btn:hover,
 .stage-mat-btn:hover {
   color: var(--stage-text);
+}
+
+button:focus:not(:focus-visible),
+a:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .stage-deck-switch button.is-active,
@@ -647,6 +684,7 @@ body[data-light="true"] .mat-card {
   }
   .stage-pill-btn,
   .stage-mat-btn { height: 28px; padding: 0 7px; font-size: 9.5px; letter-spacing: 0.3px; }
+  .stage-coin-pill { display: none; }
   .stage-mat-btn { gap: 5px; }
   .mat-swatch-dot { width: 10px; height: 10px; }
   .mat-grid { grid-template-columns: 1fr; }
