@@ -12,7 +12,7 @@ import {
   validateDeck,
 } from '../engine.mjs';
 import { getInstanceLevel, MAX_CARD_XP } from '../collection.mjs';
-import { defaultPrintId } from '../printing-catalogue.mjs';
+import { defaultPrintId, getPrintForCard } from '../printing-catalogue.mjs';
 import {
   assertNotUntrustedClientSave,
   BATTLE_COINS_DRAW,
@@ -202,23 +202,28 @@ export class PostgresAuthoritativeLedger {
     });
   }
 
-  async grantEarnedAsset({ actorId, templateId, origin, idempotencyKey }) {
+  async grantEarnedAsset({ actorId, templateId, printingId = null, origin, idempotencyKey }) {
     getCard(templateId);
-    return this._executeIdempotent(actorId, idempotencyKey, { op: 'grantEarnedAsset', templateId, origin }, async (client, actor) => {
-      const acct = await client.query('SELECT user_id FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE', [actor]);
-      if (!acct.rows.length) throw new LedgerError('UNKNOWN_ACCOUNT', `Account not initialized: ${actor}`, 404);
-      const assetId = await this._nextId(client, 'asset_serial_seq', 'ms-asset');
-      const printingId = defaultPrintId(templateId);
-      const nowIso = this.nowFn().toISOString();
-      const provenance = [{ type: 'mint', to: actor, origin, at: nowIso }];
-      await client.query(
-        `INSERT INTO game_ledger.card_assets
-           (asset_id, template_id, printing_id, owner_id, custody, origin, provenance)
-         VALUES ($1, $2, $3, $4, 'owned', $5, $6::jsonb)`,
-        [assetId, templateId, printingId, actor, origin, JSON.stringify(provenance)],
-      );
-      return { assetId, templateId, printingId, custody: 'owned' };
-    });
+    const resolvedPrintId = printingId ? getPrintForCard(templateId, printingId).id : defaultPrintId(templateId);
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'grantEarnedAsset', templateId, printingId: resolvedPrintId, origin },
+      async (client, actor) => {
+        const acct = await client.query('SELECT user_id FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE', [actor]);
+        if (!acct.rows.length) throw new LedgerError('UNKNOWN_ACCOUNT', `Account not initialized: ${actor}`, 404);
+        const assetId = await this._nextId(client, 'asset_serial_seq', 'ms-asset');
+        const nowIso = this.nowFn().toISOString();
+        const provenance = [{ type: 'mint', to: actor, origin, at: nowIso }];
+        await client.query(
+          `INSERT INTO game_ledger.card_assets
+             (asset_id, template_id, printing_id, owner_id, custody, origin, provenance)
+           VALUES ($1, $2, $3, $4, 'owned', $5, $6::jsonb)`,
+          [assetId, templateId, resolvedPrintId, actor, origin, JSON.stringify(provenance)],
+        );
+        return { assetId, templateId, printingId: resolvedPrintId, custody: 'owned' };
+      },
+    );
   }
 
   async getAccountSnapshot(actorId) {

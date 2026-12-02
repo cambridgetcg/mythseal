@@ -42,3 +42,4 @@ print('Authoritative ledger SQL privilege wall & constraints passed.')
 PY
 
 node "$task_root/tools/verify-ledger-postgres.mjs"
+node "$task_root/tools/verify-market-postgres.mjs"

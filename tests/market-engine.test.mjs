@@ -91,30 +91,39 @@ test('T0 stalls enforce maturity, 5% coin sink, 24h re-list cooldown (playable i
   assert.equal(m.assets.get(wukong.assetId).custody, 'owned');
 });
 
-test('reciprocal wash-trade detection excludes A<->B ping-pong from honest reference median', () => {
+test('reciprocal wash-trade detection excludes BOTH legs of A<->B ping-pong from honest reference median', () => {
   const clock = makeClock();
   const m = new CrossPlatformMarket({ nowFn: clock.now });
   m.registerAccount({ accountId: 'a', handle: 'A', platform: 'ios', startingCoins: 2000, completedMatches: 5 });
   m.registerAccount({ accountId: 'b', handle: 'B', platform: 'steam', startingCoins: 2000, completedMatches: 5 });
-  const c = m.grantCard({ ownerId: 'a', templateId: 'wukong', printingId: 'wx01-005-aa1', xp: 200 });
+  m.registerAccount({ accountId: 'c', handle: 'C', platform: 'web', startingCoins: 2000, completedMatches: 5 });
+  m.registerAccount({ accountId: 'd', handle: 'D', platform: 'android', startingCoins: 2000, completedMatches: 5 });
 
-  const l1 = m.createListing({ actorId: 'a', assetId: c.assetId, priceCoins: 300 });
+  // Honest C->D trade establishes true 300-coin reference median.
+  const honestCard = m.grantCard({ ownerId: 'c', templateId: 'wukong', printingId: 'wx01-005-aa1', xp: 200 });
+  const lh = m.createListing({ actorId: 'c', assetId: honestCard.assetId, priceCoins: 300 });
+  const th = m.buyListing({ actorId: 'd', listingId: lh.listingId });
+  assert.equal(th.washFlag, false);
+
+  // Colluding pair A<->B opens at 1400 (first leg!) then ping-pongs back at 1500 after 25h.
+  const washCard = m.grantCard({ ownerId: 'a', templateId: 'wukong', printingId: 'wx01-005-aa1', xp: 200 });
+  const l1 = m.createListing({ actorId: 'a', assetId: washCard.assetId, priceCoins: 1400 });
   const t1 = m.buyListing({ actorId: 'b', listingId: l1.listingId });
   assert.equal(t1.washFlag, false);
 
   clock.advanceHours(25); // past 24h trade cooldown, still inside 72h wash window
-  const l2 = m.createListing({ actorId: 'b', assetId: c.assetId, priceCoins: 1500 });
+  const l2 = m.createListing({ actorId: 'b', assetId: washCard.assetId, priceCoins: 1500 });
   const t2 = m.buyListing({ actorId: 'a', listingId: l2.listingId });
   assert.equal(t2.washFlag, true);
 
-  // Reference median MUST ignore the 1500 wash trade and stay at 300!
+  // Symmetric 72h pair quarantine MUST exclude BOTH 1400 opening leg and 1500 return leg, keeping median at 300!
   const ref = m.getReferenceBand('wukong', 'aa');
   assert.deepEqual(ref, { count: 1, min: 300, median: 300, max: 300 });
 
   const audit = m.getEconomyAudit();
   assert.equal(audit.coinsConserved, true);
   assert.equal(audit.cardsConserved, true);
-  assert.equal(audit.washExcludedTrades, 1);
+  assert.equal(audit.washExcludedTrades, 2);
 });
 
 test('direct barter swaps (0% pure swap fee), competing offer escrow refunds, friend trade codes, and want board', () => {
@@ -208,6 +217,7 @@ test('ledger HTTP API exposes P2P market v2 endpoints and preview files stay str
   const market = new CrossPlatformMarket({ tradeCooldownMs: 0 });
   market.registerAccount({ accountId: 'a', handle: 'A', platform: 'ios', startingCoins: 400, completedMatches: 3 });
   market.registerAccount({ accountId: 'b', handle: 'B', platform: 'steam', startingCoins: 400, completedMatches: 3 });
+  market.registerAccount({ accountId: 'c', handle: 'C', platform: 'android', startingCoins: 400, completedMatches: 3 });
   const cA = market.grantCard({ ownerId: 'a', templateId: 'wukong', xp: 100 });
   const cB = market.grantCard({ ownerId: 'b', templateId: 'guanyu', xp: 120 });
 
@@ -246,6 +256,39 @@ test('ledger HTTP API exposes P2P market v2 endpoints and preview files stay str
   assert.equal(redRes.status, 200);
   assert.equal((await redRes.json()).platformPair, 'ios<->steam');
 
+  // Create Market v2 stall via HTTP, buy from third honest platform (Android -> non-reciprocal), verify reference band & want cancel refund.
+  const listRes = await post('/api/v1/ledger/market/listings', 'b', 'k-ml1', {
+    assetId: cA.assetId,
+    priceCoins: 200,
+    platform: 'steam',
+  });
+  assert.equal(listRes.status, 201);
+  const { listingId } = await listRes.json();
+
+  const buyRes = await post(`/api/v1/ledger/market/listings/${listingId}/buy`, 'c', 'k-mb1', { platform: 'android' });
+  assert.equal(buyRes.status, 200);
+  assert.equal((await buyRes.json()).feeBurned, 10);
+
+  const refRes = await handle(
+    new Request('https://mythseal.com/api/v1/ledger/market/reference/wukong', { headers: { 'x-actor': 'a' } }),
+    env,
+  );
+  assert.equal(refRes.status, 200);
+  assert.equal((await refRes.json()).band.median, 200);
+
+  const wantRes = await post('/api/v1/ledger/wants', 'a', 'k-w1', { templateId: 'guanyu', offerCoins: 100 });
+  assert.equal(wantRes.status, 201);
+  const { wantOrderId } = await wantRes.json();
+
+  const delWant = await handle(
+    new Request(`https://mythseal.com/api/v1/ledger/wants/${wantOrderId}`, {
+      method: 'DELETE',
+      headers: { origin: 'https://mythseal.com', 'x-actor': 'a', 'idempotency-key': 'k-wd1' },
+    }),
+    env,
+  );
+  assert.equal(delWant.status, 200);
+
   const ovRes = await handle(
     new Request('https://mythseal.com/api/v1/ledger/market/overview', { headers: { 'x-actor': 'a' } }),
     env,
@@ -253,10 +296,13 @@ test('ledger HTTP API exposes P2P market v2 endpoints and preview files stay str
   assert.equal(ovRes.status, 200);
   assert.equal((await ovRes.json()).audit.coinsConserved, true);
 
-  // Store-isolation guard: preview market files MUST stay in preview-assets.json only, NEVER PUBLIC_FILES.
+  // Store-isolation guard: preview & server market files MUST NEVER enter PUBLIC_FILES / dist/.
   const preview = JSON.parse(readFileSync(new URL('../hosting/preview-assets.json', import.meta.url), 'utf8'));
   for (const file of ['market-proto.html', 'market-proto.css', 'market-proto.mjs', 'market-core.mjs']) {
     assert.ok(preview.includes(file), `${file} must be in preview-assets.json`);
     assert.equal(PUBLIC_FILES.includes(file), false, `${file} must NEVER enter dist/ public-assets.json`);
+  }
+  for (const serverFile of ['server/market-postgres.mjs', 'tools/market-dev-server.mjs', 'tools/simulate-market-economy.mjs']) {
+    assert.equal(PUBLIC_FILES.includes(serverFile), false, `${serverFile} must NEVER enter dist/ public-assets.json`);
   }
 });
