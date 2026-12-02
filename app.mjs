@@ -15,6 +15,7 @@ import { gameHeaderMarkup, gameDockMarkup, lobbyMarkup, resolveNavigationMotion 
 import { mistGateArrivalMarkup, mistGateBattleMarkup, mistGateResonanceMarkup, mistGateResultMarkup, mistGateRevealMarkup, mistGateRuleMarkup } from './mist-gate-ui.mjs';
 import { guardianStyle, styleById, aiOptions } from './guardian-style.mjs';
 import { createExperienceController, detectPlatform } from './experience.mjs';
+import { createSanctuaryStage } from './sanctuary-stage.mjs';
 import { battleResourcesMarkup, battleClashMarkup, battleTableMarkup, battleConfrontationMarkup, battleLineupMarkup, revealPairMarkup, battleStatusMarkup, battleHintMarkup, battleCoachMarkup, COACH_SKIP_MARKUP, revealTipMarkup } from './battle-ui.mjs';
 import { createRoundPresentation, paintRoundResources, permittedAnnouncement, createPlanningView, createRevealView } from './battle-presentation.mjs';
 import { createAccountController as createAccountClient } from './account-client.mjs';
@@ -97,12 +98,13 @@ let match=null, encounter=null, selected=null, pills=0, fury=false, aiMove=null,
 let guardian=null;
 let lastRoundPresentation=null, battleEntering=false, pendingNavMotion=null;
 let sound=false, toastTimer, lastFocus=null, economyBusy=false;
-let experience, experienceReturn=null, packOpening=null;
+let experience, experienceReturn=null, packOpening=null, sanctuaryStage=null;
 const platformInfo=detectPlatform(window);
 document.body.dataset.shell=platformInfo.shell;
 document.body.dataset.os=platformInfo.os;
 document.body.dataset.input=platformInfo.input;
 experience=createExperienceController({storage:{getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)},document,window,onPreferencesChange:applyExperiencePreferences});
+sanctuaryStage=createSanctuaryStage({document,window,reducedMotion:()=>experience.reducedMotion(),getPreferences:()=>experience.getPreferences()});
 applyExperiencePreferences(experience.getPreferences());
 let recoveryDraft=null;
 // The care.upgrade request captured when the card page was painted; a click commits exactly this.
@@ -226,6 +228,7 @@ function applyExperiencePreferences(preferences) {
   document.body.dataset.pageHidden=String(document.hidden);
   packOpening?.syncPreferences();
   mapTravel?.syncPreferences();
+  sanctuaryStage?.syncPreferences();
   document.querySelectorAll('[data-action="sound"]').forEach(button=>{
     button.setAttribute('aria-pressed',String(sound));button.setAttribute('aria-label',`${sound?'關閉':'開啟'}音效`);button.textContent=sound?'♫':'♪';
   });
@@ -233,6 +236,9 @@ function applyExperiencePreferences(preferences) {
 function syncExperienceScene() {
   const preparing=modalKind==='preparation'||(modalKind==='experience-settings'&&experienceReturn?.kind==='preparation');
   experience.setScene((screen==='battle'&&isMistGate())||(preparing&&isMistGate(preparation)));
+  const worldId=screen==='world'?getWorldForNode(selectedNode)?.id:(encounter?.nodeId?getWorldForNode(encounter.nodeId)?.id:null);
+  const lowHp=screen==='battle'&&match?.player&&match?.opponent?Math.min(match.player.hp,match.opponent.hp):12;
+  sanctuaryStage?.setMood({screen,worldId,fury:screen==='battle'&&fury,lowHp,packMode:modalKind==='pack-receipt'?profile?.wx01?.receipt?.mode:null});
 }
 function syncProfile(next){
   // A serial being reassigned proves replacement even before its channel message.
@@ -825,6 +831,7 @@ function toast(message) {
 }
 function playTone(kind='select', options=null) {
   experience.cue(kind, options);
+  sanctuaryStage?.onCue(kind, options);
 }
 function closeModal({silent=false}={}) {
   const wasOpen=Boolean(overlay.firstElementChild);
@@ -950,10 +957,10 @@ function showPackReceipt(recovered=false) {
   modal(packReceiptMarkup(receipt,cardMarkup),'pack-modal',true,'pack-receipt');
   packOpening=createPackOpeningController({element:overlay.querySelector('.pack-opening'),receipt,
     reducedMotion:()=>experience.reducedMotion(),pace:()=>experience.getPreferences().pace,announce,window,document,
-    onOpen:()=>playTone('packUnseal'),
+    onOpen:()=>{sanctuaryStage?.setMood({packMode:receipt.mode});playTone('packUnseal',{mode:receipt.mode});},
     onReveal:entry=>{
       const print=cardPresentation(getCard(entry.cardId),{printId:entry.printId});
-      playTone(entry.rarity==='epic'||print.treatment!=='base'?'rarityEpic':entry.rarity==='rare'?'rarityRare':'rarityCommon');
+      playTone(entry.rarity==='epic'||print.treatment!=='base'?'rarityEpic':entry.rarity==='rare'?'rarityRare':'rarityCommon',{treatment:print.treatment});
     },
     onLayout:fitOverlay,revealElement:element=>viewport.revealElement(element)});
   if(recovered)packOpening.finish();else packOpening.open();
@@ -1501,6 +1508,7 @@ function resultModal({animate=false}={}) {
     <div class="result-effects"><div><h4>你的技能與共鳴</h4>${effectList('player')}</div><div><h4>對手的技能與共鳴</h4>${effectList('opponent')}</div></div>
     <div class="battle-reveal-footer"><div class="modal-actions"><button class="primary" data-action="next-round">${match.status==='finished'?'查看對局結果':'繼續 · 下一回合'} <span>→</span></button></div><div class="mist-reveal-controls battle-reveal-controls">${revealTeachingMarkup()}<button class="text-button" data-action="skip-reveal">直接看結果</button><button class="text-button" data-action="experience-settings">聲息與節奏</button></div></div>`,`result-modal battle-reveal${mist?' mist-reveal':''}`,false,'round-result',dialog=>experience.reveal(dialog,{animate:Boolean(animate&&presentation?.canAnimate),battle:true,onPhase:(phase,element)=>{
     paintRoundResources(element,presentation,phase);
+    if(phase==='impact')sanctuaryStage?.onBattleImpact({winner:r.winner,damage:r.damage,fury:r[r.winner].fury,factionColor:FACTIONS[r.cards[r.winner].faction]?.color||'#f0ca78'});
     if(phase==='complete'&&coach?.step==='reveal')nav.queue();
     if(phase==='recovery'&&presentation&&['player','opponent'].some(side=>presentation[side].hpRecovered>0||presentation[side].pillsRecovered>0))playTone('recovery');
   }}));
@@ -1821,7 +1829,7 @@ document.addEventListener('click', event=>{
   if(action==='pill-minus'||action==='pill-plus'){
     const max=match.player.pills-(fury?3:0);pills=Math.max(0,Math.min(max,pills+(action==='pill-plus'?1:-1)));updateMovePanel();playTone('pill',{step:pills});coachEvent('pills');return;
   }
-  if(action==='fury'){fury=!fury;pills=Math.min(pills,match.player.pills-(fury?3:0));updateMovePanel();playTone(fury?'fury':'select');coachEvent('fury');return;}
+  if(action==='fury'){fury=!fury;pills=Math.min(pills,match.player.pills-(fury?3:0));updateMovePanel();syncExperienceScene();playTone(fury?'fury':'select',{active:fury});coachEvent('fury');return;}
   if(action==='coach-skip')return endCoach('skipped');
   // 知道了 reads ④ as 繼續 does: it completes the coach, or hands over to an owed ②.
   if(action==='coach-done')return coachEvent('continue',coach?.owed&&match.status==='playing'?'下一回合，再說仙丹。':'新手指引完成。');

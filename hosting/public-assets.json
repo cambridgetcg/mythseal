@@ -112,5 +112,11 @@
   "expansion-ui.mjs",
   "expansion.css",
   "map-piece.mjs",
-  "map-piece.css"
+  "map-piece.css",
+  "motion-springs.mjs",
+  "sanctuary-webgl.mjs",
+  "sanctuary-fx.mjs",
+  "sanctuary-audio.mjs",
+  "sanctuary-stage.mjs",
+  "sanctuary-stage.css"
 ]

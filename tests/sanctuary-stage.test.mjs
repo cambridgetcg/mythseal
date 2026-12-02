@@ -1,0 +1,162 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  SPRING_PRESETS,
+  clamp,
+  computeFanPose,
+  computeMapCamera,
+  computePackRevealLayout,
+  computeTableLayout,
+  createCardBody,
+  createSpring,
+  dragVelocityTilt,
+  setCardTarget,
+  stepCardBody,
+  stepSpring,
+} from '../motion-springs.mjs';
+import {
+  PACK_MOODS,
+  REALM_MOODS,
+  createSanctuaryStage,
+  resolveStageMood,
+} from '../sanctuary-stage.mjs';
+
+test('motion-springs converges smoothly, respects reduced-motion snap, and clamps huge dt', () => {
+  const spring = createSpring(0);
+  spring.target = 100;
+  for (let i = 0; i < 120; i += 1) stepSpring(spring, 1 / 60, SPRING_PRESETS.hand);
+  assert.equal(spring.value, 100);
+  assert.equal(spring.velocity, 0);
+
+  const snapped = createSpring(12);
+  snapped.target = -48;
+  stepSpring(snapped, 1 / 60, { ...SPRING_PRESETS.hand, snap: true });
+  assert.equal(snapped.value, -48);
+
+  const paused = createSpring(0);
+  paused.target = 250;
+  stepSpring(paused, 12.0, SPRING_PRESETS.lunge);
+  assert.ok(Number.isFinite(paused.value) && Math.abs(paused.value) < 600);
+});
+
+test('motion-springs card body flip, drag tilt, and responsive layouts stay bounded across viewports', () => {
+  const body = createCardBody(10, 20, { flip: 180 });
+  setCardTarget(body, { x: 240, y: 180 });
+  assert.equal(body.flip.target, 180, 'omitting flip preserves face-down state');
+  setCardTarget(body, { flip: 0 });
+  for (let i = 0; i < 120; i += 1) stepCardBody(body, 1 / 60, SPRING_PRESETS.hand);
+  assert.equal(body.flip.value, 0);
+  assert.equal(body.x.value, 240);
+
+  const extreme = dragVelocityTilt(50000, -50000);
+  assert.deepEqual(extreme, { rot: 16, tiltY: 22, tiltX: 18 });
+  assert.equal(clamp(-5, 0, 10), 0);
+
+  for (const [label, w, h] of [['desktop', 1920, 1080], ['deck', 1280, 800], ['iphone', 390, 844]]) {
+    const table = computeTableLayout(w, h);
+    assert.ok(table.enemyFanY < table.centerY && table.centerY < table.playerFanY, `${label} battle order`);
+    const fanL = computeFanPose(table, 'player', 0, 4);
+    const fanR = computeFanPose(table, 'player', 3, 4);
+    assert.ok(Math.abs((fanL.x + fanR.x) / 2 - table.centerX) < 0.01, `${label} centered hand fan`);
+
+    const pack = computePackRevealLayout(w, h);
+    assert.equal(pack.slots.length, 3);
+    assert.ok(pack.slots[0].x - pack.cardW * 0.5 >= 4 && pack.slots[2].x + pack.cardW * 0.5 <= w - 4, `${label} pack fan`);
+
+    const map = computeMapCamera(w, h, { focusX: 18, focusY: 70, zoom: 1.25 });
+    assert.ok(map.mapW >= w && map.mapH >= h, `${label} map covers viewport`);
+    assert.ok(Math.abs(map.x) <= map.maxOffsetX + 0.001 && Math.abs(map.y) <= map.maxOffsetY + 0.001, `${label} map clamped`);
+  }
+});
+
+test('resolveStageMood maps screens, story realms, battle fury/danger, and pack rarity grades', () => {
+  const home = resolveStageMood({ screen: 'home' });
+  assert.equal(home.fury, false);
+  assert.equal(home.danger, 0);
+
+  for (const realmId of Object.keys(REALM_MOODS)) {
+    const world = resolveStageMood({ screen: 'world', worldId: realmId });
+    assert.equal(world.aura, REALM_MOODS[realmId].aura);
+    assert.deepEqual(world.tint, [...REALM_MOODS[realmId].tint]);
+  }
+
+  const battleCalm = resolveStageMood({ screen: 'battle', worldId: 'westward', fury: false, lowHp: 10 });
+  assert.equal(battleCalm.fury, false);
+  assert.equal(battleCalm.danger, 0);
+
+  const battleFuryDanger = resolveStageMood({ screen: 'battle', worldId: 'westward', fury: true, lowHp: 2 });
+  assert.equal(battleFuryDanger.fury, true);
+  assert.ok(battleFuryDanger.danger > 0.5, 'low HP triggers danger edge pulse');
+
+  for (const mode of Object.keys(PACK_MOODS)) {
+    const pack = resolveStageMood({ screen: 'market', packMode: mode });
+    assert.equal(pack.aura, PACK_MOODS[mode].aura);
+    assert.equal(pack.fury, mode === 'leader' || mode === 'god');
+  }
+});
+
+test('createSanctuaryStage stays inert without DOM and tears down cleanly when mounted', () => {
+  const inert = createSanctuaryStage({ document: null, window: null });
+  assert.equal(inert.mode, 'inert');
+  inert.setMood({ screen: 'battle', fury: true });
+  inert.onCue('commit');
+  inert.onBattleImpact({ winner: 'player', damage: 5, fury: true });
+  inert.onPackReveal({ treatment: 'treasure' });
+  inert.destroy();
+
+  // Minimal fake DOM to verify canvas mount, reduced-motion single-frame pause, and teardown
+  const appended = [];
+  const prepended = [];
+  const listeners = new Map();
+  const makeCanvas = () => ({
+    id: '',
+    width: 0,
+    height: 0,
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    getContext() { return null; },
+    remove() { this.removed = true; },
+  });
+  const doc = {
+    hidden: false,
+    body: {
+      prepend(el) { prepended.push(el); },
+      append(el) { appended.push(el); },
+    },
+    createElement(tag) { assert.equal(tag, 'canvas'); return makeCanvas(); },
+    addEventListener(type, fn) { listeners.set(`doc:${type}`, fn); },
+    removeEventListener(type) { listeners.delete(`doc:${type}`); },
+  };
+  let rafScheduled = 0;
+  const win = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    performance: { now: () => 1000 },
+    requestAnimationFrame() { rafScheduled += 1; return rafScheduled; },
+    cancelAnimationFrame() {},
+    addEventListener(type, fn) { listeners.set(`win:${type}`, fn); },
+    removeEventListener(type) { listeners.delete(`win:${type}`); },
+  };
+
+  const stage = createSanctuaryStage({
+    document: doc,
+    window: win,
+    reducedMotion: () => true,
+    getPreferences: () => ({ sound: false, effects: 0.6, ambience: 0.35 }),
+  });
+  assert.equal(prepended.length, 1);
+  assert.equal(prepended[0].id, 'sanctuary-webgl');
+  assert.equal(appended.length, 1);
+  assert.equal(appended[0].id, 'sanctuary-fx');
+  assert.equal(rafScheduled, 0, 'reduced-motion must not spin rAF loop at rest');
+
+  stage.setMood({ screen: 'battle', fury: true, lowHp: 3 });
+  stage.onCue('commit');
+  stage.onBattleImpact({ winner: 'player', damage: 6, fury: true });
+  stage.onPackReveal({ treatment: 'ink' });
+  stage.destroy();
+  assert.equal(prepended[0].removed, true);
+  assert.equal(appended[0].removed, true);
+  assert.equal(listeners.size, 0, 'destroy must remove every registered listener');
+});
