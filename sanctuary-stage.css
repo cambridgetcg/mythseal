@@ -1,0 +1,19 @@
+/* Path A+ Persistent Sanctuary WebGL2 Backdrop & Canvas2D FX Overlay */
+#sanctuary-webgl,
+#sanctuary-fx {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+#sanctuary-webgl {
+  z-index: -3;
+  opacity: 0.94;
+}
+
+#sanctuary-fx {
+  z-index: 950;
+}
