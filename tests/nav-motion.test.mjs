@@ -139,4 +139,19 @@ test('lobby sanctuary, Mist Gate ferry-keeper portrait, and pack rarity attribut
   };
   const packHtml = packReceiptMarkup(receipt, () => '<div class="card"></div>');
   assert.match(packHtml, /data-rarity="epic"/);
+
+  const { readFileSync } = await import('node:fs');
+  const indexHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(indexHtml, /property="og:image" content="https:\/\/mythseal\.com\/assets\/derived\/display\/scenes\/key-art\.webp"/);
+  assert.match(indexHtml, /name="twitter:card" content="summary_large_image"/);
+  const appSrc = readFileSync(new URL('../app.mjs', import.meta.url), 'utf8');
+  for (const asset of [
+    'assets/derived/display/scenes/key-art.webp',
+    'assets/derived/display/rules/cangfeng.webp',
+    'assets/derived/display/rules/juesheng.webp',
+    'assets/derived/display/rules/gongming.webp',
+    'assets/derived/display/rules/poju.webp',
+  ]) {
+    assert.ok(appSrc.includes(asset), `rulesModal wires ${asset}`);
+  }
 });

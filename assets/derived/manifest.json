@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "recipePath": "assets/derivatives.json",
-  "recipeSHA256": "0f1e7fb2893c59771a81329e5abadd98d209531c887f8827d7ffea4ef31bb173",
+  "recipeSHA256": "e44941aca9bc302ef42b9b76c44c2655e5b39eebc5afbcb1e2b2e79ab4a59efb",
   "profile": "all",
   "profiles": [
     "native",
@@ -15,23 +15,23 @@
       "native",
       "display"
     ],
-    "count": 69,
-    "sourceCount": 29,
-    "sourceTotalBytes": 83952589,
-    "derivedTotalBytes": 10464288,
-    "publicSourceBytes": 78469047,
-    "publicNativeBytes": 7240120,
-    "publicLiveBytes": 4867086,
-    "publicLiveCount": 40,
+    "count": 79,
+    "sourceCount": 34,
+    "sourceTotalBytes": 91692966,
+    "derivedTotalBytes": 10983682,
+    "publicSourceBytes": 86209424,
+    "publicNativeBytes": 7608984,
+    "publicLiveBytes": 5017616,
+    "publicLiveCount": 45,
     "byVariant": {
       "native": {
-        "count": 29,
-        "bytes": 7725432,
+        "count": 34,
+        "bytes": 8094296,
         "minSsimY": 0.9498
       },
       "display": {
-        "count": 23,
-        "bytes": 2448474,
+        "count": 28,
+        "bytes": 2599004,
         "minSsimY": 0.948
       },
       "thumb": {
@@ -339,6 +339,166 @@
       "budgetBytes": 220000,
       "withinBudget": true,
       "savingsPercent": 96.1
+    },
+    {
+      "source": "assets/scenes/key-art.png",
+      "sourceSHA256": "379c53969525dad4dbaee9af3a28d49581ed8a58f32d359923c815a26beceef4",
+      "sourceBytes": 1623001,
+      "sourceDims": {
+        "width": 1264,
+        "height": 848
+      },
+      "scope": "public",
+      "use": "key-art",
+      "profile": "native",
+      "variant": "native",
+      "targetWidth": null,
+      "grid": null,
+      "output": "assets/derived/native/scenes/key-art.webp",
+      "outputSHA256": "87821460bd4bd9c2c65a55d38fed515233e355efe9a9fe1b0f4b1f03753dd999",
+      "bytes": 77048,
+      "dims": {
+        "width": 1264,
+        "height": 848
+      },
+      "format": "webp",
+      "quality": 84,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.9352,
+      "ssimY": 0.9568,
+      "budgetBytes": 260000,
+      "withinBudget": true,
+      "savingsPercent": 95.3
+    },
+    {
+      "source": "assets/rules/cangfeng.png",
+      "sourceSHA256": "c612bee7212e1a9cada64db1584b243bd0f06d9d01c93d159d3f6d7f05a8eb52",
+      "sourceBytes": 1472833,
+      "sourceDims": {
+        "width": 1264,
+        "height": 848
+      },
+      "scope": "public",
+      "use": "vignette",
+      "profile": "native",
+      "variant": "native",
+      "targetWidth": null,
+      "grid": null,
+      "output": "assets/derived/native/rules/cangfeng.webp",
+      "outputSHA256": "e0ca487ebbdee778ce68a6a9b671cd1e96971fd42106188a47eb180591ff7dd7",
+      "bytes": 53640,
+      "dims": {
+        "width": 1264,
+        "height": 848
+      },
+      "format": "webp",
+      "quality": 84,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.9567,
+      "ssimY": 0.9735,
+      "budgetBytes": 220000,
+      "withinBudget": true,
+      "savingsPercent": 96.4
+    },
+    {
+      "source": "assets/rules/juesheng.png",
+      "sourceSHA256": "3fe8603838623cb5d68d68e20726926cf5ebb9da2fc80697f767da6ade5dfc34",
+      "sourceBytes": 1418352,
+      "sourceDims": {
+        "width": 1264,
+        "height": 848
+      },
+      "scope": "public",
+      "use": "vignette",
+      "profile": "native",
+      "variant": "native",
+      "targetWidth": null,
+      "grid": null,
+      "output": "assets/derived/native/rules/juesheng.webp",
+      "outputSHA256": "5dda19031a854774b5c241c7f1df1efec0bfc35ef9869bba8602564f4124a0c1",
+      "bytes": 60128,
+      "dims": {
+        "width": 1264,
+        "height": 848
+      },
+      "format": "webp",
+      "quality": 84,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.964,
+      "ssimY": 0.9828,
+      "budgetBytes": 220000,
+      "withinBudget": true,
+      "savingsPercent": 95.8
+    },
+    {
+      "source": "assets/rules/gongming.png",
+      "sourceSHA256": "929491783166700b555bc52697c866d75cd9ea325b0cfea3f433cb2fddbd0232",
+      "sourceBytes": 1714568,
+      "sourceDims": {
+        "width": 1264,
+        "height": 848
+      },
+      "scope": "public",
+      "use": "vignette",
+      "profile": "native",
+      "variant": "native",
+      "targetWidth": null,
+      "grid": null,
+      "output": "assets/derived/native/rules/gongming.webp",
+      "outputSHA256": "1aae43ef7d2bf87bf1886c3cbbbfa5959cf3b89ad55ce7e5c508243c7bcdcf0f",
+      "bytes": 109472,
+      "dims": {
+        "width": 1264,
+        "height": 848
+      },
+      "format": "webp",
+      "quality": 84,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.9373,
+      "ssimY": 0.9587,
+      "budgetBytes": 220000,
+      "withinBudget": true,
+      "savingsPercent": 93.6
+    },
+    {
+      "source": "assets/rules/poju.png",
+      "sourceSHA256": "7c766d4fc5b382eed57fbaa4b08958fa85abcd14f52fdcf1be5ab44ef99f6795",
+      "sourceBytes": 1511623,
+      "sourceDims": {
+        "width": 1264,
+        "height": 848
+      },
+      "scope": "public",
+      "use": "vignette",
+      "profile": "native",
+      "variant": "native",
+      "targetWidth": null,
+      "grid": null,
+      "output": "assets/derived/native/rules/poju.webp",
+      "outputSHA256": "cf5d164d2684469b92be037332bbe5ddbe0b9f04c8ebbf3fc94bb935d521868d",
+      "bytes": 68576,
+      "dims": {
+        "width": 1264,
+        "height": 848
+      },
+      "format": "webp",
+      "quality": 84,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.9303,
+      "ssimY": 0.9751,
+      "budgetBytes": 220000,
+      "withinBudget": true,
+      "savingsPercent": 95.5
     },
     {
       "source": "assets/wx01/base-yun.png",
@@ -1247,6 +1407,166 @@
       "budgetBytes": 46080,
       "withinBudget": true,
       "savingsPercent": 99.6
+    },
+    {
+      "source": "assets/scenes/key-art.png",
+      "sourceSHA256": "379c53969525dad4dbaee9af3a28d49581ed8a58f32d359923c815a26beceef4",
+      "sourceBytes": 1623001,
+      "sourceDims": {
+        "width": 1264,
+        "height": 848
+      },
+      "scope": "public",
+      "use": "key-art",
+      "profile": "display",
+      "variant": "display",
+      "targetWidth": 1120,
+      "grid": null,
+      "output": "assets/derived/display/scenes/key-art.webp",
+      "outputSHA256": "3c5eb11c86ddb63da7a06df788dae4a82c89079b6ce851bbe890e716015f8beb",
+      "bytes": 53504,
+      "dims": {
+        "width": 1120,
+        "height": 752
+      },
+      "format": "webp",
+      "quality": 84,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.9344,
+      "ssimY": 0.9558,
+      "budgetBytes": 160000,
+      "withinBudget": true,
+      "savingsPercent": 96.7
+    },
+    {
+      "source": "assets/rules/cangfeng.png",
+      "sourceSHA256": "c612bee7212e1a9cada64db1584b243bd0f06d9d01c93d159d3f6d7f05a8eb52",
+      "sourceBytes": 1472833,
+      "sourceDims": {
+        "width": 1264,
+        "height": 848
+      },
+      "scope": "public",
+      "use": "vignette",
+      "profile": "display",
+      "variant": "display",
+      "targetWidth": 640,
+      "grid": null,
+      "output": "assets/derived/display/rules/cangfeng.webp",
+      "outputSHA256": "c210811c7d2d99256234ec59e4babb61b1eb9d35851f8809a446df8d6773e7f9",
+      "bytes": 18362,
+      "dims": {
+        "width": 640,
+        "height": 430
+      },
+      "format": "webp",
+      "quality": 84,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.9639,
+      "ssimY": 0.9782,
+      "budgetBytes": 85000,
+      "withinBudget": true,
+      "savingsPercent": 98.8
+    },
+    {
+      "source": "assets/rules/juesheng.png",
+      "sourceSHA256": "3fe8603838623cb5d68d68e20726926cf5ebb9da2fc80697f767da6ade5dfc34",
+      "sourceBytes": 1418352,
+      "sourceDims": {
+        "width": 1264,
+        "height": 848
+      },
+      "scope": "public",
+      "use": "vignette",
+      "profile": "display",
+      "variant": "display",
+      "targetWidth": 640,
+      "grid": null,
+      "output": "assets/derived/display/rules/juesheng.webp",
+      "outputSHA256": "0d6b2d7154464b2d1a39ecfb8d63cb71a79170ee8beb39dd939dbebcb7ccb43d",
+      "bytes": 20232,
+      "dims": {
+        "width": 640,
+        "height": 430
+      },
+      "format": "webp",
+      "quality": 84,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.9663,
+      "ssimY": 0.983,
+      "budgetBytes": 85000,
+      "withinBudget": true,
+      "savingsPercent": 98.6
+    },
+    {
+      "source": "assets/rules/gongming.png",
+      "sourceSHA256": "929491783166700b555bc52697c866d75cd9ea325b0cfea3f433cb2fddbd0232",
+      "sourceBytes": 1714568,
+      "sourceDims": {
+        "width": 1264,
+        "height": 848
+      },
+      "scope": "public",
+      "use": "vignette",
+      "profile": "display",
+      "variant": "display",
+      "targetWidth": 640,
+      "grid": null,
+      "output": "assets/derived/display/rules/gongming.webp",
+      "outputSHA256": "c7476c81d1436e14244dafb3b9d113a273e2d53bbadc972ed2a588c44033584f",
+      "bytes": 33826,
+      "dims": {
+        "width": 640,
+        "height": 430
+      },
+      "format": "webp",
+      "quality": 84,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.954,
+      "ssimY": 0.9708,
+      "budgetBytes": 85000,
+      "withinBudget": true,
+      "savingsPercent": 98
+    },
+    {
+      "source": "assets/rules/poju.png",
+      "sourceSHA256": "7c766d4fc5b382eed57fbaa4b08958fa85abcd14f52fdcf1be5ab44ef99f6795",
+      "sourceBytes": 1511623,
+      "sourceDims": {
+        "width": 1264,
+        "height": 848
+      },
+      "scope": "public",
+      "use": "vignette",
+      "profile": "display",
+      "variant": "display",
+      "targetWidth": 640,
+      "grid": null,
+      "output": "assets/derived/display/rules/poju.webp",
+      "outputSHA256": "6b90ca32cd132495691b74804c5c8faa9e23ab0980f81b6f196ef28643d11fee",
+      "bytes": 24606,
+      "dims": {
+        "width": 640,
+        "height": 430
+      },
+      "format": "webp",
+      "quality": 84,
+      "alphaQuality": 90,
+      "encoder": "cwebp 1.6.0",
+      "metadataStripped": true,
+      "ssimRgb24": 0.9338,
+      "ssimY": 0.9774,
+      "budgetBytes": 85000,
+      "withinBudget": true,
+      "savingsPercent": 98.4
     },
     {
       "source": "assets/wx01/tang-aa.png",

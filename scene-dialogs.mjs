@@ -85,7 +85,7 @@ function preparation(anchor) {
 function rules(anchor) {
   heading(anchor); fixedActions(anchor);
   const rules = anchor.querySelector('.rules-grid'), note = anchor.querySelector('.rules-note');
-  // T1 (docs/TUTORIAL-T1.md §3): the intro is the list's first item, so paging absorbs the tab row.
+  // T1 (docs/TUTORIAL-T1.md §3): the intro (with K-01 key art) is the list's first item, so paging absorbs the tab row.
   const intro = children(anchor).filter(node => node.tagName === 'P' && !node.matches('.rules-privacy'));
   rules.prepend(...intro); if (note) rules.append(note);
   const privacy = anchor.querySelector(':scope > .rules-privacy'); if (privacy) rules.append(privacy);
