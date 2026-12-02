@@ -86,6 +86,9 @@ export class CrossPlatformMarket {
     this.wantSerial = 0;
     this.friendCodeSerial = 0;
     this.tradeSerial = 0;
+    this.alertSerial = 0;
+    this.eventSerial = 0;
+    this.sealSerial = 0;
 
     this.mintedCoinsTotal = 0;
     this.escrowedCoinsTotal = 0;
@@ -97,9 +100,94 @@ export class CrossPlatformMarket {
     this.barters = new Map();
     this.wants = new Map();
     this.friendCodes = new Map(); // code -> record
+    this.alerts = new Map(); // alertId -> price alert record
+    this.events = []; // append-only notification events
+    this.subscribers = new Set(); // live push listeners (SSE / UI)
+    this.sealedCollectibles = new Map(); // assetId -> Base Sepolia seal preview receipt
     this.tradeHistory = [];
     this._pairTradeTimes = new Map(); // `${sellerId}|${buyerId}` -> number[] (epoch ms)
     this.receipts = new Map(); // `${actorId}:${idempotencyKey}` -> { hash, response }
+  }
+
+  /** Registers a real-time market event listener (used by SSE dev server & live UI). */
+  subscribe(listener) {
+    if (typeof listener !== 'function') throw new TypeError('listener must be a function');
+    this.subscribers.add(listener);
+    return () => this.subscribers.delete(listener);
+  }
+
+  _emitEvent({
+    recipientId,
+    actorId = null,
+    eventType,
+    listingId = null,
+    barterId = null,
+    wantOrderId = null,
+    friendCode = null,
+    alertId = null,
+    assetId = null,
+    title,
+    payload = {},
+  }) {
+    const ev = {
+      eventId: ++this.eventSerial,
+      recipientId,
+      actorId,
+      eventType,
+      listingId,
+      barterId,
+      wantOrderId,
+      friendCode,
+      alertId,
+      assetId,
+      title: String(title ?? eventType).slice(0, 140),
+      payload: structuredClone(payload),
+      readAt: null,
+      createdAt: this._nowIso(),
+    };
+    this.events.push(ev);
+    for (const fn of this.subscribers) {
+      try {
+        fn(structuredClone(ev));
+      } catch {}
+    }
+    return ev;
+  }
+
+  _triggerMatchingAlerts(listing, asset) {
+    const card = getCard(asset.templateId);
+    let triggered = 0;
+    for (const alert of this.alerts.values()) {
+      if (alert.status !== 'active') continue;
+      if (alert.accountId === listing.sellerId) continue;
+      if (alert.templateId !== asset.templateId) continue;
+      if (alert.treatment && alert.treatment !== asset.treatment) continue;
+      if (asset.level < alert.minLevel) continue;
+      if (listing.priceCoins > alert.maxPriceCoins) continue;
+
+      alert.status = 'triggered';
+      alert.triggeredListingId = listing.listingId;
+      alert.triggeredAt = this._nowIso();
+      triggered++;
+      this._emitEvent({
+        recipientId: alert.accountId,
+        actorId: listing.sellerId,
+        eventType: 'price_alert_triggered',
+        listingId: listing.listingId,
+        alertId: alert.alertId,
+        assetId: asset.assetId,
+        title: `到價提醒：${card.name} Lv.${asset.level} 以 ${listing.priceCoins} 靈幣上架（≤ ${alert.maxPriceCoins}）`,
+        payload: {
+          templateId: asset.templateId,
+          treatment: asset.treatment,
+          level: asset.level,
+          priceCoins: listing.priceCoins,
+          maxPriceCoins: alert.maxPriceCoins,
+          sellerPlatform: listing.sellerPlatform,
+        },
+      });
+    }
+    return triggered;
   }
 
   _nowMs() {
@@ -369,6 +457,7 @@ export class CrossPlatformMarket {
           filledAt: null,
         };
         this.listings.set(listingId, listing);
+        this._triggerMatchingAlerts(listing, asset);
         return structuredClone(listing);
       },
     );
@@ -460,6 +549,21 @@ export class CrossPlatformMarket {
         at,
       };
       this._recordTrade(record);
+      this._emitEvent({
+        recipientId: seller.accountId,
+        actorId: buyer.accountId,
+        eventType: 'stall_sold',
+        listingId,
+        assetId: asset.assetId,
+        title: `${getCard(asset.templateId).name} 售出！實得 ${listing.sellerNetCoins} 靈幣（${listing.sellerPlatform}->${platform}）`,
+        payload: {
+          priceCoins: listing.priceCoins,
+          feeBurned: listing.feeCoins,
+          sellerNetCoins: listing.sellerNetCoins,
+          buyerHandle: buyer.handle,
+          platformPair: record.platformPair,
+        },
+      });
       return structuredClone(record);
     });
   }
@@ -531,6 +635,22 @@ export class CrossPlatformMarket {
           expiresAt: new Date(this._nowMs() + durationHours * 3600 * 1000).toISOString(),
         };
         this.barters.set(barterId, offer);
+        const targetAsset = this.assets.get(listing.assetId);
+        this._emitEvent({
+          recipientId: listing.sellerId,
+          actorId,
+          eventType: 'barter_received',
+          listingId,
+          barterId,
+          assetId: listing.assetId,
+          title: `收到 ${proposer.handle}（${proposer.platform}）對 ${getCard(targetAsset.templateId).name} 的以契易契提案`,
+          payload: {
+            proposerHandle: proposer.handle,
+            proposerPlatform: proposer.platform,
+            offeredCount: offeredAssetIds.length,
+            offeredCoins,
+          },
+        });
         return structuredClone(offer);
       },
     );
@@ -655,6 +775,16 @@ export class CrossPlatformMarket {
         at,
       };
       this._recordTrade(record);
+      this._emitEvent({
+        recipientId: proposer.accountId,
+        actorId: seller.accountId,
+        eventType: 'barter_accepted',
+        listingId: listing.listingId,
+        barterId,
+        assetId: targetAsset.assetId,
+        title: `以契易契成交！已換得 ${getCard(targetAsset.templateId).name} Lv.${targetAsset.level}（${record.platformPair}）`,
+        payload: { sellerHandle: seller.handle, platformPair: record.platformPair, priceCoins: offer.offeredCoins },
+      });
       return structuredClone(record);
     });
   }
@@ -666,6 +796,16 @@ export class CrossPlatformMarket {
       if (offer.sellerId !== actorId) throw new MarketError('FORBIDDEN', 'Only the seller can decline.', 403);
       if (offer.status !== 'open') throw new MarketError('BARTER_NOT_OPEN', `Barter offer is ${offer.status}.`, 409);
       this._releaseBarterEscrow(offer, 'declined');
+      this._emitEvent({
+        recipientId: offer.proposerId,
+        actorId,
+        eventType: 'barter_declined',
+        listingId: offer.listingId,
+        barterId,
+        assetId: offer.targetAssetId,
+        title: `你的以契易契提案已被婉拒，託管卡牌與 ${offer.offeredCoins} 靈幣已全額退還`,
+        payload: { refundedCoins: offer.offeredCoins, refundedAssetIds: offer.offeredAssetIds },
+      });
       return structuredClone(offer);
     });
   }
@@ -847,6 +987,15 @@ export class CrossPlatformMarket {
           at,
         };
         this._recordTrade(record);
+        this._emitEvent({
+          recipientId: creator.accountId,
+          actorId: redeemer.accountId,
+          eventType: 'friend_code_redeemed',
+          friendCode: normalized,
+          assetId: fc.offeredAssetIds[0],
+          title: `契書暗號 ${normalized} 已由 ${redeemer.handle}（${redeemer.platform}）0% 契稅完成互換`,
+          payload: { redeemerHandle: redeemer.handle, platformPair: record.platformPair },
+        });
         return structuredClone(record);
       },
     );
@@ -1005,7 +1154,204 @@ export class CrossPlatformMarket {
         at,
       };
       this._recordTrade(record);
+      this._emitEvent({
+        recipientId: seeker.accountId,
+        actorId: seller.accountId,
+        eventType: 'want_fulfilled',
+        wantOrderId,
+        assetId: asset.assetId,
+        title: `求購懸賞成交！收到 ${seller.handle} 交付的 ${getCard(asset.templateId).name} Lv.${asset.level}`,
+        payload: { sellerHandle: seller.handle, platformPair: record.platformPair, priceCoins: order.offerCoins },
+      });
       return structuredClone(record);
+    });
+  }
+
+  /** 4. Real-Time Price-Watch Alerts & Notification Inbox. */
+  createPriceAlert({
+    actorId,
+    templateId,
+    treatment = null,
+    minLevel = 1,
+    maxPriceCoins,
+    idempotencyKey,
+  }) {
+    return this._idempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'createPriceAlert', templateId, treatment, minLevel, maxPriceCoins },
+      () => {
+        this._requireAccount(actorId);
+        getCard(templateId);
+        if (treatment && !['base', 'aa', 'leader', 'ink', 'treasure'].includes(treatment)) {
+          throw new MarketError('INVALID_TREATMENT', `Unknown treatment: ${treatment}`);
+        }
+        if (!Number.isInteger(minLevel) || minLevel < 1 || minLevel > 5) {
+          throw new MarketError('INVALID_LEVEL', 'minLevel must be an integer 1..5.');
+        }
+        if (!Number.isInteger(maxPriceCoins) || maxPriceCoins < MIN_LISTING_PRICE || maxPriceCoins > MAX_LISTING_PRICE) {
+          throw new MarketError('INVALID_PRICE', `maxPriceCoins must be ${MIN_LISTING_PRICE}..${MAX_LISTING_PRICE}.`);
+        }
+        const alertId = `ms-alert-${String(++this.alertSerial).padStart(6, '0')}`;
+        const alert = {
+          alertId,
+          accountId: actorId,
+          templateId,
+          treatment,
+          minLevel,
+          maxPriceCoins,
+          status: 'active',
+          triggeredListingId: null,
+          triggeredAt: null,
+          createdAt: this._nowIso(),
+        };
+        this.alerts.set(alertId, alert);
+        return structuredClone(alert);
+      },
+    );
+  }
+
+  cancelPriceAlert({ actorId, alertId, idempotencyKey }) {
+    return this._idempotent(actorId, idempotencyKey, { op: 'cancelPriceAlert', alertId }, () => {
+      const alert = this.alerts.get(alertId);
+      if (!alert) throw new MarketError('UNKNOWN_ALERT', `Unknown alert ${alertId}`, 404);
+      if (alert.accountId !== actorId) throw new MarketError('FORBIDDEN', 'Only the alert owner may cancel.', 403);
+      if (alert.status !== 'active') throw new MarketError('ALERT_NOT_ACTIVE', `Alert is ${alert.status}.`, 409);
+      alert.status = 'cancelled';
+      return structuredClone(alert);
+    });
+  }
+
+  getPriceAlerts(actorId) {
+    this._requireAccount(actorId);
+    return [...this.alerts.values()]
+      .filter(a => a.accountId === actorId)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .map(a => structuredClone(a));
+  }
+
+  getNotifications(actorId, { sinceEventId = 0, unreadOnly = false, limit = 50 } = {}) {
+    this._requireAccount(actorId);
+    const floor = Number(sinceEventId) || 0;
+    const cap = Math.max(1, Math.min(100, Number(limit) || 50));
+    const items = this.events
+      .filter(
+        ev =>
+          ev.recipientId === actorId &&
+          ev.eventId > floor &&
+          (!unreadOnly || ev.readAt === null),
+      )
+      .slice(-cap)
+      .reverse()
+      .map(ev => structuredClone(ev));
+    const unreadCount = this.getUnreadCount(actorId);
+    return { items, unreadCount };
+  }
+
+  getUnreadCount(actorId) {
+    let count = 0;
+    for (const ev of this.events) {
+      if (ev.recipientId === actorId && ev.readAt === null) count++;
+    }
+    return count;
+  }
+
+  markNotificationsRead({ actorId, upToEventId = null }) {
+    this._requireAccount(actorId);
+    const at = this._nowIso();
+    const limit = upToEventId == null ? Infinity : Number(upToEventId);
+    let updated = 0;
+    for (const ev of this.events) {
+      if (ev.recipientId === actorId && ev.readAt === null && ev.eventId <= limit) {
+        ev.readAt = at;
+        updated++;
+      }
+    }
+    return { updated, unreadCount: this.getUnreadCount(actorId) };
+  }
+
+  /** 5. Web-Only Collectible Wallet Link & One-Way Seal (Base Sepolia 84532 preview).
+   *  Strictly rejected for iOS / Android / Steam personas so native clients never touch Web3. */
+  linkWebWallet({ actorId, address }) {
+    const acct = this._requireAccount(actorId);
+    if (acct.platform !== 'web') {
+      throw new MarketError(
+        'WEB_ONLY_SEAL_FORBIDDEN',
+        'Wallet linking and on-chain sealing are strictly Web-only (forbidden on iOS, Android, and Steam).',
+        403,
+      );
+    }
+    const clean = String(address ?? '').trim();
+    if (!/^0x[0-9a-fA-F]{40}$/.test(clean)) {
+      throw new MarketError('INVALID_WALLET', 'Wallet address must be a valid 20-byte 0x hex address.', 400);
+    }
+    acct.linkedWallet = clean;
+    return { accountId: acct.accountId, linkedWallet: clean, chainId: 84532, method: 'siwe-preview' };
+  }
+
+  sealAssetToCollectible({
+    actorId,
+    assetId,
+    editionId = 'pilot-sepolia-wukong-v1',
+    idempotencyKey,
+  }) {
+    return this._idempotent(actorId, idempotencyKey, { op: 'sealAsset', assetId, editionId }, () => {
+      const acct = this._requireAccount(actorId);
+      if (acct.platform !== 'web') {
+        throw new MarketError(
+          'WEB_ONLY_SEAL_FORBIDDEN',
+          'One-way collectible sealing is strictly Web-only (stripped from iOS, Android, and Steam).',
+          403,
+        );
+      }
+      if (!acct.linkedWallet) {
+        throw new MarketError('WALLET_NOT_LINKED', 'Link a verified SIWE wallet on Web before sealing.', 409);
+      }
+      const asset = this._assertTradableAsset(acct, assetId);
+      const sealNum = ++this.sealSerial;
+      const collectibleAssetId = `ms-collectible-${String(sealNum).padStart(6, '0')}`;
+      const at = this._nowIso();
+
+      asset.custody = 'sealed';
+      asset.revision += 1;
+      asset.provenance.push({
+        type: 'sealed-to-base-sepolia',
+        collectibleAssetId,
+        editionId,
+        recipientWallet: acct.linkedWallet,
+        chainId: 84532,
+        toHandle: acct.handle,
+        platform: 'web',
+        xp: asset.xp,
+        level: asset.level,
+        at,
+      });
+
+      const receipt = {
+        collectibleAssetId,
+        sourceAssetId: asset.assetId,
+        templateId: asset.templateId,
+        printingId: asset.printingId,
+        editionId,
+        chainId: 84532,
+        network: 'base-sepolia',
+        contract: 'MythsealCardsV1',
+        recipientWallet: acct.linkedWallet,
+        preservedXp: asset.xp,
+        preservedLevel: asset.level,
+        exitedMobileAndSteamPools: true,
+        sealedAt: at,
+      };
+      this.sealedCollectibles.set(asset.assetId, receipt);
+      this._emitEvent({
+        recipientId: acct.accountId,
+        actorId: acct.accountId,
+        eventType: 'asset_sealed',
+        assetId: asset.assetId,
+        title: `網頁端封印完成：${getCard(asset.templateId).name} Lv.${asset.level} 已單向封印為 ${collectibleAssetId}（Base Sepolia）`,
+        payload: receipt,
+      });
+      return structuredClone(receipt);
     });
   }
 

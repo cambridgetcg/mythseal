@@ -103,11 +103,11 @@ async function buildBackend() {
   const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 6 });
   const ledger = new PostgresAuthoritativeLedger({ pool, useGameApiRole: true });
   const market = new PostgresMarketEngine({ pool, useGameApiRole: true });
-  return { backend: 'postgres', ledger, market, close: () => pool.end() };
+  return { backend: 'postgres', ledger, market, pool, close: () => pool.end() };
 }
 
 export async function startMarketDevServer({ port = PORT } = {}) {
-  const { backend, ledger, market, close } = await buildBackend();
+  const { backend, ledger, market, pool = null, close } = await buildBackend();
   const origin = `http://${HOST}:${port}`;
   const env = {
     LEDGER_ENABLED: 'true',
@@ -123,6 +123,34 @@ export async function startMarketDevServer({ port = PORT } = {}) {
     },
   });
 
+  // Real-time SSE client registry (backed by CrossPlatformMarket.subscribe or Postgres LISTEN).
+  const sseClients = new Set(); // { res, actorId }
+  let unsubscribeMem = null;
+  let pgListenClient = null;
+  const broadcastEvent = ev => {
+    const line = `event: market_event\ndata: ${JSON.stringify(ev)}\n\n`;
+    for (const sub of sseClients) {
+      if (!sub.actorId || sub.actorId === ev.recipientId) {
+        try {
+          sub.res.write(line);
+        } catch {}
+      }
+    }
+  };
+  if (typeof market.subscribe === 'function') {
+    unsubscribeMem = market.subscribe(broadcastEvent);
+  } else if (pool) {
+    pgListenClient = await pool.connect();
+    await pgListenClient.query('LISTEN mythseal_market_events');
+    pgListenClient.on('notification', msg => {
+      if (msg.channel === 'mythseal_market_events' && msg.payload) {
+        try {
+          broadcastEvent(JSON.parse(msg.payload));
+        } catch {}
+      }
+    });
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', origin);
@@ -134,7 +162,33 @@ export async function startMarketDevServer({ port = PORT } = {}) {
       if (url.pathname === '/api/v1/dev/health') {
         const audit = await market.getEconomyAudit();
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify({ ok: true, backend, origin, audit }));
+        res.end(JSON.stringify({ ok: true, backend, origin, sse: true, audit }));
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/api/v1/ledger/market/stream') {
+        const actorId = (req.headers['x-dev-actor'] || url.searchParams.get('actor') || '').toString().trim();
+        if (!actorId) {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: { code: 'UNAUTHORIZED', message: 'Provide actor query param or x-dev-actor header.' } }));
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-store, no-transform',
+          Connection: 'keep-alive',
+        });
+        const client = { res, actorId };
+        sseClients.add(client);
+        res.write(`event: ready\ndata: ${JSON.stringify({ actorId, backend })}\n\n`);
+        const hb = setInterval(() => {
+          try {
+            res.write(`: heartbeat ${Date.now()}\n\n`);
+          } catch {}
+        }, 25_000);
+        req.on('close', () => {
+          clearInterval(hb);
+          sseClients.delete(client);
+        });
         return;
       }
       if (url.pathname.startsWith('/api/v1/ledger/')) {
@@ -192,6 +246,17 @@ export async function startMarketDevServer({ port = PORT } = {}) {
     origin,
     backend,
     async stop() {
+      for (const sub of sseClients) {
+        try {
+          sub.res.end();
+        } catch {}
+      }
+      sseClients.clear();
+      if (unsubscribeMem) unsubscribeMem();
+      if (pgListenClient) {
+        await pgListenClient.query('UNLISTEN mythseal_market_events').catch(() => {});
+        pgListenClient.release();
+      }
       await new Promise(resolve => server.close(resolve));
       await close();
     },

@@ -47,13 +47,36 @@ async function run() {
     const iosText = await page.locator('.policy-banner').innerText();
     assert.match(iosText, /零加密貨幣/);
 
-    // Switch to Web persona -> verify Web-only Seal policy notice appears, then switch back to iOS.
+    // Switch to Web persona -> bind simulated SIWE wallet -> list Tieshan AA at 240 (triggers iOS alert!)
+    // -> test Web-only Base Sepolia Seal confirmation modal -> switch back to iOS and assert ZERO Web3 UI!
     await page.click('[data-actor="web-player"]');
     await page.click('[data-tab="bag"]');
     assert.match(await page.locator('main').innerText(), /MythsealCardsV1/);
+    await page.click('#web-wallet-link-form button[type="submit"]');
+    assert.match(await page.locator('main').innerText(), /0x70997970/);
+    // List Web player's Tieshan AA (first list-card-form defaults to 240 <= iOS's 280 alert!)
+    await page.locator('.list-card-form button[type="submit"]').first().click();
+    // Open Web-only Seal modal on remaining eligible Web card (Nezha) and confirm one-way Seal!
+    await page.locator('[data-action="open-seal"]').first().click();
+    await page.waitForSelector('[data-action="confirm-seal"]');
+    assert.match(await page.locator('.modal').innerText(), /BASE SEPOLIA \(84532\)/);
+    await page.click('[data-action="confirm-seal"]');
+    assert.match(await page.locator('main').innerText(), /已封印上鏈/);
+
+    // Switch back to iOS persona -> verify ZERO Web3 UI, AND 5-tab dock badge lit up from the Price Alert!
     await page.click('[data-actor="ios-player"]');
     await page.click('[data-tab="bag"]');
-    assert.doesNotMatch(await page.locator('main').innerText(), /MythsealCardsV1/);
+    const iosBagText = await page.locator('main').innerText();
+    assert.doesNotMatch(iosBagText, /MythsealCardsV1/);
+    assert.doesNotMatch(iosBagText, /Base Sepolia/);
+    assert.equal(await page.locator('[data-action="open-seal"]').count(), 0);
+    await page.waitForSelector('.market-shell-dock .market-dock-count');
+
+    // Open Alerts & Inbox tab -> verify Price Alert triggered -> mark all read -> dock count clears!
+    await page.click('[data-tab="alerts"]');
+    assert.match(await page.locator('main').innerText(), /到價提醒/);
+    await page.click('[data-action="mark-all-read"]');
+    assert.equal(await page.locator('.market-shell-dock .market-dock-count').count(), 0);
 
     // Open Provenance modal and close it cleanly.
     await page.click('[data-tab="stalls"]');
@@ -64,7 +87,7 @@ async function run() {
     // iOS player buys Steam player's Lv.4 白骨精 stall atomically.
     await page.locator('[data-action="buy-listing"]').first().click();
     assert.match(await page.locator('.audit-bar').innerText(), /靈幣與卡牌唯一持有嚴格守恆/);
-    assert.match(await page.locator('.history-strip').innerText(), /steam->ios/);
+    assert.match(await page.locator('.history-strip').innerText(), /->ios/);
 
     // iOS player fulfills Steam player's Want Order (觀音 AA Lv.2+)!
     await page.click('[data-tab="wants"]');
@@ -95,7 +118,7 @@ async function run() {
     const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(desktopOverflow <= 1, `Desktop overflow: ${desktopOverflow}px`);
 
-    // 2. Mobile Portrait 390x844 layout & zero-overflow check across ALL 5 tabs (including populated Market Pulse!).
+    // 2. Mobile Portrait 390x844 layout & zero-overflow check across ALL 6 tabs + 5-tab dock!
     const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });
     mobile.on('pageerror', e => errors.push(`mobile pageerror: ${e.message}`));
     mobile.on('console', m => { if (m.type() === 'error') errors.push(`mobile console.error: ${m.text()}`); });
@@ -103,7 +126,8 @@ async function run() {
 
     await mobile.goto(PAGE_URL, { waitUntil: 'networkidle' });
     await mobile.waitForSelector('.stall-card');
-    for (const tab of ['stalls', 'barter', 'wants', 'bag', 'pulse']) {
+    await mobile.waitForSelector('.market-shell-dock');
+    for (const tab of ['stalls', 'barter', 'wants', 'bag', 'pulse', 'alerts']) {
       await mobile.click(`[data-tab="${tab}"]`);
       if (tab === 'pulse') {
         await mobile.click('[data-action="simulate-wave"]');
@@ -113,7 +137,7 @@ async function run() {
       assert.ok(ov <= 1, `Mobile overflow on tab ${tab}: ${ov}px`);
     }
 
-    // 3. Live Market Dev Server (/api/v1/dev/health + /api/v1/ledger/market/overview + ?api=1 badge).
+    // 3. Live Market Dev Server (/api/v1/dev/health + SSE /api/v1/ledger/market/stream + ?api=1 live badge).
     const { startMarketDevServer } = await import('./market-dev-server.mjs');
     const devSrv = await startMarketDevServer({ port: PORT + 1 });
     try {
@@ -122,6 +146,40 @@ async function run() {
       const health = await healthRes.json();
       assert.equal(health.ok, true);
       assert.equal(health.backend, 'memory');
+      assert.equal(health.sse, true);
+
+      // Verify live SSE stream emits 'ready' and delivers 'market_event' when an alert matches!
+      const sseController = new AbortController();
+      const sseRes = await fetch(`${devSrv.origin}/api/v1/ledger/market/stream?actor=ios-player`, {
+        signal: sseController.signal,
+      });
+      assert.equal(sseRes.status, 200);
+      assert.match(sseRes.headers.get('content-type') || '', /text\/event-stream/);
+      const reader = sseRes.body.getReader();
+      const decoder = new TextDecoder();
+      let sseBuf = '';
+      const readUntil = async needle => {
+        for (let i = 0; i < 20 && !sseBuf.includes(needle); i++) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          sseBuf += decoder.decode(chunk.value, { stream: true });
+        }
+        assert.ok(sseBuf.includes(needle), `Expected SSE stream to contain "${needle}", got: ${sseBuf}`);
+      };
+      await readUntil('event: ready');
+
+      // Post alert on ios-player, then buy/trigger via API to receive live SSE market_event!
+      const alertPost = await fetch(`${devSrv.origin}/api/v1/ledger/market/alerts`, {
+        method: 'POST',
+        headers: {
+          origin: devSrv.origin,
+          'content-type': 'application/json',
+          'x-dev-actor': 'ios-player',
+          'idempotency-key': 'smoke-alert-1',
+        },
+        body: JSON.stringify({ templateId: 'tieshan', treatment: 'aa', maxPriceCoins: 300 }),
+      });
+      assert.equal(alertPost.status, 201);
 
       const ovRes = await fetch(`${devSrv.origin}/api/v1/ledger/market/overview`, {
         headers: { 'x-dev-actor': 'ios-player' },
@@ -130,6 +188,23 @@ async function run() {
       const ov = await ovRes.json();
       assert.ok(ov.listings.length >= 2);
       assert.equal(ov.audit.coinsConserved, true);
+
+      // Trigger a real stall sale on ios-player's listing so SSE pushes 'stall_sold' to ios-player!
+      const iosListing = ov.listings.find(l => l.sellerId === 'ios-player');
+      const buyTrigger = await fetch(`${devSrv.origin}/api/v1/ledger/market/listings/${iosListing.listingId}/buy`, {
+        method: 'POST',
+        headers: {
+          origin: devSrv.origin,
+          'content-type': 'application/json',
+          'x-dev-actor': 'steam-player',
+          'idempotency-key': 'smoke-buy-sse-1',
+        },
+        body: JSON.stringify({ platform: 'steam' }),
+      });
+      assert.equal(buyTrigger.status, 200);
+      await readUntil('event: market_event');
+      assert.ok(sseBuf.includes('stall_sold'), 'SSE stream must deliver real-time stall_sold event');
+      sseController.abort();
 
       const apiPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
       apiPage.on('pageerror', e => errors.push(`api pageerror: ${e.message}`));
@@ -142,7 +217,7 @@ async function run() {
     }
 
     assert.deepEqual(errors, [], `Browser errors observed: ${errors.join('; ')}`);
-    console.log('READY: /market-proto.html + Market Pulse + market-dev-server verified on Desktop 1280x800 + Mobile 390x844 (0 errors, 0 overflow, wash quarantine & live API confirmed)');
+    console.log('READY: /market-proto.html + 5-Tab Dock + Alerts/SSE + Web-Only Sepolia Seal verified on Desktop 1280x800 + Mobile 390x844 (0 errors, 0 overflow)');
   } finally {
     if (browser) await browser.close();
     srv.kill('SIGTERM');

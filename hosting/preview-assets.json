@@ -34,5 +34,6 @@
   "market-proto.html",
   "market-proto.css",
   "market-proto.mjs",
-  "market-core.mjs"
+  "market-core.mjs",
+  "market-tab-adapter.mjs"
 ]

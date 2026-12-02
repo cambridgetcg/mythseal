@@ -418,6 +418,49 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
           const idempotencyKey = requireIdempotencyKey(request);
           return jsonReply(await market.cancelFriendTradeCode({ actorId, code: cancelCode[1], idempotencyKey }), 200);
         }
+
+        // Real-time Price-Watch Alerts & Notification Inbox endpoints.
+        if (method === 'GET' && path === '/api/v1/ledger/market/alerts') {
+          const alerts = await market.getPriceAlerts(actorId);
+          return jsonReply({ alerts }, 200);
+        }
+
+        if (method === 'POST' && path === '/api/v1/ledger/market/alerts') {
+          const idempotencyKey = requireIdempotencyKey(request);
+          const body = await readJsonObject(request);
+          const alert = await market.createPriceAlert({
+            actorId,
+            templateId: body.templateId,
+            treatment: body.treatment ?? null,
+            minLevel: body.minLevel ?? 1,
+            maxPriceCoins: body.maxPriceCoins,
+            idempotencyKey,
+          });
+          return jsonReply(alert, 201);
+        }
+
+        const cancelAlert = path.match(/^\/api\/v1\/ledger\/market\/alerts\/(ms-alert-[0-9]{6,})$/);
+        if (method === 'DELETE' && cancelAlert) {
+          const idempotencyKey = requireIdempotencyKey(request);
+          return jsonReply(await market.cancelPriceAlert({ actorId, alertId: cancelAlert[1], idempotencyKey }), 200);
+        }
+
+        if (method === 'GET' && path === '/api/v1/ledger/market/notifications') {
+          const sinceEventId = Number(url.searchParams.get('since') ?? 0);
+          const unreadOnly = url.searchParams.get('unreadOnly') === 'true';
+          const limit = Number(url.searchParams.get('limit') ?? 50);
+          const inbox = await market.getNotifications(actorId, { sinceEventId, unreadOnly, limit });
+          return jsonReply(inbox, 200);
+        }
+
+        if (method === 'POST' && path === '/api/v1/ledger/market/notifications/read') {
+          const body = await readJsonObject(request);
+          const res = await market.markNotificationsRead({
+            actorId,
+            upToEventId: body.upToEventId ?? null,
+          });
+          return jsonReply(res, 200);
+        }
       }
 
       return jsonReply({ error: { code: 'NOT_FOUND', message: 'Ledger route not found.' } }, 404);

@@ -9,6 +9,7 @@ import {
   MarketError,
   PLATFORM_LABELS,
 } from './market-core.mjs';
+import { createMarketShellAdapter } from './market-tab-adapter.mjs';
 
 const esc = value =>
   String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -161,6 +162,17 @@ function createSeededMarket() {
     idempotencyKey: 'seed-fc1',
   });
 
+  // Seed an active Price-Watch Alert on iOS player watching Tieshan AA <= 280 coins
+  // (when Web player lists Tieshan AA at <= 280, iOS player receives an instant alert & 5-tab dock badge!).
+  market.createPriceAlert({
+    actorId: 'ios-player',
+    templateId: 'tieshan',
+    treatment: 'aa',
+    minLevel: 1,
+    maxPriceCoins: 280,
+    idempotencyKey: 'seed-alert-ios',
+  });
+
   return {
     market,
     seedCode: seedCode.code,
@@ -179,15 +191,22 @@ const reducedMotion =
 
 const state = {
   activeActor: 'ios-player',
-  activeTab: 'stalls', // 'stalls' | 'barter' | 'wants' | 'bag' | 'pulse'
+  activeTab: 'stalls', // 'stalls' | 'barter' | 'wants' | 'bag' | 'pulse' | 'alerts'
   filters: { faction: 'all', treatment: 'all', minLevel: 1, query: '', sort: 'newest' },
-  modal: null, // { type: 'provenance', assetId } | { type: 'propose-barter', listingId }
+  modal: null, // { type: 'provenance' | 'propose-barter' | 'seal-confirm', ... }
   redeemCodeInput: ctx.seedCode,
   toastTimer: null,
   audioMuted: reducedMotion,
   waveCount: 0,
   liveApiBackend: null,
+  sseConnected: false,
+  ssePushCount: 0,
 };
+
+const shellAdapter = createMarketShellAdapter({
+  market: ctx.market,
+  getActorId: () => state.activeActor,
+});
 
 let audioCtx = null;
 const PENTATONIC_D = [293.66, 329.63, 369.99, 440.0, 493.88, 587.33]; // D4 E4 F#4 A4 B4 D5
@@ -737,6 +756,7 @@ function renderWantsTab() {
 function renderBagTab() {
   const actor = state.activeActor;
   const acct = ctx.market.accounts.get(actor);
+  const policy = shellAdapter.getPolicy();
   const now = ctx.market._nowMs();
   const owned = [...ctx.market.assets.values()].filter(a => a.ownerId === actor);
 
@@ -747,8 +767,10 @@ function renderBagTab() {
           const inDeck = acct.activeDeckAssetIds.includes(a.assetId);
           const onCooldown = a.tradeLockUntil && Date.parse(a.tradeLockUntil) > now;
           const canList = a.custody === 'owned' && !inDeck && !onCooldown;
+          const sealReceipt = ctx.market.sealedCollectibles.get(a.assetId);
           let chip = '<span class="status-chip owned">可交易</span>';
-          if (a.custody === 'listed') chip = '<span class="status-chip listed">集市寄售中</span>';
+          if (a.custody === 'sealed') chip = '<span class="status-chip sealed">已封印上鏈 (ERC-721)</span>';
+          else if (a.custody === 'listed') chip = '<span class="status-chip listed">集市寄售中</span>';
           else if (a.custody === 'escrowed') chip = '<span class="status-chip escrowed">交換託管中</span>';
           else if (inDeck) chip = '<span class="status-chip deck">出戰牌組保護中</span>';
           else if (onCooldown) chip = '<span class="status-chip cooldown">轉手冷卻 24h（仍可立即出戰）</span>';
@@ -766,6 +788,7 @@ function renderBagTab() {
                   <div>${chip}</div>
                   <div class="stat-line">${a.xp} XP · 勝 ${a.wins} / 戰 ${a.appearances}</div>
                   <div class="stat-line">編號：${esc(a.assetId)}</div>
+                  ${sealReceipt ? `<div class="stat-line" style="color:var(--gold)">${esc(sealReceipt.collectibleAssetId)} · Base Sepolia</div>` : ''}
                 </div>
               </div>
               <div class="stall-actions">
@@ -773,6 +796,11 @@ function renderBagTab() {
                 ${
                   a.custody === 'owned'
                     ? `<button type="button" class="btn-sm" data-action="toggle-deck" data-asset-id="${esc(a.assetId)}">${inDeck ? '移出出戰牌組' : '加入出戰牌組'}</button>`
+                    : ''
+                }
+                ${
+                  policy.canSealOnChain && canList
+                    ? `<button type="button" class="btn-sm" data-action="open-seal" data-asset-id="${esc(a.assetId)}">封印上鏈預覽</button>`
                     : ''
                 }
               </div>
@@ -791,16 +819,142 @@ function renderBagTab() {
     </div>
 
     ${
-      acct.platform === 'web'
-        ? `<div class="policy-banner web-mode" style="margin-top:18px">
-             <div>
-               <strong>網頁端限定 · 鏈上封印隔離說明（Base ERC-721）：</strong>
-               <span class="stat-line">僅在 mythseal.com 網頁版對已核實成年玩家開放單向「封印上鏈」（固定內容批次）。封印後原卡退出手機／Steam 牌組，確保 iOS、Android、Steam 商店版零區塊鏈風險。</span>
+      policy.canSealOnChain
+        ? `<section class="seal-card-box" aria-label="網頁端限定鏈上封印控制">
+             <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px">
+               <div>
+                 <strong>網頁端限定 · Base Sepolia (84532) 單向封印預覽（MythsealCardsV1）：</strong>
+                 <div class="stat-line">僅在 mythseal.com 網頁版開放；單向封印後原卡永久退出 iOS / Android / Steam 牌組與 T0 市集，確保商店版零區塊鏈風險。</div>
+               </div>
+               <span class="policy-pill">Web Only · Base Sepolia 84532</span>
              </div>
-             <span class="policy-pill">Web Only · MythsealCardsV1</span>
-           </div>`
+             ${
+               acct.linkedWallet
+                 ? `<div class="stat-line">已綁定 SIWE 錢包：<span class="wallet-mono">${esc(acct.linkedWallet)}</span>（點擊上方任一可交易卡牌的「封印上鏈預覽」即可實測單向隔離）</div>`
+                 : `<form id="web-wallet-link-form" class="form-row">
+                      <input class="market-input" name="address" value="0x70997970C51812dc3A010C7d01b50e0d17dc79C8" style="flex:1;min-width:240px" aria-label="Base Sepolia 錢包位址">
+                      <button type="submit" class="btn-sm gold">模擬 SIWE 綁定網頁錢包</button>
+                    </form>`
+             }
+           </section>`
         : ''
     }
+  `;
+}
+
+const EVENT_TYPE_LABEL = {
+  price_alert_triggered: '到價提醒',
+  stall_sold: '攤位售出',
+  barter_received: '收到易契提案',
+  barter_accepted: '易契成交',
+  barter_declined: '易契婉拒退款',
+  friend_code_redeemed: '暗號互換完成',
+  want_fulfilled: '求購交付完成',
+  asset_sealed: '網頁單向封印',
+};
+
+function renderAlertsTab() {
+  const actor = state.activeActor;
+  const inbox = ctx.market.getNotifications(actor, { limit: 40 });
+  const alerts = ctx.market.getPriceAlerts(actor);
+
+  return `
+    <div class="two-col">
+      <section class="panel">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px">
+          <h2 style="margin:0">跨平台即時消息匣（未讀 ${inbox.unreadCount}）</h2>
+          <div class="banner-actions">
+            ${state.sseConnected ? '<span class="status-chip owned">SSE 即時推送連線中</span>' : ''}
+            <button type="button" class="btn-sm" data-action="mark-all-read" ${inbox.unreadCount ? '' : 'disabled'}>全部標記已讀</button>
+          </div>
+        </div>
+        ${
+          inbox.items.length
+            ? `<div class="inbox-list">
+                 ${inbox.items
+                   .map(
+                     ev => `
+                     <article class="inbox-item ${ev.readAt ? '' : 'unread'}">
+                       <div class="inbox-item-head">
+                         <span class="status-chip ${ev.eventType === 'price_alert_triggered' ? 'triggered' : ev.readAt ? '' : 'owned'}">${esc(EVENT_TYPE_LABEL[ev.eventType] || ev.eventType)}</span>
+                         <span>#${ev.eventId} · ${ev.readAt ? '已讀' : '未讀'}</span>
+                       </div>
+                       <div class="inbox-item-title">${esc(ev.title)}</div>
+                       ${
+                         ev.listingId
+                           ? `<div><button type="button" class="btn-sm" data-action="jump-stalls">前往集市攤位查看 →</button></div>`
+                           : ''
+                       }
+                     </article>`,
+                   )
+                   .join('')}
+               </div>`
+            : '<div class="empty-state">尚無新動態。當有其他平台玩家上架符合你「到價提醒」的卡牌、提出以契易契或成交時，會即時推播到此處並點亮下方五欄「市集」徽章！</div>'
+        }
+      </section>
+
+      <section class="panel">
+        <h2>到價提醒監控（Price-Watch Alerts）</h2>
+        <p class="stat-line" style="margin-top:0">設定目標角色、版別與最高靈幣預算；任何平台一有符合條件的新攤位上架，系統即在同一個資料庫交易內觸發提醒並推播。</p>
+        <form id="price-alert-form" class="form-grid" style="margin-bottom:16px">
+          <div class="form-row">
+            <label class="form-label">關注角色
+              <select class="market-select" name="templateId">
+                ${CARDS.map(c => `<option value="${esc(c.id)}" ${c.id === 'wukong' ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="form-label">版別篩選
+              <select class="market-select" name="treatment">
+                <option value="">不限版別</option>
+                ${Object.entries(PRINT_TREATMENTS)
+                  .map(([k, t]) => `<option value="${k}">${esc(t.name)} ${t.code}</option>`)
+                  .join('')}
+              </select>
+            </label>
+          </div>
+          <div class="form-row">
+            <label class="form-label">最低等級
+              <select class="market-select" name="minLevel">
+                ${[1, 2, 3, 4, 5].map(lv => `<option value="${lv}">Lv.${lv}+</option>`).join('')}
+              </select>
+            </label>
+            <label class="form-label">最高提醒價格（靈幣）
+              <input class="market-input" type="number" name="maxPriceCoins" min="20" max="100000" value="300">
+            </label>
+          </div>
+          <button type="submit" class="btn-sm gold">建立即時到價提醒</button>
+        </form>
+
+        <div style="border-top:1px solid var(--line);padding-top:12px">
+          <div class="stat-line" style="margin-bottom:8px">我的提醒清單（${alerts.length}）：</div>
+          ${
+            alerts.length
+              ? alerts
+                  .map(a => {
+                    const card = getCard(a.templateId);
+                    const tr = a.treatment ? PRINT_TREATMENTS[a.treatment]?.name : '不限版別';
+                    const chipCls = a.status === 'triggered' ? 'triggered' : a.status === 'active' ? 'owned' : '';
+                    const chipLabel = a.status === 'triggered' ? '已觸發！' : a.status === 'active' ? '監控中' : '已取消';
+                    return `
+                      <div class="offer-row">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                          <strong>${esc(card.name)} · ${esc(tr)} · Lv.${a.minLevel}+</strong>
+                          <span class="status-chip ${chipCls}">${chipLabel}</span>
+                        </div>
+                        <div class="stat-line">目標價格：≤ <strong>${a.maxPriceCoins}</strong> 靈幣${a.triggeredListingId ? ` · 觸發攤位 ${esc(a.triggeredListingId)}` : ''}</div>
+                        ${
+                          a.status === 'active'
+                            ? `<div class="stall-actions"><button type="button" class="btn-sm danger" data-action="cancel-alert" data-alert-id="${esc(a.alertId)}">取消監控</button></div>`
+                            : ''
+                        }
+                      </div>`;
+                  })
+                  .join('')
+              : '<div class="empty-state">目前沒有建立任何到價提醒。</div>'
+          }
+        </div>
+      </section>
+    </div>
   `;
 }
 
@@ -998,12 +1152,44 @@ function renderModal() {
         </div>
       </div>
     `;
+    return;
+  }
+
+  if (state.modal.type === 'seal-confirm') {
+    const policy = shellAdapter.getPolicy();
+    const acct = ctx.market.accounts.get(state.activeActor);
+    const asset = ctx.market.assets.get(state.modal.assetId);
+    if (!policy.canSealOnChain || !asset) {
+      modalRoot.innerHTML = '';
+      return;
+    }
+    const card = getCard(asset.templateId);
+    const editionId = asset.templateId === 'guanyu' ? 'pilot-sepolia-guanyu-v1' : 'pilot-sepolia-wukong-v1';
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal" role="dialog" aria-modal="true" aria-label="網頁端單向封印確認">
+          <button type="button" class="modal-close" data-action="close-modal" aria-label="關閉">×</button>
+          <div class="eyebrow">WEB-ONLY ONE-WAY SEAL · BASE SEPOLIA (84532)</div>
+          <h2>單向封印 ${esc(card.name)} Lv.${asset.level}（${asset.xp} XP）</h2>
+          <p class="stat-line">合約：<strong>MythsealCardsV1</strong> · 批次：<strong>${esc(editionId)}</strong>（終身硬上限 100 張，不可增發）</p>
+          <ul class="seal-warning-list">
+            <li>此操作為<strong>單向不可逆</strong>：封印後原卡狀態轉為 <code>sealed</code>，永久退出 iOS / Android / Steam 牌組與 T0 市集。</li>
+            <li>完整保留本卡目前 <strong>Lv.${asset.level}（${asset.xp} XP）</strong> 與全部歷戰履歷，經 EIP-712 簽署上鏈並支援 ERC-4906 成長存證。</li>
+            <li>接收錢包：${acct.linkedWallet ? `<span class="wallet-mono">${esc(acct.linkedWallet)}</span>` : '<strong style="color:#f0b5a5">請先在行囊下方完成模擬 SIWE 錢包綁定</strong>'}</li>
+          </ul>
+          <div class="modal-actions">
+            <button type="button" class="btn-sm" data-action="close-modal">取消返回</button>
+            <button type="button" class="btn-sm gold" data-action="confirm-seal" data-asset-id="${esc(asset.assetId)}" data-edition-id="${esc(editionId)}" ${acct.linkedWallet ? '' : 'disabled'}>確認單向封印（Base Sepolia 預覽）</button>
+          </div>
+        </div>
+      </div>
+    `;
   }
 }
 
 function render() {
   const actor = ctx.market.accounts.get(state.activeActor);
-  const policy = PLATFORM_LABELS[actor.platform];
+  const policy = shellAdapter.getPolicy();
   const audit = ctx.market.getEconomyAudit();
   const openStalls = [...ctx.market.listings.values()].filter(l => l.status === 'open').length;
   const incomingBarters = [...ctx.market.barters.values()].filter(
@@ -1011,12 +1197,14 @@ function render() {
   ).length;
   const openWants = [...ctx.market.wants.values()].filter(w => w.status === 'open').length;
   const myCardsCount = [...ctx.market.assets.values()].filter(a => a.ownerId === state.activeActor).length;
+  const unreadCount = ctx.market.getUnreadCount(state.activeActor);
 
   let bodyHtml = '';
   if (state.activeTab === 'stalls') bodyHtml = renderStallsTab();
   else if (state.activeTab === 'barter') bodyHtml = renderBarterTab();
   else if (state.activeTab === 'wants') bodyHtml = renderWantsTab();
   else if (state.activeTab === 'pulse') bodyHtml = renderPulseTab();
+  else if (state.activeTab === 'alerts') bodyHtml = renderAlertsTab();
   else bodyHtml = renderBagTab();
 
   appEl.innerHTML = `
@@ -1030,22 +1218,25 @@ function render() {
         ${[...ctx.market.accounts.values()]
           .filter(acct => !acct.accountId.startsWith('wash-ring-'))
           .map(
-            acct => `
+            acct => {
+              const pUnread = ctx.market.getUnreadCount(acct.accountId);
+              return `
             <button type="button" class="persona-btn ${acct.accountId === state.activeActor ? 'active' : ''}" data-action="switch-actor" data-actor="${esc(acct.accountId)}">
-              <strong>${esc(acct.handle)}</strong>
+              <strong>${esc(acct.handle)}${pUnread > 0 ? ` (${pUnread})` : ''}</strong>
               <small>${esc(PLATFORM_LABELS[acct.platform].short)} · ${acct.coins} 靈幣</small>
-            </button>`,
+            </button>`;
+            },
           )
           .join('')}
       </div>
     </header>
 
-    <section class="policy-banner ${actor.platform === 'web' ? 'web-mode' : ''}">
+    <section class="policy-banner ${policy.canSealOnChain ? 'web-mode' : ''}">
       <div class="account-wallet-strip">
-        <span class="policy-pill">${esc(policy.name)}</span>
+        <span class="policy-pill">${esc(policy.label)}</span>
         <span>可用賺取靈幣<strong>${actor.coins}</strong></span>
         <span>持有卡牌<strong>${myCardsCount}</strong></span>
-        <span>${policy.canSealOnChain ? 'T0 跨平台交易 + 網頁限定封印通道（不影響商店版）' : 'T0 閉環賺取靈幣交易（零加密貨幣 · 符合 Apple / Google / Steam 政策）'}</span>
+        <span>${esc(policy.storeComplianceTag)}</span>
       </div>
       <div class="banner-actions">
         <button type="button" class="btn-sm" data-action="toggle-audio" aria-pressed="${!state.audioMuted}">${state.audioMuted ? '靜音中' : '印記音效開'}</button>
@@ -1068,6 +1259,9 @@ function render() {
       </button>
       <button type="button" role="tab" aria-selected="${state.activeTab === 'pulse'}" class="market-tab ${state.activeTab === 'pulse' ? 'active' : ''}" data-action="switch-tab" data-tab="pulse">
         行情脈動 <span class="tab-badge">${audit.completedTrades}</span>
+      </button>
+      <button type="button" role="tab" aria-selected="${state.activeTab === 'alerts'}" class="market-tab ${state.activeTab === 'alerts' ? 'active' : ''}" data-action="switch-tab" data-tab="alerts">
+        消息與提醒 <span class="tab-badge">${unreadCount}</span>
       </button>
     </nav>
 
@@ -1097,6 +1291,8 @@ function render() {
           : '<div class="history-strip">尚無成交紀錄：點選任一攤位「立即承接」或跨平台互換，即可即時驗證帳本守恆。</div>'
       }
     </footer>
+
+    ${shellAdapter.renderDock(state.activeTab === 'bag' ? 'bag' : 'market')}
   `;
 
   renderModal();
@@ -1226,6 +1422,49 @@ document.addEventListener('click', event => {
       ctx.market.setActiveDeck({ actorId: state.activeActor, assetIds: next });
       showToast(next.includes(id) ? '已加入出戰牌組保護（不可上架交易）。' : '已移出出戰牌組，現在可上架或交換。');
     });
+  } else if (action === 'mark-all-read') {
+    handleAction(() => {
+      const res = ctx.market.markNotificationsRead({ actorId: state.activeActor });
+      playStampFoley('tab');
+      showToast(`已將 ${res.updated} 則市集通知標記為已讀。`);
+    });
+  } else if (action === 'cancel-alert') {
+    handleAction(() => {
+      ctx.market.cancelPriceAlert({ actorId: state.activeActor, alertId: target.dataset.alertId });
+      playStampFoley('cancel');
+      showToast('已取消該筆到價提醒。');
+    });
+  } else if (action === 'jump-stalls') {
+    state.activeTab = 'stalls';
+    playStampFoley('tab');
+    render();
+  } else if (action === 'open-seal') {
+    state.modal = { type: 'seal-confirm', assetId: target.dataset.assetId };
+    playStampFoley('tab');
+    renderModal();
+  } else if (action === 'confirm-seal') {
+    handleAction(() => {
+      const rec = ctx.market.sealAssetToCollectible({
+        actorId: state.activeActor,
+        assetId: target.dataset.assetId,
+        editionId: target.dataset.editionId,
+      });
+      state.modal = null;
+      playStampFoley('settle');
+      showToast(`已單向封印為 ${rec.collectibleAssetId}（Base Sepolia 84532），永久退出手機／Steam 牌組！`);
+    });
+  } else if (action === 'shell-dest') {
+    const dest = target.dataset.dest;
+    playStampFoley('tab');
+    if (dest === 'bag') {
+      state.activeTab = 'bag';
+      render();
+    } else if (dest === 'market') {
+      state.activeTab = ctx.market.getUnreadCount(state.activeActor) > 0 && state.activeTab !== 'alerts' ? 'alerts' : 'stalls';
+      render();
+    } else {
+      showToast(`五欄主選單對接預覽：「${target.innerText.trim()}」將由主遊戲外殼（index.html）承接，目前保持獨立隔離預覽。`);
+    }
   }
 });
 
@@ -1308,7 +1547,29 @@ document.addEventListener('submit', event => {
         assetId: form.dataset.assetId,
         priceCoins,
       });
+      playStampFoley('settle');
       showToast(`已上架至集市攤位（標價 ${l.priceCoins}，實得 ${l.sellerNetCoins} 靈幣）！`);
+    });
+  } else if (form.id === 'price-alert-form') {
+    handleAction(() => {
+      const a = ctx.market.createPriceAlert({
+        actorId: state.activeActor,
+        templateId: form.elements.templateId.value,
+        treatment: form.elements.treatment.value || null,
+        minLevel: Number(form.elements.minLevel.value),
+        maxPriceCoins: Number(form.elements.maxPriceCoins.value),
+      });
+      playStampFoley('pulse');
+      showToast(`已建立到價提醒（${getCard(a.templateId).name} ≤ ${a.maxPriceCoins} 靈幣）！`);
+    });
+  } else if (form.id === 'web-wallet-link-form') {
+    handleAction(() => {
+      const res = ctx.market.linkWebWallet({
+        actorId: state.activeActor,
+        address: form.elements.address.value,
+      });
+      playStampFoley('settle');
+      showToast(`已模擬綁定 Base Sepolia 錢包：${res.linkedWallet.slice(0, 10)}…`);
     });
   }
 });
@@ -1322,13 +1583,26 @@ document.addEventListener('keydown', event => {
 
 render();
 
-// Optional live dev-server detection ONLY when explicitly launched with ?api=1 (zero extra requests under tools/serve.py).
+// Optional live dev-server detection & SSE stream ONLY when explicitly launched with ?api=1
+// (zero extra network requests under standalone tools/serve.py).
 if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('api') === '1') {
   fetch('/api/v1/dev/health')
     .then(r => (r.ok ? r.json() : null))
     .then(data => {
       if (data?.ok) {
         state.liveApiBackend = data.backend || 'memory';
+        if (data.sse && typeof window.EventSource === 'function') {
+          const es = new EventSource(`/api/v1/ledger/market/stream?actor=${encodeURIComponent(state.activeActor)}`);
+          es.addEventListener('ready', () => {
+            state.sseConnected = true;
+            render();
+          });
+          es.addEventListener('market_event', () => {
+            state.ssePushCount++;
+            render();
+          });
+          window.addEventListener('beforeunload', () => es.close());
+        }
         render();
       }
     })
