@@ -179,3 +179,21 @@ Generated via Antigravity's built-in `image-generator` subagent (same route and 
 - **`G-01` (`assets/scenes/sanctuary.png`):** Nocturnal Song-Ming mountain pavilion backdrop for `洞府` (`navigation-ui.mjs`, `navigation.css`), replacing the stretched `world-map.webp` crop. Visual review: zero figures, text, seals, or borders; quiet dark-teal left negative space for title & companion cards.
 - **`T-02` (`assets/scenes/mist-gate.png`):** Nocturnal Mist Gate ferry landing & moored skiff backdrop (`mist-gate.css`), replacing the stretched `world-map.webp` crop. Visual review: zero faces, figures, text, or borders; quiet left water & lower 40% for dialogue and battle cards.
 - **`T-01` (`assets/scenes/ferry-keeper.png`):** Unmasked, bareheaded elder scholar-ferryman guide portrait (`mist-gate-ui.mjs`, `mist-gate.css`), explicitly distinct in face, age, hair, headwear (none), and jade-bronze robes from masked playable card `渡影`. Visual review: anatomically clean hands, centered face in upper third, zero text/seals/borders.
+
+### 2026-12-02 · Master Key Art (`K-01`) and Rules Vignettes (`T-07` ×4)
+
+Generated via Antigravity's built-in `image-generator` subagent (same route and lossless `sips -s format png` pipeline; zero third-party ArtCraft assets or external reference images). Display WebP derivatives are deterministically built via `tools/assets/build.mjs` (`assets/derivatives.json`, min calibrated Y-SSIM `>= 0.94`).
+
+| ID | Repository PNG | Dimensions | Bytes | Repository PNG SHA-256 | Original JPEG SHA-256 |
+| --- | --- | --- | ---: | --- | --- |
+| K-01 | `assets/scenes/key-art.png` | 1264×848 | 1,623,001 | `379c53969525dad4dbaee9af3a28d49581ed8a58f32d359923c815a26beceef4` | `512204892c447ebb37086ec761ca661f802a550c1b84ce1e4f51a66f47018648` |
+| T-07a | `assets/rules/cangfeng.png` | 1264×848 | 1,472,833 | `c612bee7212e1a9cada64db1584b243bd0f06d9d01c93d159d3f6d7f05a8eb52` | `4250dc5c77d0bef3ade12eeb8a2f7fb6a97877c42964470f0cec3a2350402b53` |
+| T-07b | `assets/rules/juesheng.png` | 1264×848 | 1,418,352 | `3fe8603838623cb5d68d68e20726926cf5ebb9da2fc80697f767da6ade5dfc34` | `df8b1e18c2f9f767cf0120eb7994e51e0a6bc359a9259e5366cb12bf78d32455` |
+| T-07c | `assets/rules/gongming.png` | 1264×848 | 1,714,568 | `929491783166700b555bc52697c866d75cd9ea325b0cfea3f433cb2fddbd0232` | `fd2ec0c8745ea23716d9bbd401d1fb45dcec0eb54e430890dc20cb38ca027a7f` |
+| T-07d | `assets/rules/poju.png` | 1264×848 | 1,511,623 | `7c766d4fc5b382eed57fbaa4b08958fa85abcd14f52fdcf1be5ab44ef99f6795` | `cf1ab68a4b934f1c1b794248f53cdbc6b56128b10c59578823f21840512e1a88` |
+
+- **`K-01` (`assets/scenes/key-art.png`):** Nocturnal Song-Ming mountain river sanctuary panorama uniting all four faction palettes (celestial jade-gold peak pavilions, warm vermilion lantern & dusk ridge, moonlit silver-indigo river & ferry skiff, emerald cliff pines), with open dark-teal upper-left negative space for code-set title typography. Used as the `弈道` opening frontispiece and web share card (`og:image` / `twitter:image`). Visual review: zero text, stamps, borders, or foreground figures.
+- **`T-07a` (`assets/rules/cangfeng.png` — 01 / 藏鋒):** Cloud-scroll Jian straight-sword resting over dark lacquer scabbard beside celadon crackle-glaze gourd and three floating golden elixir orbs on dark-jade stone. Visual review: zero text, numbers, diagrams, or borders.
+- **`T-07b` (`assets/rules/juesheng.png` — 02 / 決勝):** Celestial silver-gold sword-wind ribbon clashing diagonally with vermilion phoenix flame into a golden ink-wash ripple above a carved stone game pedestal. Visual review: zero text, numbers, diagrams, or borders.
+- **`T-07c` (`assets/rules/gongming.png` — 03 / 共鳴):** Four faction relics (white-jade hairpin, vermilion phoenix feather, silver crescent charm, emerald living bough) linked by golden aura ribbons around a starry mirror pond. Visual review: zero text, numbers, diagrams, or borders.
+- **`T-07d` (`assets/rules/poju.png` — 04 / 破局):** Unlatched lacquer-brass box spilling lantern-gold onto three luminous ember-gold Fury beads beside mist-veiled jade tokens and a blank silk scroll. Visual review: zero text, numbers, diagrams, or borders.

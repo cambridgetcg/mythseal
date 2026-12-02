@@ -740,9 +740,12 @@ function queueNavMotion(fromScreen,toScreen,{fromCardsTab=null,toCardsTab=null}=
   if(next.kind!=='none')pendingNavMotion=next;
   return next;
 }
-function parseElement(html) {
+function parseElements(html) {
   const template=document.createElement('template');template.innerHTML=html.trim();
-  return template.content.firstElementChild;
+  return [...template.content.children];
+}
+function parseElement(html) {
+  return parseElements(html)[0]||null;
 }
 function mountShellFrame({shellClass,headerHtml,bannerHtml,hubHtml,mainHtml,dockHtml,motion}) {
   const existingShell=app.firstElementChild;
@@ -754,16 +757,20 @@ function mountShellFrame({shellClass,headerHtml,bannerHtml,hubHtml,mainHtml,dock
   const existingHeader=existingShell.querySelector(':scope > .game-header');
   if(existingHeader)patchMarkup(existingHeader,headerHtml);
   else existingShell.prepend(parseElement(headerHtml));
-  for(const stale of existingShell.querySelectorAll(':scope > .resume-banner, :scope > .prep-return'))stale.remove();
+  // Clear all transient screen siblings (banners, save notices, previous main) while preserving persistent shell chrome.
+  for(const stale of [...existingShell.children]){
+    if(!stale.classList.contains('game-header')&&!stale.classList.contains('cards-hub-tabs')&&!stale.classList.contains('game-dock'))stale.remove();
+  }
   const headerNode=existingShell.querySelector(':scope > .game-header');
-  if(bannerHtml.trim()){
-    const tpl=document.createElement('template');tpl.innerHTML=bannerHtml.trim();
-    headerNode.after(...tpl.content.children);
+  let anchorAfter=headerNode;
+  const bannerNodes=bannerHtml.trim()?parseElements(bannerHtml):[];
+  if(bannerNodes.length){
+    headerNode.after(...bannerNodes);
+    anchorAfter=bannerNodes.at(-1);
   }
   const existingHub=existingShell.querySelector(':scope > .cards-hub-tabs');
-  let anchorAfter=existingShell.querySelector(':scope > .prep-return')||existingShell.querySelector(':scope > .resume-banner')||headerNode;
   if(hubHtml){
-    if(existingHub){patchMarkup(existingHub,hubHtml);anchorAfter=existingHub;}
+    if(existingHub){patchMarkup(existingHub,hubHtml);if(anchorAfter.nextElementSibling!==existingHub)anchorAfter.after(existingHub);anchorAfter=existingHub;}
     else{const nextHub=parseElement(hubHtml);anchorAfter.after(nextHub);anchorAfter=nextHub;}
   }else if(existingHub)existingHub.remove();
   const existingDock=existingShell.querySelector(':scope > .game-dock');
@@ -772,12 +779,12 @@ function mountShellFrame({shellClass,headerHtml,bannerHtml,hubHtml,mainHtml,dock
     if(existingDock){patchMarkup(existingDock,dockHtml);dockNode=existingDock;}
     else{dockNode=parseElement(dockHtml);existingShell.append(dockNode);dockMounted=true;}
   }else if(existingDock){existingDock.remove();dockNode=null;}
-  const nextMain=parseElement(mainHtml);
-  const existingMain=existingShell.querySelector(':scope > main');
-  if(existingMain)existingMain.replaceWith(nextMain);
-  else if(dockNode)dockNode.before(nextMain);
-  else anchorAfter.after(nextMain);
-  return {main:nextMain,dock:dockNode,dockMounted};
+  const mainNodes=parseElements(mainHtml);
+  if(mainNodes.length){
+    if(dockNode)dockNode.before(...mainNodes);
+    else anchorAfter.after(...mainNodes);
+  }
+  return {main:mainNodes.find(node=>node.tagName==='MAIN')||existingShell.querySelector(':scope > main'),dock:dockNode,dockMounted};
 }
 function render() {
   mapTravel?.destroy();mapTravel=null;
@@ -1109,11 +1116,11 @@ function rulesModal({term=null}={}) {
   const [action,label]=battle?['close-modal','明白，返回對局']:open?['close-modal','明白了']:['rules-start','知其道，入其局'];
   // 弈道 always opens on its own first page, even if the dialog was last left on 詞彙.
   if(!open)viewport.forget('modal-rules');
-  modal(`<div class="eyebrow">${eyebrow}</div><h2>${title}</h2><p>每局 12 生命、12 仙丹。從八張牌中隨機抽四張，最多交手四回合。牌用過就不能再出，仙丹也要留給後面。</p>
-    <div class="rules-grid"><div class="rule"><span class="rule-number">01 / 藏鋒</span><h3>力量 ×（1 ＋ 仙丹）</h3><p>加丹提高攻擊，不直接提高傷害。零丹亦有基礎攻擊，可以試探、留力，甚至以技能取勝。</p></div>
-    <div class="rule"><span class="rule-number">02 / 決勝</span><h3>高攻得勝，按傷扣血</h3><p>攻擊相同時，低星卡勝；星數亦相同，先手勝。生命歸零即結束，四回合後剩餘生命較高者勝。</p></div>
-    <div class="rule"><span class="rule-number">03 / 共鳴</span><h3>同族同行，天賦甦醒</h3><p>抽出的四張牌中，至少兩張不同角色同族，便啟動該族加成。已出過的卡仍計入共鳴。</p></div>
-    <div class="rule"><span class="rule-number">04 / 破局</span><h3>明牌暗丹，交替先後</h3><p>先手先亮卡，仙丹一直保密。雙方輪換先手。怒擊另付 3 丹，贏得該回合時傷害 +2。</p></div></div>
+  modal(`<div class="eyebrow">${eyebrow}</div><h2>${title}</h2><p class="rules-hero"><span class="rules-hero-copy">每局 12 生命、12 仙丹。從八張牌中隨機抽四張，最多交手四回合。牌用過就不能再出，仙丹也要留給後面。</span><span class="rules-hero-frame"><img class="rules-hero-art" src="assets/derived/display/scenes/key-art.webp" alt="" width="1120" height="752" decoding="async"><span class="rules-hero-scrim" aria-hidden="true"></span><span class="rules-hero-seal" aria-hidden="true"></span></span></p>
+    <div class="rules-grid"><div class="rule"><div class="rule-vignette"><img src="assets/derived/display/rules/cangfeng.webp" alt="" width="640" height="430" decoding="async"></div><div class="rule-copy"><span class="rule-number">01 / 藏鋒</span><h3>力量 ×（1 ＋ 仙丹）</h3><p>加丹提高攻擊，不直接提高傷害。零丹亦有基礎攻擊，可以試探、留力，甚至以技能取勝。</p></div></div>
+    <div class="rule"><div class="rule-vignette"><img src="assets/derived/display/rules/juesheng.webp" alt="" width="640" height="430" decoding="async"></div><div class="rule-copy"><span class="rule-number">02 / 決勝</span><h3>高攻得勝，按傷扣血</h3><p>攻擊相同時，低星卡勝；星數亦相同，先手勝。生命歸零即結束，四回合後剩餘生命較高者勝。</p></div></div>
+    <div class="rule"><div class="rule-vignette"><img src="assets/derived/display/rules/gongming.webp" alt="" width="640" height="430" decoding="async"></div><div class="rule-copy"><span class="rule-number">03 / 共鳴</span><h3>同族同行，天賦甦醒</h3><p>抽出的四張牌中，至少兩張不同角色同族，便啟動該族加成。已出過的卡仍計入共鳴。</p></div></div>
+    <div class="rule"><div class="rule-vignette"><img src="assets/derived/display/rules/poju.webp" alt="" width="640" height="430" decoding="async"></div><div class="rule-copy"><span class="rule-number">04 / 破局</span><h3>明牌暗丹，交替先後</h3><p>先手先亮卡，仙丹一直保密。雙方輪換先手。怒擊另付 3 丹，贏得該回合時傷害 +2。</p></div></div></div>
     <div class="rules-note">第一回合：四張牌總星數較高的一方先手，相同則隨機。<br>攻擊預估只包含己方效果；對手的封鎖、減力、減攻可能改變結果。</div>
     ${glossaryMarkup({open})}${PRIVACY_URL?`<p class="rules-privacy"><a href="${PRIVACY_URL}">私隱政策 · Privacy</a></p>`:''}<div class="modal-actions"><button class="primary" data-action="${action}">${label} <span>↗</span></button></div>`,'rules-dialog',true,'rules');
   // After modal()'s own focusDialogStart frame: open the page that holds the term and focus it.
