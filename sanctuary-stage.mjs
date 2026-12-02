@@ -69,6 +69,8 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
       setMood() {},
       syncPreferences() {},
       onCue() {},
+      onSpark() {},
+      onBattleCommit() {},
       onBattleImpact() {},
       onPackReveal() {},
       destroy() {},
@@ -223,7 +225,38 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     }
   }
 
-  function onBattleImpact({ winner = 'player', damage = 0, fury = false, factionColor = '#f0ca78', sourcePoint = null, targetPoint = null } = {}) {
+  function onSpark({ x, y, fury = false } = {}) {
+    if (destroyed || isHidden()) return;
+    fx.spawnPillSpark({ x: x ?? centerPoint().x, y: y ?? centerPoint().y, fury });
+    markFxWindow(550);
+  }
+
+  function rectCenter(el) {
+    if (!el?.getBoundingClientRect) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 && r.height <= 0) return null;
+    return { x: r.left + r.width * 0.5, y: r.top + r.height * 0.5 };
+  }
+
+  function onBattleCommit({ playerCost = 0, opponentCost = 0, playerFury = false, opponentFury = false, root = null } = {}) {
+    if (destroyed || isHidden()) return;
+    const w = win.innerWidth || 1280;
+    const h = win.innerHeight || 800;
+    const playerFrom = rectCenter(root?.querySelector?.('.battle-edge[data-side="player"] .battle-pill-tray')) || { x: w * 0.25, y: h * 0.8 };
+    const playerTo = rectCenter(root?.querySelector?.('.battle-slot[data-side="player"]')) || { x: w * 0.62, y: h * 0.48 };
+    const oppFrom = rectCenter(root?.querySelector?.('.battle-edge[data-side="opponent"] .battle-pill-tray')) || { x: w * 0.25, y: h * 0.24 };
+    const oppTo = rectCenter(root?.querySelector?.('.battle-slot[data-side="opponent"]')) || { x: w * 0.38, y: h * 0.48 };
+
+    if (playerCost > 0) {
+      fx.spawnPillArc({ fromX: playerFrom.x, fromY: playerFrom.y, toX: playerTo.x, toY: playerTo.y, count: Math.min(8, playerCost), fury: playerFury });
+    }
+    if (opponentCost > 0) {
+      fx.spawnPillArc({ fromX: oppFrom.x, fromY: oppFrom.y, toX: oppTo.x, toY: oppTo.y, count: Math.min(8, opponentCost), fury: opponentFury });
+    }
+    if (playerCost > 0 || opponentCost > 0) markFxWindow(950);
+  }
+
+  function onBattleImpact({ winner = 'player', damage = 0, fury = false, factionColor = '#f0ca78', sourcePoint = null, targetPoint = null, dialog = null } = {}) {
     if (destroyed || isHidden()) return;
     const prefs = getPreferences() || {};
     const allowAudio = Boolean(prefs.sound) && (prefs.effects ?? 0.6) > 0;
@@ -234,8 +267,11 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     }
     const w = win.innerWidth || 1280;
     const h = win.innerHeight || 800;
-    const from = sourcePoint || { x: winner === 'player' ? w * 0.36 : w * 0.64, y: h * 0.46 };
-    const to = targetPoint || { x: winner === 'player' ? w * 0.64 : w * 0.36, y: h * 0.46 };
+    const loser = winner === 'player' ? 'opponent' : 'player';
+    const measuredFrom = rectCenter(dialog?.querySelector?.(`.clash-side[data-side="${winner}"] .clash-card-frame`));
+    const measuredTo = rectCenter(dialog?.querySelector?.(`.clash-side[data-side="${loser}"] .clash-card-frame`));
+    const from = sourcePoint || measuredFrom || { x: winner === 'player' ? w * 0.36 : w * 0.64, y: h * 0.46 };
+    const to = targetPoint || measuredTo || { x: winner === 'player' ? w * 0.64 : w * 0.36, y: h * 0.46 };
     backdrop.flash(heavy ? 0.85 : 0.48);
     fx.spawnInkSlash({ fromX: from.x, fromY: from.y, toX: to.x, toY: to.y, color: factionColor, heavy });
     if (damage > 0) {
@@ -287,6 +323,8 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     setMood,
     syncPreferences,
     onCue,
+    onSpark,
+    onBattleCommit,
     onBattleImpact,
     onPackReveal,
     destroy() {

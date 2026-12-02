@@ -123,5 +123,7 @@
   "sanctuary-fx.mjs",
   "sanctuary-audio.mjs",
   "sanctuary-stage.mjs",
-  "sanctuary-stage.css"
+  "sanctuary-stage.css",
+  "battle-stage.mjs",
+  "battle-stage.css"
 ]
