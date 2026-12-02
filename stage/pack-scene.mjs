@@ -10,6 +10,7 @@ import { getPrintForCard } from '../printing-catalogue.mjs';
 import { PRINT_TREATMENTS } from '../card-presentation.mjs';
 import { drawWX01Pack, WX01_DRY_LIMIT } from '../wx01-pack.mjs';
 import { CardEntity, CARD_W, CARD_H, preloadPrintTextures } from './card-entity.mjs';
+import { getMaterialTexture, getChopTexture } from './textures.mjs';
 
 const SERIF = '"Songti TC", "Noto Serif TC", "STSong", Georgia, serif';
 const SANS = '"PingFang TC", "Noto Sans TC", -apple-system, sans-serif';
@@ -170,10 +171,29 @@ export class PackOpeningScene {
     packCount.position.set(0, 134);
     this.packBody.addChild(packCount);
 
-    // Moving foil sheen masked to pack body
+    // Moving foil sheen & Sajin gold-flecked lacquer texture masked to pack body
     const sheenMask = new PIXI.Graphics();
     sheenMask.roundRect(-hw + 2, TEAR_Y + 2, PACK_W - 4, bodyH - 4, 10).fill({ color: 0xffffff });
     this.packBody.addChild(sheenMask);
+    const packMat = new PIXI.TilingSprite({
+      texture: getMaterialTexture('sajin-lacquer'),
+      width: PACK_W,
+      height: bodyH,
+    });
+    packMat.position.set(-hw, TEAR_Y);
+    packMat.tileScale.set(0.75);
+    packMat.alpha = 0.95;
+    packMat.mask = sheenMask;
+    this.packBody.addChild(packMat);
+
+    const packChop = new PIXI.Sprite(getChopTexture('西行', true));
+    packChop.anchor.set(0.5);
+    packChop.position.set(hw - 26, 62);
+    packChop.width = 22;
+    packChop.height = 36;
+    packChop.alpha = 0.9;
+    this.packBody.addChild(packChop);
+
     this.packSheen = new PIXI.Sprite(getPackSheenTexture());
     this.packSheen.anchor.set(0.5);
     this.packSheen.width = PACK_W * 1.8;

@@ -20,6 +20,7 @@ import {
 } from './palettes.mjs';
 import { PackOpeningScene } from './pack-scene.mjs';
 import { WorldMapScene } from './map-scene.mjs';
+import { getMaterialTexture, getChopTexture } from './textures.mjs';
 
 const SERIF = '"Songti TC", "Noto Serif TC", "STSong", Georgia, serif';
 const SANS = '"PingFang TC", "Noto Sans TC", -apple-system, sans-serif';
@@ -82,40 +83,6 @@ function makeRadialCanvas(size, stops) {
   for (const [offset, color] of stops) g.addColorStop(offset, color);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
-  return PIXI.Texture.from(c);
-}
-
-function makeGrainCanvas(lightColor, darkColor) {
-  const size = 256;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d');
-  // Organic PRNG lacquer / Xuan-paper micro-fiber grain (zero diagonal striping)
-  let seed = 0x5f3759df;
-  const next = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  for (let i = 0; i < 680; i++) {
-    const x = next() * size;
-    const y = next() * size;
-    const w = 1 + next() * 2.2;
-    const h = 1 + next() * 1.4;
-    ctx.fillStyle = i % 2 === 0 ? lightColor : darkColor;
-    ctx.fillRect(x, y, w, h);
-  }
-  ctx.strokeStyle = lightColor;
-  ctx.lineWidth = 0.5;
-  for (let i = 0; i < 28; i++) {
-    const x = next() * size;
-    const y = next() * size;
-    const len = 8 + next() * 22;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + len, y + (next() - 0.5) * 3);
-    ctx.stroke();
-  }
   return PIXI.Texture.from(c);
 }
 
@@ -597,10 +564,7 @@ class MythsealStage {
   }
 
   _getGrainTexture(p) {
-    if (!this.grainCache.has(p.key)) {
-      this.grainCache.set(p.key, makeGrainCanvas(p.grainLight, p.grainDark));
-    }
-    return this.grainCache.get(p.key);
+    return getMaterialTexture(p.material || 'sajin-lacquer');
   }
 
   applyPalette(key, { announce = false, sweep = false } = {}) {
@@ -778,8 +742,16 @@ class MythsealStage {
       style: { fontFamily: SERIF, fontSize: 11, letterSpacing: 2.2, fill: '#d9c28b' },
     });
     this.matStamp.anchor.set(1, 1);
-    this.matStamp.alpha = 0.44;
+    this.matStamp.alpha = 0.48;
     this.tableLayer.addChild(this.matStamp);
+
+    // Authentic organic cinnabar seal-paste scholar's chop (朱砂條章)
+    this.matChop = new PIXI.Sprite(getChopTexture('萬象', false));
+    this.matChop.anchor.set(1, 1);
+    this.matChop.width = 30;
+    this.matChop.height = 48;
+    this.matChop.alpha = 0.78;
+    this.tableLayer.addChild(this.matChop);
 
     // 2. Player & Opponent Altars in the center arena
     this.playerAltar = this._createAltarSlot('落子壇', 0xe7cf96);
@@ -1650,6 +1622,11 @@ class MythsealStage {
     const corner = w < 680 ? 18 : 30;
 
     this.matFrame.clear();
+    // Ming-dynasty silk Lingbiao scroll mounting trim (綾裱絲邊) on Xuan-paper mat
+    if (p.lightMode) {
+      this.matFrame.roundRect(pad - 6, pad - 6, mw + 12, mh + 12, 22)
+        .stroke({ width: 12, color: 0xc2b394, alpha: 0.42 });
+    }
     this.matFrame.roundRect(pad, pad, mw, mh, 18)
       .stroke({ width: 1.5, color: bc, alpha: ba });
     this.matFrame.roundRect(innerPad, innerPad, mw - (innerPad - pad) * 2, mh - (innerPad - pad) * 2, 13)
@@ -1662,12 +1639,22 @@ class MythsealStage {
       .moveTo(x0, y1 - corner).lineTo(x0, y1).lineTo(x0 + corner, y1)
       .moveTo(x1 - corner, y1).lineTo(x1, y1).lineTo(x1, y1 - corner)
       .stroke({ width: 2.2, color: bc, alpha: Math.min(0.85, ba * 1.9) });
+    // Subtle center-top & center-bottom traditional fret clasp (雲雷扣)
+    if (w >= 760) {
+      for (const cyEdge of [y0, y1]) {
+        this.matFrame.moveTo(cx - 46, cyEdge).lineTo(cx - 12, cyEdge)
+          .moveTo(cx + 12, cyEdge).lineTo(cx + 46, cyEdge)
+          .stroke({ width: 2, color: bc, alpha: Math.min(0.7, ba * 1.5) });
+        this.matFrame.poly([cx, cyEdge - 4, cx + 5, cyEdge, cx, cyEdge + 4, cx - 5, cyEdge])
+          .fill({ color: bc, alpha: Math.min(0.75, ba * 1.65) });
+      }
+    }
 
     // Custom release-aligned woven mat motifs!
     this.matMotif.clear();
     const my = h * 0.47;
     if (p.motif === 'mountain-scroll') {
-      // WX-01 Xuan-Paper Ink Scroll: soft sumi-wash distant mountain range + vermilion collector chop
+      // WX-01 Xuan-Paper Ink Scroll: soft Mi-Fu sumi-wash distant mountain range (米家雲山)
       this.matMotif
         .moveTo(x0, y1)
         .lineTo(x0, h * 0.78)
@@ -1684,13 +1671,6 @@ class MythsealStage {
         .quadraticCurveTo(w * 0.68, h * 0.73, x1, h * 0.85)
         .lineTo(x1, y1).closePath()
         .fill({ color: 0x4a3926, alpha: 0.075 });
-      // Subtle traditional vermilion stamp square near bottom-right corner
-      if (w >= 680) {
-        this.matMotif.roundRect(x1 - 54, y1 - 62, 34, 34, 4)
-          .stroke({ width: 1.6, color: 0xb83224, alpha: 0.45 });
-        this.matMotif.roundRect(x1 - 50, y1 - 58, 26, 26, 2)
-          .fill({ color: 0xb83224, alpha: 0.12 });
-      }
     } else if (p.motif === 'flame-crest') {
       // EVENT Fire Mountain: octagonal bronze brazier geometry & radiating flame petals
       const octR = cr * 1.14;
@@ -1754,11 +1734,21 @@ class MythsealStage {
       }
     }
 
-    // Official Embossed Playmat Set Watermark (bottom-right corner)
-    this.matStamp.text = `${p.setCode} · ${p.fullName}`;
+    // Official Embossed Playmat Set Watermark & Authentic Stamped Cinnabar Scholar's Chop
+    this.matStamp.text = `${p.setCode} · ${p.fullName} · ${p.craftLabel || ''}`;
     this.matStamp.style.fill = p.lightMode ? '#5c4226' : p.hudTitleFill;
     this.matStamp.position.set(x1 - 14, y1 - 10);
     this.matStamp.visible = w >= 680;
+
+    if (this.matChop) {
+      const glyph = p.chopGlyph || '萬象';
+      this.matChop.texture = getChopTexture(glyph, Boolean(p.lightMode));
+      this.matChop.width = glyph.length >= 2 ? 30 : 38;
+      this.matChop.height = glyph.length >= 2 ? 48 : 38;
+      this.matChop.position.set(x1 - 14, y1 - 28);
+      this.matChop.alpha = p.lightMode ? 0.86 : 0.76;
+      this.matChop.visible = w >= 760;
+    }
 
     this.inspectOverlay.veil.clear();
     this.inspectOverlay.veil.rect(0, 0, w, h).fill({ color: p.veilColor, alpha: p.lightMode ? 0.58 : 0.78 });

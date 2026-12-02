@@ -8,6 +8,7 @@ import { FACTIONS } from '../engine.mjs';
 import { getPrintForCard } from '../printing-catalogue.mjs';
 import { PRINT_TREATMENTS } from '../card-presentation.mjs';
 import { CARD_SLEEVES, DEFAULT_SLEEVE } from './palettes.mjs';
+import { getMaterialTexture, getChopTexture } from './textures.mjs';
 
 export const CARD_W = 164;
 export const CARD_H = 230;
@@ -408,7 +409,26 @@ export class CardEntity {
     this.frontGroup.addChild(this.usedOverlay);
 
     // 10. Collectible Card Sleeve Back (for face-down pack cards & decks)
+    this.backBase = new PIXI.Graphics();
+    this.backMask = new PIXI.Graphics();
+    this.backMask.roundRect(-hw + 2, -hh + 2, CARD_W - 4, CARD_H - 4, CORNER_R - 1).fill({ color: 0xffffff });
+    this.backMaterial = new PIXI.TilingSprite({
+      texture: getMaterialTexture(this.sleeve.material || 'sajin-lacquer'),
+      width: CARD_W,
+      height: CARD_H,
+    });
+    this.backMaterial.position.set(-hw, -hh);
+    this.backMaterial.tileScale.set(0.65);
+    this.backMaterial.mask = this.backMask;
+
     this.backGraphic = new PIXI.Graphics();
+    this.backChop = new PIXI.Sprite(getChopTexture('行', true));
+    this.backChop.anchor.set(0.5);
+    this.backChop.position.set(0, -10);
+    this.backChop.width = 56;
+    this.backChop.height = 56;
+    this.backChop.visible = false;
+
     this.backGlyph = new PIXI.Text({
       text: '契',
       style: { fontFamily: SERIF, fontSize: 30, fontWeight: '700', fill: '#f2d991' },
@@ -420,7 +440,10 @@ export class CardEntity {
     });
     this.backCaption.anchor.set(0.5);
     this.backCaption.position.set(0, 56);
-    this.backGroup.addChild(this.backGraphic, this.backGlyph, this.backCaption);
+    this.backGroup.addChild(
+      this.backBase, this.backMask, this.backMaterial,
+      this.backGraphic, this.backChop, this.backGlyph, this.backCaption,
+    );
 
     this.setSleeve(this.sleeve);
     this.frontGroup.visible = !this.faceDown;
@@ -433,13 +456,17 @@ export class CardEntity {
     const hw = CARD_W / 2;
     const hh = CARD_H / 2;
     const g = this.backGraphic;
-    g.clear();
+    this.backBase.clear();
+    this.backBase.roundRect(-hw, -hh, CARD_W, CARD_H, CORNER_R).fill({ color: sl.baseColor });
+    this.backMaterial.texture = getMaterialTexture(sl.material || 'sajin-lacquer');
+    this.backMaterial.alpha = sl.light ? 0.95 : 0.85;
 
-    // Base backing + double gilded border
-    g.roundRect(-hw, -hh, CARD_W, CARD_H, CORNER_R).fill({ color: sl.baseColor })
+    g.clear();
+    // Double gilded border & inner satin frame
+    g.roundRect(-hw, -hh, CARD_W, CARD_H, CORNER_R)
       .stroke({ width: 2.2, color: sl.borderColor, alpha: 0.94 });
     g.roundRect(-hw + 8, -hh + 8, CARD_W - 16, CARD_H - 16, CORNER_R - 4)
-      .fill({ color: sl.midColor, alpha: 0.72 })
+      .fill({ color: sl.midColor, alpha: sl.light ? 0.36 : 0.42 })
       .stroke({ width: 1.1, color: sl.borderColor, alpha: 0.56 });
     g.roundRect(-hw + 14, -hh + 14, CARD_W - 28, CARD_H - 28, CORNER_R - 6)
       .stroke({ width: 0.8, color: sl.accentColor, alpha: 0.35 });
@@ -453,14 +480,18 @@ export class CardEntity {
       .stroke({ width: 1.8, color: sl.borderColor, alpha: 0.82 });
 
     // Bespoke pattern geometry per release sleeve!
+    this.backChop.visible = false;
+    this.backGlyph.visible = true;
     if (sl.pattern === 'mountain-seal') {
       g.moveTo(-hw + 14, hh - 16).lineTo(-hw + 14, hh - 56)
         .quadraticCurveTo(-24, hh - 88, 6, hh - 62)
         .quadraticCurveTo(36, hh - 94, hw - 14, hh - 58)
         .lineTo(hw - 14, hh - 16).closePath()
         .fill({ color: sl.borderColor, alpha: 0.22 });
-      g.roundRect(-24, -36, 48, 48, 8).fill({ color: sl.accentColor, alpha: 0.9 })
-        .stroke({ width: 1.6, color: 0xf7e3a8, alpha: 0.88 });
+      // Authentic organic cinnabar seal-paste chop (白文印) on Xuan-paper card back!
+      this.backChop.texture = getChopTexture(sl.emblemGlyph || '行', true);
+      this.backChop.visible = true;
+      this.backGlyph.visible = false;
     } else if (sl.pattern === 'flame-octagon') {
       for (let i = 0; i < 8; i++) {
         const a0 = (i / 8) * Math.PI * 2;

@@ -36,6 +36,7 @@
   "stage/vendor/pixi.min.mjs",
   "stage/audio.mjs",
   "stage/palettes.mjs",
+  "stage/textures.mjs",
   "stage/vfx.mjs",
   "stage/card-entity.mjs",
   "stage/pack-scene.mjs",
