@@ -14,9 +14,9 @@ test('committed WebP derivatives match assets/derivatives.json and assets/derive
   const result = verifyDerivatives();
   assert.deepEqual(result.findings, [], `Unexpected derivative findings: ${result.findings.join('; ')}`);
   assert.equal(result.ok, true);
-  assert.equal(result.checked, 69);
-  assert.equal(result.summary.byVariant.native.count, 29);
-  assert.equal(result.summary.byVariant.display.count, 23);
+  assert.equal(result.checked, 79);
+  assert.equal(result.summary.byVariant.native.count, 34);
+  assert.equal(result.summary.byVariant.display.count, 28);
   assert.equal(result.summary.byVariant.thumb.count, 17);
   assert.equal(result.summary.allWithinBudget, true);
   assert(result.summary.publicNativeBytes < result.summary.publicSourceBytes * 0.12, 'expected >88% Scenario A reduction');
@@ -28,7 +28,7 @@ test('committed WebP derivatives match assets/derivatives.json and assets/derive
 
 test('PNG library audit validates CRC32, dimensions, alpha, and C2PA metadata across all committed originals', () => {
   const audit = auditAssetLibrary();
-  assert.equal(audit.count, 44);
+  assert.equal(audit.count, 49);
   assert.deepEqual(audit.crcFailures, []);
   assert.equal(audit.c2paCount, 38);
   const portraits = audit.items.find(item => item.path === 'assets/portraits.png');
@@ -41,7 +41,16 @@ test('PNG library audit validates CRC32, dimensions, alpha, and C2PA metadata ac
   assert.equal(qingxiao.height, 1264);
   assert.equal(qingxiao.c2pa.present, false);
   const onboardingDoc = readFileSync(new URL('docs/ART-ONBOARDING.md', ROOT), 'utf8');
-  for (const rel of ['assets/scenes/sanctuary.png', 'assets/scenes/mist-gate.png', 'assets/scenes/ferry-keeper.png']) {
+  for (const rel of [
+    'assets/scenes/sanctuary.png',
+    'assets/scenes/mist-gate.png',
+    'assets/scenes/ferry-keeper.png',
+    'assets/scenes/key-art.png',
+    'assets/rules/cangfeng.png',
+    'assets/rules/juesheng.png',
+    'assets/rules/gongming.png',
+    'assets/rules/poju.png',
+  ]) {
     const hash = createHash('sha256').update(readFileSync(new URL(rel, ROOT))).digest('hex');
     assert.ok(onboardingDoc.includes(rel) && onboardingDoc.includes(hash), `${rel} SHA-256 recorded in docs/ART-ONBOARDING.md`);
   }
