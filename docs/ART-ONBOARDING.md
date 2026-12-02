@@ -166,4 +166,16 @@ signed in to or generated for this record.
 
 ## Selected images
 
-None yet.
+### 2026-12-02 · Sanctuary (`G-01`), Mist Gate Shore (`T-02`), and Ferry Keeper (`T-01`)
+
+Generated via Antigravity's built-in `image-generator` subagent (same route and lossless `sips -s format png` pipeline recorded in [ART-STUDIES.md](ART-STUDIES.md); zero third-party ArtCraft assets or external reference images). Display WebP derivatives are deterministically built via `tools/assets/build.mjs` (`assets/derivatives.json`, min calibrated Y-SSIM `>= 0.948`).
+
+| ID | Repository PNG | Dimensions | Bytes | Repository PNG SHA-256 | Original JPEG SHA-256 |
+| --- | --- | --- | ---: | --- | --- |
+| G-01 | `assets/scenes/sanctuary.png` | 1264×848 | 1,804,556 | `86eb7e526e6d327349ad89dfe7f3cc28d539a0b739d77c5aa312ec552e18f453` | `bb604a85191aef6b19a16b758ff276e17c9cdc103b05e495b765703f9e47752d` |
+| T-02 | `assets/scenes/mist-gate.png` | 1264×848 | 1,659,859 | `0e678e88195c09ddb5ed8b4392380f9b17f9c9872195ae50f3c76ac880978a97` | `11660d4c3eaa270edbca6a1735f03137c8efe52414475df16acb6f5f5bd4cc86` |
+| T-01 | `assets/scenes/ferry-keeper.png` | 848×1264 | 1,586,139 | `e3cce5760b2f9cc20667fad9aa06774eaaf8629e90a83ae4517ee28682721896` | `27cb9ddb7e7599ab66aa19fb2004fb51ad90b5300e7f26369fcb77bccdc3a53f` |
+
+- **`G-01` (`assets/scenes/sanctuary.png`):** Nocturnal Song-Ming mountain pavilion backdrop for `洞府` (`navigation-ui.mjs`, `navigation.css`), replacing the stretched `world-map.webp` crop. Visual review: zero figures, text, seals, or borders; quiet dark-teal left negative space for title & companion cards.
+- **`T-02` (`assets/scenes/mist-gate.png`):** Nocturnal Mist Gate ferry landing & moored skiff backdrop (`mist-gate.css`), replacing the stretched `world-map.webp` crop. Visual review: zero faces, figures, text, or borders; quiet left water & lower 40% for dialogue and battle cards.
+- **`T-01` (`assets/scenes/ferry-keeper.png`):** Unmasked, bareheaded elder scholar-ferryman guide portrait (`mist-gate-ui.mjs`, `mist-gate.css`), explicitly distinct in face, age, hair, headwear (none), and jade-bronze robes from masked playable card `渡影`. Visual review: anatomically clean hands, centered face in upper third, zero text/seals/borders.

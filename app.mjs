@@ -868,6 +868,23 @@ function modal(content, className='', dismissible=true, kind=null, stage=null) {
       backdrop.addEventListener?.('animationend',event=>{if(event.target===backdrop||event.target?.classList?.contains?.('modal'))delete backdrop.dataset.modalEnter;},{once:true});
     }
   }
+  // Subtle museum-lacquer pointer sheen strictly on inspected collector passports (never in battle hand).
+  const passportCard=overlay.querySelector?.('.bag-passport-art > .card');
+  if(passportCard&&typeof passportCard.addEventListener==='function'&&platformInfo.input==='pointer'){
+    passportCard.addEventListener('pointermove',event=>{
+      if(!canAnimateNav()||event.pointerType==='touch')return;
+      const rect=passportCard.getBoundingClientRect();if(!rect.width||!rect.height)return;
+      const rx=(event.clientX-rect.left)/rect.width, ry=(event.clientY-rect.top)/rect.height;
+      passportCard.dataset.luster='active';
+      passportCard.style.setProperty('--tilt-y',`${((rx-.5)*8).toFixed(2)}deg`);
+      passportCard.style.setProperty('--tilt-x',`${((.5-ry)*8).toFixed(2)}deg`);
+      passportCard.style.setProperty('--sheen-x',`${(rx*100).toFixed(1)}%`);
+      passportCard.style.setProperty('--sheen-y',`${(ry*100).toFixed(1)}%`);
+    });
+    const resetLuster=()=>{delete passportCard.dataset.luster;passportCard.style.removeProperty('--tilt-x');passportCard.style.removeProperty('--tilt-y');};
+    passportCard.addEventListener('pointerleave',resetLuster);
+    passportCard.addEventListener('pointercancel',resetLuster);
+  }
   if(freshOpen&&screen!=='battle')playTone('sheetOpen');
   syncExperienceScene();
   requestAnimationFrame(focusDialogStart);

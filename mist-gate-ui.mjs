@@ -14,7 +14,7 @@ const lantern = (compact = false) => {
 export const GENTLE_ARRIVAL_QUOTE = '初渡之局，我出手放輕，你放膽試。';
 
 export function mistGateArrivalMarkup({ returning = false, guardian = null } = {}) {
-  return `<section class="mist-arrival" aria-labelledby="mist-arrival-title"><div class="mist-arrival-scene" aria-hidden="true"></div><div class="mist-arrival-copy"><div class="eyebrow">山海第一境 · 出發前整備</div><h2 id="mist-arrival-title">霧隱渡口</h2><p>渡船停在霧中，掌燈人正等你落下第一子。</p><blockquote><span class="mist-guardian-label">守渡弈者</span>「${guardian ? GENTLE_ARRIVAL_QUOTE : returning ? '燈還亮着。這一程，你想怎樣走？' : '不必急着渡河，先看清手中的牌。'}」</blockquote></div><div class="mist-arrival-light" aria-hidden="true">${lantern()}<span>一盞燈，候一位弈者。</span></div></section>`;
+  return `<section class="mist-arrival" aria-labelledby="mist-arrival-title"><div class="mist-arrival-scene" aria-hidden="true"></div><div class="mist-arrival-copy"><div class="eyebrow">山海第一境 · 出發前整備</div><h2 id="mist-arrival-title">霧隱渡口</h2><p>渡船停在霧中，掌燈人正等你落下第一子。</p><blockquote><span class="mist-guardian-label">守渡弈者</span>「${guardian ? GENTLE_ARRIVAL_QUOTE : returning ? '燈還亮着。這一程，你想怎樣走？' : '不必急着渡河，先看清手中的牌。'}」</blockquote></div><div class="mist-arrival-light" aria-hidden="true"><div class="mist-guide-frame"><img class="mist-guide-portrait" src="assets/derived/display/scenes/ferry-keeper.webp" alt="" width="88" height="131">${lantern(true)}</div><span>一盞燈，候一位弈者。</span></div></section>`;
 }
 
 /** The style's exact rule, in the preparation screen's plain voice, or '' without a style. */
@@ -42,7 +42,7 @@ export function mistGateResultMarkup({ outcome, firstClear = false, nextName = '
     : draw ? '水映兩岸，這一局，各有所得。' : '霧未散，船也還在。歇一息，再來。';
   const route = won && firstClear && nextName ? `霧隱渡口已踏破 · 前往${nextName}`
     : won ? '渡口燈火依舊，隨時可以重遊。' : '調整同行的戰卡，再渡此境。';
-  return `<aside class="mist-result-note"><div class="mist-result-lantern" aria-hidden="true">${lantern(true)}</div><div><span class="mist-guardian-label">守渡弈者</span><p>「${quote}」</p><small>${safe(route)}</small></div></aside>`;
+  return `<aside class="mist-result-note"><div class="mist-result-lantern" aria-hidden="true"><img class="mist-result-portrait" src="assets/derived/display/scenes/ferry-keeper.thumb.webp" alt="" width="44" height="44"></div><div><span class="mist-guardian-label">守渡弈者</span><p>「${quote}」</p><small>${safe(route)}</small></div></aside>`;
 }
 
 export function mistGateRevealMarkup({ round = 1 } = {}) {

@@ -204,7 +204,33 @@
 }
 
 /* Pre-game navigation motion system: persistent dock rail, directional X-axis glides, Z-axis modal depth & Battle Portal. */
-.game-shell > main.screen-enter{animation:none}
+#app{overflow:clip}
+.game-shell .lobby-sanctuary-glow{position:absolute;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(ellipse 36% 42% at 74% 64%,#f0c56f26 0%,#d7a74d0d 42%,transparent 72%)}
+@media(prefers-reduced-motion:no-preference){
+ body[data-motion="full"]:not([data-page-hidden="true"]) .game-shell .lobby-sanctuary-glow{animation:sanctuary-lantern-breath 7.5s ease-in-out infinite alternate}
+}
+@keyframes sanctuary-lantern-breath{from{opacity:.65;transform:scale(.98)}to{opacity:1;transform:scale(1.03)}}
+
+/* Tall portrait phones (>=700px tall): restore a compact 3-card companion crest inside 洞府 without crowding 360x640 or 568x276. */
+@media(max-width:700px) and (min-height:700px){
+ .game-shell .scene-lobby .lobby-realm{grid-template-rows:auto minmax(0,1fr) auto}
+ .game-shell .scene-lobby .lobby-realm-art{display:grid;grid-column:1;grid-row:1;order:0;height:126px;min-height:126px;padding:10px 0 4px;overflow:hidden;align-self:start}
+ .game-shell .scene-lobby .lobby-halo{width:152px;height:152px;top:6px;box-shadow:0 0 0 11px #cfb88006,0 0 0 12px #cfb88014}
+ .game-shell .scene-lobby .lobby-card-fan{width:236px;height:112px;margin:0 auto;transform:none}
+ .game-shell .scene-lobby .lobby-card-fan>.card{width:66px;top:14px;border-radius:4px}
+ .game-shell .scene-lobby .lobby-card-fan>.card:nth-child(1){transform:translateX(-124%) rotate(-12deg)}
+ .game-shell .scene-lobby .lobby-card-fan>.card:nth-child(2){transform:translateX(24%) rotate(12deg)}
+ .game-shell .scene-lobby .lobby-card-fan>.card:nth-child(3){width:74px;top:4px;transform:translateX(-50%) rotate(-1.5deg)}
+ .game-shell .scene-lobby .lobby-card-fan .card-top,.game-shell .scene-lobby .lobby-card-fan .card-title,.game-shell .scene-lobby .lobby-card-fan .card-divider,.game-shell .scene-lobby .lobby-card-fan .card-stats,.game-shell .scene-lobby .lobby-card-fan .card-skill{display:none}
+ .game-shell .scene-lobby .lobby-card-fan .card-copy{left:4px;right:4px;bottom:4px;text-align:center}
+ .game-shell .scene-lobby .lobby-card-fan .card-name{font-size:11px;letter-spacing:.5px;line-height:1.2}
+ .game-shell .scene-lobby .lobby-route{grid-row:2;padding:6px 18px 12px;align-self:center}
+ .game-shell .scene-lobby .lobby-route h2{font-size:28px;margin:7px 0 5px}
+ .game-shell .scene-lobby .lobby-route>p{margin-bottom:12px}
+ .game-shell .scene-lobby .lobby-trail{grid-row:3}
+}
+
+.game-shell > main.screen-enter,.modal-backdrop{animation:none}
 .game-shell .game-dock{--dock-pad-x:10px;position:relative}
 .game-shell .game-dock-rail{position:absolute;top:4px;bottom:4px;left:var(--dock-pad-x);width:calc((100% - var(--dock-pad-x) * 2) / 5);border-radius:7px;background:linear-gradient(180deg,#e0c48222,#c9a9620a);box-shadow:inset 0 0 0 1px #d9bf8034;transform:translate3d(calc(var(--dock-index,0) * 100%),0,0);pointer-events:none;z-index:0}
 .game-shell .game-dock-rail:before{content:"";position:absolute;top:-4px;left:50%;width:32px;height:2px;transform:translateX(-50%);background:linear-gradient(90deg,transparent,#f5dc9d,transparent);box-shadow:0 1px 12px #f2d588a8}
