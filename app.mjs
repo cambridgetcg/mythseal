@@ -36,6 +36,7 @@ import { cardPresentation, printFrameMarkup, printLabel } from './card-presentat
 import { WX01_PRINTINGS } from './printing-catalogue.mjs';
 import { wx01OddsMarkup, wx01RedeemMarkup, packReceiptMarkup } from './pack-ui.mjs';
 import { createPackOpeningController } from './pack-opening.mjs';
+import { createPackStage, shouldHoldSealed, resolveActivePackMode } from './pack-stage.mjs';
 import { createMapTravel } from './map-piece.mjs';
 import { createViewportController } from './viewport.mjs';
 import { prepareScene, preparePack, placeGuideHints, visibleGuideHints } from './scene-adapters.mjs';
@@ -99,7 +100,7 @@ let match=null, encounter=null, selected=null, pills=0, fury=false, aiMove=null,
 let guardian=null;
 let lastRoundPresentation=null, battleEntering=false, pendingNavMotion=null;
 let sound=false, toastTimer, lastFocus=null, economyBusy=false;
-let experience, experienceReturn=null, packOpening=null, sanctuaryStage=null;
+let experience, experienceReturn=null, packOpening=null, packStage=null, sanctuaryStage=null;
 const platformInfo=detectPlatform(window);
 document.body.dataset.shell=platformInfo.shell;
 document.body.dataset.os=platformInfo.os;
@@ -240,7 +241,9 @@ function syncExperienceScene() {
   experience.setScene((screen==='battle'&&isMistGate())||(preparing&&isMistGate(preparation)));
   const worldId=screen==='world'?getWorldForNode(selectedNode)?.id:(encounter?.nodeId?getWorldForNode(encounter.nodeId)?.id:null);
   const lowHp=screen==='battle'&&match?.player&&match?.opponent?Math.min(match.player.hp,match.opponent.hp):12;
-  sanctuaryStage?.setMood({screen,worldId,fury:screen==='battle'&&fury,lowHp,packMode:modalKind==='pack-receipt'?profile?.wx01?.receipt?.mode:null});
+  const packSealed=modalKind==='pack-receipt'&&packOpening?.getState?.().phase==='sealed';
+  const activePackMode=modalKind==='pack-receipt'&&!packSealed?resolveActivePackMode(profile?.wx01?.receipt,packOpening?.getState?.().packIndex||0):null;
+  sanctuaryStage?.setMood({screen,worldId,fury:screen==='battle'&&fury,lowHp,packMode:activePackMode});
   battleStage?.sync();
 }
 function syncProfile(next){
@@ -282,7 +285,8 @@ async function restoreLocalProfile(snapshot, expectedFingerprint, { isCurrent = 
     const next = profileStore.restore(restored, { expectedFingerprint, busy: economyBusy, isCurrent, savedAt: new Date().toISOString() });
     invalidateProfileViews();
     saves.closeRestoreOffer();
-    packOpening?.destroy();packOpening=null;
+    packStage?.destroy();packStage=null;
+  packOpening?.destroy();packOpening=null;
     localStorage.removeItem(BATTLE_KEY);
     profile=next;passportQuote=null;
     match=null;encounter=null;selected=null;busy=false;recorded=false;revealPending=false;lastReward=null;lastRoundPresentation=null;battleEntering=false;
@@ -848,6 +852,7 @@ function closeModal({silent=false}={}) {
   if(modalProfile)modalProfile.active=false;modalProfile=null;modalContent=null;passportQuote=null;
   invalidateImport();
   inheritanceView=null;
+  packStage?.destroy();packStage=null;
   packOpening?.destroy();packOpening=null;
   experience.finishReveal();experienceReturn=null;
   overlay.innerHTML=''; document.body.style.overflow='';delete document.body.dataset.modalOpen;app.inert=false;modalKind=null;guide.leave('dialog');retryGuide();
@@ -870,6 +875,7 @@ function modal(content, className='', dismissible=true, kind=null, stage=null) {
   modalContent=content;
   mapTravel?.finish({silent:true});
   if(!kind?.startsWith('inheritance-'))inheritanceView=null;
+  packStage?.destroy();packStage=null;
   packOpening?.destroy();packOpening=null;
   experience.finishReveal();
   if(freshOpen){lastFocus=document.activeElement;modalOrigin={screen,focus:captureFocus(app),scroll:window.scrollY};}
@@ -965,15 +971,30 @@ function showPackReceipt(recovered=false) {
   if(!receipt){render();return toast('這份畫作已收入行囊。');}
   if(!recovered&&['pack','box','ticket'].includes(receipt.kind))saves.packOpened();
   modal(packReceiptMarkup(receipt,cardMarkup),'pack-modal',true,'pack-receipt');
-  packOpening=createPackOpeningController({element:overlay.querySelector('.pack-opening'),receipt,
+  const packEl=overlay.querySelector('.pack-opening');
+  packOpening=createPackOpeningController({element:packEl,receipt,
     reducedMotion:()=>experience.reducedMotion(),pace:()=>experience.getPreferences().pace,announce,window,document,
-    onOpen:()=>{sanctuaryStage?.setMood({packMode:receipt.mode});playTone('packUnseal',{mode:receipt.mode});},
-    onReveal:entry=>{
+    onOpen:()=>{
+      const mode=resolveActivePackMode(receipt,packOpening?.getState?.().packIndex||0);
+      sanctuaryStage?.setMood({packMode:mode});
+      playTone('packUnseal',{mode});
+      packStage?.sync();
+    },
+    onReveal:(entry,index)=>{
       const print=cardPresentation(getCard(entry.cardId),{printId:entry.printId});
-      playTone(entry.rarity==='epic'||print.treatment!=='base'?'rarityEpic':entry.rarity==='rare'?'rarityRare':'rarityCommon',{treatment:print.treatment});
+      const slotRect=packEl?.querySelector?.(`[data-pack-slot="${index}"]`)?.getBoundingClientRect?.();
+      const x=slotRect&&slotRect.width?slotRect.left+slotRect.width*0.5:null;
+      const y=slotRect&&slotRect.height?slotRect.top+slotRect.height*0.5:null;
+      playTone(entry.rarity==='epic'||print.treatment!=='base'?'rarityEpic':entry.rarity==='rare'?'rarityRare':'rarityCommon',{treatment:print.treatment,x,y});
     },
     onLayout:fitOverlay,revealElement:element=>viewport.revealElement(element)});
-  if(recovered)packOpening.finish();else packOpening.open();
+  packStage=createPackStage({root:packEl,receipt,sanctuaryStage,reducedMotion:()=>experience.reducedMotion(),onUnseal:()=>packOpening?.open(),document,window});
+  if(recovered)packOpening.finish();
+  else if(!shouldHoldSealed(receipt,{recovered,reducedMotion:experience.reducedMotion(),pace:experience.getPreferences().pace}))packOpening.open();
+  else {
+    syncExperienceScene();
+    requestAnimationFrame(()=>packEl?.querySelector('[data-action="pack-open"]')?.focus({preventScroll:true}));
+  }
 }
 function showWX01Choice({story=false,treatment='aa'}={}) {
   syncProfile(loadProfile());
