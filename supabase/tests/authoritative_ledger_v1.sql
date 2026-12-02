@@ -127,6 +127,55 @@ begin
   end;
   if not denied then raise exception 'anon role read game_ledger.trade_listings'; end if;
 
+  denied := false;
+  begin
+    perform 1 from game_ledger.barter_offers;
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then raise exception 'anon role read game_ledger.barter_offers'; end if;
+
+  denied := false;
+  begin
+    perform 1 from game_ledger.want_orders;
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then raise exception 'anon role read game_ledger.want_orders'; end if;
+
+  -- 8. Phase 2 P2P Market v2 constraints & append-only trade history as game_api.
+  execute 'reset role';
+  execute 'set local role game_api';
+
+  denied := false;
+  begin
+    insert into game_ledger.barter_offers(barter_id, listing_id, target_asset_id, seller_id, proposer_id, proposer_platform, offered_asset_ids, status, expires_at)
+      values ('ms-barter-000001', 'ms-trade-000002', 'ms-asset-000001', u1, u1, 'ios', array['ms-asset-000001'], 'open', pg_catalog.now() + interval '1 day');
+  exception when check_violation then
+    denied := true;
+  end;
+  if not denied then raise exception 'Self-barter was not rejected by constraint'; end if;
+
+  denied := false;
+  begin
+    insert into game_ledger.want_orders(want_order_id, seeker_id, seeker_platform, template_id, offer_coins, status, seller_id, fulfilled_asset_id, expires_at)
+      values ('ms-want-000001', u1, 'steam', 'wukong', 200, 'filled', u1, 'ms-asset-000001', pg_catalog.now() + interval '1 day');
+  exception when check_violation then
+    denied := true;
+  end;
+  if not denied then raise exception 'Self want-order fill was not rejected by constraint'; end if;
+
+  insert into game_ledger.market_trade_history(trade_id, trade_kind, asset_id, template_id, printing_id, treatment, card_level, card_xp, seller_id, buyer_id, platform_pair, price_coins, fee_burned)
+    values ('ms-hist-000001', 'stall', 'ms-asset-000001', 'wukong', 'wukong-base', 'base', 1, 0, u1, u2, 'ios->steam', 200, 10);
+
+  denied := false;
+  begin
+    update game_ledger.market_trade_history set wash_flag = true where trade_id = 'ms-hist-000001';
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then raise exception 'game_api was allowed to UPDATE append-only market_trade_history'; end if;
+
   execute 'reset role';
 end $$;
 

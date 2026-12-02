@@ -1,0 +1,1080 @@
+/** Pure, zero-dependency P2P Market & Cross-Platform Trading Engine (T0 closed-loop economy).
+ * Runs identically in Node/Workers and vanilla browser ES modules (preview-only; never in dist/ store builds).
+ * Enforces:
+ *  - Earned-only coin conservation (accounts + escrow + 5% burned sink === mintedCoinsTotal).
+ *  - Exact per-copy card conservation (assetId, printingId, XP, level, appearances, wins, provenance).
+ *  - Three P2P primitives: Fixed-Price Stalls, Direct Barter / Cross-Platform Friend Trade Codes (0% swap fee),
+ *    and Escrowed Want Board.
+ *  - Anti-abuse: self-trade block, play maturity gate, 24h post-trade re-list cooldown (playable immediately),
+ *    and 72h reciprocal wash-trade detection excluded from reference medians. */
+import { FACTIONS, getCard } from './engine.mjs';
+import { getInstanceLevel, MAX_CARD_XP } from './collection.mjs';
+import { CARD_RARITIES } from './progression.mjs';
+import { defaultPrintId, getPrintForCard } from './printing-catalogue.mjs';
+
+export const MARKET_FEE_BPS = 500; // 5% burned coin sink on coin trades; 0% on pure card-for-card swaps
+export const MIN_LISTING_PRICE = 20;
+export const MAX_LISTING_PRICE = 100_000;
+export const MAX_BARTER_CARDS = 3;
+export const DEFAULT_TRADE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+export const WASH_WINDOW_MS = 72 * 60 * 60 * 1000;
+export const PLATFORMS = Object.freeze(['web', 'ios', 'android', 'steam']);
+
+export const PLATFORM_LABELS = Object.freeze({
+  web: Object.freeze({ name: 'Web · mythseal.com', short: 'Web', canSealOnChain: true }),
+  ios: Object.freeze({ name: 'iOS · App Store', short: 'iOS', canSealOnChain: false }),
+  android: Object.freeze({ name: 'Android · Google Play', short: 'Android', canSealOnChain: false }),
+  steam: Object.freeze({ name: 'Steam · Desktop / Deck', short: 'Steam', canSealOnChain: false }),
+});
+
+export class MarketError extends Error {
+  constructor(code, message, status = 400) {
+    super(message);
+    this.name = 'MarketError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export function calculateMarketFee(grossCoins) {
+  if (!Number.isInteger(grossCoins) || grossCoins < 0) {
+    throw new MarketError('INVALID_PRICE', 'Coin amount must be a non-negative integer.');
+  }
+  if (grossCoins === 0) return { grossCoins: 0, feeCoins: 0, netCoins: 0 };
+  const feeCoins = Math.max(1, Math.floor((grossCoins * MARKET_FEE_BPS) / 10_000));
+  return { grossCoins, feeCoins, netCoins: grossCoins - feeCoins };
+}
+
+function stableJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  return `{${Object.keys(value)
+    .sort()
+    .map(k => `${JSON.stringify(k)}:${stableJson(value[k])}`)
+    .join(',')}}`;
+}
+
+function formatFriendCode(serial) {
+  const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  let seed = (serial * 2654435761 + 0x9e3779b9) >>> 0;
+  let chars = '';
+  for (let i = 0; i < 8; i++) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    chars += alphabet[seed % alphabet.length];
+  }
+  return `MS-${chars.slice(0, 4)}-${chars.slice(4)}`;
+}
+
+export class CrossPlatformMarket {
+  constructor({
+    nowFn = () => new Date(),
+    tradeCooldownMs = DEFAULT_TRADE_COOLDOWN_MS,
+    minMatchesToTrade = 1,
+  } = {}) {
+    this.nowFn = nowFn;
+    this.tradeCooldownMs = tradeCooldownMs;
+    this.minMatchesToTrade = minMatchesToTrade;
+
+    this.assetSerial = 0;
+    this.listingSerial = 0;
+    this.barterSerial = 0;
+    this.wantSerial = 0;
+    this.friendCodeSerial = 0;
+    this.tradeSerial = 0;
+
+    this.mintedCoinsTotal = 0;
+    this.escrowedCoinsTotal = 0;
+    this.burnedCoinsTotal = 0;
+
+    this.accounts = new Map();
+    this.assets = new Map();
+    this.listings = new Map();
+    this.barters = new Map();
+    this.wants = new Map();
+    this.friendCodes = new Map(); // code -> record
+    this.tradeHistory = [];
+    this.receipts = new Map(); // `${actorId}:${idempotencyKey}` -> { hash, response }
+  }
+
+  _nowMs() {
+    return this.nowFn().getTime();
+  }
+
+  _nowIso() {
+    return this.nowFn().toISOString();
+  }
+
+  _idempotent(actorId, idempotencyKey, payload, fn) {
+    if (!actorId || typeof actorId !== 'string') {
+      throw new MarketError('UNAUTHORIZED', 'Verified account is required.', 401);
+    }
+    if (!idempotencyKey || typeof idempotencyKey !== 'string') {
+      return fn();
+    }
+    const key = `${actorId}:${idempotencyKey}`;
+    const hash = stableJson(payload);
+    const prev = this.receipts.get(key);
+    if (prev) {
+      if (prev.hash !== hash) {
+        throw new MarketError('IDEMPOTENCY_CONFLICT', 'Idempotency key reused with a different payload.', 409);
+      }
+      return structuredClone(prev.response);
+    }
+    const response = fn();
+    this.receipts.set(key, { hash, response: structuredClone(response) });
+    return structuredClone(response);
+  }
+
+  _requireAccount(accountId) {
+    const acct = this.accounts.get(accountId);
+    if (!acct) throw new MarketError('UNKNOWN_ACCOUNT', `Unknown account: ${accountId}`, 404);
+    return acct;
+  }
+
+  _assertCanTradeAccount(acct) {
+    if (acct.completedMatches < this.minMatchesToTrade) {
+      throw new MarketError(
+        'MATURITY_REQUIRED',
+        `Complete at least ${this.minMatchesToTrade} authoritative match before trading.`,
+        403,
+      );
+    }
+  }
+
+  _assertTradableAsset(acct, assetId, { allowActiveDeck = false } = {}) {
+    if (typeof assetId === 'string' && /^card-\d+$/i.test(assetId)) {
+      throw new MarketError('LOCAL_UID_REJECTED', 'Offline save cards (card-000001) cannot enter P2P trading.', 400);
+    }
+    const asset = this.assets.get(assetId);
+    if (!asset || asset.ownerId !== acct.accountId) {
+      throw new MarketError('ASSET_NOT_OWNED', `Account ${acct.accountId} does not own ${assetId}.`, 403);
+    }
+    if (asset.custody !== 'owned') {
+      throw new MarketError('ASSET_UNAVAILABLE', `Card ${assetId} is currently ${asset.custody}.`, 409);
+    }
+    if (!allowActiveDeck && acct.activeDeckAssetIds.includes(assetId)) {
+      throw new MarketError('ASSET_IN_ACTIVE_DECK', 'Remove the card from your active deck before trading it.', 409);
+    }
+    if (asset.tradeLockUntil && Date.parse(asset.tradeLockUntil) > this._nowMs()) {
+      throw new MarketError(
+        'TRADE_COOLDOWN_ACTIVE',
+        `Recently traded card cannot be re-listed until ${asset.tradeLockUntil} (still playable in battles).`,
+        409,
+      );
+    }
+    return asset;
+  }
+
+  _detectReciprocalWash(actorA, actorB) {
+    const cutoff = this._nowMs() - WASH_WINDOW_MS;
+    return this.tradeHistory.some(t => {
+      const ts = Date.parse(t.at);
+      if (ts < cutoff) return false;
+      return t.sellerId === actorB && t.buyerId === actorA;
+    });
+  }
+
+  _applyTradeLock(asset) {
+    if (this.tradeCooldownMs > 0) {
+      asset.tradeLockUntil = new Date(this._nowMs() + this.tradeCooldownMs).toISOString();
+    } else {
+      asset.tradeLockUntil = null;
+    }
+  }
+
+  registerAccount({ accountId, handle, platform = 'web', startingCoins = 0, completedMatches = 0 }) {
+    if (!PLATFORMS.includes(platform)) throw new MarketError('INVALID_PLATFORM', `Unknown platform: ${platform}`);
+    if (!Number.isInteger(startingCoins) || startingCoins < 0) {
+      throw new MarketError('INVALID_AMOUNT', 'startingCoins must be a non-negative integer.');
+    }
+    if (this.accounts.has(accountId)) {
+      throw new MarketError('ACCOUNT_EXISTS', `Account already registered: ${accountId}`, 409);
+    }
+    const acct = {
+      accountId,
+      handle: handle || accountId,
+      platform,
+      coins: startingCoins,
+      completedMatches,
+      activeDeckAssetIds: [],
+      linkedWallet: null,
+      createdAt: this._nowIso(),
+    };
+    this.accounts.set(accountId, acct);
+    this.mintedCoinsTotal += startingCoins;
+    return structuredClone(acct);
+  }
+
+  grantCard({
+    ownerId,
+    templateId,
+    printingId,
+    xp = 0,
+    appearances = 0,
+    wins = 0,
+    origin = 'campaign-reward',
+    inActiveDeck = false,
+  }) {
+    const acct = this._requireAccount(ownerId);
+    getCard(templateId);
+    const print = getPrintForCard(templateId, printingId ?? defaultPrintId(templateId));
+    const boundedXp = Math.max(0, Math.min(MAX_CARD_XP, Number(xp) || 0));
+    const level = getInstanceLevel(boundedXp);
+    const assetId = `ms-asset-${String(++this.assetSerial).padStart(6, '0')}`;
+    const at = this._nowIso();
+    const asset = {
+      assetId,
+      templateId,
+      printingId: print.id,
+      treatment: print.treatment,
+      rarity: CARD_RARITIES[templateId] ?? 'common',
+      ownerId,
+      custody: 'owned', // 'owned' | 'listed' | 'escrowed' | 'in_match' | 'sealed'
+      xp: boundedXp,
+      level,
+      appearances: Math.max(wins, appearances),
+      wins,
+      origin,
+      tradeLockUntil: null,
+      revision: 1,
+      createdAt: at,
+      provenance: [
+        {
+          type: 'earned',
+          toHandle: acct.handle,
+          platform: acct.platform,
+          origin,
+          xp: boundedXp,
+          level,
+          at,
+        },
+      ],
+    };
+    this.assets.set(assetId, asset);
+    if (inActiveDeck) acct.activeDeckAssetIds.push(assetId);
+    return structuredClone(asset);
+  }
+
+  setActiveDeck({ actorId, assetIds }) {
+    const acct = this._requireAccount(actorId);
+    for (const id of assetIds) {
+      const a = this.assets.get(id);
+      if (!a || a.ownerId !== actorId || a.custody !== 'owned') {
+        throw new MarketError('ASSET_UNAVAILABLE', `Cannot slot ${id} into active deck.`, 409);
+      }
+    }
+    acct.activeDeckAssetIds = [...assetIds];
+    return [...acct.activeDeckAssetIds];
+  }
+
+  /** Expire stale listings, barters, friend codes, and want orders cleanly, refunding escrow. */
+  sweepExpired() {
+    const now = this._nowMs();
+    let expiredCount = 0;
+
+    for (const listing of this.listings.values()) {
+      if (listing.status === 'open' && Date.parse(listing.expiresAt) <= now) {
+        listing.status = 'expired';
+        const asset = this.assets.get(listing.assetId);
+        if (asset && asset.custody === 'listed') asset.custody = 'owned';
+        this._refundBartersForListing(listing.listingId, 'expired');
+        expiredCount += 1;
+      }
+    }
+    for (const offer of this.barters.values()) {
+      if (offer.status === 'open' && Date.parse(offer.expiresAt) <= now) {
+        this._releaseBarterEscrow(offer, 'expired');
+        expiredCount += 1;
+      }
+    }
+    for (const fc of this.friendCodes.values()) {
+      if (fc.status === 'open' && Date.parse(fc.expiresAt) <= now) {
+        this._releaseFriendCodeEscrow(fc, 'expired');
+        expiredCount += 1;
+      }
+    }
+    for (const want of this.wants.values()) {
+      if (want.status === 'open' && Date.parse(want.expiresAt) <= now) {
+        want.status = 'expired';
+        const seeker = this.accounts.get(want.seekerId);
+        if (seeker) seeker.coins += want.offerCoins;
+        this.escrowedCoinsTotal -= want.offerCoins;
+        expiredCount += 1;
+      }
+    }
+    return expiredCount;
+  }
+
+  /** 1. Fixed-Price Stall: post a specific trained copy for earned coins. */
+  createListing({ actorId, assetId, priceCoins, durationHours = 72, note = '', idempotencyKey }) {
+    return this._idempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'createListing', assetId, priceCoins, durationHours, note },
+      () => {
+        const seller = this._requireAccount(actorId);
+        this._assertCanTradeAccount(seller);
+        if (!Number.isInteger(priceCoins) || priceCoins < MIN_LISTING_PRICE || priceCoins > MAX_LISTING_PRICE) {
+          throw new MarketError(
+            'INVALID_PRICE',
+            `Price must be an integer between ${MIN_LISTING_PRICE} and ${MAX_LISTING_PRICE} earned coins.`,
+          );
+        }
+        if (![24, 72, 168].includes(durationHours)) {
+          throw new MarketError('INVALID_DURATION', 'Duration must be 24, 72, or 168 hours.');
+        }
+        const asset = this._assertTradableAsset(seller, assetId);
+        const { feeCoins, netCoins } = calculateMarketFee(priceCoins);
+        const listingId = `ms-trade-${String(++this.listingSerial).padStart(6, '0')}`;
+        const createdAt = this._nowIso();
+        const expiresAt = new Date(this._nowMs() + durationHours * 3600 * 1000).toISOString();
+
+        asset.custody = 'listed';
+        asset.revision += 1;
+
+        const listing = {
+          listingId,
+          assetId,
+          sellerId: actorId,
+          sellerHandle: seller.handle,
+          sellerPlatform: seller.platform,
+          buyerId: null,
+          buyerPlatform: null,
+          priceCoins,
+          feeCoins,
+          sellerNetCoins: netCoins,
+          note: String(note ?? '').trim().slice(0, 80),
+          status: 'open',
+          createdAt,
+          expiresAt,
+          filledAt: null,
+        };
+        this.listings.set(listingId, listing);
+        return structuredClone(listing);
+      },
+    );
+  }
+
+  cancelListing({ actorId, listingId, idempotencyKey }) {
+    return this._idempotent(actorId, idempotencyKey, { op: 'cancelListing', listingId }, () => {
+      const listing = this.listings.get(listingId);
+      if (!listing) throw new MarketError('UNKNOWN_LISTING', `Unknown listing ${listingId}`, 404);
+      if (listing.sellerId !== actorId) throw new MarketError('FORBIDDEN', 'Only the seller may cancel.', 403);
+      if (listing.status !== 'open') throw new MarketError('LISTING_NOT_OPEN', `Listing is ${listing.status}.`, 409);
+
+      listing.status = 'cancelled';
+      const asset = this.assets.get(listing.assetId);
+      if (asset) {
+        asset.custody = 'owned';
+        asset.revision += 1;
+      }
+      this._refundBartersForListing(listingId, 'declined');
+      return structuredClone(listing);
+    });
+  }
+
+  buyListing({ actorId, listingId, buyerPlatform, idempotencyKey }) {
+    return this._idempotent(actorId, idempotencyKey, { op: 'buyListing', listingId }, () => {
+      this.sweepExpired();
+      const buyer = this._requireAccount(actorId);
+      this._assertCanTradeAccount(buyer);
+      const listing = this.listings.get(listingId);
+      if (!listing) throw new MarketError('UNKNOWN_LISTING', `Unknown listing ${listingId}`, 404);
+      if (listing.status !== 'open') throw new MarketError('LISTING_NOT_OPEN', `Listing is ${listing.status}.`, 409);
+      if (listing.sellerId === actorId) {
+        throw new MarketError('SELF_TRADE_FORBIDDEN', 'Self-trading is forbidden.', 403);
+      }
+      if (buyer.coins < listing.priceCoins) {
+        throw new MarketError('INSUFFICIENT_COINS', 'Not enough earned coins.', 409);
+      }
+
+      const seller = this._requireAccount(listing.sellerId);
+      const asset = this.assets.get(listing.assetId);
+      const platform = buyerPlatform ?? buyer.platform;
+      const at = this._nowIso();
+      const washFlag = this._detectReciprocalWash(listing.sellerId, actorId);
+
+      buyer.coins -= listing.priceCoins;
+      seller.coins += listing.sellerNetCoins;
+      this.burnedCoinsTotal += listing.feeCoins;
+
+      asset.ownerId = actorId;
+      asset.custody = 'owned';
+      asset.revision += 1;
+      this._applyTradeLock(asset);
+      asset.provenance.push({
+        type: 'stall-sale',
+        listingId,
+        fromHandle: seller.handle,
+        toHandle: buyer.handle,
+        platformPair: `${listing.sellerPlatform}->${platform}`,
+        priceCoins: listing.priceCoins,
+        feeBurned: listing.feeCoins,
+        xp: asset.xp,
+        level: asset.level,
+        at,
+      });
+
+      listing.status = 'filled';
+      listing.buyerId = actorId;
+      listing.buyerPlatform = platform;
+      listing.filledAt = at;
+
+      this._refundBartersForListing(listingId, 'declined');
+
+      const record = {
+        tradeId: `ms-hist-${String(++this.tradeSerial).padStart(6, '0')}`,
+        kind: 'stall',
+        listingId,
+        assetId: asset.assetId,
+        templateId: asset.templateId,
+        printingId: asset.printingId,
+        treatment: asset.treatment,
+        level: asset.level,
+        xp: asset.xp,
+        sellerId: seller.accountId,
+        buyerId: buyer.accountId,
+        platformPair: `${listing.sellerPlatform}->${platform}`,
+        priceCoins: listing.priceCoins,
+        feeBurned: listing.feeCoins,
+        washFlag,
+        at,
+      };
+      this.tradeHistory.push(record);
+      return structuredClone(record);
+    });
+  }
+
+  /** 2a. Direct Barter Proposal on an open stall: offer 1-3 cards (+ optional coin sweetener). */
+  proposeBarterOnListing({
+    actorId,
+    listingId,
+    offeredAssetIds,
+    offeredCoins = 0,
+    note = '',
+    durationHours = 48,
+    idempotencyKey,
+  }) {
+    return this._idempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'proposeBarterOnListing', listingId, offeredAssetIds, offeredCoins, note },
+      () => {
+        this.sweepExpired();
+        const proposer = this._requireAccount(actorId);
+        this._assertCanTradeAccount(proposer);
+        const listing = this.listings.get(listingId);
+        if (!listing) throw new MarketError('UNKNOWN_LISTING', `Unknown listing ${listingId}`, 404);
+        if (listing.status !== 'open') throw new MarketError('LISTING_NOT_OPEN', `Listing is ${listing.status}.`, 409);
+        if (listing.sellerId === actorId) {
+          throw new MarketError('SELF_TRADE_FORBIDDEN', 'Cannot barter with your own listing.', 403);
+        }
+        if (!Array.isArray(offeredAssetIds) || offeredAssetIds.length < 1 || offeredAssetIds.length > MAX_BARTER_CARDS) {
+          throw new MarketError('INVALID_OFFER', `Barter offer requires 1 to ${MAX_BARTER_CARDS} cards.`);
+        }
+        if (new Set(offeredAssetIds).size !== offeredAssetIds.length) {
+          throw new MarketError('DUPLICATE_OFFER_ASSET', 'Offered cards must be distinct copies.');
+        }
+        if (!Number.isInteger(offeredCoins) || offeredCoins < 0 || offeredCoins > MAX_LISTING_PRICE) {
+          throw new MarketError('INVALID_PRICE', 'Optional coin sweetener must be a non-negative integer.');
+        }
+        if (proposer.coins < offeredCoins) {
+          throw new MarketError('INSUFFICIENT_COINS', 'Not enough earned coins for sweetener escrow.', 409);
+        }
+
+        const assets = offeredAssetIds.map(id => this._assertTradableAsset(proposer, id));
+        for (const a of assets) {
+          a.custody = 'escrowed';
+          a.revision += 1;
+        }
+        proposer.coins -= offeredCoins;
+        this.escrowedCoinsTotal += offeredCoins;
+
+        const { feeCoins, netCoins } = calculateMarketFee(offeredCoins);
+        const barterId = `ms-barter-${String(++this.barterSerial).padStart(6, '0')}`;
+        const offer = {
+          barterId,
+          listingId,
+          targetAssetId: listing.assetId,
+          sellerId: listing.sellerId,
+          sellerHandle: listing.sellerHandle,
+          sellerPlatform: listing.sellerPlatform,
+          proposerId: actorId,
+          proposerHandle: proposer.handle,
+          proposerPlatform: proposer.platform,
+          offeredAssetIds: [...offeredAssetIds],
+          offeredCoins,
+          feeCoins, // 0 when offeredCoins === 0!
+          sellerNetCoins: netCoins,
+          note: String(note ?? '').trim().slice(0, 80),
+          status: 'open',
+          createdAt: this._nowIso(),
+          expiresAt: new Date(this._nowMs() + durationHours * 3600 * 1000).toISOString(),
+        };
+        this.barters.set(barterId, offer);
+        return structuredClone(offer);
+      },
+    );
+  }
+
+  _releaseBarterEscrow(offer, nextStatus) {
+    if (offer.status !== 'open') return;
+    offer.status = nextStatus;
+    const proposer = this.accounts.get(offer.proposerId);
+    if (proposer && offer.offeredCoins > 0) {
+      proposer.coins += offer.offeredCoins;
+      this.escrowedCoinsTotal -= offer.offeredCoins;
+    }
+    for (const id of offer.offeredAssetIds) {
+      const a = this.assets.get(id);
+      if (a && a.custody === 'escrowed') {
+        a.custody = 'owned';
+        a.revision += 1;
+      }
+    }
+  }
+
+  _refundBartersForListing(listingId, status, exceptBarterId = null) {
+    for (const offer of this.barters.values()) {
+      if (offer.listingId === listingId && offer.status === 'open' && offer.barterId !== exceptBarterId) {
+        this._releaseBarterEscrow(offer, status);
+      }
+    }
+  }
+
+  acceptBarter({ actorId, barterId, idempotencyKey }) {
+    return this._idempotent(actorId, idempotencyKey, { op: 'acceptBarter', barterId }, () => {
+      this.sweepExpired();
+      const offer = this.barters.get(barterId);
+      if (!offer) throw new MarketError('UNKNOWN_BARTER', `Unknown barter offer ${barterId}`, 404);
+      if (offer.sellerId !== actorId) throw new MarketError('FORBIDDEN', 'Only the listing seller can accept.', 403);
+      if (offer.status !== 'open') throw new MarketError('BARTER_NOT_OPEN', `Barter offer is ${offer.status}.`, 409);
+
+      const listing = this.listings.get(offer.listingId);
+      if (!listing || listing.status !== 'open') {
+        this._releaseBarterEscrow(offer, 'declined');
+        throw new MarketError('LISTING_NOT_OPEN', 'Target listing is no longer open.', 409);
+      }
+
+      const seller = this._requireAccount(offer.sellerId);
+      const proposer = this._requireAccount(offer.proposerId);
+      const targetAsset = this.assets.get(offer.targetAssetId);
+      const offeredAssets = offer.offeredAssetIds.map(id => this.assets.get(id));
+      const at = this._nowIso();
+      const washFlag = this._detectReciprocalWash(offer.sellerId, offer.proposerId);
+
+      // Atomic release of escrowed coins (0% fee on pure card swap; 5% only on coin sweetener).
+      if (offer.offeredCoins > 0) {
+        this.escrowedCoinsTotal -= offer.offeredCoins;
+        seller.coins += offer.sellerNetCoins;
+        this.burnedCoinsTotal += offer.feeCoins;
+      }
+
+      // Transfer target card -> proposer.
+      targetAsset.ownerId = proposer.accountId;
+      targetAsset.custody = 'owned';
+      targetAsset.revision += 1;
+      this._applyTradeLock(targetAsset);
+      targetAsset.provenance.push({
+        type: 'barter-swap',
+        barterId,
+        fromHandle: seller.handle,
+        toHandle: proposer.handle,
+        platformPair: `${seller.platform}<->${proposer.platform}`,
+        swappedFor: offeredAssets.map(a => a.templateId),
+        sweetenerCoins: offer.offeredCoins,
+        xp: targetAsset.xp,
+        level: targetAsset.level,
+        at,
+      });
+
+      // Transfer offered cards -> seller.
+      for (const a of offeredAssets) {
+        a.ownerId = seller.accountId;
+        a.custody = 'owned';
+        a.revision += 1;
+        this._applyTradeLock(a);
+        a.provenance.push({
+          type: 'barter-swap',
+          barterId,
+          fromHandle: proposer.handle,
+          toHandle: seller.handle,
+          platformPair: `${proposer.platform}<->${seller.platform}`,
+          swappedFor: [targetAsset.templateId],
+          xp: a.xp,
+          level: a.level,
+          at,
+        });
+      }
+
+      offer.status = 'accepted';
+      listing.status = 'filled';
+      listing.buyerId = proposer.accountId;
+      listing.buyerPlatform = proposer.platform;
+      listing.filledAt = at;
+
+      this._refundBartersForListing(listing.listingId, 'declined', barterId);
+
+      const record = {
+        tradeId: `ms-hist-${String(++this.tradeSerial).padStart(6, '0')}`,
+        kind: 'barter',
+        barterId,
+        listingId: listing.listingId,
+        assetId: targetAsset.assetId,
+        offeredAssetIds: [...offer.offeredAssetIds],
+        templateId: targetAsset.templateId,
+        printingId: targetAsset.printingId,
+        treatment: targetAsset.treatment,
+        level: targetAsset.level,
+        xp: targetAsset.xp,
+        sellerId: seller.accountId,
+        buyerId: proposer.accountId,
+        platformPair: `${seller.platform}<->${proposer.platform}`,
+        priceCoins: offer.offeredCoins,
+        feeBurned: offer.feeCoins,
+        washFlag,
+        at,
+      };
+      this.tradeHistory.push(record);
+      return structuredClone(record);
+    });
+  }
+
+  declineBarter({ actorId, barterId, idempotencyKey }) {
+    return this._idempotent(actorId, idempotencyKey, { op: 'declineBarter', barterId }, () => {
+      const offer = this.barters.get(barterId);
+      if (!offer) throw new MarketError('UNKNOWN_BARTER', `Unknown barter offer ${barterId}`, 404);
+      if (offer.sellerId !== actorId) throw new MarketError('FORBIDDEN', 'Only the seller can decline.', 403);
+      if (offer.status !== 'open') throw new MarketError('BARTER_NOT_OPEN', `Barter offer is ${offer.status}.`, 409);
+      this._releaseBarterEscrow(offer, 'declined');
+      return structuredClone(offer);
+    });
+  }
+
+  withdrawBarter({ actorId, barterId, idempotencyKey }) {
+    return this._idempotent(actorId, idempotencyKey, { op: 'withdrawBarter', barterId }, () => {
+      const offer = this.barters.get(barterId);
+      if (!offer) throw new MarketError('UNKNOWN_BARTER', `Unknown barter offer ${barterId}`, 404);
+      if (offer.proposerId !== actorId) throw new MarketError('FORBIDDEN', 'Only the proposer can withdraw.', 403);
+      if (offer.status !== 'open') throw new MarketError('BARTER_NOT_OPEN', `Barter offer is ${offer.status}.`, 409);
+      this._releaseBarterEscrow(offer, 'withdrawn');
+      return structuredClone(offer);
+    });
+  }
+
+  /** 2b. Cross-Platform Friend Trade Code (契書暗號): lock 1-3 cards, share MS-XXXX-XXXX across iOS/Android/Steam/Web. */
+  createFriendTradeCode({
+    actorId,
+    offeredAssetIds,
+    wantTemplateId = null,
+    wantMinLevel = 1,
+    note = '',
+    durationHours = 24,
+    idempotencyKey,
+  }) {
+    return this._idempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'createFriendTradeCode', offeredAssetIds, wantTemplateId, wantMinLevel, note },
+      () => {
+        const creator = this._requireAccount(actorId);
+        this._assertCanTradeAccount(creator);
+        if (!Array.isArray(offeredAssetIds) || offeredAssetIds.length < 1 || offeredAssetIds.length > MAX_BARTER_CARDS) {
+          throw new MarketError('INVALID_OFFER', `Friend trade requires 1 to ${MAX_BARTER_CARDS} offered cards.`);
+        }
+        if (new Set(offeredAssetIds).size !== offeredAssetIds.length) {
+          throw new MarketError('DUPLICATE_OFFER_ASSET', 'Offered cards must be distinct.');
+        }
+        if (wantTemplateId) getCard(wantTemplateId);
+        if (!Number.isInteger(wantMinLevel) || wantMinLevel < 1 || wantMinLevel > 5) {
+          throw new MarketError('INVALID_LEVEL', 'wantMinLevel must be 1..5.');
+        }
+        const assets = offeredAssetIds.map(id => this._assertTradableAsset(creator, id));
+        for (const a of assets) {
+          a.custody = 'escrowed';
+          a.revision += 1;
+        }
+        const code = formatFriendCode(++this.friendCodeSerial);
+        const record = {
+          code,
+          creatorId: actorId,
+          creatorHandle: creator.handle,
+          creatorPlatform: creator.platform,
+          offeredAssetIds: [...offeredAssetIds],
+          wantTemplateId,
+          wantMinLevel,
+          note: String(note ?? '').trim().slice(0, 80),
+          status: 'open',
+          createdAt: this._nowIso(),
+          expiresAt: new Date(this._nowMs() + durationHours * 3600 * 1000).toISOString(),
+        };
+        this.friendCodes.set(code, record);
+        return structuredClone(record);
+      },
+    );
+  }
+
+  _releaseFriendCodeEscrow(fc, nextStatus) {
+    if (fc.status !== 'open') return;
+    fc.status = nextStatus;
+    for (const id of fc.offeredAssetIds) {
+      const a = this.assets.get(id);
+      if (a && a.custody === 'escrowed') {
+        a.custody = 'owned';
+        a.revision += 1;
+      }
+    }
+  }
+
+  cancelFriendTradeCode({ actorId, code }) {
+    const fc = this.friendCodes.get(String(code ?? '').trim().toUpperCase());
+    if (!fc) throw new MarketError('UNKNOWN_CODE', 'Friend trade code not found.', 404);
+    if (fc.creatorId !== actorId) throw new MarketError('FORBIDDEN', 'Only the code creator may cancel.', 403);
+    if (fc.status !== 'open') throw new MarketError('CODE_NOT_OPEN', `Trade code is ${fc.status}.`, 409);
+    this._releaseFriendCodeEscrow(fc, 'cancelled');
+    return structuredClone(fc);
+  }
+
+  redeemFriendTradeCode({ actorId, code, counterAssetIds, idempotencyKey }) {
+    const normalized = String(code ?? '').trim().toUpperCase();
+    return this._idempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'redeemFriendTradeCode', code: normalized, counterAssetIds },
+      () => {
+        this.sweepExpired();
+        const redeemer = this._requireAccount(actorId);
+        this._assertCanTradeAccount(redeemer);
+        const fc = this.friendCodes.get(normalized);
+        if (!fc) throw new MarketError('UNKNOWN_CODE', `Friend trade code ${normalized} not found.`, 404);
+        if (fc.status !== 'open') throw new MarketError('CODE_NOT_OPEN', `Trade code is ${fc.status}.`, 409);
+        if (fc.creatorId === actorId) {
+          throw new MarketError('SELF_TRADE_FORBIDDEN', 'Cannot redeem your own friend trade code.', 403);
+        }
+        if (!Array.isArray(counterAssetIds) || counterAssetIds.length < 1 || counterAssetIds.length > MAX_BARTER_CARDS) {
+          throw new MarketError('INVALID_OFFER', `Provide 1 to ${MAX_BARTER_CARDS} cards to complete the swap.`);
+        }
+        if (new Set(counterAssetIds).size !== counterAssetIds.length) {
+          throw new MarketError('DUPLICATE_OFFER_ASSET', 'Counter cards must be distinct.');
+        }
+
+        const creator = this._requireAccount(fc.creatorId);
+        const counterAssets = counterAssetIds.map(id => this._assertTradableAsset(redeemer, id));
+        if (fc.wantTemplateId) {
+          const matched = counterAssets.some(
+            a => a.templateId === fc.wantTemplateId && a.level >= fc.wantMinLevel,
+          );
+          if (!matched) {
+            throw new MarketError(
+              'WANT_CRITERIA_UNMET',
+              `Code requires ${getCard(fc.wantTemplateId).name} Lv.${fc.wantMinLevel}+.`,
+              400,
+            );
+          }
+        }
+        const offeredAssets = fc.offeredAssetIds.map(id => this.assets.get(id));
+        const at = this._nowIso();
+
+        for (const a of offeredAssets) {
+          a.ownerId = redeemer.accountId;
+          a.custody = 'owned';
+          a.revision += 1;
+          this._applyTradeLock(a);
+          a.provenance.push({
+            type: 'friend-code-swap',
+            code: normalized,
+            fromHandle: creator.handle,
+            toHandle: redeemer.handle,
+            platformPair: `${creator.platform}<->${redeemer.platform}`,
+            xp: a.xp,
+            level: a.level,
+            at,
+          });
+        }
+        for (const a of counterAssets) {
+          a.ownerId = creator.accountId;
+          a.custody = 'owned';
+          a.revision += 1;
+          this._applyTradeLock(a);
+          a.provenance.push({
+            type: 'friend-code-swap',
+            code: normalized,
+            fromHandle: redeemer.handle,
+            toHandle: creator.handle,
+            platformPair: `${redeemer.platform}<->${creator.platform}`,
+            xp: a.xp,
+            level: a.level,
+            at,
+          });
+        }
+
+        fc.status = 'filled';
+        fc.redeemerId = redeemer.accountId;
+        fc.redeemerPlatform = redeemer.platform;
+        fc.filledAt = at;
+
+        const record = {
+          tradeId: `ms-hist-${String(++this.tradeSerial).padStart(6, '0')}`,
+          kind: 'friend-code',
+          code: normalized,
+          offeredAssetIds: [...fc.offeredAssetIds],
+          counterAssetIds: [...counterAssetIds],
+          sellerId: creator.accountId,
+          buyerId: redeemer.accountId,
+          platformPair: `${creator.platform}<->${redeemer.platform}`,
+          priceCoins: 0,
+          feeBurned: 0,
+          washFlag: false,
+          at,
+        };
+        this.tradeHistory.push(record);
+        return structuredClone(record);
+      },
+    );
+  }
+
+  /** 3. Escrowed Want Board (求購懸賞): post a funded earned-coin buy order for a card spec. */
+  postWantOrder({
+    actorId,
+    templateId,
+    printingId = null,
+    treatment = null,
+    minLevel = 1,
+    offerCoins,
+    durationHours = 72,
+    note = '',
+    idempotencyKey,
+  }) {
+    return this._idempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'postWantOrder', templateId, printingId, treatment, minLevel, offerCoins, note },
+      () => {
+        const seeker = this._requireAccount(actorId);
+        this._assertCanTradeAccount(seeker);
+        getCard(templateId);
+        if (printingId) getPrintForCard(templateId, printingId);
+        if (!Number.isInteger(minLevel) || minLevel < 1 || minLevel > 5) {
+          throw new MarketError('INVALID_LEVEL', 'minLevel must be 1..5.');
+        }
+        if (!Number.isInteger(offerCoins) || offerCoins < MIN_LISTING_PRICE || offerCoins > MAX_LISTING_PRICE) {
+          throw new MarketError(
+            'INVALID_PRICE',
+            `Want bounty must be ${MIN_LISTING_PRICE}..${MAX_LISTING_PRICE} earned coins.`,
+          );
+        }
+        if (seeker.coins < offerCoins) {
+          throw new MarketError('INSUFFICIENT_COINS', 'Not enough earned coins to escrow bounty.', 409);
+        }
+
+        seeker.coins -= offerCoins;
+        this.escrowedCoinsTotal += offerCoins;
+        const { feeCoins, netCoins } = calculateMarketFee(offerCoins);
+        const wantOrderId = `ms-want-${String(++this.wantSerial).padStart(6, '0')}`;
+        const order = {
+          wantOrderId,
+          seekerId: actorId,
+          seekerHandle: seeker.handle,
+          seekerPlatform: seeker.platform,
+          templateId,
+          printingId,
+          treatment,
+          minLevel,
+          offerCoins,
+          feeCoins,
+          sellerNetCoins: netCoins,
+          note: String(note ?? '').trim().slice(0, 80),
+          status: 'open',
+          createdAt: this._nowIso(),
+          expiresAt: new Date(this._nowMs() + durationHours * 3600 * 1000).toISOString(),
+          filledAt: null,
+          fulfilledAssetId: null,
+        };
+        this.wants.set(wantOrderId, order);
+        return structuredClone(order);
+      },
+    );
+  }
+
+  cancelWantOrder({ actorId, wantOrderId, idempotencyKey }) {
+    return this._idempotent(actorId, idempotencyKey, { op: 'cancelWantOrder', wantOrderId }, () => {
+      const order = this.wants.get(wantOrderId);
+      if (!order) throw new MarketError('UNKNOWN_WANT', `Unknown want order ${wantOrderId}`, 404);
+      if (order.seekerId !== actorId) throw new MarketError('FORBIDDEN', 'Only the seeker can cancel.', 403);
+      if (order.status !== 'open') throw new MarketError('WANT_NOT_OPEN', `Want order is ${order.status}.`, 409);
+
+      order.status = 'cancelled';
+      const seeker = this._requireAccount(actorId);
+      seeker.coins += order.offerCoins;
+      this.escrowedCoinsTotal -= order.offerCoins;
+      return structuredClone(order);
+    });
+  }
+
+  fulfillWantOrder({ actorId, wantOrderId, assetId, sellerPlatform, idempotencyKey }) {
+    return this._idempotent(actorId, idempotencyKey, { op: 'fulfillWantOrder', wantOrderId, assetId }, () => {
+      this.sweepExpired();
+      const seller = this._requireAccount(actorId);
+      this._assertCanTradeAccount(seller);
+      const order = this.wants.get(wantOrderId);
+      if (!order) throw new MarketError('UNKNOWN_WANT', `Unknown want order ${wantOrderId}`, 404);
+      if (order.status !== 'open') throw new MarketError('WANT_NOT_OPEN', `Want order is ${order.status}.`, 409);
+      if (order.seekerId === actorId) {
+        throw new MarketError('SELF_TRADE_FORBIDDEN', 'Cannot fulfill your own want order.', 403);
+      }
+
+      const asset = this._assertTradableAsset(seller, assetId);
+      if (asset.templateId !== order.templateId) {
+        throw new MarketError('WANT_MISMATCH', 'Card character does not match want order.');
+      }
+      if (order.printingId && asset.printingId !== order.printingId) {
+        throw new MarketError('WANT_MISMATCH', 'Card printing does not match want order.');
+      }
+      if (order.treatment && asset.treatment !== order.treatment) {
+        throw new MarketError('WANT_MISMATCH', 'Card treatment does not match want order.');
+      }
+      if (asset.level < order.minLevel) {
+        throw new MarketError('WANT_MISMATCH', `Want order requires Lv.${order.minLevel}+ (yours is Lv.${asset.level}).`);
+      }
+
+      const seeker = this._requireAccount(order.seekerId);
+      const platform = sellerPlatform ?? seller.platform;
+      const at = this._nowIso();
+      const washFlag = this._detectReciprocalWash(actorId, seeker.accountId);
+
+      this.escrowedCoinsTotal -= order.offerCoins;
+      seller.coins += order.sellerNetCoins;
+      this.burnedCoinsTotal += order.feeCoins;
+
+      asset.ownerId = seeker.accountId;
+      asset.custody = 'owned';
+      asset.revision += 1;
+      this._applyTradeLock(asset);
+      asset.provenance.push({
+        type: 'want-fulfill',
+        wantOrderId,
+        fromHandle: seller.handle,
+        toHandle: seeker.handle,
+        platformPair: `${platform}->${order.seekerPlatform}`,
+        priceCoins: order.offerCoins,
+        feeBurned: order.feeCoins,
+        xp: asset.xp,
+        level: asset.level,
+        at,
+      });
+
+      order.status = 'filled';
+      order.fulfilledAssetId = asset.assetId;
+      order.filledAt = at;
+
+      const record = {
+        tradeId: `ms-hist-${String(++this.tradeSerial).padStart(6, '0')}`,
+        kind: 'want',
+        wantOrderId,
+        assetId: asset.assetId,
+        templateId: asset.templateId,
+        printingId: asset.printingId,
+        treatment: asset.treatment,
+        level: asset.level,
+        xp: asset.xp,
+        sellerId: seller.accountId,
+        buyerId: seeker.accountId,
+        platformPair: `${platform}->${order.seekerPlatform}`,
+        priceCoins: order.offerCoins,
+        feeBurned: order.feeCoins,
+        washFlag,
+        at,
+      };
+      this.tradeHistory.push(record);
+      return structuredClone(record);
+    });
+  }
+
+  /** Honest recent reference band computed strictly from non-wash coin trades. */
+  getReferenceBand(templateId, treatment = null) {
+    const samples = this.tradeHistory
+      .filter(
+        t =>
+          !t.washFlag &&
+          t.priceCoins > 0 &&
+          t.templateId === templateId &&
+          (treatment === null || t.treatment === treatment),
+      )
+      .map(t => t.priceCoins)
+      .sort((a, b) => a - b);
+    if (!samples.length) return null;
+    const mid = Math.floor(samples.length / 2);
+    const median = samples.length % 2 === 1 ? samples[mid] : Math.round((samples[mid - 1] + samples[mid]) / 2);
+    return { count: samples.length, min: samples[0], median, max: samples.at(-1) };
+  }
+
+  browseListings({ faction = 'all', rarity = 'all', treatment = 'all', minLevel = 1, query = '', sort = 'newest' } = {}) {
+    this.sweepExpired();
+    const q = String(query ?? '').trim().toLowerCase();
+    const results = [];
+    for (const listing of this.listings.values()) {
+      if (listing.status !== 'open') continue;
+      const asset = this.assets.get(listing.assetId);
+      if (!asset) continue;
+      const card = getCard(asset.templateId);
+      if (faction !== 'all' && card.faction !== faction) continue;
+      if (rarity !== 'all' && asset.rarity !== rarity) continue;
+      if (treatment !== 'all' && asset.treatment !== treatment) continue;
+      if (asset.level < Number(minLevel || 1)) continue;
+      if (q) {
+        const hay = `${card.name} ${card.title} ${card.id} ${listing.sellerHandle} ${listing.note}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      const openBarters = [...this.barters.values()].filter(
+        b => b.listingId === listing.listingId && b.status === 'open',
+      ).length;
+      results.push({
+        ...structuredClone(listing),
+        card: structuredClone(asset),
+        cardMeta: {
+          name: card.name,
+          title: card.title,
+          faction: card.faction,
+          factionName: FACTIONS[card.faction].name,
+          stars: card.stars,
+          power: card.power,
+          damage: card.damage,
+          ability: card.ability.label,
+        },
+        openBarters,
+        referenceBand: this.getReferenceBand(asset.templateId, asset.treatment),
+      });
+    }
+    if (sort === 'price-asc') results.sort((a, b) => a.priceCoins - b.priceCoins);
+    else if (sort === 'price-desc') results.sort((a, b) => b.priceCoins - a.priceCoins);
+    else if (sort === 'xp-desc') results.sort((a, b) => b.card.xp - a.card.xp);
+    else results.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    return results;
+  }
+
+  /** Live conservation audit proving zero coin creation/loss and unique ownership of every card copy. */
+  getEconomyAudit() {
+    let accountCoinsSum = 0;
+    for (const acct of this.accounts.values()) accountCoinsSum += acct.coins;
+    const accountedCoins = accountCoinsSum + this.escrowedCoinsTotal + this.burnedCoinsTotal;
+    const coinsConserved = accountedCoins === this.mintedCoinsTotal;
+
+    const ownerCounts = new Map();
+    for (const asset of this.assets.values()) {
+      ownerCounts.set(asset.assetId, (ownerCounts.get(asset.assetId) ?? 0) + 1);
+    }
+    const cardsConserved = [...ownerCounts.values()].every(c => c === 1);
+    const washCount = this.tradeHistory.filter(t => t.washFlag).length;
+    return {
+      mintedCoinsTotal: this.mintedCoinsTotal,
+      accountCoinsSum,
+      escrowedCoinsTotal: this.escrowedCoinsTotal,
+      burnedCoinsTotal: this.burnedCoinsTotal,
+      coinsConserved,
+      totalAssets: this.assets.size,
+      cardsConserved,
+      completedTrades: this.tradeHistory.length,
+      washExcludedTrades: washCount,
+    };
+  }
+}

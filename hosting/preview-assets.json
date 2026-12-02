@@ -30,5 +30,9 @@
   "assets/hl01/base-02.png",
   "assets/hl01/daiyu-aa.png",
   "assets/hl01/xiangyun-aa.png",
-  "assets/hl01/tanchun-aa.png"
+  "assets/hl01/tanchun-aa.png",
+  "market-proto.html",
+  "market-proto.css",
+  "market-proto.mjs",
+  "market-core.mjs"
 ]
