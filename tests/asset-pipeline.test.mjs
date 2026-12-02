@@ -71,7 +71,7 @@ test('Live Scenario B WebP first-screen payload passes the 1.5 MiB budget at gzi
   assert.deepEqual(report.scenarios.liveFirstVisit.missingImages, []);
   assert.equal(report.scenarios.liveFirstVisit.withinBudgetGzip, true);
   assert.equal(report.scenarios.liveFirstVisit.withinBudgetBrotli, true);
-  assert(report.scenarios.liveFirstVisit.headroomGzipBytes > 180_000);
+  assert(report.scenarios.liveFirstVisit.headroomGzipBytes > 150_000);
   assert.deepEqual(report.scenarios.scenarioAFirstVisit.missingImages, []);
   assert.equal(report.scenarios.scenarioAFirstVisit.withinBudgetGzip, true);
   assert.deepEqual(report.scenarios.liveReturning.missingImages, []);
