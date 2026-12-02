@@ -1,0 +1,175 @@
+/* Path A+ Live WX-01 Pack Unsealing Ritual (PR C).
+ * Strictly additive enhancements layered over wx01.css: 3D silk-and-lacquer pack tilt,
+ * interactive vermilion wax tear ribbon, rarity-rim card-back telegraphs, and specular foil hover. */
+
+.pack-stage-enhanced .pack-sealed-box {
+  --pack-rx: 0deg;
+  --pack-ry: 0deg;
+  --mx: 50%;
+  --my: 42%;
+  --tear: 0;
+  touch-action: pan-y;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--pack-rx)) rotateY(var(--pack-ry));
+  transition: transform 140ms cubic-bezier(.22, 1, .36, 1), border-color 180ms ease-out, box-shadow 180ms ease-out;
+  overflow: visible;
+  cursor: grab;
+}
+
+.pack-stage-enhanced .pack-sealed-box:hover:not(:disabled) {
+  transform: translateY(-4px) rotateX(var(--pack-rx)) rotateY(var(--pack-ry));
+}
+
+.pack-stage-enhanced .pack-sealed-box.is-tearing {
+  cursor: grabbing;
+  border-color: #f7dfa0;
+  box-shadow: 0 0 28px rgba(244, 198, 108, 0.36), 10px 14px 0 #091811, 0 26px 48px #000a;
+}
+
+.pack-stage-enhanced .pack-sealed-box::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 4px;
+  pointer-events: none;
+  opacity: 0.72;
+  mix-blend-mode: screen;
+  background: radial-gradient(circle at var(--mx) var(--my), rgba(255, 240, 198, 0.28), rgba(226, 192, 118, 0.08) 38%, transparent 66%);
+}
+
+/* Interactive vermilion wax tear ribbon overlaid across the sealed box */
+.pack-wax-ribbon {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(100% + 14px);
+  height: 30px;
+  margin: 12px -7px 2px;
+  border-top: 1px solid rgba(246, 214, 146, 0.78);
+  border-bottom: 1px solid rgba(246, 214, 146, 0.78);
+  background: linear-gradient(90deg, #681a12 0%, #a52d1d 50%, #681a12 100%);
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 232, 186, 0.35);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.pack-wax-glow {
+  position: absolute;
+  inset: -4px 0;
+  opacity: var(--tear, 0);
+  background: linear-gradient(90deg, rgba(255, 224, 138, 0.92), rgba(255, 190, 96, 0.55) calc(var(--tear, 0) * 100%), transparent calc(var(--tear, 0) * 100% + 8%));
+  filter: blur(6px);
+}
+
+.pack-wax-seam {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: calc(var(--tear, 0) * 100%);
+  background: linear-gradient(90deg, rgba(10, 22, 17, 0.92), rgba(255, 226, 148, 0.85));
+}
+
+.pack-wax-stamp {
+  position: absolute;
+  left: calc(14% + var(--tear, 0) * 72%);
+  top: 50%;
+  transform: translate(-50%, -50%) scale(calc(1 + var(--tear, 0) * 0.14));
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid #f7da96;
+  background: radial-gradient(circle at 35% 30%, #e46648, #a62719 64%, #5e1109);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65), 0 0 12px rgba(244, 170, 98, 0.42);
+  font: 700 13px/1 var(--serif);
+  color: #fff4da;
+}
+
+.pack-wax-cue {
+  position: relative;
+  z-index: 2;
+  padding-left: 22px;
+  font: 10px/1 var(--serif);
+  letter-spacing: 2px;
+  color: rgba(255, 240, 206, 0.92);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72);
+  opacity: calc(1 - var(--tear, 0) * 1.4);
+}
+
+.pack-stage-enhanced .pack-sealed-box small {
+  margin-top: 10px;
+}
+
+/* Subtle rarity-rim glow halos on special-treatment card backs before flipping */
+@keyframes pack-rim-breathe {
+  0%, 100% { box-shadow: 0 12px 28px #020c0880, 0 0 14px var(--rim-glow, transparent), inset 0 1px 0 #f6e4b233; }
+  50% { box-shadow: 0 14px 32px #020c0899, 0 0 24px var(--rim-glow, transparent), inset 0 0 12px var(--rim-inner, transparent); }
+}
+
+.pack-stage-enhanced .pack-opening-slot[data-treatment="aa"] .pack-card-back {
+  --rim-glow: rgba(244, 209, 124, 0.42);
+  --rim-inner: rgba(244, 209, 124, 0.16);
+  border-color: #e8c776;
+  animation: pack-rim-breathe 2.4s ease-in-out infinite;
+}
+
+.pack-stage-enhanced .pack-opening-slot[data-treatment="leader"] .pack-card-back {
+  --rim-glow: rgba(255, 148, 87, 0.48);
+  --rim-inner: rgba(255, 148, 87, 0.18);
+  border-color: #f3a16a;
+  animation: pack-rim-breathe 2.1s ease-in-out infinite;
+}
+
+.pack-stage-enhanced .pack-opening-slot[data-treatment="ink"] .pack-card-back {
+  --rim-glow: rgba(124, 228, 184, 0.48);
+  --rim-inner: rgba(124, 228, 184, 0.18);
+  border-color: #8ee2bd;
+  animation: pack-rim-breathe 2.1s ease-in-out infinite;
+}
+
+.pack-stage-enhanced .pack-opening-slot[data-treatment="treasure"] .pack-card-back {
+  --rim-glow: rgba(255, 217, 102, 0.62);
+  --rim-inner: rgba(255, 232, 148, 0.24);
+  border-color: #ffe07c;
+  animation: pack-rim-breathe 1.75s ease-in-out infinite;
+}
+
+/* Specular foil hover tilt for card backs and revealed cards */
+.pack-stage-enhanced .pack-card-back[data-foil-hover="true"],
+.pack-stage-enhanced .pack-owned-face > .card[data-foil-hover="true"] {
+  transform: translateY(-4px) rotateX(var(--card-rx, 0deg)) rotateY(var(--card-ry, 0deg));
+  transition: transform 90ms ease-out, border-color 160ms ease-out, box-shadow 160ms ease-out;
+}
+
+.pack-stage-enhanced .pack-owned-face > .card[data-foil-hover="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  background: radial-gradient(circle at var(--mx, 50%) var(--my, 45%), rgba(255, 245, 210, 0.26), transparent 58%);
+}
+
+@media (max-width: 600px) {
+  .pack-wax-ribbon { width: calc(100% + 18px); height: 26px; margin: 10px -9px 2px; }
+  .pack-wax-stamp { width: 25px; height: 25px; font-size: 11px; }
+  .pack-wax-cue { font-size: 9px; padding-left: 18px; letter-spacing: 1px; }
+}
+
+body[data-motion="reduce"] .pack-stage-enhanced *,
+body[data-motion="reduce"] .pack-stage-enhanced *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pack-stage-enhanced *,
+  .pack-stage-enhanced *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
