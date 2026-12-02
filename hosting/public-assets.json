@@ -125,5 +125,7 @@
   "sanctuary-stage.mjs",
   "sanctuary-stage.css",
   "battle-stage.mjs",
-  "battle-stage.css"
+  "battle-stage.css",
+  "pack-stage.mjs",
+  "pack-stage.css"
 ]

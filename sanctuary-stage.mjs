@@ -70,6 +70,7 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
       syncPreferences() {},
       onCue() {},
       onSpark() {},
+      onRibbonTear() {},
       onBattleCommit() {},
       onBattleImpact() {},
       onPackReveal() {},
@@ -221,7 +222,7 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
       markFxWindow(1100);
     } else if (kind === 'rarityCommon' || kind === 'rarityRare' || kind === 'rarityEpic') {
       const treatment = options?.treatment || (kind === 'rarityEpic' ? 'aa' : 'base');
-      onPackReveal({ treatment });
+      onPackReveal({ treatment, x: options?.x ?? null, y: options?.y ?? null });
     }
   }
 
@@ -229,6 +230,29 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     if (destroyed || isHidden()) return;
     fx.spawnPillSpark({ x: x ?? centerPoint().x, y: y ?? centerPoint().y, fury });
     markFxWindow(550);
+  }
+
+  function onRibbonTear({ x, y, ratio = 0, mode = 'ordinary' } = {}) {
+    if (destroyed || isHidden()) return;
+    const prefs = getPreferences() || {};
+    const allowAudio = Boolean(prefs.sound) && (prefs.effects ?? 0.6) > 0;
+    const clamped = clamp(Number(ratio) || 0, 0, 1);
+    if (allowAudio) {
+      audio.unlock();
+      audio.tearProgress(clamped);
+    }
+    const meta = PACK_MOODS[mode] || PACK_MOODS.ordinary;
+    fx.spawnRibbonTear({
+      x: x ?? centerPoint().x,
+      y: y ?? centerPoint().y,
+      color: meta.color,
+      intensity: 0.65 + clamped * 1.15,
+    });
+    if (clamped >= 0.35 && PACK_MOODS[mode]) {
+      backdrop.setAura(meta.aura * (0.55 + clamped * 0.45), [...meta.tint]);
+      if (mode === 'leader' || mode === 'god') backdrop.setFury(true);
+    }
+    markFxWindow(700);
   }
 
   function rectCenter(el) {
@@ -324,6 +348,7 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     syncPreferences,
     onCue,
     onSpark,
+    onRibbonTear,
     onBattleCommit,
     onBattleImpact,
     onPackReveal,
