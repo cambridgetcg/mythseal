@@ -3,7 +3,114 @@
 
 .market-body {
   min-height: 100dvh;
-  padding-bottom: 48px;
+  padding-bottom: 112px;
+}
+
+.market-shell-dock {
+  position: fixed;
+  left: 50%;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(640px, calc(100% - 20px));
+  z-index: 40;
+  box-shadow: 0 14px 36px #00000088, inset 0 1px 0 #ead5a028;
+}
+
+.market-shell-dock .game-destination {
+  position: relative;
+}
+
+.market-dock-count {
+  position: absolute;
+  top: 5px;
+  right: 12%;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #f2da9f, #c7a257);
+  color: #132117;
+  font-family: Georgia, serif;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-grid;
+  place-items: center;
+  line-height: 1;
+  box-shadow: 0 2px 6px #0008;
+}
+
+.inbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.inbox-item {
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #0a1711cc;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.inbox-item.unread {
+  border-color: #d8bd8377;
+  background: linear-gradient(135deg, #1b2f23d9, #0c1913e6);
+}
+
+.inbox-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.inbox-item-title {
+  font-size: 13px;
+  color: var(--paper);
+  line-height: 1.45;
+}
+
+.status-chip.sealed {
+  border-color: #e6c67788;
+  background: #272212;
+  color: #f6df9d;
+}
+
+.status-chip.triggered {
+  border-color: #d8bd8399;
+  background: #262b17;
+  color: #f3dc9e;
+}
+
+.seal-card-box {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid #d8bd8355;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #212a1ad9, #0e1c14eb);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.seal-warning-list {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: #d7dfd3;
+  line-height: 1.65;
+}
+
+.wallet-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: #f3dc9e;
+  word-break: break-all;
 }
 
 .market-shell {

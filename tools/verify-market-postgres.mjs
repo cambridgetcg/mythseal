@@ -388,6 +388,63 @@ async function run() {
     );
     assert.ok(expCustodies.rows.every(r => r.custody === 'owned'), 'All expired escrowed/listed cards must return to owned');
 
+    // -------------------------------------------------------------------------
+    // 6. REAL-TIME PRICE ALERTS, NOTIFICATION INBOX & ACID POSTGRES LISTEN/NOTIFY
+    // -------------------------------------------------------------------------
+    const listenClient = await pool.connect();
+    const receivedNotifies = [];
+    try {
+      await listenClient.query('LISTEN mythseal_market_events');
+      listenClient.on('notification', msg => {
+        if (msg.channel === 'mythseal_market_events' && msg.payload) {
+          receivedNotifies.push(JSON.parse(msg.payload));
+        }
+      });
+
+      const alert = await market.createPriceAlert({
+        actorId: uSteam,
+        templateId: 'nezha',
+        minLevel: 1,
+        maxPriceCoins: 250,
+        idempotencyKey: 'pg-alert-nezha',
+      });
+      assert.equal(alert.status, 'active');
+
+      // uWeb lists returned nezha copy at 210 <= 250 -> triggers uSteam's alert & ACID pg_notify!
+      const alertListing = await market.createListing({
+        actorId: uWeb,
+        assetId: expAsset1.assetId,
+        priceCoins: 210,
+        platform: 'web',
+        durationHours: 24,
+        idempotencyKey: 'pg-list-triggers-alert',
+      });
+      assert.equal(alertListing.triggeredAlerts, 1, 'Matching listing must auto-trigger active price alert');
+
+      // Allow short event-loop flush for async Postgres NOTIFY frame delivery.
+      await new Promise(r => setTimeout(r, 80));
+      const matchedNotify = receivedNotifies.find(
+        n => n.eventType === 'price_alert_triggered' && n.recipientId === uSteam && n.alertId === alert.alertId,
+      );
+      assert.ok(matchedNotify, 'PostgreSQL LISTEN mythseal_market_events must receive ACID pg_notify on commit');
+
+      const inboxBefore = await market.getNotifications(uSteam);
+      assert.ok(inboxBefore.unreadCount >= 1);
+      assert.ok(inboxBefore.items.some(ev => ev.eventType === 'price_alert_triggered' && ev.listingId === alertListing.listingId));
+
+      const alertsAfter = await market.getPriceAlerts(uSteam);
+      assert.equal(alertsAfter.find(a => a.alertId === alert.alertId)?.status, 'triggered');
+
+      const readRes = await market.markNotificationsRead({ actorId: uSteam });
+      assert.equal(readRes.unreadCount, 0);
+
+      // Cancel the test listing so asset returns to owned cleanly.
+      await market.cancelListing({ actorId: uWeb, listingId: alertListing.listingId, idempotencyKey: 'pg-cancel-alert-list' });
+    } finally {
+      await listenClient.query('UNLISTEN mythseal_market_events').catch(() => {});
+      listenClient.release();
+    }
+
     const audit = await market.getEconomyAudit();
     assert.equal(audit.escrowedCoinsTotal, 0, 'Zero coins may remain stuck in escrow after sweepExpired');
     assert.equal(audit.ledgerBalanced, true, 'accounts SUM(coins) must equal currency_entries SUM(delta)');
@@ -395,9 +452,11 @@ async function run() {
     assert.ok(audit.burnedCoinsTotal > 0, 'Burned market coin sink must be positive');
 
     console.log(
-      `READY: PostgresMarketEngine v2 verified (buyVsBarterWinner=${winnerKind}, friendCodeRace=1win/1conflict, wantRace=1win/1conflict, washRefMedian=${refBand.median}, sweep=1/1/1/1, burnedCoins=${audit.burnedCoinsTotal}, ledgerBalanced=${audit.ledgerBalanced})`,
+      `READY: PostgresMarketEngine v2 verified (buyVsBarterWinner=${winnerKind}, friendCodeRace=1win/1conflict, wantRace=1win/1conflict, washRefMedian=${refBand.median}, sweep=1/1/1/1, pgNotifyDelivered=${receivedNotifies.length}, burnedCoins=${audit.burnedCoinsTotal}, ledgerBalanced=${audit.ledgerBalanced})`,
     );
   } finally {
+    await pool.query('DELETE FROM game_ledger.market_events WHERE recipient_id = ANY($1::uuid[]) OR actor_id = ANY($1::uuid[])', [allUsers]);
+    await pool.query('DELETE FROM game_ledger.price_alerts WHERE account_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM game_ledger.market_trade_history WHERE seller_id = ANY($1::uuid[]) OR buyer_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM game_ledger.barter_offers WHERE seller_id = ANY($1::uuid[]) OR proposer_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM game_ledger.friend_trade_codes WHERE creator_id = ANY($1::uuid[])', [allUsers]);

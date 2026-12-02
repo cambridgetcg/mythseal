@@ -134,6 +134,94 @@ export class PostgresMarketEngine {
     return this.tradeCooldownMs > 0 ? new Date(now.getTime() + this.tradeCooldownMs).toISOString() : null;
   }
 
+  /** Inserts into game_ledger.market_events inside the active transaction (fires ACID pg_notify on commit). */
+  async _emitEvent(
+    client,
+    {
+      recipientId,
+      actorId = null,
+      eventType,
+      listingId = null,
+      barterId = null,
+      wantOrderId = null,
+      friendCode = null,
+      alertId = null,
+      assetId = null,
+      title,
+      payload = {},
+      nowIso,
+    },
+  ) {
+    const res = await client.query(
+      `INSERT INTO game_ledger.market_events
+         (recipient_id, actor_id, event_type, listing_id, barter_id, want_order_id, friend_code, alert_id, asset_id, title, payload, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)
+       RETURNING event_id`,
+      [
+        recipientId,
+        actorId,
+        eventType,
+        listingId,
+        barterId,
+        wantOrderId,
+        friendCode,
+        alertId,
+        assetId,
+        String(title ?? eventType).slice(0, 140),
+        JSON.stringify(payload),
+        nowIso,
+      ],
+    );
+    return Number(res.rows[0].event_id);
+  }
+
+  async _triggerMatchingPriceAlerts(client, { listingId, sellerId, asset, priceCoins, sellerPlatform, nowIso }) {
+    const print = getPrintForCard(asset.template_id, asset.printing_id);
+    const matches = await client.query(
+      `SELECT alert_id, account_id, max_price_coins
+       FROM game_ledger.price_alerts
+       WHERE status = 'active'
+         AND account_id <> $1
+         AND template_id = $2
+         AND (treatment IS NULL OR treatment = $3)
+         AND min_level <= $4
+         AND max_price_coins >= $5
+       ORDER BY alert_id
+       FOR UPDATE`,
+      [sellerId, asset.template_id, print.treatment, asset.level, priceCoins],
+    );
+    if (!matches.rows.length) return 0;
+
+    const card = getCard(asset.template_id);
+    for (const row of matches.rows) {
+      await client.query(
+        `UPDATE game_ledger.price_alerts
+         SET status = 'triggered', triggered_listing_id = $2, triggered_at = $3
+         WHERE alert_id = $1`,
+        [row.alert_id, listingId, nowIso],
+      );
+      await this._emitEvent(client, {
+        recipientId: row.account_id,
+        actorId: sellerId,
+        eventType: 'price_alert_triggered',
+        listingId,
+        alertId: row.alert_id,
+        assetId: asset.asset_id,
+        title: `到價提醒：${card.name} Lv.${asset.level} 以 ${priceCoins} 靈幣上架（≤ ${row.max_price_coins}）`,
+        payload: {
+          templateId: asset.template_id,
+          treatment: print.treatment,
+          level: asset.level,
+          priceCoins,
+          maxPriceCoins: Number(row.max_price_coins),
+          sellerPlatform,
+        },
+        nowIso,
+      });
+    }
+    return matches.rows.length;
+  }
+
   async _lockAndAssertTradableAssets(client, actorId, assetIds, nowMs) {
     const uniqueSorted = [...new Set(assetIds)].sort();
     if (uniqueSorted.length !== assetIds.length) {
@@ -262,7 +350,8 @@ export class PostgresMarketEngine {
       { op: 'pg:createListing', assetId, priceCoins, platform, durationHours, note },
       async (client, actor) => {
         const now = this.nowFn();
-        await this._lockAndAssertTradableAssets(client, actor, [assetId], now.getTime());
+        const nowIso = now.toISOString();
+        const [asset] = await this._lockAndAssertTradableAssets(client, actor, [assetId], now.getTime());
         const { feeCoins, netCoins } = calculateMarketFee(priceCoins);
         const listingId = await this._nextId(client, 'listing_serial_seq', 'ms-trade');
         const expiresAt = new Date(now.getTime() + durationHours * 3600 * 1000).toISOString();
@@ -280,6 +369,14 @@ export class PostgresMarketEngine {
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'open', $9)`,
           [listingId, assetId, actor, priceCoins, feeCoins, netCoins, platform, cleanNote, expiresAt],
         );
+        const triggeredAlerts = await this._triggerMatchingPriceAlerts(client, {
+          listingId,
+          sellerId: actor,
+          asset,
+          priceCoins,
+          sellerPlatform: platform,
+          nowIso,
+        });
         return {
           listingId,
           assetId,
@@ -291,6 +388,7 @@ export class PostgresMarketEngine {
           note: cleanNote,
           status: 'open',
           expiresAt,
+          triggeredAlerts,
         };
       },
     );
@@ -420,6 +518,16 @@ export class PostgresMarketEngine {
 
         // Refund any open competing barter offers on this listing!
         const refundedBarters = await this._refundCompetingBarters(client, listingId, 'declined');
+        await this._emitEvent(client, {
+          recipientId: listing.seller_id,
+          actorId: buyerId,
+          eventType: 'stall_sold',
+          listingId,
+          assetId: asset.asset_id,
+          title: `${getCard(asset.template_id).name} 售出！實得 ${net} 靈幣（${platformPair}）`,
+          payload: { priceCoins: price, feeBurned: fee, sellerNetCoins: net, platformPair },
+          nowIso,
+        });
 
         return {
           tradeId,
@@ -520,6 +628,18 @@ export class PostgresMarketEngine {
             expiresAt,
           ],
         );
+
+        await this._emitEvent(client, {
+          recipientId: listing.seller_id,
+          actorId: proposerId,
+          eventType: 'barter_received',
+          listingId,
+          barterId,
+          assetId: listing.asset_id,
+          title: `收到來自 ${platform} 的以契易契提案（${offeredAssets.length} 張卡牌 + ${offeredCoins} 靈幣）`,
+          payload: { proposerPlatform: platform, offeredCount: offeredAssets.length, offeredCoins },
+          nowIso: now.toISOString(),
+        });
 
         return {
           barterId,
@@ -674,6 +794,17 @@ export class PostgresMarketEngine {
         );
 
         const refundedBarters = await this._refundCompetingBarters(client, listingId, 'declined', barterId);
+        await this._emitEvent(client, {
+          recipientId: offer.proposer_id,
+          actorId: sellerId,
+          eventType: 'barter_accepted',
+          listingId,
+          barterId,
+          assetId: target.asset_id,
+          title: `以契易契成交！已換得 ${getCard(target.template_id).name} Lv.${target.level}（${platformPair}）`,
+          payload: { platformPair, priceCoins: offeredCoins },
+          nowIso,
+        });
         return {
           tradeId,
           kind: 'barter',
@@ -854,6 +985,16 @@ export class PostgresMarketEngine {
             nowIso,
           ],
         );
+        await this._emitEvent(client, {
+          recipientId: fc.creator_id,
+          actorId: redeemerId,
+          eventType: 'friend_code_redeemed',
+          friendCode: normalized,
+          assetId: first.asset_id,
+          title: `契書暗號 ${normalized} 已跨平台 0% 契稅完成互換（${platformPair}）`,
+          payload: { platformPair, counterCount: counterAssets.length },
+          nowIso,
+        });
         return {
           tradeId,
           kind: 'friend-code',
@@ -1037,6 +1178,17 @@ export class PostgresMarketEngine {
           ],
         );
 
+        await this._emitEvent(client, {
+          recipientId: want.seeker_id,
+          actorId: sellerId,
+          eventType: 'want_fulfilled',
+          wantOrderId,
+          assetId: asset.asset_id,
+          title: `求購懸賞成交！已收到 ${getCard(asset.template_id).name} Lv.${asset.level}（${platformPair}）`,
+          payload: { platformPair, priceCoins: offerCoins },
+          nowIso,
+        });
+
         return {
           tradeId,
           kind: 'want',
@@ -1135,6 +1287,18 @@ export class PostgresMarketEngine {
           `UPDATE game_ledger.barter_offers SET status = $2, resolved_at = pg_catalog.now() WHERE barter_id = $1`,
           [barterId, nextStatus],
         );
+        if (nextStatus === 'declined') {
+          await this._emitEvent(client, {
+            recipientId: offer.proposer_id,
+            actorId: actor,
+            eventType: 'barter_declined',
+            listingId: peek.rows[0].listing_id,
+            barterId,
+            title: `你的以契易契提案已被婉拒，託管卡牌與 ${coins} 靈幣已全額退還`,
+            payload: { refundedCoins: coins, refundedAssetIds: offer.offered_asset_ids },
+            nowIso: this.nowFn().toISOString(),
+          });
+        }
         return { barterId, status: nextStatus, refundedCoins: coins, refundedAssetIds: offer.offered_asset_ids };
       },
     );
@@ -1336,6 +1500,165 @@ export class PostgresMarketEngine {
         expiresAt: w.expires_at,
         status: 'open',
       }));
+    });
+  }
+
+  /** 4. Real-Time Price-Watch Alerts & Notification Inbox (PostgreSQL 17 + ACID pg_notify). */
+  async createPriceAlert({
+    actorId,
+    templateId,
+    treatment = null,
+    minLevel = 1,
+    maxPriceCoins,
+    idempotencyKey,
+  }) {
+    getCard(templateId);
+    if (treatment && !['base', 'aa', 'leader', 'ink', 'treasure'].includes(treatment)) {
+      throw new MarketError('INVALID_TREATMENT', `Unknown treatment: ${treatment}`);
+    }
+    if (!Number.isInteger(minLevel) || minLevel < 1 || minLevel > 5) {
+      throw new MarketError('INVALID_LEVEL', 'minLevel must be an integer 1..5.');
+    }
+    if (!Number.isInteger(maxPriceCoins) || maxPriceCoins < MIN_LISTING_PRICE || maxPriceCoins > MAX_LISTING_PRICE) {
+      throw new MarketError('INVALID_PRICE', `maxPriceCoins must be ${MIN_LISTING_PRICE}..${MAX_LISTING_PRICE}.`);
+    }
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'pg:createPriceAlert', templateId, treatment, minLevel, maxPriceCoins },
+      async (client, accountId) => {
+        const acct = await client.query('SELECT user_id FROM game_ledger.accounts WHERE user_id = $1', [accountId]);
+        if (!acct.rows.length) throw new MarketError('UNKNOWN_ACCOUNT', `Account not initialized: ${accountId}`, 404);
+        const alertId = await this._nextId(client, 'alert_serial_seq', 'ms-alert');
+        const createdAt = this.nowFn().toISOString();
+        await client.query(
+          `INSERT INTO game_ledger.price_alerts
+             (alert_id, account_id, template_id, treatment, min_level, max_price_coins, status, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, 'active', $7)`,
+          [alertId, accountId, templateId, treatment, minLevel, maxPriceCoins, createdAt],
+        );
+        return {
+          alertId,
+          accountId,
+          templateId,
+          treatment,
+          minLevel,
+          maxPriceCoins,
+          status: 'active',
+          triggeredListingId: null,
+          triggeredAt: null,
+          createdAt,
+        };
+      },
+    );
+  }
+
+  async cancelPriceAlert({ actorId, alertId, idempotencyKey }) {
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'pg:cancelPriceAlert', alertId },
+      async (client, accountId) => {
+        const res = await client.query(
+          'SELECT alert_id, account_id, status FROM game_ledger.price_alerts WHERE alert_id = $1 FOR UPDATE',
+          [alertId],
+        );
+        if (!res.rows.length) throw new MarketError('UNKNOWN_ALERT', `Unknown alert ${alertId}`, 404);
+        const alert = res.rows[0];
+        if (alert.account_id !== accountId) throw new MarketError('FORBIDDEN', 'Only the alert owner may cancel.', 403);
+        if (alert.status !== 'active') throw new MarketError('ALERT_NOT_ACTIVE', `Alert is ${alert.status}.`, 409);
+        await client.query(`UPDATE game_ledger.price_alerts SET status = 'cancelled' WHERE alert_id = $1`, [alertId]);
+        return { alertId, status: 'cancelled' };
+      },
+    );
+  }
+
+  async getPriceAlerts(actorId) {
+    const accountId = assertUuid(actorId, 'actorId');
+    return this._withTx(async client => {
+      const res = await client.query(
+        `SELECT alert_id, account_id, template_id, treatment, min_level, max_price_coins, status, triggered_listing_id, triggered_at, created_at
+         FROM game_ledger.price_alerts
+         WHERE account_id = $1
+         ORDER BY created_at DESC
+         LIMIT 50`,
+        [accountId],
+      );
+      return res.rows.map(r => ({
+        alertId: r.alert_id,
+        accountId: r.account_id,
+        templateId: r.template_id,
+        treatment: r.treatment,
+        minLevel: r.min_level,
+        maxPriceCoins: Number(r.max_price_coins),
+        status: r.status,
+        triggeredListingId: r.triggered_listing_id,
+        triggeredAt: r.triggered_at,
+        createdAt: r.created_at,
+      }));
+    });
+  }
+
+  async getNotifications(actorId, { sinceEventId = 0, unreadOnly = false, limit = 50 } = {}) {
+    const recipientId = assertUuid(actorId, 'actorId');
+    const floor = Math.max(0, Number(sinceEventId) || 0);
+    const cap = Math.max(1, Math.min(100, Number(limit) || 50));
+    return this._withTx(async client => {
+      const itemsRes = await client.query(
+        `SELECT event_id, recipient_id, actor_id, event_type, listing_id, barter_id, want_order_id, friend_code, alert_id, asset_id, title, payload, read_at, created_at
+         FROM game_ledger.market_events
+         WHERE recipient_id = $1
+           AND event_id > $2
+           AND (NOT $3::boolean OR read_at IS NULL)
+         ORDER BY event_id DESC
+         LIMIT $4`,
+        [recipientId, floor, Boolean(unreadOnly), cap],
+      );
+      const unreadRes = await client.query(
+        'SELECT COUNT(*)::int AS cnt FROM game_ledger.market_events WHERE recipient_id = $1 AND read_at IS NULL',
+        [recipientId],
+      );
+      return {
+        items: itemsRes.rows.map(r => ({
+          eventId: Number(r.event_id),
+          recipientId: r.recipient_id,
+          actorId: r.actor_id,
+          eventType: r.event_type,
+          listingId: r.listing_id,
+          barterId: r.barter_id,
+          wantOrderId: r.want_order_id,
+          friendCode: r.friend_code,
+          alertId: r.alert_id,
+          assetId: r.asset_id,
+          title: r.title,
+          payload: r.payload,
+          readAt: r.read_at,
+          createdAt: r.created_at,
+        })),
+        unreadCount: unreadRes.rows[0].cnt,
+      };
+    });
+  }
+
+  async markNotificationsRead({ actorId, upToEventId = null }) {
+    const recipientId = assertUuid(actorId, 'actorId');
+    const nowIso = this.nowFn().toISOString();
+    return this._withTx(async client => {
+      const upd =
+        upToEventId == null
+          ? await client.query(
+              'UPDATE game_ledger.market_events SET read_at = $2 WHERE recipient_id = $1 AND read_at IS NULL',
+              [recipientId, nowIso],
+            )
+          : await client.query(
+              'UPDATE game_ledger.market_events SET read_at = $2 WHERE recipient_id = $1 AND read_at IS NULL AND event_id <= $3',
+              [recipientId, nowIso, Number(upToEventId)],
+            );
+      const unreadRes = await client.query(
+        'SELECT COUNT(*)::int AS cnt FROM game_ledger.market_events WHERE recipient_id = $1 AND read_at IS NULL',
+        [recipientId],
+      );
+      return { updated: upd.rowCount, unreadCount: unreadRes.rows[0].cnt };
     });
   }
 
