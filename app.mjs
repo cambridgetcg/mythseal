@@ -11,7 +11,7 @@ import { codexMarkup } from './codex-ui.mjs';
 import { getInheritanceMaterials, previewInheritance, inheritInstances } from './inheritance.mjs';
 import { inheritanceMarkup, inheritanceConfirmMarkup, inheritanceResultMarkup } from './inheritance-ui.mjs';
 import { worldMarkup, dailyMarkup, marketMarkup, arenaMarkup, rewardText } from './adventure-ui.mjs';
-import { gameHeaderMarkup, gameDockMarkup, lobbyMarkup } from './navigation-ui.mjs';
+import { gameHeaderMarkup, gameDockMarkup, lobbyMarkup, resolveNavigationMotion } from './navigation-ui.mjs';
 import { mistGateArrivalMarkup, mistGateBattleMarkup, mistGateResonanceMarkup, mistGateResultMarkup, mistGateRevealMarkup, mistGateRuleMarkup } from './mist-gate-ui.mjs';
 import { guardianStyle, styleById, aiOptions } from './guardian-style.mjs';
 import { createExperienceController, detectPlatform } from './experience.mjs';
@@ -47,7 +47,7 @@ import { glossaryMarkup, GLOSSARY_IDS } from './glossary.mjs';
 const app = document.querySelector('#app');
 const overlay = document.querySelector('#overlay-root');
 const announcer = document.querySelector('#announcer');
-const viewport = createViewportController({document,window,announce});
+const viewport = createViewportController({document,window,announce,onModuleChange:({direction})=>playTone('navTab',{direction})});
 const safe = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
 // The store app keeps a copy of the journey in its own files (native-shell.mjs), because iOS may
@@ -95,7 +95,7 @@ let match=null, encounter=null, selected=null, pills=0, fury=false, aiMove=null,
 // O1 (docs/GENTLE-GUARDIAN-O1.md): the style this battle plays, decided once when it starts and kept
 // in its snapshot, so every AI choice and every disclosure reads it until the result has been shown.
 let guardian=null;
-let lastRoundPresentation=null, battleEntering=false;
+let lastRoundPresentation=null, battleEntering=false, pendingNavMotion=null;
 let sound=false, toastTimer, lastFocus=null, economyBusy=false;
 let experience, experienceReturn=null, packOpening=null;
 const platformInfo=detectPlatform(window);
@@ -727,6 +727,52 @@ function restoreFocus(container,focus) {
   if(target&&!target.disabled){viewport.revealElement(target);target.focus({preventScroll:true});}
   else if(['pill-plus','pill-minus'].includes(focus.action))container.querySelector('#pill-slider')?.focus({preventScroll:true});
 }
+const currentCardsTab=()=>screen==='collection'?'codex':screen==='bag'?bagView.tab:null;
+const canAnimateNav=()=>!experience.reducedMotion()&&experience.getPreferences().pace!=='fast'&&document.hidden!==true;
+function queueNavMotion(fromScreen,toScreen,{fromCardsTab=null,toCardsTab=null}={}) {
+  const next=resolveNavigationMotion(fromScreen,toScreen,{fromCardsTab,toCardsTab});
+  if(next.kind!=='none')pendingNavMotion=next;
+  return next;
+}
+function parseElement(html) {
+  const template=document.createElement('template');template.innerHTML=html.trim();
+  return template.content.firstElementChild;
+}
+function mountShellFrame({shellClass,headerHtml,bannerHtml,hubHtml,mainHtml,dockHtml,motion}) {
+  const existingShell=app.firstElementChild;
+  if(!existingShell?.classList?.contains?.('game-shell')||typeof existingShell.querySelector!=='function'){
+    app.innerHTML=`<div class="${shellClass}">${headerHtml}${bannerHtml}${hubHtml}${mainHtml}${dockHtml}</div>`;
+    return {main:app.querySelector('main'),dock:app.querySelector('.game-dock'),dockMounted:false};
+  }
+  existingShell.className=shellClass;
+  const existingHeader=existingShell.querySelector(':scope > .game-header');
+  if(existingHeader)patchMarkup(existingHeader,headerHtml);
+  else existingShell.prepend(parseElement(headerHtml));
+  for(const stale of existingShell.querySelectorAll(':scope > .resume-banner, :scope > .prep-return'))stale.remove();
+  const headerNode=existingShell.querySelector(':scope > .game-header');
+  if(bannerHtml.trim()){
+    const tpl=document.createElement('template');tpl.innerHTML=bannerHtml.trim();
+    headerNode.after(...tpl.content.children);
+  }
+  const existingHub=existingShell.querySelector(':scope > .cards-hub-tabs');
+  let anchorAfter=existingShell.querySelector(':scope > .prep-return')||existingShell.querySelector(':scope > .resume-banner')||headerNode;
+  if(hubHtml){
+    if(existingHub){patchMarkup(existingHub,hubHtml);anchorAfter=existingHub;}
+    else{const nextHub=parseElement(hubHtml);anchorAfter.after(nextHub);anchorAfter=nextHub;}
+  }else if(existingHub)existingHub.remove();
+  const existingDock=existingShell.querySelector(':scope > .game-dock');
+  let dockNode=existingDock,dockMounted=false;
+  if(dockHtml){
+    if(existingDock){patchMarkup(existingDock,dockHtml);dockNode=existingDock;}
+    else{dockNode=parseElement(dockHtml);existingShell.append(dockNode);dockMounted=true;}
+  }else if(existingDock){existingDock.remove();dockNode=null;}
+  const nextMain=parseElement(mainHtml);
+  const existingMain=existingShell.querySelector(':scope > main');
+  if(existingMain)existingMain.replaceWith(nextMain);
+  else if(dockNode)dockNode.before(nextMain);
+  else anchorAfter.after(nextMain);
+  return {main:nextMain,dock:dockNode,dockMounted};
+}
 function render() {
   mapTravel?.destroy();mapTravel=null;
   const focus=captureFocus(app);
@@ -735,11 +781,26 @@ function render() {
   profile=refreshDaily(profile);
   if(screen==='bag'&&bagView.tab==='decks'&&!deckDraftReady)loadBagDeck(profile.activeDeckId);
   bindScreenProfile();
+  const motion=pendingNavMotion||{kind:'none',direction:'none'};pendingNavMotion=null;
   const pages={home:homeMarkup,collection:collectionMarkup,battle:()=>revealPending||match.status==='finished'?roundHoldMarkup():battleMarkup(),world:()=>worldMarkup(profile,selectedNode,{pieceId:worldPieces.get(getWorldForNode(selectedNode).id)}),market:()=>marketMarkup(profile,cardMarkup,selectedPack),arena:()=>arenaMarkup(profile),bag:()=>backpackMarkup(profile,bagView,cardMarkup,{showTabs:false}),account:()=>`<main><button class="text-button game-back" data-action="account-back">← 返回旅途</button>${accountMarkup(account.getState(),profile)}${saveToolsMarkup(saves.status())}${recoveryMarkup()}</main>`};
   const cardsScreen=['bag','collection'].includes(screen);
-  app.innerHTML=`<div class="shell game-shell screen-${screen}${screen==='battle'&&isMistGate()?' is-mist-gate':''}">${header()}${screen==='battle'?'':screen==='home'?((profile.wx01.receipt||profile.expansion.fireMountain.run)?pendingBanner():''):pendingBanner()}${cardsScreen?cardsHubTabs():''}${(pages[screen]||homeMarkup)()}${gameDockMarkup(screen)}</div>`;
+  const shellClass=`shell game-shell screen-${screen}${screen==='battle'&&isMistGate()?' is-mist-gate':''}`;
+  const bannerHtml=screen==='battle'?'':screen==='home'?((profile.wx01.receipt||profile.expansion.fireMountain.run)?pendingBanner():''):pendingBanner();
+  const {main:mainEl,dock:dockEl,dockMounted}=mountShellFrame({
+    shellClass,headerHtml:header(),bannerHtml,hubHtml:cardsScreen?cardsHubTabs():'',
+    mainHtml:(pages[screen]||homeMarkup)(),dockHtml:gameDockMarkup(screen,profile),motion,
+  });
   const guideCommit=applyGuide(app,'screen',guideScreenKey(screen,bagView.tab));
   prepareScene(app,{screen});viewport.refresh({key:viewKey(),root:app});guideCommit();fitAttackFormula();
+  // Stamp transition motion strictly after viewport.refresh() measures neutral 1.0x layout.
+  if(mainEl&&motion.kind!=='none'&&canAnimateNav()){
+    mainEl.dataset.navMotion=motion.kind;mainEl.dataset.navDir=motion.direction;
+    mainEl.addEventListener?.('animationend',()=>{delete mainEl.dataset.navMotion;delete mainEl.dataset.navDir;},{once:true});
+  }
+  if(dockEl&&dockMounted&&motion.kind==='portal-out'&&canAnimateNav()){
+    dockEl.dataset.dockEnter='portal-out';
+    dockEl.addEventListener?.('animationend',()=>{delete dockEl.dataset.dockEnter;},{once:true});
+  }
   const currentMap=app.querySelector('.world-map[data-world]');
   if(currentMap){
     currentMap.parentElement.scrollLeft=worldScrollPositions.get(currentMap.dataset.world)||0;
@@ -765,13 +826,15 @@ function toast(message) {
 function playTone(kind='select', options=null) {
   experience.cue(kind, options);
 }
-function closeModal() {
+function closeModal({silent=false}={}) {
+  const wasOpen=Boolean(overlay.firstElementChild);
   if(modalProfile)modalProfile.active=false;modalProfile=null;modalContent=null;passportQuote=null;
   invalidateImport();
   inheritanceView=null;
   packOpening?.destroy();packOpening=null;
   experience.finishReveal();experienceReturn=null;
-  overlay.innerHTML=''; document.body.style.overflow='';app.inert=false;modalKind=null;guide.leave('dialog');retryGuide();
+  overlay.innerHTML=''; document.body.style.overflow='';delete document.body.dataset.modalOpen;app.inert=false;modalKind=null;guide.leave('dialog');retryGuide();
+  if(wasOpen&&!silent&&screen!=='battle')playTone('sheetClose');
   // A preparation-to-battle transition stays in the same soundscape.
   queueMicrotask(syncExperienceScene);
   if(lastFocus?.isConnected) lastFocus.focus({preventScroll:true});
@@ -784,6 +847,7 @@ function closeModal() {
 // first phase is the first style its content ever has: nothing transitions out of
 // the resolved markup (heading, damage line, life ring) into the sealed state.
 function modal(content, className='', dismissible=true, kind=null, stage=null) {
+  const freshOpen=!overlay.firstElementChild;
   if(modalKind==='import-review'&&kind!=='import-review')invalidateImport();
   bindModalProfile({refresh:Boolean(overlay.firstElementChild)&&modalKind===kind&&modalContent===content});
   modalContent=content;
@@ -791,12 +855,20 @@ function modal(content, className='', dismissible=true, kind=null, stage=null) {
   if(!kind?.startsWith('inheritance-'))inheritanceView=null;
   packOpening?.destroy();packOpening=null;
   experience.finishReveal();
-  if(!overlay.firstElementChild){lastFocus=document.activeElement;modalOrigin={screen,focus:captureFocus(app),scroll:window.scrollY};}
+  if(freshOpen){lastFocus=document.activeElement;modalOrigin={screen,focus:captureFocus(app),scroll:window.scrollY};}
   modalKind=kind;
   overlay.innerHTML=`<div class="modal-backdrop" data-dismissible="${dismissible}"><section class="modal ${className}" role="dialog" aria-modal="true" aria-label="萬象契對話框">${dismissible?'<button class="modal-close" data-action="close-modal" aria-label="關閉">×</button>':''}${content}</section></div>`;
-  document.body.style.overflow='hidden';app.inert=true;
+  document.body.style.overflow='hidden';document.body.dataset.modalOpen='true';app.inert=true;
   stage?.(overlay.querySelector('.modal'));
   fitOverlay();
+  if(freshOpen&&canAnimateNav()){
+    const backdrop=overlay.firstElementChild;
+    if(backdrop?.dataset){
+      backdrop.dataset.modalEnter='true';
+      backdrop.addEventListener?.('animationend',event=>{if(event.target===backdrop||event.target?.classList?.contains?.('modal'))delete backdrop.dataset.modalEnter;},{once:true});
+    }
+  }
+  if(freshOpen&&screen!=='battle')playTone('sheetOpen');
   syncExperienceScene();
   requestAnimationFrame(focusDialogStart);
   // Every dialog is a layer: a dismissible one gets its own history entry on this user turn.
@@ -942,9 +1014,12 @@ async function launchActivity({route, supply, expectedRunId, expectedStage}={}) 
   finally{economyBusy=false;}
 }
 function enterStartedBattle(result) {
+  const originScreen=screen;
   encounter=result.encounter;match=result.nextMatch;recorded=false;lastReward=null;
   guardian=guardianStyle({encounter,played:profile.stats.played,cleared:profile.cleared});
-  closeModal();preparation=null;preparationReturn=null;screen='battle';prepareRound();startCoach({fresh:true});battleEntering=true;render();window.scrollTo({top:0,behavior:'instant'});announce('對局開始。選一張戰卡，再分配仙丹。');playTone('select');
+  closeModal({silent:true});preparation=null;preparationReturn=null;screen='battle';
+  queueNavMotion(originScreen,'battle');
+  prepareRound();startCoach({fresh:true});battleEntering=true;render();window.scrollTo({top:0,behavior:'instant'});announce('對局開始。選一張戰卡，再分配仙丹。');playTone('portal');
 }
 function preparationContent() {
   const kind=preparation.kind,node=NODES.find(n=>n.id===preparation.nodeId),deck=getActiveDeck(profile);
@@ -1286,11 +1361,12 @@ async function resumeBattle(){
     // The style this battle started with; a snapshot from before O1 names none and plays today's AI.
     guardian=styleById(saved.guardian);
     if(encounter.kind==='expedition')selectedNode=encounter.nodeId;
-    closeModal();screen='battle';lastRoundPresentation=null;battleEntering=false;
+    const originScreen=screen;
+    closeModal({silent:true});screen='battle';queueNavMotion(originScreen,'battle');lastRoundPresentation=null;battleEntering=false;
     if(match.status==='finished'){await recordFinishedMatch();render();return matchEndModal();}
     if(!revealPending&&(!match.player.hand.includes(selected)||match.player.used.includes(selected)))selected=match.player.hand.find(id=>!match.player.used.includes(id));
     ensureLeadingCommitment();startCoach();
-    render();if(revealPending)resultModal();announce('已返回未完對局。');
+    render();playTone('portal');if(revealPending)resultModal();announce('已返回未完對局。');
   }catch(error){pendingModal();toast(error.message);}
 }
 function requestNavigation(destination) {
@@ -1302,14 +1378,18 @@ function requestNavigation(destination) {
 function navigate(destination) {
   // 旅程閣 does not exist in a store build: no screen, no account lookup, whoever asks.
   if(NATIVE_SHELL&&destination==='account')return;
-  if(destination==='daily'){closeModal();questsModal('daily');return;}
-  const originScreen=screen,originScroll=modalOrigin?.scroll??window.scrollY;
-  closeModal();screenScroll.set(viewKey(),originScroll);
+  if(destination==='daily'){closeModal({silent:true});questsModal('daily');return;}
+  const originScreen=screen,originTab=currentCardsTab(),originScroll=modalOrigin?.scroll??window.scrollY;
+  closeModal({silent:true});screenScroll.set(viewKey(),originScroll);
   if(destination==='account'&&originScreen!=='account')accountReturn=originScreen==='battle'?'home':originScreen;
   screen=destination==='classics'?'collection':destination;
   if(destination==='classics'){collectionSet='classics';sourceFilter='all';filter='all';codexStatus='all';}
   preparation=null;preparationReturn=null;
   if(screen==='bag'&&bagView.tab==='decks'&&!deckDraftReady)loadBagDeck(profile.activeDeckId);
+  const motion=queueNavMotion(originScreen,screen,{fromCardsTab:originTab,toCardsTab:currentCardsTab()});
+  if(motion.kind==='lateral')playTone('navStep',{direction:motion.direction});
+  else if(motion.kind==='subtab')playTone('navTab',{direction:motion.direction});
+  else if(motion.kind==='portal-out')playTone('navStep',{direction:'back'});
   render();window.scrollTo({top:screenScroll.get(viewKey())||0,behavior:'instant'});
   if(screen==='account') account.init();
 }
@@ -1344,9 +1424,12 @@ function navBack() {
 const nav=createNavHistory({history,depth:()=>navLayers(navView()).length,signature:()=>navSignature(navView()),back:navBack,
   canPush:()=>{try{return navigator.userActivation?navigator.userActivation.isActive:true;}catch{return true;}}});
 function switchCardsTab(tab) {
+  const originScreen=screen,originTab=currentCardsTab();
   screenScroll.set(viewKey(),window.scrollY);
   if(tab==='codex')screen='collection';
   else{screen='bag';bagView.tab=tab==='decks'?'decks':'cards';if(bagView.tab==='decks'&&!deckDraftReady)loadBagDeck(profile.activeDeckId);}
+  const motion=queueNavMotion(originScreen,screen,{fromCardsTab:originTab,toCardsTab:currentCardsTab()});
+  if(motion.kind==='subtab')playTone('navTab',{direction:motion.direction});
   render();window.scrollTo({top:screenScroll.get(viewKey())||0,behavior:'instant'});
 }
 function updateMovePanel() {

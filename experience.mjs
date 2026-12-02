@@ -34,8 +34,14 @@ const TONES = Object.freeze({
   rarityCommon: [440.0, 493.88, 0.11, 'sine', 2200],
   rarityRare: [587.33, 739.99, 0.22, 'sine', 2800],
   rarityEpic: [587.33, 880.0, 0.36, 'sine', 3400, 1174.66],
+  navStep: [329.63, 369.99, 0.062, 'sine', 1800],
+  navTab: [587.33, 659.25, 0.048, 'sine', 2200],
+  portal: [220.0, 293.66, 0.24, 'triangle', 980, 440.0],
+  sheetOpen: [369.99, 440.0, 0.075, 'sine', 2000],
+  sheetClose: [440.0, 329.63, 0.065, 'sine', 1600],
 });
 const PILL_SCALE = Object.freeze([440.0, 493.88, 587.33, 659.25, 739.99, 880.0, 987.77, 1174.66]);
+const QUIET_CUES = new Set(['navStep', 'navTab', 'sheetOpen', 'sheetClose']);
 const HAPTIC_PATTERNS = Object.freeze({
   select: { style: 'LIGHT', ms: 8 },
   pill: { style: 'LIGHT', ms: 6 },
@@ -46,6 +52,11 @@ const HAPTIC_PATTERNS = Object.freeze({
   rarityRare: { style: 'LIGHT', ms: 10 },
   rarityEpic: { style: 'HEAVY', ms: [16, 26, 20] },
   win: { style: 'MEDIUM', ms: [14, 24, 22] },
+  navStep: { style: 'LIGHT', ms: 5 },
+  navTab: { style: 'LIGHT', ms: 4 },
+  portal: { style: 'MEDIUM', ms: 14 },
+  sheetOpen: { style: 'LIGHT', ms: 5 },
+  sheetClose: { style: 'LIGHT', ms: 4 },
 });
 const PHASE_LABELS = { sealed: '雙方落子，準備揭曉。', bids: '仙丹揭曉。', impact: '勝負已定。', recovery: '回合效果結算。', complete: '揭曉完成。' };
 
@@ -245,10 +256,13 @@ export function createExperienceController({ storage, document, window, onPrefer
       const idx = Math.min(PILL_SCALE.length - 1, Math.floor(options.step * (PILL_SCALE.length - 1) / 12));
       from = PILL_SCALE[idx];
       to = PILL_SCALE[Math.min(PILL_SCALE.length - 1, idx + 1)] * 0.94;
+    } else if ((kind === 'navStep' || kind === 'navTab') && options?.direction === 'back') {
+      [from, to] = [to, from];
     }
-    const ok = playOscillator(from, to, duration, type, cutoff, 0.16, 0);
+    const peak = QUIET_CUES.has(kind) ? 0.085 : 0.16;
+    const ok = playOscillator(from, to, duration, type, cutoff, peak, 0);
     if (ok && overtone && voices.size < 6) {
-      playOscillator(to, overtone, duration * 0.75, 'sine', cutoff, 0.09, 0.055);
+      playOscillator(to, overtone, duration * 0.75, 'sine', cutoff, peak * 0.56, 0.055);
     }
     return ok;
   }

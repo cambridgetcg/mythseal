@@ -2,9 +2,60 @@
 import { CARDS, getCard } from './engine.mjs';
 import { getActiveDeck, getInstance } from './collection.mjs';
 import { NODES, getHeroLevel, getArenaRank, getDailyTasks, getWeeklyTasks, isNodeUnlocked } from './progression.mjs';
-import { getWorldForNode } from './stories.mjs';
+import { getWorld, getWorldForNode } from './stories.mjs';
 import { cardArtStyle, cardPresentation, leaderInstance, leaderPortraitMarkup } from './card-presentation.mjs';
 import { isFirstVisit } from './first-visit.mjs';
+
+export const DESTINATION_ORDER = Object.freeze(['home', 'world', 'arena', 'bag', 'market']);
+export const CARDS_TAB_ORDER = Object.freeze(['cards', 'decks', 'codex']);
+
+export function destinationSlot(screen) {
+  if (screen === 'battle') return null;
+  if (screen === 'collection') return 'bag';
+  if (screen === 'account') return 'home';
+  return DESTINATION_ORDER.includes(screen) ? screen : 'home';
+}
+
+export function resolveNavigationMotion(fromScreen, toScreen, { fromCardsTab = null, toCardsTab = null } = {}) {
+  const fromSlot = fromScreen ? destinationSlot(fromScreen) : null;
+  const toSlot = toScreen ? destinationSlot(toScreen) : null;
+  const fromIndex = fromSlot ? DESTINATION_ORDER.indexOf(fromSlot) : -1;
+  const toIndex = toSlot ? DESTINATION_ORDER.indexOf(toSlot) : -1;
+  if (!fromScreen || !toScreen) return { kind: 'none', direction: 'none', fromIndex, toIndex };
+  if (fromScreen !== 'battle' && toScreen === 'battle') return { kind: 'portal-in', direction: 'forward', fromIndex, toIndex };
+  if (fromScreen === 'battle' && toScreen !== 'battle') return { kind: 'portal-out', direction: 'back', fromIndex, toIndex };
+  if (fromScreen === 'battle' && toScreen === 'battle') return { kind: 'none', direction: 'none', fromIndex, toIndex };
+  if (fromSlot === toSlot) {
+    const fromTabIdx = CARDS_TAB_ORDER.indexOf(fromCardsTab);
+    const toTabIdx = CARDS_TAB_ORDER.indexOf(toCardsTab);
+    if (fromTabIdx >= 0 && toTabIdx >= 0 && fromTabIdx !== toTabIdx) {
+      return { kind: 'subtab', direction: toTabIdx > fromTabIdx ? 'forward' : 'back', fromIndex, toIndex };
+    }
+    return { kind: 'none', direction: 'none', fromIndex, toIndex };
+  }
+  return { kind: 'lateral', direction: toIndex > fromIndex ? 'forward' : 'back', fromIndex, toIndex };
+}
+
+export function countClaimableQuests(profile) {
+  if (!profile?.daily) return 0;
+  const tasks = getDailyTasks(profile), weekly = getWeeklyTasks(profile);
+  return Number(!profile.daily.loginClaimed)
+    + [...tasks, ...weekly].filter(task => !task.claimed && task.progress >= task.target).length
+    + Number(!profile.daily.arenaChestClaimed && profile.daily.arenaMatches >= 3);
+}
+
+/** Quiet, honest signals only for already-earned rewards or an unfinished battle (never nagging red dots). */
+export function dockSignals(profile) {
+  const none = { active: false, reason: null };
+  if (!profile) return Object.fromEntries(DESTINATION_ORDER.map(id => [id, none]));
+  const claimable = countClaimableQuests(profile);
+  const home = profile.pending ? { active: true, reason: 'pending' }
+    : claimable > 0 ? { active: true, reason: 'quests' } : none;
+  const westward = getWorld('westward');
+  const storyReady = Boolean(westward?.nodeIds?.length && westward.nodeIds.every(id => profile.cleared?.includes(id)));
+  const market = storyReady && !profile.wx01?.storyClaimed ? { active: true, reason: 'story-choice' } : none;
+  return { home, world: none, arena: none, bag: none, market };
+}
 
 const safe = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 const number = value => Number(value || 0).toLocaleString('zh-Hant');
@@ -37,11 +88,16 @@ export function gameHeaderMarkup({ profile, screen, sound, accountButton }) {
   </header>`;
 }
 
-export function gameDockMarkup(screen) {
+export function gameDockMarkup(screen, profile = null) {
   if (screen === 'battle') return '';
-  const active = screen === 'collection' ? 'bag' : screen;
+  const active = destinationSlot(screen) || 'home';
+  const activeIndex = Math.max(0, DESTINATION_ORDER.indexOf(active));
+  const signals = dockSignals(profile);
   const destinations = [['home', '洞府'], ['world', '遊歷'], ['arena', '對弈'], ['bag', '藏卡'], ['market', '市集']];
-  return `<nav class="game-dock" aria-label="山海主選單">${destinations.map(([id, label]) => `<button type="button" data-action="${id}" class="game-destination${active === id ? ' is-current' : ''}"${active === id ? ' aria-current="page"' : ''}>${icon(id)}<span>${label}</span></button>`).join('')}</nav>`;
+  return `<nav class="game-dock" aria-label="山海主選單" data-active-index="${activeIndex}" style="--dock-index:${activeIndex}"><span class="game-dock-rail" aria-hidden="true"></span>${destinations.map(([id, label]) => {
+    const signal = signals[id]?.active && active !== id ? signals[id].reason : '';
+    return `<button type="button" data-action="${id}" class="game-destination${active === id ? ' is-current' : ''}"${active === id ? ' aria-current="page"' : ''}>${icon(id)}<span>${label}</span><i class="dock-pip" data-signal="${signal}" aria-hidden="true"></i></button>`;
+  }).join('')}</nav>`;
 }
 
 export function lobbyMarkup(profile, cardMarkup, selectedNode = profile.location) {
@@ -58,9 +114,7 @@ export function lobbyMarkup(profile, cardMarkup, selectedNode = profile.location
     || nodes.find(item => item.id === selected.id) || nodes[0];
   const nodeIndex = nodes.indexOf(node), completed = nodes.filter(item => profile.cleared.includes(item.id)).length;
   const rank = getArenaRank(profile);
-  const tasks = getDailyTasks(profile), weekly = getWeeklyTasks(profile);
-  const claimable = Number(!profile.daily.loginClaimed) + [...tasks, ...weekly].filter(task => !task.claimed && task.progress >= task.target).length
-    + Number(!profile.daily.arenaChestClaimed && profile.daily.arenaMatches >= 3);
+  const claimable = countClaimableQuests(profile);
   const ownedRoles = CARDS.filter(card => profile.inventory[card.id] > 0).length;
   const firstVisit = isFirstVisit(profile);
   const pendingKind = { arena: '問道擂台', practice: '自由切磋' }[profile.pending?.kind];
