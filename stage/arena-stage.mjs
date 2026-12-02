@@ -1,0 +1,2739 @@
+/**
+ * Mythseal 60fps PixiJS v8 Battle Stage — Vertical Slice.
+ * Wired directly to the deterministic rules engine (engine.mjs) and WebP printing
+ * catalogue, with zero reveal modals: drag-to-altar cards, scrubbable jade pill tray,
+ * ignitable vermilion Fury seal, live on-table clash choreography, hitstop & screenshake.
+ */
+import * as PIXI from './vendor/pixi.min.mjs';
+import {
+  RULES, FACTIONS, createMatch, chooseAIMove, previewMove, resolveRound,
+  hasFactionBonus, getBattleCard,
+} from '../engine.mjs';
+import { getPrintForCard } from '../printing-catalogue.mjs';
+import { PRINT_TREATMENTS, cardPresentation } from '../card-presentation.mjs';
+import { StageAudio } from './audio.mjs';
+import { StageVfx } from './vfx.mjs';
+import { CardEntity, CARD_W, CARD_H, preloadPrintTextures } from './card-entity.mjs';
+import {
+  STAGE_PALETTES, PALETTE_ORDER, DEFAULT_PALETTE,
+  CARD_SLEEVES, SLEEVE_ORDER, DEFAULT_SLEEVE,
+} from './palettes.mjs';
+import { PackOpeningScene } from './pack-scene.mjs';
+
+const SERIF = '"Songti TC", "Noto Serif TC", "STSong", Georgia, serif';
+const SANS = '"PingFang TC", "Noto Sans TC", -apple-system, sans-serif';
+
+const PRESETS = {
+  westward: {
+    label: '天宮試劍',
+    opponentTitle: '三界強敵',
+    defaultMat: 'scroll',
+    playerDeck: ['wukong', 'guanyin', 'tieshan', 'tangsanzang', 'bajie', 'bailong', 'honghaier', 'wujing'],
+    opponentDeck: ['niumowang', 'liuer', 'wukong', 'baigu', 'jinjiao', 'huangfeng', 'yinjiao', 'puti'],
+    playerPrints: {
+      wukong: 'wx01-005-ink1',
+      guanyin: 'wx01-003-aa1',
+      tieshan: 'wx01-010-aa1',
+      tangsanzang: 'wx01-001-laa1',
+      bajie: 'wx01-013-aa1',
+      bailong: 'wx01-002-aa1',
+    },
+    opponentPrints: {
+      niumowang: 'wx01-015-laa1',
+      liuer: 'wx01-012-ink1',
+      wukong: 'wx01-005-tr1',
+      baigu: 'wx01-009-laa1',
+    },
+  },
+  starter: {
+    label: '初入玄門',
+    opponentTitle: '玄門師兄',
+    defaultMat: 'obsidian',
+    playerDeck: ['qingxiao', 'chiling', 'shuangli', 'cangjiao', 'yaoheng', 'yanxin', 'duying', 'cuixian'],
+    opponentDeck: ['xuanjian', 'jinlin', 'zhimeng', 'yunya', 'qingxiao', 'chiling', 'duying', 'yanxin'],
+    playerPrints: {},
+    opponentPrints: {},
+  },
+  classics: {
+    label: '千古群英',
+    opponentTitle: '群雄會盟',
+    defaultMat: 'vermilion',
+    playerDeck: ['wukong', 'huangdi', 'zhugeliang', 'nezha', 'guanyu', 'lindaiyu', 'diaochan', 'wusong'],
+    opponentDeck: ['pangu', 'huangdi', 'wangxifeng', 'luzhishen', 'kongzi', 'guanyu', 'diaochan', 'lindaiyu'],
+    playerPrints: { wukong: 'wx01-005-aa1' },
+    opponentPrints: {},
+  },
+};
+
+const MAT_STORAGE_KEY = 'mythseal-stage-mats-v1';
+const SLEEVE_STORAGE_KEY = 'mythseal-stage-sleeves-v1';
+const PULLS_STORAGE_KEY = 'mythseal-stage-pulls-v1';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function makeRadialCanvas(size, stops) {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  for (const [offset, color] of stops) g.addColorStop(offset, color);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  return PIXI.Texture.from(c);
+}
+
+function makeGrainCanvas(lightColor, darkColor) {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  // Organic PRNG lacquer / Xuan-paper micro-fiber grain (zero diagonal striping)
+  let seed = 0x5f3759df;
+  const next = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 680; i++) {
+    const x = next() * size;
+    const y = next() * size;
+    const w = 1 + next() * 2.2;
+    const h = 1 + next() * 1.4;
+    ctx.fillStyle = i % 2 === 0 ? lightColor : darkColor;
+    ctx.fillRect(x, y, w, h);
+  }
+  ctx.strokeStyle = lightColor;
+  ctx.lineWidth = 0.5;
+  for (let i = 0; i < 28; i++) {
+    const x = next() * size;
+    const y = next() * size;
+    const len = 8 + next() * 22;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + len, y + (next() - 0.5) * 3);
+    ctx.stroke();
+  }
+  return PIXI.Texture.from(c);
+}
+
+class MythsealStage {
+  constructor() {
+    this.audio = new StageAudio();
+    this.vfx = new StageVfx();
+    this.presetKey = 'westward';
+    this.paletteKey = DEFAULT_PALETTE;
+    this.palette = STAGE_PALETTES[DEFAULT_PALETTE];
+    this.sleeveKey = DEFAULT_SLEEVE;
+    this.sleeve = CARD_SLEEVES[DEFAULT_SLEEVE];
+    this.ownedMats = this._loadOwnedMats();
+    this.ownedSleeves = this._loadOwnedSleeves();
+    this.collectedPrints = this._loadCollectedPrints();
+    this.preferredPrints = {};
+    this.mode = 'battle'; // 'battle' | 'pack'
+    this.binderTab = 'mats'; // 'mats' | 'sleeves' | 'pulls'
+    this.deckSync = false;
+    this.binderOpen = false;
+    this.spotCache = new Map();
+    this.grainCache = new Map();
+    this.state = null;
+    this.phase = 'boot'; // 'planning' | 'resolving' | 'finished'
+    this.roundSeq = 0;
+
+    // Draft planning state
+    this.selectedCardId = null;
+    this.draftPills = 0;
+    this.draftFury = false;
+    this.aiCommittedMove = null;
+
+    // Physical card entities
+    this.playerCards = [];
+    this.opponentCards = [];
+    this.cardByKey = new Map();
+
+    // Drag & scrub interaction state
+    this.dragCard = null;
+    this.dragStartX = 0;
+    this.dragStartY = 0;
+    this.dragMoved = false;
+    this.scrubbingPills = false;
+    this.hoveredCard = null;
+    this.inspectedCard = null;
+
+    // Camera juice (hitstop + directional screenshake)
+    this.time = 0;
+    this.hitstop = 0;
+    this.shakeMag = 0;
+    this.shakeDirX = 0;
+    this.shakeDirY = 0;
+    this.displayedPlayerHp = RULES.life;
+    this.displayedOpponentHp = RULES.life;
+    this.displayedPlayerAtk = 0;
+    this.displayedOpponentAtk = 0;
+    this.targetPlayerAtk = 0;
+    this.targetOpponentAtk = 0;
+    this.whisperDimmed = false;
+
+    this.layout = {};
+  }
+
+  async boot() {
+    const mount = document.getElementById('stage-root');
+    this.announcer = document.getElementById('stage-announcer');
+    this.whisper = document.getElementById('stage-whisper');
+
+    this.app = new PIXI.Application();
+    await this.app.init({
+      resizeTo: mount,
+      backgroundAlpha: 0,
+      antialias: true,
+      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      autoDensity: true,
+      preference: 'webgl',
+    });
+    mount.appendChild(this.app.canvas);
+
+    // Prevent default context menu so right-click inspects cards cleanly
+    this.app.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // World root (receives screenshake!)
+    this.world = new PIXI.Container();
+    this.app.stage.addChild(this.world);
+
+    // Layered scene graph (battleLayer & packScene share the exact same live Playmat + VFX!)
+    this.tableLayer = new PIXI.Container();
+    this.battleLayer = new PIXI.Container();
+    this.altarLayer = new PIXI.Container();
+    this.hudLayer = new PIXI.Container();
+    this.cardLayer = new PIXI.Container();
+    this.cardLayer.sortableChildren = true;
+    this.battleLayer.addChild(this.altarLayer, this.hudLayer, this.cardLayer);
+
+    this.packScene = new PackOpeningScene(this);
+    this.overlayLayer = new PIXI.Container();
+
+    this.world.addChild(
+      this.tableLayer,
+      this.vfx.ambientLayer,
+      this.battleLayer,
+      this.packScene.root,
+      this.vfx.fxLayer,
+      this.vfx.stampLayer,
+      this.overlayLayer,
+    );
+
+    this._buildTableAndHud();
+    this._bindGlobalEvents();
+    this._bindDomControls();
+
+    this.app.renderer.on('resize', () => this._relayout());
+    this.applyPalette(this.paletteKey);
+    this._relayout();
+
+    this.app.ticker.add((ticker) => this._tick(Math.min(0.05, ticker.deltaMS / 1000)));
+
+    await this.startMatch(this.presetKey);
+
+    window.__mythsealStage = this;
+  }
+
+  _loadOwnedMats() {
+    const defaults = new Set(PALETTE_ORDER.filter((k) => STAGE_PALETTES[k].ownedByDefault));
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(MAT_STORAGE_KEY) || 'null');
+      if (Array.isArray(saved)) {
+        for (const k of saved) if (STAGE_PALETTES[k]) defaults.add(k);
+      }
+    } catch {}
+    return defaults;
+  }
+
+  _saveOwnedMats() {
+    try {
+      window.localStorage.setItem(MAT_STORAGE_KEY, JSON.stringify([...this.ownedMats]));
+    } catch {}
+  }
+
+  _loadOwnedSleeves() {
+    const defaults = new Set(SLEEVE_ORDER.filter((k) => CARD_SLEEVES[k].ownedByDefault));
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(SLEEVE_STORAGE_KEY) || 'null');
+      if (Array.isArray(saved)) {
+        for (const k of saved) if (CARD_SLEEVES[k]) defaults.add(k);
+      }
+    } catch {}
+    return defaults;
+  }
+
+  _saveOwnedSleeves() {
+    try {
+      window.localStorage.setItem(SLEEVE_STORAGE_KEY, JSON.stringify([...this.ownedSleeves]));
+    } catch {}
+  }
+
+  _loadCollectedPrints() {
+    const map = new Map();
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(PULLS_STORAGE_KEY) || 'null');
+      if (Array.isArray(saved)) {
+        for (const entry of saved) {
+          if (entry?.printId && entry?.cardId) {
+            map.set(entry.printId, entry);
+          }
+        }
+      }
+    } catch {}
+    return map;
+  }
+
+  _saveCollectedPrints() {
+    try {
+      window.localStorage.setItem(PULLS_STORAGE_KEY, JSON.stringify([...this.collectedPrints.values()]));
+    } catch {}
+  }
+
+  recordPulledPrint(cardId, printId, treatment) {
+    const existing = this.collectedPrints.get(printId);
+    const isNew = !existing;
+    const count = (existing?.count || 0) + 1;
+    this.collectedPrints.set(printId, { cardId, printId, treatment, count });
+    if (treatment !== 'base') {
+      // Automatically equip newly pulled special prints in battle!
+      this.preferredPrints[cardId] = printId;
+    }
+    this._saveCollectedPrints();
+    if (this.binderOpen && this.binderTab === 'pulls') this._renderMatBinder();
+    return isNew;
+  }
+
+  applySleeve(key, { announce = false } = {}) {
+    const sl = CARD_SLEEVES[key] || CARD_SLEEVES[DEFAULT_SLEEVE];
+    this.sleeveKey = sl.key;
+    this.sleeve = sl;
+    for (const c of [...this.playerCards, ...this.opponentCards]) {
+      c.setSleeve(sl);
+    }
+    if (this.packScene) this.packScene.applySleeve(sl);
+    if (this.binderOpen) this._renderMatBinder();
+    if (announce && this.layout.cx) {
+      const owned = this.ownedSleeves.has(sl.key);
+      this.vfx.floatingStamp(this.layout.cx, this.layout.h * 0.28, sl.fullName, {
+        color: this.palette.lightMode ? '#3b2412' : this.palette.hudTitleFill,
+        strokeColor: this.palette.lightMode ? '#f5ecda' : '#070605',
+        size: 26,
+        subtext: `${sl.setLabel}${owned ? '' : ' · 試用中'}`,
+        duration: 0.95,
+        rise: 18,
+      });
+    }
+  }
+
+  setMode(nextMode) {
+    const target = nextMode === 'pack' ? 'pack' : 'battle';
+    if (target === this.mode) return;
+    this.mode = target;
+    this._closeInspect();
+    this.vfx.clearStamps();
+    document.body.dataset.mode = target;
+    document.querySelectorAll('.stage-mode-switch button').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.mode === target);
+    });
+    const rematchBtn = document.getElementById('stage-rematch');
+    if (rematchBtn) rematchBtn.textContent = target === 'pack' ? '新包' : '新局';
+
+    if (target === 'pack') {
+      this.battleLayer.visible = false;
+      this.finishOverlay.group.visible = false;
+      this.packScene.show();
+      this.vfx.unrollSweep(this.palette.matBorderColor || 0xf0c975, this.palette.lightMode);
+      this._announce('已切換至 WX-01 西行奇譚啟封開包。');
+    } else {
+      this.packScene.hide();
+      this.battleLayer.visible = true;
+      if (this.phase === 'finished') this.finishOverlay.group.visible = true;
+      this._syncCardTargets();
+      this.vfx.unrollSweep(this.palette.matBorderColor || 0xf0c975, this.palette.lightMode);
+      this._announce('已返回萬象契對決弈壇。');
+    }
+  }
+
+  _toggleBinder(force) {
+    const binder = document.getElementById('mat-binder');
+    const trigger = document.getElementById('stage-mat-trigger');
+    if (!binder) return;
+    this.binderOpen = typeof force === 'boolean' ? force : !this.binderOpen;
+    binder.classList.toggle('is-open', this.binderOpen);
+    binder.setAttribute('aria-hidden', String(!this.binderOpen));
+    trigger?.setAttribute('aria-expanded', String(this.binderOpen));
+    if (this.binderOpen) this._renderMatBinder();
+  }
+
+  _renderMatBinder() {
+    const grid = document.getElementById('mat-grid');
+    const countEl = document.getElementById('mat-owned-count');
+    const leadEl = document.getElementById('mat-binder-lead');
+    if (!grid) return;
+
+    document.querySelectorAll('[data-binder-tab]').forEach((tab) => {
+      const active = tab.dataset.binderTab === this.binderTab;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+
+    if (this.binderTab === 'mats') {
+      if (countEl) countEl.textContent = `弈席 ${this.ownedMats.size} / ${PALETTE_ORDER.length}`;
+      if (leadEl) leadEl.textContent = '每套卡池皆配專屬弈席；純屬收藏與對局氛圍，點選即可實時鋪席試用。';
+      grid.innerHTML = PALETTE_ORDER.map((key) => {
+        const m = STAGE_PALETTES[key];
+        const owned = this.ownedMats.has(key);
+        const equipped = this.paletteKey === key;
+        const badge = equipped ? (owned ? '鋪設中' : '試鋪中') : (owned ? '已收藏' : '試鋪預覽');
+        return `<div class="mat-card${equipped ? ' is-equipped' : ''}${owned ? ' is-owned' : ' is-locked'}" role="listitem" data-mat-select="${m.key}" tabindex="0">
+          <div class="mat-thumb" style="--mat-bg:${m.cssBg};--mat-accent:${m.swatch}">
+            <span class="mat-set-tag">${m.setCode}</span>
+            <span class="mat-state-badge">${badge}</span>
+            <div class="mat-thumb-zones" aria-hidden="true">
+              <span class="mat-thumb-zone"></span>
+              <span class="mat-thumb-gong"></span>
+              <span class="mat-thumb-zone"></span>
+            </div>
+          </div>
+          <div class="mat-meta">
+            <p class="mat-series">${m.setLabel}</p>
+            <h3 class="mat-title">${m.shortTitle}</h3>
+            <p class="mat-unlock">${m.unlockHint}</p>
+          </div>
+          ${!owned ? `<button type="button" class="mat-collect-btn" data-mat-unlock="${m.key}">模擬收藏解鎖</button>` : ''}
+        </div>`;
+      }).join('');
+
+      grid.querySelectorAll('[data-mat-select]').forEach((cardEl) => {
+        const equip = () => {
+          this.audio.unlock();
+          const key = cardEl.dataset.matSelect;
+          if (!STAGE_PALETTES[key]) return;
+          this.audio.cardPickup();
+          this.audio.pillPour(4);
+          this.applyPalette(key, { announce: true, sweep: true });
+          this._renderMatBinder();
+        };
+        cardEl.addEventListener('click', (e) => {
+          if (e.target.closest('[data-mat-unlock]')) return;
+          equip();
+        });
+        cardEl.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); equip(); }
+        });
+      });
+
+      grid.querySelectorAll('[data-mat-unlock]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.audio.unlock();
+          const key = btn.dataset.matUnlock;
+          if (!STAGE_PALETTES[key]) return;
+          this.ownedMats.add(key);
+          this._saveOwnedMats();
+          this.audio.healChime();
+          this.applyPalette(key, { announce: true, sweep: true });
+          this._renderMatBinder();
+          this._announce(`已將「${STAGE_PALETTES[key].fullName}」收入典藏匣並鋪設。`);
+        });
+      });
+      return;
+    }
+
+    if (this.binderTab === 'sleeves') {
+      if (countEl) countEl.textContent = `卡背 ${this.ownedSleeves.size} / ${SLEEVE_ORDER.length}`;
+      if (leadEl) leadEl.textContent = '裝備於「啟封開包」覆蓋戰卡與牌組卡背；切換即時生效。';
+      grid.innerHTML = SLEEVE_ORDER.map((key) => {
+        const sl = CARD_SLEEVES[key];
+        const owned = this.ownedSleeves.has(key);
+        const equipped = this.sleeveKey === key;
+        const badge = equipped ? (owned ? '裝備中' : '試用中') : (owned ? '已收藏' : '試用預覽');
+        return `<div class="mat-card${equipped ? ' is-equipped' : ''}" role="listitem" data-sleeve-select="${sl.key}" tabindex="0">
+          <div class="sleeve-thumb" style="--mat-bg:${sl.cssBg};--mat-accent:${sl.swatch}">
+            <span class="mat-set-tag">${sl.setCode}</span>
+            <span class="mat-state-badge">${badge}</span>
+            <span class="sleeve-glyph" aria-hidden="true">${sl.emblemGlyph}</span>
+          </div>
+          <div class="mat-meta">
+            <p class="mat-series">${sl.setLabel}</p>
+            <h3 class="mat-title">${sl.name}</h3>
+            <p class="mat-unlock">${sl.unlockHint}</p>
+          </div>
+          ${!owned ? `<button type="button" class="mat-collect-btn" data-sleeve-unlock="${sl.key}">模擬收藏解鎖</button>` : ''}
+        </div>`;
+      }).join('');
+
+      grid.querySelectorAll('[data-sleeve-select]').forEach((cardEl) => {
+        const equip = () => {
+          this.audio.unlock();
+          const key = cardEl.dataset.sleeveSelect;
+          if (!CARD_SLEEVES[key]) return;
+          this.audio.cardSnap();
+          this.applySleeve(key, { announce: true });
+          this._renderMatBinder();
+        };
+        cardEl.addEventListener('click', (e) => {
+          if (e.target.closest('[data-sleeve-unlock]')) return;
+          equip();
+        });
+        cardEl.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); equip(); }
+        });
+      });
+
+      grid.querySelectorAll('[data-sleeve-unlock]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.audio.unlock();
+          const key = btn.dataset.sleeveUnlock;
+          if (!CARD_SLEEVES[key]) return;
+          this.ownedSleeves.add(key);
+          this._saveOwnedSleeves();
+          this.audio.healChime();
+          this.applySleeve(key, { announce: true });
+          this._renderMatBinder();
+        });
+      });
+      return;
+    }
+
+    // Tab 3: 卡冊 · Pulled Prints Collection
+    const entries = [...this.collectedPrints.values()];
+    const order = { ink: 0, treasure: 1, leader: 2, aa: 3, base: 4 };
+    entries.sort((a, b) => (order[a.treatment] ?? 9) - (order[b.treatment] ?? 9));
+    if (countEl) countEl.textContent = `已收 ${entries.length} 款`;
+    if (leadEl) leadEl.textContent = '於「啟封開包」抽得的所有 WX-01 版本都會收錄於此；抽中異畫 / 墨卷後重開牌局會自動套用！';
+
+    if (!entries.length) {
+      grid.innerHTML = `<div class="pull-empty">尚無開包收錄。<br>前往「啟封開包」劃開西行奇譚卡包，或直接試演萬象神包！<br><button type="button" id="go-open-pack-btn">前往啟封開包</button></div>`;
+      grid.querySelector('#go-open-pack-btn')?.addEventListener('click', () => {
+        this.audio.unlock();
+        this._toggleBinder(false);
+        this.setMode('pack');
+      });
+      return;
+    }
+
+    grid.innerHTML = entries.map((entry) => {
+      const pres = cardPresentation(entry.cardId, { printId: entry.printId, size: 'thumb' });
+      const treat = PRINT_TREATMENTS[entry.treatment] || PRINT_TREATMENTS.base;
+      return `<div class="mat-card" role="listitem">
+        <div class="pull-thumb" style="${pres.artStyle}">
+          <span class="mat-set-tag">${treat.code}</span>
+          <span class="mat-state-badge">×${entry.count}</span>
+        </div>
+        <div class="mat-meta">
+          <p class="mat-series">${treat.name}</p>
+          <h3 class="mat-title">${pres.name}</h3>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  _getSpotlightTexture(p) {
+    if (!this.spotCache.has(p.key)) {
+      this.spotCache.set(p.key, makeRadialCanvas(512, p.spotStops));
+    }
+    return this.spotCache.get(p.key);
+  }
+
+  _getGrainTexture(p) {
+    if (!this.grainCache.has(p.key)) {
+      this.grainCache.set(p.key, makeGrainCanvas(p.grainLight, p.grainDark));
+    }
+    return this.grainCache.get(p.key);
+  }
+
+  applyPalette(key, { announce = false, sweep = false } = {}) {
+    const p = STAGE_PALETTES[key] || STAGE_PALETTES[DEFAULT_PALETTE];
+    this.paletteKey = p.key;
+    this.palette = p;
+
+    // 1. Sync CSS theme variables & Playmat trigger button
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--stage-bg', p.cssBg);
+    rootStyle.setProperty('--stage-ink', p.cssInk);
+    rootStyle.setProperty('--stage-gold', p.cssGold);
+    rootStyle.setProperty('--stage-gold-border', p.cssGoldBorder);
+    rootStyle.setProperty('--stage-text', p.cssText);
+    rootStyle.setProperty('--stage-muted', p.cssMuted);
+    rootStyle.setProperty('--active-swatch', p.swatch);
+    rootStyle.setProperty('--active-swatch-ring', p.swatchRing);
+    document.body.dataset.palette = p.key;
+    document.body.dataset.light = String(Boolean(p.lightMode));
+    const matLabel = document.getElementById('stage-mat-label');
+    if (matLabel) matLabel.textContent = `典藏 · ${p.shortTitle}`;
+    if (this.binderOpen) this._renderMatBinder();
+    if (this.packScene) this.packScene.applyPalette();
+
+    // 2. Repaint PixiJS table surfaces & VFX motes
+    this.spotlight.texture = this._getSpotlightTexture(p);
+    this.tableGrain.texture = this._getGrainTexture(p);
+    this.vfx.setPalette(p);
+
+    // 3. Repaint altars
+    this._paintAltarSlot(this.playerAltar, p.playerAltarColor, p);
+    this._paintAltarSlot(this.opponentAltar, p.opponentAltarColor, p);
+
+    // 4. Repaint gong, attack badges, life orbs, crests, trays & overlays
+    this.gong.halo.clear();
+    this.gong.halo.circle(0, 0, 44).fill({ color: p.gongHalo, alpha: p.lightMode ? 0.28 : 0.22 });
+    this.gong.halo.blendMode = p.lightMode ? 'normal' : 'add';
+    this.gong.inner.clear();
+    this.gong.inner.circle(0, 0, 27).stroke({ width: 1, color: p.gongIdleBorder, alpha: 0.36 });
+    this.gong.sub.style.fill = p.gongSubText;
+    this._updateGongState();
+
+    this._paintAttackBadge(this.playerAtkBadge, p.atkPlayerRing, p.atkPlayerText, p);
+    this._paintAttackBadge(this.opponentAtkBadge, p.atkOpponentRing, p.atkOpponentText, p);
+
+    this.playerLifeOrb.accentColor = p.playerLifeAccent;
+    this.opponentLifeOrb.accentColor = p.opponentLifeAccent;
+    this._paintLifeOrbBase(this.playerLifeOrb, p);
+    this._paintLifeOrbBase(this.opponentLifeOrb, p);
+    this._redrawLifeOrb(this.playerLifeOrb, this.displayedPlayerHp);
+    this._redrawLifeOrb(this.opponentLifeOrb, this.displayedOpponentHp);
+
+    this.pillTray.plate.clear();
+    this.pillTray.plate.roundRect(-84, -48, 168, 108, 16)
+      .fill({ color: p.hudFill, alpha: p.hudFillAlpha })
+      .stroke({ width: 1.4, color: p.hudBorder, alpha: p.lightMode ? 0.56 : 0.34 });
+    this.pillTray.header.style.fill = p.hudTitleFill;
+    this.pillTray.bidText.style.fill = p.pillTextFill;
+    this.pillTray.clearBg.clear();
+    this.pillTray.clearBg.roundRect(-34, -10, 68, 20, 10)
+      .fill({ color: p.lightMode ? 0xe5d6ba : p.gongReadyFill, alpha: 0.94 })
+      .stroke({ width: 1, color: p.pillActiveFill, alpha: 0.55 });
+    this.pillTray.clearTxt.style.fill = p.lightMode ? '#4a3117' : p.pillTextFill;
+
+    this.enemyPillCrest.bg.clear();
+    this.enemyPillCrest.bg.roundRect(-72, -24, 144, 48, 14)
+      .fill({ color: p.hudFill, alpha: p.hudFillAlpha })
+      .stroke({ width: 1.3, color: p.enemyPillBorder, alpha: p.lightMode ? 0.55 : 0.36 });
+    this.enemyPillCrest.title.style.fill = p.enemyPillTitle;
+    this.enemyPillCrest.val.style.fill = p.enemyPillVal;
+
+    this.roundCrest.bg.clear();
+    this.roundCrest.bg.roundRect(-72, -32, 144, 64, 14)
+      .fill({ color: p.hudFill, alpha: p.hudFillAlpha })
+      .stroke({ width: 1.3, color: p.hudBorder, alpha: p.lightMode ? 0.52 : 0.34 });
+    this.roundCrest.roundTxt.style.fill = p.hudTitleFill;
+    const playerLeads = this.state ? this.state.initiative === 'player' : true;
+    this.roundCrest.initTxt.style.fill = playerLeads ? p.pillTextFill : p.enemyPillTitle;
+
+    this.inspectOverlay.plaqueBg.clear();
+    this.inspectOverlay.plaqueBg.roundRect(0, -138, 300, 276, 16)
+      .fill({ color: p.plaqueFill, alpha: 0.96 })
+      .stroke({ width: 1.6, color: p.plaqueBorder, alpha: 0.65 });
+    this.inspectOverlay.name.style.fill = p.hudTextFill;
+    this.inspectOverlay.meta.style.fill = p.hudSubFill;
+    this.inspectOverlay.skillTitle.style.fill = p.plaqueSkillFill;
+    this.inspectOverlay.skillBody.style.fill = p.plaqueBodyFill;
+    this.inspectOverlay.bonusBody.style.fill = p.plaqueBonusFill;
+    this.inspectOverlay.lore.style.fill = p.plaqueLoreFill;
+
+    this.finishOverlay.plate.clear();
+    this.finishOverlay.plate.roundRect(-190, -118, 380, 236, 22)
+      .fill({ color: p.plaqueFill, alpha: 0.95 })
+      .stroke({ width: 2, color: p.plaqueBorder, alpha: 0.78 });
+    this.finishOverlay.plate.roundRect(-182, -110, 364, 220, 17)
+      .stroke({ width: 1, color: p.plaqueBorder, alpha: 0.3 });
+    this.finishOverlay.score.style.fill = p.hudSubFill;
+    this.finishOverlay.btnBg.clear();
+    this.finishOverlay.btnBg.roundRect(-84, -22, 168, 44, 22)
+      .fill({ color: p.gongReadyFill, alpha: 0.98 })
+      .stroke({ width: 1.8, color: p.gongReadyBorder, alpha: 0.95 });
+    this.finishOverlay.btnTxt.style.fill = p.gongReadyText;
+
+    // Update live cards' orbiting pill color
+    for (const c of [...this.playerCards, ...this.opponentCards]) {
+      c.pillColor = p.pillActiveFill;
+    }
+
+    this._updatePillTrayVisuals();
+    this._updateFuryVisuals();
+    if (this.layout.w) this._drawTableGeometry();
+
+    if (sweep) {
+      this.vfx.unrollSweep(p.matBorderColor || p.compassColor, p.lightMode);
+    }
+
+    if (announce && this.layout.cx) {
+      const owned = this.ownedMats.has(p.key);
+      this.vfx.floatingStamp(this.layout.cx, this.layout.h * 0.28, p.fullName, {
+        color: p.lightMode ? '#3b2412' : p.hudTitleFill,
+        strokeColor: p.lightMode ? '#f5ecda' : '#070605',
+        size: 28,
+        subtext: `${p.setLabel}${owned ? '' : ' · 試鋪預覽'}`,
+        duration: 1.0,
+        rise: 18,
+      });
+    }
+  }
+
+  _announce(text) {
+    if (this.announcer) this.announcer.textContent = text;
+  }
+
+  _dimWhisper() {
+    if (!this.whisperDimmed && this.whisper) {
+      this.whisperDimmed = true;
+      this.whisper.classList.add('is-quiet');
+    }
+  }
+
+  _buildTableAndHud() {
+    // 1. Overhead lantern spotlight, fine lacquer/paper surface grain & etched compass
+    this.spotlight = new PIXI.Sprite(this._getSpotlightTexture(this.palette));
+    this.spotlight.anchor.set(0.5);
+    this.tableLayer.addChild(this.spotlight);
+
+    this.tableGrain = new PIXI.TilingSprite({
+      texture: this._getGrainTexture(this.palette),
+      width: 1440,
+      height: 900,
+    });
+    this.tableLayer.addChild(this.tableGrain);
+
+    this.matMotif = new PIXI.Graphics();
+    this.tableLayer.addChild(this.matMotif);
+
+    this.compassRing = new PIXI.Graphics();
+    this.tableLayer.addChild(this.compassRing);
+
+    this.tableEtching = new PIXI.Graphics();
+    this.tableLayer.addChild(this.tableEtching);
+
+    this.matFrame = new PIXI.Graphics();
+    this.tableLayer.addChild(this.matFrame);
+
+    this.matStamp = new PIXI.Text({
+      text: '',
+      style: { fontFamily: SERIF, fontSize: 11, letterSpacing: 2.2, fill: '#d9c28b' },
+    });
+    this.matStamp.anchor.set(1, 1);
+    this.matStamp.alpha = 0.44;
+    this.tableLayer.addChild(this.matStamp);
+
+    // 2. Player & Opponent Altars in the center arena
+    this.playerAltar = this._createAltarSlot('落子壇', 0xe7cf96);
+    this.opponentAltar = this._createAltarSlot('敵方弈位', 0xd98068);
+    this.altarLayer.addChild(this.playerAltar.group, this.opponentAltar.group);
+
+    // Enemy hidden-pill mystery orbs (pulsing around opponent's announced card)
+    this.mysteryGroup = new PIXI.Container();
+    this.mysteryOrbs = [];
+    for (let i = 0; i < 4; i++) {
+      const orb = new PIXI.Container();
+      const g = new PIXI.Graphics();
+      g.circle(0, 0, 9).fill({ color: 0x261d3a, alpha: 0.9 }).stroke({ width: 1.5, color: 0xc2a9f2, alpha: 0.85 });
+      const q = new PIXI.Text({ text: '?', style: { fontFamily: SERIF, fontSize: 11, fill: '#e7dcff', fontWeight: '700' } });
+      q.anchor.set(0.5);
+      orb.addChild(g, q);
+      this.mysteryGroup.addChild(orb);
+      this.mysteryOrbs.push(orb);
+    }
+    this.mysteryGroup.visible = false;
+    this.altarLayer.addChild(this.mysteryGroup);
+
+    // 3. Center Bronze-Jade Commit Gong ("弈" -> pulsing "落子")
+    this.gong = this._createCommitGong();
+    this.hudLayer.addChild(this.gong.group);
+
+    // 4. Floating Live Attack Emblems above Player & Opponent Altars
+    this.playerAtkBadge = this._createAttackBadge(0x79f2be, '#e8fff4');
+    this.opponentAtkBadge = this._createAttackBadge(0xf28b72, '#ffe9e3');
+    this.hudLayer.addChild(this.playerAtkBadge.group, this.opponentAtkBadge.group);
+
+    // 5. Life Orbs (Jade carved circular HP gauges)
+    this.playerLifeOrb = this._createLifeOrb('我方', 0x67e5af);
+    this.opponentLifeOrb = this._createLifeOrb('敵方', 0xe87b64);
+    this.hudLayer.addChild(this.playerLifeOrb.group, this.opponentLifeOrb.group);
+
+    // 6. Tactile 12-Bead Jade Pill Tray (click or drag/scrub!)
+    this.pillTray = this._createPillTray();
+    this.hudLayer.addChild(this.pillTray.group);
+
+    // 7. Vermilion Fury Wax Seal ("怒 · 3丹")
+    this.furySeal = this._createFurySeal();
+    this.hudLayer.addChild(this.furySeal.group);
+
+    // 8. Opponent Pill Reserve & Round / Initiative Crest
+    this.enemyPillCrest = this._createEnemyPillCrest();
+    this.roundCrest = this._createRoundCrest();
+    this.hudLayer.addChild(this.enemyPillCrest.group, this.roundCrest.group);
+
+    // 9. Floating 3D Card Inspection Overlay (right-click any card; zero web modals)
+    this.inspectOverlay = this._createInspectOverlay();
+    this.overlayLayer.addChild(this.inspectOverlay.group);
+
+    // 10. On-Stage Match Finish Calligraphy Crest
+    this.finishOverlay = this._createFinishOverlay();
+    this.overlayLayer.addChild(this.finishOverlay.group);
+  }
+
+  _createAltarSlot(label, color) {
+    const group = new PIXI.Container();
+    const base = new PIXI.Graphics();
+    const glow = new PIXI.Graphics();
+    const hw = CARD_W / 2 + 10;
+    const hh = CARD_H / 2 + 10;
+    glow.roundRect(-hw - 4, -hh - 4, (hw + 4) * 2, (hh + 4) * 2, 19)
+      .stroke({ width: 3, color: 0xf7e09a, alpha: 0.95 });
+    glow.alpha = 0;
+    glow.blendMode = 'add';
+
+    const title = new PIXI.Text({
+      text: label,
+      style: { fontFamily: SERIF, fontSize: 15, letterSpacing: 4, fill: '#d8c596' },
+    });
+    title.anchor.set(0.5);
+    title.alpha = 0.56;
+
+    const sub = new PIXI.Text({
+      text: '',
+      style: { fontFamily: SANS, fontSize: 11, fill: '#b8a987' },
+    });
+    sub.anchor.set(0.5);
+    sub.position.set(0, 26);
+    sub.alpha = 0.72;
+
+    group.addChild(base, glow, title, sub);
+    const slot = { group, base, glow, title, sub };
+    this._paintAltarSlot(slot, color, this.palette);
+    return slot;
+  }
+
+  _paintAltarSlot(slot, accentColor, p) {
+    const hw = CARD_W / 2 + 10;
+    const hh = CARD_H / 2 + 10;
+    slot.base.clear();
+    slot.base.roundRect(-hw, -hh, hw * 2, hh * 2, 16)
+      .fill({ color: p.altarFill, alpha: p.altarFillAlpha })
+      .stroke({ width: 1.5, color: accentColor, alpha: p.lightMode ? 0.48 : 0.3 });
+    slot.base.moveTo(-hw + 16, -hh).lineTo(-hw, -hh).lineTo(-hw, -hh + 16)
+      .moveTo(hw - 16, -hh).lineTo(hw, -hh).lineTo(hw, -hh + 16)
+      .moveTo(-hw + 16, hh).lineTo(-hw, hh).lineTo(-hw, hh - 16)
+      .moveTo(hw - 16, hh).lineTo(hw, hh).lineTo(hw, hh - 16)
+      .stroke({ width: 2, color: accentColor, alpha: p.lightMode ? 0.72 : 0.54 });
+    slot.glow.clear();
+    slot.glow.roundRect(-hw - 4, -hh - 4, (hw + 4) * 2, (hh + 4) * 2, 19)
+      .stroke({ width: 3, color: accentColor, alpha: 0.95 });
+    slot.glow.blendMode = p.lightMode ? 'normal' : 'add';
+    slot.title.style.fill = p.altarLabelFill;
+    slot.sub.style.fill = p.altarSubFill;
+  }
+
+  _createCommitGong() {
+    const group = new PIXI.Container();
+    group.eventMode = 'static';
+    group.cursor = 'default';
+
+    const halo = new PIXI.Graphics();
+    halo.circle(0, 0, 44).fill({ color: 0xf2d17c, alpha: 0.22 });
+    halo.blendMode = 'add';
+    halo.alpha = 0;
+
+    const ring = new PIXI.Graphics();
+    ring.circle(0, 0, 34).fill({ color: 0x0b1c15, alpha: 0.94 })
+      .stroke({ width: 2.2, color: 0xc9b078, alpha: 0.6 });
+
+    const inner = new PIXI.Graphics();
+    inner.circle(0, 0, 27).stroke({ width: 1, color: 0xe7cf96, alpha: 0.32 });
+
+    const text = new PIXI.Text({
+      text: '弈',
+      style: { fontFamily: SERIF, fontSize: 22, fontWeight: '700', fill: '#e7cf96', letterSpacing: 2 },
+    });
+    text.anchor.set(0.5);
+
+    const sub = new PIXI.Text({
+      text: '',
+      style: { fontFamily: SANS, fontSize: 9.5, fill: '#a9efd0', letterSpacing: 1 },
+    });
+    sub.anchor.set(0.5);
+    sub.position.set(0, 46);
+
+    group.addChild(halo, ring, inner, text, sub);
+
+    group.on('pointerover', () => {
+      if (this._canCommit()) {
+        group.scale.set(1.08);
+        this.audio.cardHover();
+      }
+    });
+    group.on('pointerout', () => {
+      group.scale.set(1.0);
+    });
+    group.on('pointertap', () => {
+      if (this._canCommit()) this._commitPlayerMove();
+    });
+
+    return { group, halo, ring, inner, text, sub };
+  }
+
+  _createAttackBadge(ringColor, textColor) {
+    const group = new PIXI.Container();
+    const bg = new PIXI.Graphics();
+    const label = new PIXI.Text({
+      text: '攻',
+      style: { fontFamily: SERIF, fontSize: 12, fill: '#c8b88f' },
+    });
+    label.anchor.set(0, 0.5);
+    label.position.set(-38, 0);
+
+    const value = new PIXI.Text({
+      text: '0',
+      style: { fontFamily: SERIF, fontSize: 24, fontWeight: '700', fill: textColor },
+    });
+    value.anchor.set(1, 0.5);
+    value.position.set(36, -1);
+
+    const tag = new PIXI.Text({
+      text: '',
+      style: { fontFamily: SANS, fontSize: 10, fill: '#f6d88b' },
+    });
+    tag.anchor.set(0.5, 1);
+    tag.position.set(0, -25);
+
+    group.addChild(bg, label, value, tag);
+    group.visible = false;
+    const badge = { group, bg, label, value, tag, popScale: 1 };
+    this._paintAttackBadge(badge, ringColor, textColor, this.palette);
+    return badge;
+  }
+
+  _paintAttackBadge(badge, ringColor, textColor, p) {
+    badge.bg.clear();
+    badge.bg.roundRect(-52, -21, 104, 42, 21)
+      .fill({ color: p.hudFill, alpha: 0.94 })
+      .stroke({ width: 1.8, color: ringColor, alpha: 0.92 });
+    badge.label.style.fill = p.hudSubFill;
+    badge.value.style.fill = textColor;
+    badge.tag.style.fill = p.lightMode ? '#7d4d16' : p.hudTitleFill;
+  }
+
+  _createLifeOrb(caption, accentColor) {
+    const group = new PIXI.Container();
+    const bg = new PIXI.Graphics();
+    const arc = new PIXI.Graphics();
+    const flash = new PIXI.Graphics();
+    flash.circle(0, 0, 42).fill({ color: 0xff4632, alpha: 0.72 });
+    flash.blendMode = 'add';
+    flash.alpha = 0;
+
+    const num = new PIXI.Text({
+      text: '12',
+      style: { fontFamily: SERIF, fontSize: 30, fontWeight: '700', fill: '#fbf2dc' },
+    });
+    num.anchor.set(0.5);
+    num.position.set(0, -3);
+
+    const sub = new PIXI.Text({
+      text: `${caption}生命`,
+      style: { fontFamily: SERIF, fontSize: 10.5, letterSpacing: 1.5, fill: '#c7b892' },
+    });
+    sub.anchor.set(0.5);
+    sub.position.set(0, 21);
+
+    group.addChild(bg, arc, flash, num, sub);
+    const orb = { group, bg, arc, flash, num, sub, accentColor };
+    this._paintLifeOrbBase(orb, this.palette);
+    return orb;
+  }
+
+  _paintLifeOrbBase(orb, p) {
+    orb.bg.clear();
+    orb.bg.circle(0, 0, 40).fill({ color: p.hudFill, alpha: 0.94 })
+      .stroke({ width: 1.6, color: p.hudBorder, alpha: p.lightMode ? 0.56 : 0.38 });
+    orb.sub.style.fill = p.hudSubFill;
+  }
+
+  _redrawLifeOrb(orb, hp) {
+    const p = this.palette;
+    const ratio = Math.max(0, Math.min(1, hp / RULES.life));
+    const low = hp <= 4;
+    orb.num.text = String(Math.round(hp));
+    orb.num.style.fill = low ? (p.lightMode ? '#b8291d' : '#ff8b78') : p.hudTextFill;
+    orb.arc.clear();
+    if (ratio > 0.001) {
+      const start = -Math.PI / 2;
+      const end = start + Math.PI * 2 * ratio;
+      orb.arc.arc(0, 0, 36, start, end).stroke({
+        width: 4.5,
+        color: low ? 0xe03d2a : orb.accentColor,
+        alpha: 0.95,
+        cap: 'round',
+      });
+    }
+  }
+
+  _createPillTray() {
+    const group = new PIXI.Container();
+
+    const plate = new PIXI.Graphics();
+    plate.roundRect(-84, -48, 168, 108, 16)
+      .fill({ color: 0x071510, alpha: 0.86 })
+      .stroke({ width: 1.4, color: 0xd9c28b, alpha: 0.34 });
+    group.addChild(plate);
+
+    const header = new PIXI.Text({
+      text: '仙丹 · 12',
+      style: { fontFamily: SERIF, fontSize: 12, letterSpacing: 1.8, fill: '#e7cf96' },
+    });
+    header.anchor.set(0, 0.5);
+    header.position.set(-70, -33);
+    group.addChild(header);
+
+    const bidText = new PIXI.Text({
+      text: '未注丹',
+      style: { fontFamily: SANS, fontSize: 11, fill: '#86e9bf' },
+    });
+    bidText.anchor.set(1, 0.5);
+    bidText.position.set(70, -33);
+    group.addChild(bidText);
+
+    // Clear-to-0 subtle reset pill button tucked cleanly below row 2
+    const clearBtn = new PIXI.Container();
+    clearBtn.position.set(0, 44);
+    clearBtn.eventMode = 'static';
+    clearBtn.cursor = 'pointer';
+    const clearBg = new PIXI.Graphics();
+    clearBg.roundRect(-34, -10, 68, 20, 10).fill({ color: 0x0f261d, alpha: 0.92 })
+      .stroke({ width: 1, color: 0x86e9bf, alpha: 0.46 });
+    const clearTxt = new PIXI.Text({
+      text: '收丹歸零',
+      style: { fontFamily: SANS, fontSize: 9.5, fill: '#c4f5df' },
+    });
+    clearTxt.anchor.set(0.5);
+    clearBtn.addChild(clearBg, clearTxt);
+    clearBtn.visible = false;
+    clearBtn.on('pointertap', () => this._setDraftPills(0));
+    group.addChild(clearBtn);
+
+    // 12 physical jade beads (2 rows × 6) with drag-scrub support!
+    const beads = [];
+    const cols = 6;
+    const spacingX = 25;
+    const spacingY = 25;
+    for (let i = 0; i < 12; i++) {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const bx = -((cols - 1) * spacingX) / 2 + col * spacingX;
+      const by = -9 + row * spacingY;
+
+      const bead = new PIXI.Container();
+      bead.position.set(bx, by);
+      bead.eventMode = 'static';
+      bead.cursor = 'pointer';
+      bead.hitArea = new PIXI.Circle(0, 0, 13);
+
+      const halo = new PIXI.Graphics();
+      halo.circle(0, 0, 12.5).fill({ color: 0x6af0b7, alpha: 0.34 });
+      halo.blendMode = 'add';
+      halo.alpha = 0;
+
+      const body = new PIXI.Graphics();
+      const gleam = new PIXI.Graphics();
+      gleam.circle(-2.6, -2.8, 2.4).fill({ color: 0xffffff, alpha: 0.72 });
+
+      bead.addChild(halo, body, gleam);
+      group.addChild(bead);
+
+      const step = i + 1;
+      bead.on('pointerdown', (e) => {
+        e.stopPropagation();
+        this.audio.unlock();
+        if (this.phase !== 'planning') return;
+        this.scrubbingPills = true;
+        // Clicking the currently active top bead decrements by 1 for effortless toggling
+        if (this.draftPills === step) this._setDraftPills(step - 1);
+        else this._setDraftPills(step);
+      });
+      bead.on('pointerenter', () => {
+        if (this.scrubbingPills && this.phase === 'planning') {
+          this._setDraftPills(step);
+        }
+      });
+
+      beads.push({ container: bead, halo, body, gleam, step });
+    }
+
+    return { group, plate, header, bidText, clearBtn, clearBg, clearTxt, beads };
+  }
+
+  _updatePillTrayVisuals() {
+    if (!this.state) return;
+    const p = this.palette;
+    const avail = this.state.player.pills;
+    const furyReserved = this.draftFury ? RULES.furyCost : 0;
+    const maxPills = Math.max(0, avail - furyReserved);
+    if (this.draftPills > maxPills) this.draftPills = maxPills;
+
+    this.pillTray.header.text = `仙丹 · 餘 ${avail - this.draftPills - furyReserved}`;
+    this.pillTray.bidText.text = this.draftPills > 0 ? `已注 ${this.draftPills} 丹` : (this.selectedCardId ? '滑動注丹' : '先選戰卡');
+    this.pillTray.clearBtn.visible = this.phase === 'planning' && this.draftPills > 0;
+
+    for (let i = 0; i < 12; i++) {
+      const b = this.pillTray.beads[i];
+      const step = i + 1;
+      b.body.clear();
+      if (step <= this.draftPills) {
+        // Actively poured into card — blazing realm elixir bead!
+        b.body.circle(0, 0, 8.6).fill({ color: p.pillActiveFill, alpha: 1 })
+          .stroke({ width: 1.5, color: p.pillActiveStroke, alpha: 0.95 });
+        b.halo.alpha = p.lightMode ? 0.55 : 0.85;
+        b.halo.tint = p.pillHalo;
+        b.halo.blendMode = p.lightMode ? 'normal' : 'add';
+        b.gleam.visible = true;
+        b.container.alpha = 1;
+      } else if (step <= maxPills) {
+        // Available in reserve tray
+        b.body.circle(0, 0, 7.8).fill({ color: p.pillReserveFill, alpha: 0.95 })
+          .stroke({ width: 1.3, color: p.pillReserveStroke, alpha: 0.8 });
+        b.halo.alpha = 0;
+        b.gleam.visible = true;
+        b.container.alpha = 0.94;
+      } else if (step <= avail) {
+        // Reserved by Fury ignition — glowing cinnabar flame bead!
+        b.body.circle(0, 0, 8.2).fill({ color: 0xd9452e, alpha: 0.96 })
+          .stroke({ width: 1.4, color: 0xffd089, alpha: 0.95 });
+        b.halo.alpha = p.lightMode ? 0.48 : 0.75;
+        b.halo.tint = 0xff5a36;
+        b.halo.blendMode = p.lightMode ? 'normal' : 'add';
+        b.gleam.visible = true;
+        b.container.alpha = 1;
+      } else {
+        // Already spent in earlier rounds — empty carved recess
+        b.body.circle(0, 0, 6.2).fill({ color: p.pillEmptyFill, alpha: 0.7 })
+          .stroke({ width: 1, color: p.pillEmptyStroke, alpha: 0.42 });
+        b.halo.alpha = 0;
+        b.gleam.visible = false;
+        b.container.alpha = 0.45;
+      }
+    }
+  }
+
+  _createFurySeal() {
+    const group = new PIXI.Container();
+    group.eventMode = 'static';
+    group.cursor = 'pointer';
+
+    const halo = new PIXI.Graphics();
+    halo.roundRect(-86, -24, 172, 48, 24).fill({ color: 0xff4c29, alpha: 0.38 });
+    halo.blendMode = 'add';
+    halo.alpha = 0;
+
+    const bg = new PIXI.Graphics();
+    const wax = new PIXI.Graphics();
+
+    const glyph = new PIXI.Text({
+      text: '怒',
+      style: { fontFamily: SERIF, fontSize: 18, fontWeight: '800', fill: '#ffe6c7' },
+    });
+    glyph.anchor.set(0.5);
+    glyph.position.set(-54, 0);
+
+    const label = new PIXI.Text({
+      text: '怒擊 · 傷害 +2',
+      style: { fontFamily: SERIF, fontSize: 13.5, fill: '#f4d9c4', letterSpacing: 1 },
+    });
+    label.anchor.set(0, 0.5);
+    label.position.set(-30, -5);
+
+    const cost = new PIXI.Text({
+      text: '消耗 3 仙丹 (F)',
+      style: { fontFamily: SANS, fontSize: 9.5, fill: '#d1a392' },
+    });
+    cost.anchor.set(0, 0.5);
+    cost.position.set(-30, 10);
+
+    group.addChild(halo, bg, wax, glyph, label, cost);
+
+    group.on('pointerover', () => {
+      if (this._canToggleFury()) group.scale.set(1.04);
+    });
+    group.on('pointerout', () => group.scale.set(1.0));
+    group.on('pointertap', () => {
+      this.audio.unlock();
+      if (this.phase === 'planning') this._toggleFury();
+    });
+
+    return { group, halo, bg, wax, glyph, label, cost };
+  }
+
+  _updateFuryVisuals() {
+    if (!this.state) return;
+    const p = this.palette;
+    const canAfford = this.state.player.pills >= RULES.furyCost;
+    const active = this.draftFury;
+    const f = this.furySeal;
+    f.bg.clear();
+    f.wax.clear();
+    const idleBg = p.lightMode ? 0xf5ecda : 0x1a0e0c;
+    const activeBg = p.lightMode ? 0xb52d1d : 0x45120b;
+    f.bg.roundRect(-84, -22, 168, 44, 22)
+      .fill({ color: active ? activeBg : idleBg, alpha: 0.94 })
+      .stroke({ width: active ? 2 : 1.4, color: active ? 0xff7c4d : (canAfford ? 0xb85842 : 0x6b564e), alpha: 0.9 });
+    f.wax.circle(-54, 0, 14.5)
+      .fill({ color: active ? 0xe03c22 : (p.lightMode ? 0xa83223 : 0x6b2218), alpha: 0.98 })
+      .stroke({ width: 1.5, color: active ? 0xffe099 : 0xd68572, alpha: 0.95 });
+    f.label.style.fill = active ? '#fff4e6' : (p.lightMode ? '#4a1d15' : '#f4d9c4');
+    f.cost.style.fill = active ? '#ffdfba' : (p.lightMode ? '#7d4437' : '#d1a392');
+    f.halo.blendMode = p.lightMode ? 'normal' : 'add';
+    f.halo.alpha = active ? (p.lightMode ? 0.38 : 0.9) : 0;
+    f.group.alpha = canAfford ? 1 : 0.42;
+    f.group.cursor = canAfford && this.phase === 'planning' ? 'pointer' : 'default';
+    f.cost.text = active ? '已破封 · 傷害 +2' : `消耗 ${RULES.furyCost} 仙丹 (F)`;
+  }
+
+  _createEnemyPillCrest() {
+    const group = new PIXI.Container();
+    const bg = new PIXI.Graphics();
+    const title = new PIXI.Text({
+      text: '敵方仙丹',
+      style: { fontFamily: SERIF, fontSize: 11, letterSpacing: 1.5, fill: '#d6a496' },
+    });
+    title.anchor.set(0.5, 0);
+    title.position.set(0, -17);
+    const val = new PIXI.Text({
+      text: '12 丹',
+      style: { fontFamily: SERIF, fontSize: 20, fontWeight: '700', fill: '#f7d8cc' },
+    });
+    val.anchor.set(0.5, 0);
+    val.position.set(0, -2);
+    group.addChild(bg, title, val);
+    return { group, bg, title, val };
+  }
+
+  _createRoundCrest() {
+    const group = new PIXI.Container();
+    const bg = new PIXI.Graphics();
+    const roundTxt = new PIXI.Text({
+      text: '第 1 / 4 局',
+      style: { fontFamily: SERIF, fontSize: 15, fontWeight: '700', letterSpacing: 2, fill: '#f2dba0' },
+    });
+    roundTxt.anchor.set(0.5);
+    roundTxt.position.set(0, -10);
+    const initTxt = new PIXI.Text({
+      text: '我方先手',
+      style: { fontFamily: SANS, fontSize: 11, fill: '#8cebc2', letterSpacing: 1 },
+    });
+    initTxt.anchor.set(0.5);
+    initTxt.position.set(0, 13);
+    group.addChild(bg, roundTxt, initTxt);
+    return { group, bg, roundTxt, initTxt };
+  }
+
+  _createInspectOverlay() {
+    const group = new PIXI.Container();
+    group.visible = false;
+    group.eventMode = 'static';
+
+    const veil = new PIXI.Graphics();
+    const panel = new PIXI.Container();
+
+    const plaqueBg = new PIXI.Graphics();
+    plaqueBg.roundRect(0, -138, 300, 276, 16)
+      .fill({ color: 0x081611, alpha: 0.94 })
+      .stroke({ width: 1.6, color: 0xe2c789, alpha: 0.56 });
+
+    const name = new PIXI.Text({ text: '', style: { fontFamily: SERIF, fontSize: 30, fontWeight: '700', fill: '#fbf3df', letterSpacing: 3 } });
+    name.position.set(24, -118);
+
+    const meta = new PIXI.Text({ text: '', style: { fontFamily: SANS, fontSize: 12, fill: '#d9c28b' } });
+    meta.position.set(24, -76);
+
+    const skillTitle = new PIXI.Text({ text: '', style: { fontFamily: SERIF, fontSize: 15, fontWeight: '700', fill: '#8ef2c5' } });
+    skillTitle.position.set(24, -44);
+
+    const skillBody = new PIXI.Text({ text: '', style: { fontFamily: SANS, fontSize: 12.5, fill: '#e5dec8', wordWrap: true, wordWrapWidth: 252, lineHeight: 20 } });
+    skillBody.position.set(24, -18);
+
+    const bonusBody = new PIXI.Text({ text: '', style: { fontFamily: SANS, fontSize: 12, fill: '#f2d992', wordWrap: true, wordWrapWidth: 252, lineHeight: 19 } });
+    bonusBody.position.set(24, 42);
+
+    const lore = new PIXI.Text({ text: '', style: { fontFamily: SERIF, fontSize: 12.5, fill: '#b8aa88', wordWrap: true, wordWrapWidth: 252, lineHeight: 20 } });
+    lore.position.set(24, 84);
+
+    panel.addChild(plaqueBg, name, meta, skillTitle, skillBody, bonusBody, lore);
+    group.addChild(veil, panel);
+
+    group.on('pointertap', () => this._closeInspect());
+    return { group, veil, panel, plaqueBg, name, meta, skillTitle, skillBody, bonusBody, lore, previewEntity: null };
+  }
+
+  _createFinishOverlay() {
+    const group = new PIXI.Container();
+    group.visible = false;
+    group.eventMode = 'static';
+
+    const veil = new PIXI.Graphics();
+    const crest = new PIXI.Container();
+
+    const plate = new PIXI.Graphics();
+    plate.roundRect(-190, -118, 380, 236, 22)
+      .fill({ color: 0x071510, alpha: 0.92 })
+      .stroke({ width: 2, color: 0xe7cf96, alpha: 0.72 });
+    plate.roundRect(-182, -110, 364, 220, 17)
+      .stroke({ width: 1, color: 0xe7cf96, alpha: 0.28 });
+
+    const title = new PIXI.Text({
+      text: '大勝',
+      style: { fontFamily: SERIF, fontSize: 58, fontWeight: '800', letterSpacing: 12, fill: '#f9e5a8', dropShadow: { color: 0x000000, blur: 12, distance: 3, alpha: 0.9 } },
+    });
+    title.anchor.set(0.5);
+    title.position.set(0, -44);
+
+    const score = new PIXI.Text({
+      text: '',
+      style: { fontFamily: SERIF, fontSize: 17, letterSpacing: 2, fill: '#d6ccb4' },
+    });
+    score.anchor.set(0.5);
+    score.position.set(0, 16);
+
+    const btn = new PIXI.Container();
+    btn.position.set(0, 72);
+    btn.eventMode = 'static';
+    btn.cursor = 'pointer';
+    const btnBg = new PIXI.Graphics();
+    btnBg.roundRect(-84, -22, 168, 44, 22)
+      .fill({ color: 0x163d2d, alpha: 0.98 })
+      .stroke({ width: 1.8, color: 0xf2d991, alpha: 0.95 });
+    const btnTxt = new PIXI.Text({
+      text: '再弈一局',
+      style: { fontFamily: SERIF, fontSize: 17, fontWeight: '700', letterSpacing: 4, fill: '#fff3cf' },
+    });
+    btnTxt.anchor.set(0.5);
+    btn.addChild(btnBg, btnTxt);
+    btn.on('pointerover', () => btn.scale.set(1.06));
+    btn.on('pointerout', () => btn.scale.set(1.0));
+    btn.on('pointertap', () => {
+      this.audio.unlock();
+      this.startMatch(this.presetKey);
+    });
+
+    crest.addChild(plate, title, score, btn);
+    group.addChild(veil, crest);
+    return { group, veil, crest, plate, title, score, btnBg, btnTxt };
+  }
+
+  _bindDomControls() {
+    document.querySelectorAll('.stage-mode-switch button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.audio.unlock();
+        this.setMode(btn.dataset.mode);
+      });
+    });
+
+    document.querySelectorAll('.stage-deck-switch button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.audio.unlock();
+        const key = btn.dataset.preset;
+        if (!PRESETS[key]) return;
+        document.querySelectorAll('.stage-deck-switch button').forEach((b) => b.classList.toggle('is-active', b === btn));
+        if (this.deckSync && PRESETS[key].defaultMat) {
+          this.applyPalette(PRESETS[key].defaultMat, { announce: true, sweep: true });
+        }
+        this.startMatch(key);
+      });
+    });
+
+    document.querySelectorAll('[data-binder-tab]').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        this.audio.unlock();
+        this.binderTab = tab.dataset.binderTab;
+        this._renderMatBinder();
+      });
+    });
+
+    document.getElementById('stage-mat-trigger')?.addEventListener('click', () => {
+      this.audio.unlock();
+      this._toggleBinder();
+    });
+
+    document.getElementById('mat-binder-close')?.addEventListener('click', () => {
+      this._toggleBinder(false);
+    });
+
+    const syncCheck = document.getElementById('mat-deck-sync');
+    syncCheck?.addEventListener('change', () => {
+      this.deckSync = Boolean(syncCheck.checked);
+      if (this.deckSync && PRESETS[this.presetKey]?.defaultMat) {
+        this.audio.unlock();
+        this.applyPalette(PRESETS[this.presetKey].defaultMat, { announce: true, sweep: true });
+      }
+    });
+
+    const soundBtn = document.getElementById('stage-sound');
+    soundBtn?.addEventListener('click', () => {
+      const next = !this.audio.enabled;
+      this.audio.setEnabled(next);
+      if (next) this.audio.unlock();
+      soundBtn.setAttribute('aria-pressed', String(next));
+      soundBtn.textContent = next ? '聲 · 開' : '聲 · 靜';
+    });
+
+    document.getElementById('stage-rematch')?.addEventListener('click', () => {
+      this.audio.unlock();
+      if (this.mode === 'pack') this.packScene.prepareFreshPack();
+      else this.startMatch(this.presetKey);
+    });
+  }
+
+  _bindGlobalEvents() {
+    const stage = this.app.stage;
+    stage.eventMode = 'static';
+    stage.hitArea = this.app.screen;
+
+    stage.on('pointermove', (e) => {
+      const p = e.global;
+      if (this.dragCard) {
+        const dx = p.x - this.dragStartX;
+        const dy = p.y - this.dragStartY;
+        if (Math.hypot(dx, dy) > 8) this.dragMoved = true;
+        this.dragCard.setTarget({ x: p.x, y: p.y, scale: this.layout.altarCardScale * 1.04, rot: 0, lift: 2.2 });
+      }
+    });
+
+    const endDrag = () => {
+      this.scrubbingPills = false;
+      if (!this.dragCard) return;
+      const entity = this.dragCard;
+      this.dragCard = null;
+      entity.dragging = false;
+      entity.root.cursor = 'grab';
+
+      if (this.phase !== 'planning') {
+        this._syncCardTargets();
+        return;
+      }
+
+      const altar = this.layout.playerAltar;
+      const dist = Math.hypot(entity.x - altar.x, entity.y - altar.y);
+      const flickedUp = entity.y < this.layout.h * 0.67;
+
+      if (!this.dragMoved) {
+        // Click toggle
+        if (this.selectedCardId === entity.card.id) this._unselectCard();
+        else this._selectCard(entity.card.id);
+      } else if (dist < 175 || flickedUp) {
+        this._selectCard(entity.card.id, true);
+      } else if (this.selectedCardId === entity.card.id) {
+        this._unselectCard();
+      } else {
+        this.audio.cardReturn();
+        this._syncCardTargets();
+      }
+    };
+
+    stage.on('pointerup', endDrag);
+    stage.on('pointerupoutside', endDrag);
+
+    // Wheel adjusts pills smoothly when a card is on the altar
+    this.app.canvas.addEventListener('wheel', (e) => {
+      if (this.phase !== 'planning' || !this.selectedCardId) return;
+      e.preventDefault();
+      this.audio.unlock();
+      const delta = e.deltaY < 0 ? 1 : -1;
+      this._setDraftPills(this.draftPills + delta);
+    }, { passive: false });
+
+    // Full desktop/Steam keyboard support
+    window.addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        if (this.binderOpen) this._toggleBinder(false);
+        else if (this.inspectedCard) this._closeInspect();
+        return;
+      }
+      if (e.key === 'm' || e.key === 'M') {
+        this.audio.unlock();
+        this._toggleBinder();
+        return;
+      }
+      if (e.key === 'p' || e.key === 'P') {
+        this.audio.unlock();
+        this.setMode(this.mode === 'pack' ? 'battle' : 'pack');
+        return;
+      }
+      if (e.key === 'r' || e.key === 'R') {
+        this.audio.unlock();
+        if (this.mode === 'pack') this.packScene.prepareFreshPack();
+        else this.startMatch(this.presetKey);
+        return;
+      }
+      if (e.key === 'c' || e.key === 'C') {
+        this.audio.unlock();
+        const nextIdx = (PALETTE_ORDER.indexOf(this.paletteKey) + 1) % PALETTE_ORDER.length;
+        this.audio.cardPickup();
+        this.audio.pillPour(4);
+        this.applyPalette(PALETTE_ORDER[nextIdx], { announce: true, sweep: true });
+        return;
+      }
+      if (this.inspectedCard || this.binderOpen) return;
+      if (this.mode === 'pack') {
+        this.packScene.handleKey(e);
+        return;
+      }
+      if (this.phase === 'finished' && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        this.startMatch(this.presetKey);
+        return;
+      }
+      if (this.phase !== 'planning') return;
+
+      if (e.key >= '1' && e.key <= '4') {
+        const idx = Number(e.key) - 1;
+        const entity = this.playerCards[idx];
+        if (entity && !entity.used) {
+          this.audio.unlock();
+          this._selectCard(entity.card.id);
+        }
+      } else if (e.key === '+' || e.key === '=' || e.key === ']' || e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+        this.audio.unlock();
+        this._setDraftPills(this.draftPills + 1);
+      } else if (e.key === '-' || e.key === '_' || e.key === '[' || e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+        this.audio.unlock();
+        this._setDraftPills(this.draftPills - 1);
+      } else if (e.key === 'f' || e.key === 'F') {
+        this.audio.unlock();
+        this._toggleFury();
+      } else if ((e.key === 'Enter' || e.key === ' ') && this._canCommit()) {
+        e.preventDefault();
+        this.audio.unlock();
+        this._commitPlayerMove();
+      }
+    });
+  }
+
+  _drawTableGeometry() {
+    const w = this.app.screen.width;
+    const h = this.app.screen.height;
+    const cx = w / 2;
+    const p = this.palette;
+
+    this.spotlight.position.set(cx, h * 0.46);
+    this.spotlight.width = Math.max(w * 1.35, 960);
+    this.spotlight.height = Math.max(h * 1.35, 760);
+
+    this.tableGrain.width = w;
+    this.tableGrain.height = h;
+
+    this.compassRing.position.set(cx, h * 0.47);
+    this.compassRing.clear();
+    const cr = Math.min(w, h) * 0.31;
+    this.compassRing.circle(0, 0, cr).stroke({ width: 1.3, color: p.compassColor, alpha: p.compassAlpha });
+    this.compassRing.circle(0, 0, cr * 0.86).stroke({ width: 1, color: p.compassColor, alpha: p.compassAlpha * 0.56 });
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const r0 = cr * (i % 3 === 0 ? 0.89 : 0.95);
+      this.compassRing.moveTo(Math.cos(a) * r0, Math.sin(a) * r0)
+        .lineTo(Math.cos(a) * (cr + 5), Math.sin(a) * (cr + 5))
+        .stroke({ width: i % 3 === 0 ? 1.8 : 1, color: p.compassColor, alpha: i % 3 === 0 ? p.compassAlpha * 1.65 : p.compassAlpha * 0.85 });
+    }
+
+    this.tableEtching.clear();
+    this.tableEtching.moveTo(w * 0.08, h * 0.47).lineTo(w * 0.92, h * 0.47)
+      .stroke({ width: 1, color: p.horizonColor, alpha: p.lightMode ? 0.2 : 0.1 });
+
+    // Stitched collectible TCG playmat border & Ming-dynasty corner brackets
+    const pad = w < 680 ? 6 : 16;
+    const innerPad = pad + (w < 680 ? 5 : 8);
+    const mw = Math.max(40, w - pad * 2);
+    const mh = Math.max(40, h - pad * 2);
+    const bc = p.matBorderColor || p.compassColor;
+    const ba = p.matBorderAlpha || 0.28;
+    const corner = w < 680 ? 18 : 30;
+
+    this.matFrame.clear();
+    this.matFrame.roundRect(pad, pad, mw, mh, 18)
+      .stroke({ width: 1.5, color: bc, alpha: ba });
+    this.matFrame.roundRect(innerPad, innerPad, mw - (innerPad - pad) * 2, mh - (innerPad - pad) * 2, 13)
+      .stroke({ width: 1, color: bc, alpha: p.matTrimAlpha || 0.14 });
+    // Ornate corner brackets (回紋)
+    const x0 = innerPad, y0 = innerPad, x1 = w - innerPad, y1 = h - innerPad;
+    this.matFrame
+      .moveTo(x0, y0 + corner).lineTo(x0, y0).lineTo(x0 + corner, y0)
+      .moveTo(x1 - corner, y0).lineTo(x1, y0).lineTo(x1, y0 + corner)
+      .moveTo(x0, y1 - corner).lineTo(x0, y1).lineTo(x0 + corner, y1)
+      .moveTo(x1 - corner, y1).lineTo(x1, y1).lineTo(x1, y1 - corner)
+      .stroke({ width: 2.2, color: bc, alpha: Math.min(0.85, ba * 1.9) });
+
+    // Custom release-aligned woven mat motifs!
+    this.matMotif.clear();
+    const my = h * 0.47;
+    if (p.motif === 'mountain-scroll') {
+      // WX-01 Xuan-Paper Ink Scroll: soft sumi-wash distant mountain range + vermilion collector chop
+      this.matMotif
+        .moveTo(x0, y1)
+        .lineTo(x0, h * 0.78)
+        .quadraticCurveTo(w * 0.14, h * 0.64, w * 0.26, h * 0.74)
+        .quadraticCurveTo(w * 0.38, h * 0.60, w * 0.50, h * 0.72)
+        .quadraticCurveTo(w * 0.66, h * 0.58, w * 0.79, h * 0.71)
+        .quadraticCurveTo(w * 0.90, h * 0.65, x1, h * 0.76)
+        .lineTo(x1, y1).closePath()
+        .fill({ color: 0x6b563c, alpha: 0.085 });
+      this.matMotif
+        .moveTo(x0, y1)
+        .lineTo(x0, h * 0.84)
+        .quadraticCurveTo(w * 0.22, h * 0.74, w * 0.42, h * 0.83)
+        .quadraticCurveTo(w * 0.68, h * 0.73, x1, h * 0.85)
+        .lineTo(x1, y1).closePath()
+        .fill({ color: 0x4a3926, alpha: 0.075 });
+      // Subtle traditional vermilion stamp square near bottom-right corner
+      if (w >= 680) {
+        this.matMotif.roundRect(x1 - 54, y1 - 62, 34, 34, 4)
+          .stroke({ width: 1.6, color: 0xb83224, alpha: 0.45 });
+        this.matMotif.roundRect(x1 - 50, y1 - 58, 26, 26, 2)
+          .fill({ color: 0xb83224, alpha: 0.12 });
+      }
+    } else if (p.motif === 'flame-crest') {
+      // EVENT Fire Mountain: octagonal bronze brazier geometry & radiating flame petals
+      const octR = cr * 1.14;
+      for (let i = 0; i < 8; i++) {
+        const a0 = (i / 8) * Math.PI * 2 + Math.PI / 8;
+        const a1 = ((i + 1) / 8) * Math.PI * 2 + Math.PI / 8;
+        this.matMotif.moveTo(cx + Math.cos(a0) * octR, my + Math.sin(a0) * octR)
+          .lineTo(cx + Math.cos(a1) * octR, my + Math.sin(a1) * octR);
+      }
+      this.matMotif.stroke({ width: 1.4, color: 0xf29f66, alpha: 0.22 });
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const rx = cx + Math.cos(a) * (octR + 18);
+        const ry = my + Math.sin(a) * (octR + 18);
+        this.matMotif.circle(rx, ry, 3.2).fill({ color: 0xff7b4d, alpha: 0.34 });
+      }
+    } else if (p.motif === 'crescent-lantern') {
+      // LZ-01 Moonlit Indigo: twin crescent moon arcs + subtle constellation threads
+      const moonR = cr * 1.18;
+      this.matMotif.arc(cx, my, moonR, -0.58, 0.58)
+        .stroke({ width: 1.8, color: 0xa6ceff, alpha: 0.24 });
+      this.matMotif.arc(cx, my, moonR, Math.PI - 0.58, Math.PI + 0.58)
+        .stroke({ width: 1.8, color: 0xa6ceff, alpha: 0.24 });
+      if (w >= 760) {
+        const pts = [[x0 + 54, y0 + 120], [x0 + 96, y0 + 152], [x0 + 72, y0 + 196], [x1 - 58, y0 + 132], [x1 - 102, y0 + 174], [x1 - 74, y0 + 216]];
+        this.matMotif.moveTo(pts[0][0], pts[0][1]).lineTo(pts[1][0], pts[1][1]).lineTo(pts[2][0], pts[2][1])
+          .moveTo(pts[3][0], pts[3][1]).lineTo(pts[4][0], pts[4][1]).lineTo(pts[5][0], pts[5][1])
+          .stroke({ width: 1, color: 0x9ec4ff, alpha: 0.2 });
+        for (const [px, py] of pts) this.matMotif.circle(px, py, 2.5).fill({ color: 0xd9ecff, alpha: 0.42 });
+      }
+    } else if (p.motif === 'blossom-lattice') {
+      // HL-01 Dream of the Red Chamber: Grand View Garden octagonal flower window lattice
+      const latR = cr * 1.16;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const b = ((i + 3) / 8) * Math.PI * 2;
+        this.matMotif.moveTo(cx + Math.cos(a) * latR, my + Math.sin(a) * latR)
+          .lineTo(cx + Math.cos(b) * latR, my + Math.sin(b) * latR);
+      }
+      this.matMotif.stroke({ width: 1, color: 0xf2b8ca, alpha: 0.15 });
+      // Subtle 5-petal plum blossom medallions in outer corners
+      if (w >= 760) {
+        for (const [bx, by] of [[x0 + 48, y1 - 48], [x1 - 48, y0 + 78]]) {
+          for (let k = 0; k < 5; k++) {
+            const a = (k / 5) * Math.PI * 2 - Math.PI / 2;
+            this.matMotif.circle(bx + Math.cos(a) * 8, by + Math.sin(a) * 8, 4.8)
+              .fill({ color: 0xffb8ce, alpha: 0.18 });
+          }
+          this.matMotif.circle(bx, by, 3).fill({ color: 0xf7df94, alpha: 0.34 });
+        }
+      }
+    } else {
+      // CORE & LEGACY: subtle cardinal diamond compass points
+      const dR = cr * 1.09;
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        const dx = cx + Math.cos(a) * dR;
+        const dy = my + Math.sin(a) * dR;
+        this.matMotif.poly([dx, dy - 5, dx + 5, dy, dx, dy + 5, dx - 5, dy])
+          .fill({ color: bc, alpha: 0.32 });
+      }
+    }
+
+    // Official Embossed Playmat Set Watermark (bottom-right corner)
+    this.matStamp.text = `${p.setCode} · ${p.fullName}`;
+    this.matStamp.style.fill = p.lightMode ? '#5c4226' : p.hudTitleFill;
+    this.matStamp.position.set(x1 - 14, y1 - 10);
+    this.matStamp.visible = w >= 680;
+
+    this.inspectOverlay.veil.clear();
+    this.inspectOverlay.veil.rect(0, 0, w, h).fill({ color: p.veilColor, alpha: p.lightMode ? 0.58 : 0.78 });
+    this.finishOverlay.veil.clear();
+    this.finishOverlay.veil.rect(0, 0, w, h).fill({ color: p.veilColor, alpha: p.lightMode ? 0.44 : 0.64 });
+  }
+
+  _relayout() {
+    const w = this.app.screen.width;
+    const h = this.app.screen.height;
+    const cx = w / 2;
+    const cy = h / 2;
+    const narrow = w < 860;
+    const s = Math.max(0.62, Math.min(1.06, Math.min(w / 1280, h / 780)));
+
+    this.vfx.resize(w, h);
+    this.app.stage.hitArea = this.app.screen;
+    this._drawTableGeometry();
+
+    const altarY = narrow ? h * 0.48 : h * 0.46;
+    const altarGap = narrow ? Math.min(w * 0.28, 114) : 148 * s;
+    const altarCardScale = narrow ? Math.max(0.54, Math.min(0.68, w / 570)) : 0.98 * s;
+    const playerHandScale = narrow ? Math.max(0.5, Math.min(0.64, w / 610)) : 0.88 * s;
+    const enemyHandScale = narrow ? Math.max(0.35, Math.min(0.44, w / 820)) : 0.59 * s;
+
+    this.layout = {
+      w, h, cx, cy, narrow, s,
+      altarCardScale,
+      playerHandScale,
+      enemyHandScale,
+      playerAltar: { x: cx - altarGap, y: altarY },
+      opponentAltar: { x: cx + altarGap, y: altarY },
+      gong: { x: cx, y: altarY },
+      playerHandY: narrow ? h * 0.865 : h * 0.835,
+      enemyHandY: narrow ? h * 0.155 : h * 0.135,
+    };
+
+    // Position altars, gong, badges, HUD
+    this.playerAltar.group.position.set(this.layout.playerAltar.x, altarY);
+    this.playerAltar.group.scale.set(altarCardScale);
+    this.opponentAltar.group.position.set(this.layout.opponentAltar.x, altarY);
+    this.opponentAltar.group.scale.set(altarCardScale);
+
+    this.gong.group.position.set(cx, altarY);
+    this.gong.group.scale.set(narrow ? 0.72 : s);
+
+    const badgeOffsetY = (CARD_H * altarCardScale) * 0.5 + (narrow ? 28 : 32);
+    this.playerAtkBadge.group.position.set(this.layout.playerAltar.x, altarY - badgeOffsetY);
+    this.playerAtkBadge.group.scale.set(narrow ? 0.74 : s);
+    this.opponentAtkBadge.group.position.set(this.layout.opponentAltar.x, altarY - badgeOffsetY);
+    this.opponentAtkBadge.group.scale.set(narrow ? 0.74 : s);
+
+    if (narrow) {
+      this.playerLifeOrb.group.position.set(44, h * 0.27);
+      this.playerLifeOrb.group.scale.set(0.58);
+      this.opponentLifeOrb.group.position.set(w - 44, h * 0.27);
+      this.opponentLifeOrb.group.scale.set(0.58);
+      this.roundCrest.group.position.set(cx, h * 0.26);
+      this.roundCrest.group.scale.set(0.66);
+      this.enemyPillCrest.group.position.set(cx, h * 0.318);
+      this.enemyPillCrest.group.scale.set(0.55);
+      this.pillTray.group.position.set(cx - 78, h * 0.682);
+      this.pillTray.group.scale.set(0.75);
+      this.furySeal.group.position.set(cx + 88, h * 0.682);
+      this.furySeal.group.scale.set(0.73);
+    } else {
+      const leftX = Math.max(114, Math.min(w * 0.145, cx - altarGap - CARD_W * altarCardScale * 0.5 - 120 * s));
+      const rightX = Math.min(w - 114, Math.max(w * 0.855, cx + altarGap + CARD_W * altarCardScale * 0.5 + 120 * s));
+      this.playerLifeOrb.group.position.set(leftX, altarY - 118 * s);
+      this.playerLifeOrb.group.scale.set(0.95 * s);
+      this.pillTray.group.position.set(leftX, altarY + 6 * s);
+      this.pillTray.group.scale.set(0.96 * s);
+      this.furySeal.group.position.set(leftX, altarY + 104 * s);
+      this.furySeal.group.scale.set(0.94 * s);
+
+      this.opponentLifeOrb.group.position.set(rightX, altarY - 96 * s);
+      this.opponentLifeOrb.group.scale.set(0.95 * s);
+      this.enemyPillCrest.group.position.set(rightX, altarY + 2 * s);
+      this.enemyPillCrest.group.scale.set(0.92 * s);
+      this.roundCrest.group.position.set(rightX, altarY + 78 * s);
+      this.roundCrest.group.scale.set(0.92 * s);
+    }
+
+    // Overlays position
+    this.inspectOverlay.panel.position.set(narrow ? cx - 150 : cx + 38, narrow ? cy + 88 : cy);
+    this.inspectOverlay.panel.scale.set(narrow ? 0.85 : Math.min(1, s * 1.05));
+    this.finishOverlay.crest.position.set(cx, cy);
+    this.finishOverlay.crest.scale.set(narrow ? 0.82 : 1);
+
+    this._syncCardTargets();
+    if (this.packScene) this.packScene.relayout();
+  }
+
+  async startMatch(presetKey = 'westward') {
+    const seq = ++this.roundSeq;
+    this.presetKey = PRESETS[presetKey] ? presetKey : 'westward';
+    const preset = PRESETS[this.presetKey];
+
+    this.phase = 'boot';
+    this.selectedCardId = null;
+    this.draftPills = 0;
+    this.draftFury = false;
+    this.aiCommittedMove = null;
+    this.dragCard = null;
+    this.hoveredCard = null;
+    this._closeInspect();
+    this.finishOverlay.group.visible = false;
+    this.mysteryGroup.visible = false;
+    this.playerAtkBadge.group.visible = false;
+    this.opponentAtkBadge.group.visible = false;
+
+    // Destroy previous round cards cleanly
+    for (const c of [...this.playerCards, ...this.opponentCards]) {
+      c.root.destroy({ children: true });
+    }
+    this.playerCards = [];
+    this.opponentCards = [];
+    this.cardByKey.clear();
+
+    // Create genuine deterministic match via engine.mjs
+    this.state = createMatch({
+      deckIds: preset.playerDeck,
+      opponentDeckIds: preset.opponentDeck,
+      opponentName: preset.opponentTitle,
+      mode: 'practice',
+    });
+    this.displayedPlayerHp = this.state.player.hp;
+    this.displayedOpponentHp = this.state.opponent.hp;
+    this.audio.setTension(false);
+
+    // Preload all WebP textures for both hands before spawning cards
+    const printsToLoad = [
+      ...this.state.player.hand.map((id) => getPrintForCard(id, this.preferredPrints[id] || preset.playerPrints[id])),
+      ...this.state.opponent.hand.map((id) => getPrintForCard(id, preset.opponentPrints[id])),
+    ];
+    await preloadPrintTextures(printsToLoad);
+    if (seq !== this.roundSeq) return;
+
+    // Spawn player hand
+    this.state.player.hand.forEach((id, slot) => {
+      const card = getBattleCard(this.state, 'player', id);
+      const entity = new CardEntity({
+        card,
+        printId: this.preferredPrints[id] || preset.playerPrints[id],
+        side: 'player',
+        slot,
+        hasBonus: hasFactionBonus(this.state, 'player', id),
+        sleeve: this.sleeve,
+      });
+      entity.pillColor = this.palette.pillActiveFill;
+      // Deal flying in from right-hand deck corner!
+      entity.setTarget({ x: this.layout.w + 120, y: this.layout.playerHandY + 40, scale: 0.4, rot: 0.35, lift: 1 });
+      entity.snapToTarget();
+      this._wireCardPointer(entity);
+      this.cardLayer.addChild(entity.root);
+      this.playerCards.push(entity);
+      this.cardByKey.set(`player:${id}`, entity);
+    });
+
+    // Spawn opponent hand
+    this.state.opponent.hand.forEach((id, slot) => {
+      const card = getBattleCard(this.state, 'opponent', id);
+      const entity = new CardEntity({
+        card,
+        printId: preset.opponentPrints[id],
+        side: 'opponent',
+        slot,
+        hasBonus: hasFactionBonus(this.state, 'opponent', id),
+      });
+      entity.pillColor = this.palette.pillActiveFill;
+      entity.setTarget({ x: -120, y: this.layout.enemyHandY - 40, scale: 0.35, rot: -0.35, lift: 0.5 });
+      entity.snapToTarget();
+      this._wireCardPointer(entity);
+      this.cardLayer.addChild(entity.root);
+      this.opponentCards.push(entity);
+      this.cardByKey.set(`opponent:${id}`, entity);
+    });
+
+    this._redrawLifeOrb(this.playerLifeOrb, this.state.player.hp);
+    this._redrawLifeOrb(this.opponentLifeOrb, this.state.opponent.hp);
+    this.enemyPillCrest.val.text = `${this.state.opponent.pills} 丹`;
+
+    this._syncCardTargets();
+    await sleep(340);
+    if (seq !== this.roundSeq) return;
+
+    this._beginRound(seq);
+  }
+
+  _wireCardPointer(entity) {
+    entity.root.on('pointerenter', () => {
+      if (this.dragCard || this.inspectedCard) return;
+      entity.hovered = true;
+      this.hoveredCard = entity;
+      if (entity.side === 'player' && !entity.used && this.phase === 'planning') {
+        this.audio.cardHover();
+      }
+      this._syncCardTargets();
+    });
+
+    entity.root.on('pointerleave', () => {
+      entity.hovered = false;
+      entity.pointerTiltX = 0;
+      entity.pointerTiltY = 0;
+      if (this.hoveredCard === entity) this.hoveredCard = null;
+      if (!entity.dragging) this._syncCardTargets();
+    });
+
+    entity.root.on('pointermove', (e) => {
+      if (!entity.hovered || entity.dragging) return;
+      const local = entity.root.toLocal(e.global);
+      entity.pointerTiltX = Math.max(-1, Math.min(1, local.x / (CARD_W * 0.5)));
+      entity.pointerTiltY = Math.max(-1, Math.min(1, local.y / (CARD_H * 0.5)));
+    });
+
+    entity.root.on('rightclick', (e) => {
+      e.stopPropagation();
+      this._openInspect(entity);
+    });
+
+    entity.root.on('pointerdown', (e) => {
+      if (e.button === 2) return; // right-click handled above
+      e.stopPropagation();
+      this.audio.unlock();
+      this._dimWhisper();
+
+      if (entity.side === 'opponent') {
+        this._openInspect(entity);
+        return;
+      }
+      if (entity.used || this.phase !== 'planning') {
+        this._openInspect(entity);
+        return;
+      }
+
+      this.dragCard = entity;
+      this.dragStartX = e.global.x;
+      this.dragStartY = e.global.y;
+      this.dragMoved = false;
+      entity.dragging = true;
+      entity.root.cursor = 'grabbing';
+      entity.root.zIndex = 600;
+      this.audio.cardPickup();
+    });
+  }
+
+  async _beginRound(seq) {
+    if (seq !== this.roundSeq || !this.state || this.state.status !== 'playing') return;
+    this.phase = 'planning';
+    this.selectedCardId = null;
+    this.draftPills = 0;
+    this.draftFury = false;
+    this.aiCommittedMove = null;
+    this.playerAtkBadge.group.visible = false;
+    this.opponentAtkBadge.group.visible = false;
+    this.mysteryGroup.visible = false;
+
+    for (const c of [...this.playerCards, ...this.opponentCards]) {
+      c.selected = false;
+      c.announced = false;
+      c.setFury(false);
+      c.setPills(0);
+      c.setSuppressed(false);
+    }
+
+    const r = this.state.round;
+    const playerLeads = this.state.initiative === 'player';
+    this.roundCrest.roundTxt.text = `第 ${r} / ${RULES.rounds} 局`;
+    this.roundCrest.initTxt.text = playerLeads ? '我方先手 · 請落子' : '敵方先手 · 觀陣應戰';
+    this.roundCrest.initTxt.style.fill = playerLeads ? this.palette.pillTextFill : this.palette.enemyPillTitle;
+
+    this.playerAltar.sub.text = '拖曳或點擊手牌';
+    this.opponentAltar.sub.text = playerLeads ? '待君先落子' : '敵將登場…';
+
+    this._updatePillTrayVisuals();
+    this._updateFuryVisuals();
+    this._updateGongState();
+    this._syncCardTargets();
+
+    this.vfx.floatingStamp(this.layout.cx, this.layout.cy - 18, `第 ${r} 回合`, {
+      color: '#f5dd9d',
+      strokeColor: '#07130d',
+      size: 40,
+      subtext: playerLeads ? '我方先手' : '敵方先手',
+      duration: 1.05,
+      rise: 24,
+    });
+
+    // If opponent leads, AI commits fairly upfront and sweeps its card onto the right altar
+    if (!playerLeads) {
+      await sleep(360);
+      if (seq !== this.roundSeq) return;
+      this.aiCommittedMove = chooseAIMove(this.state, Math.random, null);
+      const enemyEntity = this.cardByKey.get(`opponent:${this.aiCommittedMove.cardId}`);
+      if (enemyEntity) {
+        enemyEntity.announced = true;
+        this.audio.enemyAnnounce();
+        this._syncCardTargets();
+        this.vfx.shockwave(this.layout.opponentAltar.x, this.layout.opponentAltar.y, {
+          color: 0xe38a71,
+          maxRadius: 118,
+          lineWidth: 2.5,
+          duration: 0.44,
+        });
+        this.mysteryGroup.visible = true;
+        this.opponentAtkBadge.group.visible = true;
+        this.opponentAtkBadge.value.text = '?';
+        this.opponentAtkBadge.tag.text = '仙丹暗置';
+        this.opponentAltar.sub.text = '';
+        this._announce(`第 ${r} 回合，對手先手亮出 ${enemyEntity.card.name}。`);
+      }
+    } else {
+      this._announce(`第 ${r} 回合，我方先手，請選一張戰卡落子。`);
+    }
+  }
+
+  _selectCard(cardId, withSlam = false) {
+    if (this.phase !== 'planning') return;
+    const entity = this.cardByKey.get(`player:${cardId}`);
+    if (!entity || entity.used) return;
+    this._dimWhisper();
+
+    for (const c of this.playerCards) {
+      c.selected = c.card.id === cardId;
+      if (!c.selected) {
+        c.setPills(0);
+        c.setFury(false);
+      }
+    }
+    this.selectedCardId = cardId;
+    entity.setPills(this.draftPills);
+    entity.setFury(this.draftFury);
+    this.playerAltar.sub.text = '';
+
+    this.audio.cardSnap();
+    this.vfx.shockwave(this.layout.playerAltar.x, this.layout.playerAltar.y, {
+      color: 0xf0d58c,
+      maxRadius: withSlam ? 132 : 98,
+      lineWidth: withSlam ? 3 : 2,
+      duration: 0.36,
+    });
+    if (withSlam) {
+      this.vfx.burst(this.layout.playerAltar.x, this.layout.playerAltar.y + 42, {
+        count: 10,
+        colors: [0xf5dc96, 0x8ef2c5],
+        speedMin: 55,
+        speedMax: 165,
+        sizeMin: 5,
+        sizeMax: 11,
+        lifeMin: 0.25,
+        lifeMax: 0.45,
+        gravity: 80,
+      });
+    }
+
+    this._refreshPreviewAttack();
+    this._updatePillTrayVisuals();
+    this._updateFuryVisuals();
+    this._updateGongState();
+    this._syncCardTargets();
+    this._announce(`已落子 ${entity.card.name}，可注丹或點擊中央落子開戰。`);
+  }
+
+  _unselectCard() {
+    if (this.phase !== 'planning' || !this.selectedCardId) return;
+    const prev = this.cardByKey.get(`player:${this.selectedCardId}`);
+    if (prev) {
+      prev.selected = false;
+      prev.setPills(0);
+      prev.setFury(false);
+    }
+    this.selectedCardId = null;
+    this.draftPills = 0;
+    this.draftFury = false;
+    this.playerAtkBadge.group.visible = false;
+    this.playerAltar.sub.text = '拖曳或點擊手牌';
+    this.audio.cardReturn();
+    this._updatePillTrayVisuals();
+    this._updateFuryVisuals();
+    this._updateGongState();
+    this._syncCardTargets();
+  }
+
+  _setDraftPills(nextValue) {
+    if (this.phase !== 'planning' || !this.state) return;
+    // If player pours pills before choosing a card, auto-lift the first ready card onto altar!
+    if (!this.selectedCardId) {
+      const firstReady = this.playerCards.find((c) => !c.used);
+      if (!firstReady) return;
+      this._selectCard(firstReady.card.id);
+    }
+    const maxPills = Math.max(0, this.state.player.pills - (this.draftFury ? RULES.furyCost : 0));
+    const clamped = Math.max(0, Math.min(maxPills, nextValue | 0));
+    if (clamped === this.draftPills) return;
+
+    const prev = this.draftPills;
+    this.draftPills = clamped;
+    const cardEntity = this.cardByKey.get(`player:${this.selectedCardId}`);
+
+    if (clamped > prev) {
+      this.audio.pillPour(clamped);
+      // Launch physical glowing jade beads from the tray straight into the card!
+      const bead = this.pillTray.beads[Math.min(11, clamped - 1)];
+      const from = bead ? bead.container.getGlobalPosition() : this.pillTray.group.position;
+      const to = this.layout.playerAltar;
+      this.vfx.flyOrb(from.x, from.y, to.x, to.y, {
+        color: this.palette.pillActiveFill,
+        size: 13,
+        duration: 0.24,
+        arc: -48,
+        onArrive: () => {
+          if (cardEntity) cardEntity.setPills(this.draftPills);
+          this.vfx.burst(to.x, to.y, {
+            count: 6,
+            colors: [this.palette.pillActiveFill, 0xffffff],
+            speedMin: 40,
+            speedMax: 120,
+            sizeMin: 5,
+            sizeMax: 10,
+            lifeMin: 0.18,
+            lifeMax: 0.32,
+            gravity: 0,
+          });
+        },
+      });
+    } else {
+      this.audio.pillRemove(clamped);
+      if (cardEntity) cardEntity.setPills(this.draftPills);
+    }
+
+    this._refreshPreviewAttack();
+    this._updatePillTrayVisuals();
+    this._updateFuryVisuals();
+  }
+
+  _canToggleFury() {
+    return this.phase === 'planning' && this.state && this.state.player.pills >= RULES.furyCost;
+  }
+
+  _toggleFury() {
+    if (!this._canToggleFury()) return;
+    if (!this.selectedCardId) {
+      const firstReady = this.playerCards.find((c) => !c.used);
+      if (!firstReady) return;
+      this._selectCard(firstReady.card.id);
+    }
+    this.draftFury = !this.draftFury;
+    const maxPills = Math.max(0, this.state.player.pills - (this.draftFury ? RULES.furyCost : 0));
+    if (this.draftPills > maxPills) this.draftPills = maxPills;
+
+    const cardEntity = this.cardByKey.get(`player:${this.selectedCardId}`);
+    if (cardEntity) {
+      cardEntity.setFury(this.draftFury);
+      cardEntity.setPills(this.draftPills);
+    }
+    this.audio.furyIgnite(this.draftFury);
+
+    if (this.draftFury) {
+      const altar = this.layout.playerAltar;
+      this.shakeMag = Math.max(this.shakeMag, 8);
+      this.shakeDirX = 0;
+      this.shakeDirY = 1;
+      this.vfx.shockwave(altar.x, altar.y, { color: 0xff5a36, maxRadius: 155, lineWidth: 4, duration: 0.42 });
+      this.vfx.burst(altar.x, altar.y, {
+        count: 24,
+        colors: [0xff5a36, 0xffc66d, 0xffffff],
+        speedMin: 90,
+        speedMax: 290,
+        sizeMin: 6,
+        sizeMax: 15,
+        lifeMin: 0.28,
+        lifeMax: 0.56,
+        gravity: -40,
+      });
+      this.vfx.floatingStamp(altar.x, altar.y - 36, '怒擊破封', {
+        color: '#ff8a5c',
+        strokeColor: '#260804',
+        size: 26,
+        subtext: '傷害 +2',
+        duration: 0.85,
+        rise: 28,
+      });
+    }
+
+    this._refreshPreviewAttack();
+    this._updatePillTrayVisuals();
+    this._updateFuryVisuals();
+  }
+
+  _refreshPreviewAttack() {
+    if (!this.selectedCardId || !this.state) {
+      this.playerAtkBadge.group.visible = false;
+      return;
+    }
+    const preview = previewMove(this.state, 'player', {
+      cardId: this.selectedCardId,
+      pills: this.draftPills,
+      fury: this.draftFury,
+    });
+    this.playerAtkBadge.group.visible = true;
+    this.targetPlayerAtk = preview.attack;
+    this.displayedPlayerAtk = preview.attack;
+    this.playerAtkBadge.value.text = String(preview.attack);
+    this.playerAtkBadge.tag.text = preview.bonusActive ? '✧ 同族共鳴' : `${preview.power}力 × ${1 + this.draftPills}`;
+    this.playerAtkBadge.popScale = 1.24;
+  }
+
+  _canCommit() {
+    return this.phase === 'planning' && Boolean(this.selectedCardId);
+  }
+
+  _updateGongState() {
+    const p = this.palette;
+    const ready = this._canCommit();
+    this.gong.group.cursor = ready ? 'pointer' : 'default';
+    this.gong.ring.clear();
+    if (ready) {
+      this.gong.ring.circle(0, 0, 36).fill({ color: p.gongReadyFill, alpha: 0.96 })
+        .stroke({ width: 2.6, color: p.gongReadyBorder, alpha: 0.98 });
+      this.gong.text.text = '落子';
+      this.gong.text.style.fontSize = 18;
+      this.gong.text.style.fill = p.gongReadyText;
+      this.gong.sub.text = '開戰 (Enter)';
+    } else {
+      this.gong.ring.circle(0, 0, 32).fill({ color: p.gongIdleFill, alpha: 0.92 })
+        .stroke({ width: 1.8, color: p.gongIdleBorder, alpha: p.lightMode ? 0.65 : 0.45 });
+      this.gong.text.text = '弈';
+      this.gong.text.style.fontSize = 22;
+      this.gong.text.style.fill = p.hudTitleFill;
+      this.gong.sub.text = '';
+    }
+  }
+
+  async _commitPlayerMove() {
+    if (!this._canCommit()) return;
+    const seq = this.roundSeq;
+    this.phase = 'resolving';
+    this._dimWhisper();
+    this._updateGongState();
+    this._updatePillTrayVisuals();
+    this._updateFuryVisuals();
+
+    const playerMove = { cardId: this.selectedCardId, pills: this.draftPills, fury: this.draftFury };
+    // Fair AI response if player led this round (AI sees ONLY playerMove.cardId)
+    const opponentMove = this.aiCommittedMove || chooseAIMove(this.state, Math.random, playerMove.cardId);
+
+    const playerCard = this.cardByKey.get(`player:${playerMove.cardId}`);
+    const enemyCard = this.cardByKey.get(`opponent:${opponentMove.cardId}`);
+
+    // If player led, dramatically sweep the opponent's counter-card onto the Right Altar first!
+    if (!this.aiCommittedMove && enemyCard) {
+      enemyCard.announced = true;
+      this.opponentAltar.sub.text = '';
+      this.audio.enemyAnnounce();
+      this._syncCardTargets();
+      this.vfx.shockwave(this.layout.opponentAltar.x, this.layout.opponentAltar.y, {
+        color: 0xe38a71,
+        maxRadius: 118,
+        lineWidth: 2.5,
+        duration: 0.38,
+      });
+      await sleep(340);
+      if (seq !== this.roundSeq) return;
+    }
+
+    // Resolve round authoritatively via engine.mjs
+    const prevState = this.state;
+    const nextState = resolveRound(prevState, playerMove, opponentMove);
+    const result = nextState.lastResult;
+    this.state = nextState;
+
+    const pAltar = this.layout.playerAltar;
+    const oAltar = this.layout.opponentAltar;
+
+    // ── BEAT 1: UNVEIL (shatter mystery mist, reveal enemy pills & Fury, flash abilities) ──
+    this.mysteryGroup.visible = false;
+    this.audio.unveil();
+    this.vfx.burst(oAltar.x, oAltar.y, {
+      count: 16,
+      colors: [0xc7aef5, 0xf2d991, 0xffffff],
+      speedMin: 70,
+      speedMax: 230,
+      sizeMin: 5,
+      sizeMax: 12,
+      lifeMin: 0.28,
+      lifeMax: 0.48,
+      gravity: 20,
+    });
+
+    if (enemyCard) {
+      enemyCard.setPills(result.opponent.pills);
+      enemyCard.setFury(result.opponent.fury);
+    }
+    this.enemyPillCrest.val.text = `${nextState.opponent.pills} 丹`;
+
+    if (result.opponent.fury) {
+      this.audio.furyIgnite(true);
+      this.vfx.shockwave(oAltar.x, oAltar.y, { color: 0xff5a36, maxRadius: 145, lineWidth: 3.5, duration: 0.42 });
+      this.vfx.floatingStamp(oAltar.x, oAltar.y - 34, '敵方怒擊', {
+        color: '#ff8261',
+        size: 24,
+        subtext: `${result.opponent.pills} 丹 ＋ 怒擊`,
+        duration: 0.85,
+        rise: 24,
+      });
+    } else if (result.opponent.pills > 0) {
+      this.vfx.floatingStamp(oAltar.x, oAltar.y - 30, `暗置 ${result.opponent.pills} 丹`, {
+        color: '#e0c9ff',
+        size: 22,
+        duration: 0.8,
+        rise: 22,
+      });
+    }
+
+    // Ability suppression check (照心 / 破妄 / 定符)
+    if (!result.player.abilityActive || !result.opponent.abilityActive) {
+      await sleep(180);
+      if (seq !== this.roundSeq) return;
+      this.audio.abilityCancel();
+      if (!result.player.abilityActive && playerCard) {
+        playerCard.setSuppressed(true);
+        this.vfx.floatingStamp(pAltar.x, pAltar.y + 38, '技能封鎖', { color: '#ff7d6b', size: 22, duration: 0.9, rise: 18 });
+      }
+      if (!result.opponent.abilityActive && enemyCard) {
+        enemyCard.setSuppressed(true);
+        this.vfx.floatingStamp(oAltar.x, oAltar.y + 38, '技能封鎖', { color: '#8ef5c8', size: 22, duration: 0.9, rise: 18 });
+      }
+    }
+
+    await sleep(420);
+    if (seq !== this.roundSeq) return;
+
+    // ── BEAT 2: POWER SURGE (braided clash arcs & live attack totals count up!) ──
+    this.audio.powerSurge();
+    this.playerAtkBadge.group.visible = true;
+    this.opponentAtkBadge.group.visible = true;
+    this.targetPlayerAtk = result.attacks.player;
+    this.targetOpponentAtk = result.attacks.opponent;
+    this.playerAtkBadge.tag.text = result.player.bonusActive ? '✧ 同族共鳴' : `${result.player.pills} 丹`;
+    this.opponentAtkBadge.tag.text = result.opponent.bonusActive ? '✧ 同族共鳴' : `${result.opponent.pills} 丹`;
+    this.playerAtkBadge.popScale = 1.26;
+    this.opponentAtkBadge.popScale = 1.26;
+
+    this.vfx.clashArc(pAltar.x + 56, pAltar.y, oAltar.x - 56, oAltar.y, { color: this.palette.clashArcColor, duration: 0.52 });
+
+    if (result.tieReason) {
+      const tieMsg = result.tieReason === 'stars' ? '同攻 · 星少者勝' : '同攻 · 先手勝';
+      this.vfx.floatingStamp(this.layout.cx, this.layout.gong.y - 68, tieMsg, {
+        color: '#ffe59c',
+        size: 21,
+        duration: 1.05,
+        rise: 20,
+      });
+    }
+
+    await sleep(500);
+    if (seq !== this.roundSeq) return;
+
+    // ── BEAT 3: ANTICIPATION → VIOLENT LUNGE → 65ms HITSTOP → IMPACT! ──
+    const playerWon = result.winner === 'player';
+    const winnerCard = playerWon ? playerCard : enemyCard;
+    const loserCard = playerWon ? enemyCard : playerCard;
+    const winPos = playerWon ? pAltar : oAltar;
+    const losePos = playerWon ? oAltar : pAltar;
+    const dir = playerWon ? 1 : -1;
+
+    // Anticipation pullback
+    if (winnerCard) {
+      winnerCard.root.zIndex = 500;
+      winnerCard.springStiffness = 380;
+      winnerCard.springDamping = 24;
+      winnerCard.setTarget({
+        x: winPos.x - dir * 32,
+        y: winPos.y + 8,
+        scale: this.layout.altarCardScale * 1.12,
+        rot: -dir * 0.14,
+        lift: 1.8,
+      });
+    }
+    await sleep(140);
+    if (seq !== this.roundSeq) return;
+
+    // Lunge straight into opponent!
+    if (winnerCard) {
+      winnerCard.springStiffness = 620;
+      winnerCard.springDamping = 26;
+      winnerCard.setTarget({
+        x: losePos.x - dir * 24,
+        y: losePos.y,
+        scale: this.layout.altarCardScale * 1.16,
+        rot: dir * 0.16,
+        lift: 2.3,
+      });
+    }
+    await sleep(110);
+    if (seq !== this.roundSeq) return;
+
+    // IMPACT MOMENT!!
+    const impactX = (winPos.x + losePos.x) * 0.5 + dir * 48;
+    const impactY = losePos.y;
+    this.hitstop = 0.068; // 68ms physical freeze-frame for crunch!
+    this.shakeMag = Math.min(26, 10 + result.damage * 2.2);
+    this.shakeDirX = dir;
+    this.shakeDirY = 0.25;
+    this.audio.clashImpact(result.damage, playerWon);
+
+    // Explosion of ink splatter, gold leaf, crimson sparks & shockwave!
+    this.vfx.shockwave(impactX, impactY, {
+      color: playerWon ? 0xf7e194 : 0xff5a3c,
+      maxRadius: 190 + result.damage * 14,
+      lineWidth: 5,
+      duration: 0.46,
+    });
+    this.vfx.inkSplatter(impactX, impactY, 16 + result.damage * 2);
+    this.vfx.burst(impactX, impactY, {
+      count: 26 + result.damage * 3,
+      colors: playerWon ? [0xf8e29b, 0xff8c52, 0xffffff] : [0xff5238, 0xffb36b, 0xffffff],
+      speedMin: 120,
+      speedMax: 440,
+      sizeMin: 7,
+      sizeMax: 20,
+      lifeMin: 0.34,
+      lifeMax: 0.72,
+      gravity: 210,
+    });
+
+    // Loser card recoil + Life Orb crimson crack flash!
+    if (loserCard) {
+      loserCard.springStiffness = 280;
+      loserCard.setTarget({
+        x: losePos.x + dir * 34,
+        y: losePos.y + 12,
+        scale: this.layout.altarCardScale * 0.92,
+        rot: dir * 0.18,
+        lift: 0.4,
+      });
+    }
+
+    const hurtOrb = playerWon ? this.opponentLifeOrb : this.playerLifeOrb;
+    hurtOrb.flash.alpha = 0.92;
+    this.vfx.floatingStamp(losePos.x, losePos.y - 26, `−${result.damage}`, {
+      color: '#ff5c42',
+      strokeColor: '#1f0503',
+      size: Math.min(72, 48 + result.damage * 3),
+      subtext: playerWon ? '我方勝出' : '承受傷害',
+      duration: 1.25,
+      rise: 54,
+    });
+
+    this._announce(
+      `第 ${result.round} 回合：${result.cards.player.name} 攻擊 ${result.attacks.player} 對 ${result.cards.opponent.name} 攻擊 ${result.attacks.opponent}，${playerWon ? '你贏得本回合' : '對手贏得本回合'}，造成 ${result.damage} 點傷害。`
+    );
+
+    await sleep(340);
+    if (seq !== this.roundSeq) return;
+
+    // Return winner card back to altar cleanly
+    if (winnerCard) {
+      winnerCard.springStiffness = 220;
+      winnerCard.springDamping = 21;
+      winnerCard.setTarget({ x: winPos.x, y: winPos.y, scale: this.layout.altarCardScale, rot: 0, lift: 0.6 });
+    }
+    if (loserCard) {
+      loserCard.springStiffness = 220;
+      loserCard.setTarget({ x: losePos.x, y: losePos.y, scale: this.layout.altarCardScale, rot: 0, lift: 0.2 });
+    }
+
+    // ── BEAT 4: AFTERMATH (Heal on Win / Refund Pills on Loss!) ──
+    const winCardInfo = result[result.winner];
+    const loseSide = playerWon ? 'opponent' : 'player';
+    const loseCardInfo = result[loseSide];
+    let hadAftermath = false;
+
+    if (winCardInfo.abilityActive && winCardInfo.card.ability.type === 'healOnWin') {
+      const gained = nextState[result.winner].hp - Math.max(0, prevState[result.winner].hp);
+      if (gained > 0) {
+        hadAftermath = true;
+        this.audio.healChime();
+        const orbPos = (playerWon ? this.playerLifeOrb : this.opponentLifeOrb).group.position;
+        this.vfx.flyOrb(winPos.x, winPos.y, orbPos.x, orbPos.y, { color: 0x6ef2b4, size: 15, duration: 0.36 });
+        this.vfx.floatingStamp(orbPos.x, orbPos.y - 36, `+${gained} 生命`, { color: '#79f2be', size: 28, duration: 1.1, rise: 32 });
+      }
+    }
+
+    if (loseCardInfo.abilityActive && loseCardInfo.card.ability.type === 'refundOnLoss') {
+      const refunded = nextState[loseSide].pills - (prevState[loseSide].pills - loseCardInfo.cost);
+      if (refunded > 0) {
+        hadAftermath = true;
+        this.audio.refundChime();
+        const dest = loseSide === 'player' ? this.pillTray.group.position : this.enemyPillCrest.group.position;
+        this.vfx.flyOrb(losePos.x, losePos.y, dest.x, dest.y, { color: 0x8ef7d0, size: 14, duration: 0.36 });
+        this.vfx.floatingStamp(dest.x, dest.y - 36, `+${refunded} 仙丹`, { color: '#9cf5d2', size: 24, duration: 1.05, rise: 28 });
+      }
+    }
+
+    this.enemyPillCrest.val.text = `${nextState.opponent.pills} 丹`;
+    this._updatePillTrayVisuals();
+    this.audio.setTension(nextState.status === 'playing' && (nextState.player.hp <= 4 || nextState.opponent.hp <= 4));
+
+    await sleep(hadAftermath ? 560 : 380);
+    if (seq !== this.roundSeq) return;
+
+    // ── BEAT 5: DISCARD SPENT CARDS & ADVANCE ROUND OR FINISH ──
+    if (playerCard) {
+      playerCard.selected = false;
+      playerCard.setPills(0);
+      playerCard.setFury(false);
+      playerCard.setUsed(true);
+    }
+    if (enemyCard) {
+      enemyCard.announced = false;
+      enemyCard.setPills(0);
+      enemyCard.setFury(false);
+      enemyCard.setUsed(true);
+    }
+    this.selectedCardId = null;
+    this.draftPills = 0;
+    this.draftFury = false;
+    this.aiCommittedMove = null;
+    this.playerAtkBadge.group.visible = false;
+    this.opponentAtkBadge.group.visible = false;
+    this._syncCardTargets();
+
+    await sleep(420);
+    if (seq !== this.roundSeq) return;
+
+    if (nextState.status === 'finished') {
+      this._showFinish(nextState);
+    } else {
+      this._beginRound(seq);
+    }
+  }
+
+  _showFinish(state) {
+    this.phase = 'finished';
+    this.audio.matchEnd(state.winner);
+    const p = this.palette;
+    const title = state.winner === 'player' ? '大 勝' : (state.winner === 'opponent' ? '惜 敗' : '平 手');
+    const color = p.lightMode
+      ? (state.winner === 'player' ? '#9e5410' : (state.winner === 'opponent' ? '#a6261a' : '#3a2b1d'))
+      : (state.winner === 'player' ? '#fbe6a2' : (state.winner === 'opponent' ? '#f2937e' : '#d6e6dc'));
+    this.finishOverlay.title.text = title;
+    this.finishOverlay.title.style.fill = color;
+    this.finishOverlay.title.style.dropShadow.alpha = p.lightMode ? 0.12 : 0.9;
+    this.finishOverlay.score.text = `我方生命 ${state.player.hp}  ·  對手生命 ${state.opponent.hp}`;
+    this.finishOverlay.group.visible = true;
+    this.finishOverlay.crest.scale.set(0.6);
+
+    if (state.winner === 'player') {
+      this.vfx.shockwave(this.layout.cx, this.layout.cy, { color: 0xf7e199, maxRadius: 320, lineWidth: 5, duration: 0.72 });
+      this.vfx.burst(this.layout.cx, this.layout.cy, {
+        count: 42,
+        colors: [0xf7e199, 0x7ef2c2, 0xffffff],
+        speedMin: 110,
+        speedMax: 420,
+        sizeMin: 7,
+        sizeMax: 18,
+        lifeMin: 0.6,
+        lifeMax: 1.2,
+        gravity: 90,
+      });
+    }
+    this._announce(`對局結束：${title.replace(/\s+/g, '')}，我方生命 ${state.player.hp}，對手生命 ${state.opponent.hp}。`);
+  }
+
+  _openInspect(entity) {
+    this.inspectedCard = entity;
+    const ov = this.inspectOverlay;
+    if (ov.previewEntity) {
+      ov.previewEntity.root.destroy({ children: true });
+      ov.previewEntity = null;
+    }
+    const preview = new CardEntity({
+      card: entity.card,
+      printId: entity.print.id,
+      side: entity.side,
+      slot: entity.slot,
+      hasBonus: entity.hasBonus,
+    });
+    preview.inspecting = true;
+    const px = this.layout.narrow ? this.layout.cx : this.layout.cx - 132;
+    const py = this.layout.narrow ? this.layout.cy - 108 : this.layout.cy;
+    const pScale = this.layout.narrow ? 1.02 : Math.min(1.56, this.layout.s * 1.54);
+    preview.setTarget({ x: px, y: py, scale: pScale * 0.78, rot: 0, lift: 1.5 });
+    preview.snapToTarget();
+    preview.setTarget({ x: px, y: py, scale: pScale, rot: 0, lift: 1.6 });
+    ov.group.addChild(preview.root);
+    ov.previewEntity = preview;
+
+    const treat = PRINT_TREATMENTS[entity.treatment] || PRINT_TREATMENTS.base;
+    ov.name.text = entity.card.name;
+    ov.meta.text = `${entity.faction.icon} ${entity.faction.name}  ·  ${'✦'.repeat(entity.card.stars)}  ·  ${treat.name} ${treat.code}`;
+    ov.skillTitle.text = entity.card.ability.label;
+    ov.skillBody.text = entity.card.ability.description;
+    ov.bonusBody.text = entity.hasBonus
+      ? `✧ 同族共鳴生效：${entity.faction.bonus.label}`
+      : `同族共鳴（需手牌 2 張同族）：${entity.faction.bonus.label}`;
+    ov.lore.text = `「${entity.card.lore}」`;
+    ov.group.visible = true;
+    this.audio.cardPickup();
+  }
+
+  _closeInspect() {
+    this.inspectedCard = null;
+    if (this.inspectOverlay) {
+      this.inspectOverlay.group.visible = false;
+      if (this.inspectOverlay.previewEntity) {
+        this.inspectOverlay.previewEntity.root.destroy({ children: true });
+        this.inspectOverlay.previewEntity = null;
+      }
+    }
+  }
+
+  _syncCardTargets() {
+    if (!this.layout.w) return;
+    const { cx, narrow, playerHandY, enemyHandY, playerHandScale, enemyHandScale, altarCardScale, playerAltar, opponentAltar } = this.layout;
+
+    // 1. Player fanned hand (4 cards curved smoothly; hovering spreads neighbors organically!)
+    const hoverIdx = this.playerCards.findIndex((c) => c.hovered && !c.selected && !c.used);
+    const pStep = narrow ? Math.min(this.layout.w * 0.215, 86) : Math.min(176 * this.layout.s, 178);
+    this.playerCards.forEach((c, i) => {
+      if (c.dragging) return;
+      if (c.selected) {
+        c.setTarget({ x: playerAltar.x, y: playerAltar.y, scale: altarCardScale, rot: 0, lift: 0.75 });
+        c.root.zIndex = 240;
+        return;
+      }
+      const offset = i - 1.5;
+      let spreadPush = 0;
+      if (hoverIdx !== -1 && hoverIdx !== i) {
+        spreadPush = (i < hoverIdx ? -1 : 1) * (narrow ? 10 : 22);
+      }
+      const isHover = hoverIdx === i && this.phase === 'planning';
+      const x = cx + offset * pStep + spreadPush;
+      const arcY = Math.abs(offset) * Math.abs(offset) * (narrow ? 6 : 9);
+      const y = playerHandY + arcY - (isHover ? (narrow ? 28 : 44) : 0) + (c.used ? 22 : 0);
+      const rot = isHover ? 0 : offset * 0.055;
+      const scale = isHover ? playerHandScale * 1.15 : playerHandScale * (c.used ? 0.86 : 1);
+      c.setTarget({ x, y, scale, rot, lift: isHover ? 1.45 : (c.used ? 0 : 0.25) });
+      c.root.zIndex = isHover ? 320 : 100 + i;
+    });
+
+    // 2. Opponent hand along top edge
+    const eStep = narrow ? Math.min(this.layout.w * 0.21, 86) : 122 * this.layout.s;
+    this.opponentCards.forEach((c, i) => {
+      if (c.announced) {
+        c.setTarget({ x: opponentAltar.x, y: opponentAltar.y, scale: altarCardScale, rot: 0, lift: 0.65 });
+        c.root.zIndex = 230;
+        return;
+      }
+      const offset = i - 1.5;
+      const x = cx + offset * eStep;
+      const arcY = -Math.abs(offset) * Math.abs(offset) * 4;
+      const y = enemyHandY + arcY - (c.used ? 12 : 0);
+      const rot = -offset * 0.04;
+      c.setTarget({ x, y, scale: enemyHandScale * (c.used ? 0.88 : 1), rot, lift: 0.15 });
+      c.root.zIndex = 60 + i;
+    });
+  }
+
+  _tick(dt) {
+    this.time += dt;
+
+    // 1. Hitstop freeze frame for crunchy combat impact!
+    if (this.hitstop > 0) {
+      this.hitstop -= dt;
+      return;
+    }
+
+    // 2. Directional decaying screenshake
+    if (this.shakeMag > 0.15) {
+      const ang = Math.random() * Math.PI * 2;
+      const biasX = this.shakeDirX * this.shakeMag * 0.45;
+      const biasY = this.shakeDirY * this.shakeMag * 0.45;
+      this.world.position.set(
+        biasX + Math.cos(ang) * this.shakeMag * 0.65,
+        biasY + Math.sin(ang) * this.shakeMag * 0.65,
+      );
+      this.shakeMag *= Math.exp(-15 * dt);
+    } else if (this.world.x !== 0 || this.world.y !== 0) {
+      this.shakeMag = 0;
+      this.world.position.set(0, 0);
+    }
+
+    // 3. Slow hypnotic rotation of etched compass ring
+    this.compassRing.rotation += dt * 0.032;
+
+    // 4. Magnetic Altar glow while dragging a card near it
+    let altarGlow = 0;
+    if (this.dragCard && this.layout.playerAltar) {
+      const d = Math.hypot(this.dragCard.x - this.layout.playerAltar.x, this.dragCard.y - this.layout.playerAltar.y);
+      altarGlow = d < 220 ? 0.85 : 0.32 + Math.sin(this.time * 6) * 0.12;
+    } else if (this.phase === 'planning' && !this.selectedCardId) {
+      altarGlow = 0.14 + Math.sin(this.time * 2.4) * 0.08;
+    }
+    this.playerAltar.glow.alpha += (altarGlow - this.playerAltar.glow.alpha) * (1 - Math.exp(-10 * dt));
+
+    // 5. Commit Gong gentle breathing pulse when ready
+    if (this._canCommit()) {
+      this.gong.halo.alpha = 0.48 + Math.sin(this.time * 4.4) * 0.22;
+      this.gong.halo.scale.set(1 + Math.sin(this.time * 4.4) * 0.08);
+    } else {
+      this.gong.halo.alpha *= Math.exp(-8 * dt);
+    }
+
+    // 6. Enemy hidden-pill orbiting "?" mist orbs
+    if (this.mysteryGroup.visible && this.layout.opponentAltar) {
+      const ox = this.layout.opponentAltar.x;
+      const oy = this.layout.opponentAltar.y;
+      const rx = CARD_W * this.layout.altarCardScale * 0.58;
+      const ry = CARD_H * this.layout.altarCardScale * 0.52;
+      this.mysteryOrbs.forEach((orb, i) => {
+        const a = this.time * 1.15 + (i / this.mysteryOrbs.length) * Math.PI * 2;
+        orb.position.set(ox + Math.cos(a) * rx, oy + Math.sin(a) * ry);
+        orb.alpha = 0.72 + Math.sin(this.time * 3.2 + i) * 0.22;
+      });
+    }
+
+    // 7. Smooth life orb drain & flash decay
+    if (this.state) {
+      const rate = 1 - Math.exp(-8 * dt);
+      if (Math.abs(this.displayedPlayerHp - this.state.player.hp) > 0.02) {
+        this.displayedPlayerHp += (this.state.player.hp - this.displayedPlayerHp) * rate;
+        this._redrawLifeOrb(this.playerLifeOrb, this.displayedPlayerHp);
+      }
+      if (Math.abs(this.displayedOpponentHp - this.state.opponent.hp) > 0.02) {
+        this.displayedOpponentHp += (this.state.opponent.hp - this.displayedOpponentHp) * rate;
+        this._redrawLifeOrb(this.opponentLifeOrb, this.displayedOpponentHp);
+      }
+    }
+    if (this.playerLifeOrb.flash.alpha > 0.01) this.playerLifeOrb.flash.alpha *= Math.exp(-7 * dt);
+    if (this.opponentLifeOrb.flash.alpha > 0.01) this.opponentLifeOrb.flash.alpha *= Math.exp(-7 * dt);
+
+    // 8. Live Attack number roll & spring pop
+    const atkRate = 1 - Math.exp(-14 * dt);
+    if (this.playerAtkBadge.group.visible) {
+      if (Math.abs(this.displayedPlayerAtk - this.targetPlayerAtk) > 0.2) {
+        this.displayedPlayerAtk += (this.targetPlayerAtk - this.displayedPlayerAtk) * atkRate;
+        this.playerAtkBadge.value.text = String(Math.round(this.displayedPlayerAtk));
+      }
+      this.playerAtkBadge.popScale += (1 - this.playerAtkBadge.popScale) * atkRate;
+      const bs = (this.layout.narrow ? 0.74 : this.layout.s) * this.playerAtkBadge.popScale;
+      this.playerAtkBadge.group.scale.set(bs);
+    }
+    if (this.opponentAtkBadge.group.visible && this.opponentAtkBadge.value.text !== '?') {
+      if (Math.abs(this.displayedOpponentAtk - this.targetOpponentAtk) > 0.2) {
+        this.displayedOpponentAtk += (this.targetOpponentAtk - this.displayedOpponentAtk) * atkRate;
+        this.opponentAtkBadge.value.text = String(Math.round(this.displayedOpponentAtk));
+      }
+      this.opponentAtkBadge.popScale += (1 - this.opponentAtkBadge.popScale) * atkRate;
+      const bs = (this.layout.narrow ? 0.74 : this.layout.s) * this.opponentAtkBadge.popScale;
+      this.opponentAtkBadge.group.scale.set(bs);
+    }
+
+    // 9. Update finish crest entrance spring
+    if (this.finishOverlay.group.visible) {
+      const targetS = this.layout.narrow ? 0.82 : 1;
+      const ns = this.finishOverlay.crest.scale.x + (targetS - this.finishOverlay.crest.scale.x) * (1 - Math.exp(-10 * dt));
+      this.finishOverlay.crest.scale.set(ns);
+    }
+
+    // 10. Update all physical cards + pack scene + inspect preview + VFX
+    if (this.mode === 'pack') {
+      this.packScene.update(dt, this.time);
+    } else {
+      for (const c of this.playerCards) c.update(dt, this.time);
+      for (const c of this.opponentCards) c.update(dt, this.time);
+    }
+    if (this.inspectOverlay.previewEntity) {
+      this.inspectOverlay.previewEntity.update(dt, this.time);
+    }
+    this.vfx.update(dt, this.time);
+  }
+}
+
+new MythsealStage().boot().catch((err) => {
+  console.error('Mythseal Stage boot failed:', err);
+});
