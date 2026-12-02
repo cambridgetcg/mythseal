@@ -115,10 +115,27 @@ async function run() {
     assert.match(pulseText, /已隔離 2 筆/, 'Wash-defense pill must confirm both reciprocal wash legs quarantined');
     assert.match(await page.locator('.audit-bar').innerText(), /靈幣與卡牌唯一持有嚴格守恆/);
 
+    // Backpack upgrades: verify 依角色收納 character stacks, 靜心藏匣 Bulk Archive Drawer, Lv seal, and Card Passport valuation strip!
+    await page.click('[data-tab="bag"]');
+    await page.waitForSelector('.card-lv-seal');
+    await page.waitForSelector('.card-xp-hairline');
+    await page.waitForSelector('.archive-drawer');
+    await page.click('[data-action="bag-layout"][data-layout="groups"]');
+    await page.waitForSelector('.stack-count-badge');
+    await page.click('[data-action="bag-layout"][data-layout="copies"]');
+
+    // Public Trader Profile & Mutual Wishlist Matchmaking + Codex -> Market loop!
+    await page.click('[data-tab="profile"]');
+    await page.waitForSelector('.profile-hero-card');
+    await page.waitForSelector('.showcase-grid');
+    await page.waitForSelector('.codex-quick-grid');
+    await page.click('[data-action="view-profile"][data-profile-id="steam-player"]');
+    await page.waitForSelector('.profile-hero-card');
+
     const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(desktopOverflow <= 1, `Desktop overflow: ${desktopOverflow}px`);
 
-    // 2. Mobile Portrait 390x844 layout & zero-overflow check across ALL 6 tabs + 5-tab dock!
+    // 2. Mobile Portrait 390x844 layout & zero-overflow check across ALL 7 tabs (incl. Profile + Mutual Match Banner!)
     const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });
     mobile.on('pageerror', e => errors.push(`mobile pageerror: ${e.message}`));
     mobile.on('console', m => { if (m.type() === 'error') errors.push(`mobile console.error: ${m.text()}`); });
@@ -127,11 +144,14 @@ async function run() {
     await mobile.goto(PAGE_URL, { waitUntil: 'networkidle' });
     await mobile.waitForSelector('.stall-card');
     await mobile.waitForSelector('.market-shell-dock');
-    for (const tab of ['stalls', 'barter', 'wants', 'bag', 'pulse', 'alerts']) {
+    for (const tab of ['stalls', 'barter', 'wants', 'bag', 'pulse', 'alerts', 'profile']) {
       await mobile.click(`[data-tab="${tab}"]`);
       if (tab === 'pulse') {
         await mobile.click('[data-action="simulate-wave"]');
         await mobile.waitForSelector('.ref-table tbody tr');
+      }
+      if (tab === 'profile') {
+        await mobile.waitForSelector('.mutual-match-banner');
       }
       const ov = await mobile.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       assert.ok(ov <= 1, `Mobile overflow on tab ${tab}: ${ov}px`);

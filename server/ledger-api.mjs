@@ -461,6 +461,66 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
           });
           return jsonReply(res, 200);
         }
+
+        // Backpack Storage Hygiene (Lock / Trade Binder / Archive), Public Wishlist, and Trader Profile routes.
+        const tagMatch = path.match(/^\/api\/v1\/ledger\/market\/assets\/(ms-asset-[0-9]{6,})\/tags$/);
+        if (method === 'POST' && tagMatch) {
+          const body = await readJsonObject(request);
+          const res = await market.setAssetTag({
+            actorId,
+            assetId: tagMatch[1],
+            locked: body.locked,
+            forTrade: body.forTrade,
+            archived: body.archived,
+          });
+          return jsonReply(res, 200);
+        }
+
+        if (method === 'GET' && path === '/api/v1/ledger/market/wishlist') {
+          const items = await market.getWishlist(actorId);
+          return jsonReply({ items }, 200);
+        }
+
+        if (method === 'POST' && path === '/api/v1/ledger/market/wishlist') {
+          const idempotencyKey = requireIdempotencyKey(request);
+          const body = await readJsonObject(request);
+          const item = await market.addWishlistItem({
+            actorId,
+            templateId: body.templateId,
+            treatment: body.treatment ?? null,
+            minLevel: body.minLevel ?? 1,
+            featured: body.featured ?? false,
+            autoRemove: body.autoRemove ?? true,
+            maxAlertPrice: body.maxAlertPrice ?? null,
+            idempotencyKey,
+          });
+          return jsonReply(item, 201);
+        }
+
+        const delWish = path.match(/^\/api\/v1\/ledger\/market\/wishlist\/(ms-wish-[0-9]{6,})$/);
+        if (method === 'DELETE' && delWish) {
+          const idempotencyKey = requireIdempotencyKey(request);
+          return jsonReply(await market.removeWishlistItem({ actorId, wishlistId: delWish[1], idempotencyKey }), 200);
+        }
+
+        const profMatch = path.match(/^\/api\/v1\/ledger\/market\/profile\/([a-zA-Z0-9_-]{1,64})$/);
+        if (method === 'GET' && profMatch) {
+          const profile = await market.getPublicProfile(profMatch[1], { viewerId: actorId });
+          return jsonReply(profile, 200);
+        }
+
+        if (method === 'POST' && path === '/api/v1/ledger/market/profile') {
+          const body = await readJsonObject(request);
+          const res = await market.setProfileShowcase({
+            actorId,
+            handle: body.handle,
+            platform: body.platform,
+            leaderAssetId: body.leaderAssetId,
+            showcaseAssetIds: body.showcaseAssetIds,
+            bio: body.bio,
+          });
+          return jsonReply(res, 200);
+        }
       }
 
       return jsonReply({ error: { code: 'NOT_FOUND', message: 'Ledger route not found.' } }, 404);

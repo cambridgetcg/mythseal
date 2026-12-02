@@ -2,6 +2,7 @@
  * Runs the real CrossPlatformMarket engine with Mythseal's real cards, WebP printings,
  * and live iOS / Steam / Web persona switching. Preview-only (never shipped in dist/). */
 import { CARDS, FACTIONS, getCard } from './engine.mjs';
+import { getXPProgress } from './collection.mjs';
 import { cardPresentation, PRINT_TREATMENTS, printFrameMarkup } from './card-presentation.mjs';
 import {
   calculateMarketFee,
@@ -21,9 +22,33 @@ function createSeededMarket() {
   const market = new CrossPlatformMarket({ nowFn: () => new Date(virtualTime) });
 
   // 3 cross-platform personas sharing the unified Mythseal account ledger.
-  market.registerAccount({ accountId: 'ios-player', handle: '青燈弈客', platform: 'ios', startingCoins: 520, completedMatches: 9 });
-  market.registerAccount({ accountId: 'steam-player', handle: '霧隱行者', platform: 'steam', startingCoins: 680, completedMatches: 14 });
-  market.registerAccount({ accountId: 'web-player', handle: '雲闕藏家', platform: 'web', startingCoins: 460, completedMatches: 18 });
+  market.registerAccount({
+    accountId: 'ios-player',
+    handle: '青燈弈客',
+    platform: 'ios',
+    startingCoins: 520,
+    completedMatches: 9,
+    arenaPoints: 1240,
+    bio: 'iOS 隨行收藏家，專收西行異畫與高歷練戰卡，歡迎以契易契！',
+  });
+  market.registerAccount({
+    accountId: 'steam-player',
+    handle: '霧隱行者',
+    platform: 'steam',
+    startingCoins: 680,
+    completedMatches: 14,
+    arenaPoints: 1480,
+    bio: 'Steam Deck 弈客，主打白骨領契與赤燼快攻，常備待交換架。',
+  });
+  market.registerAccount({
+    accountId: 'web-player',
+    handle: '雲闕藏家',
+    platform: 'web',
+    startingCoins: 460,
+    completedMatches: 18,
+    arenaPoints: 1620,
+    bio: 'mythseal.com 網頁典藏者，收藏滿級天工版畫。',
+  });
 
   // iOS player's cards
   const iosWukong = market.grantCard({
@@ -35,15 +60,16 @@ function createSeededMarket() {
     wins: 8,
     origin: '西行續卷 · 火焰山三連戰',
   });
-  market.grantCard({
+  const iosGuanyu = market.grantCard({
     ownerId: 'ios-player',
     templateId: 'guanyu',
     xp: 220,
     appearances: 7,
     wins: 5,
     origin: '霧隱渡口初通',
+    forTrade: true,
   });
-  market.grantCard({
+  const iosGuanyin = market.grantCard({
     ownerId: 'ios-player',
     templateId: 'guanyin',
     printingId: 'wx01-003-aa1',
@@ -51,8 +77,9 @@ function createSeededMarket() {
     appearances: 4,
     wins: 3,
     origin: '西行印兌換',
+    forTrade: true,
   });
-  market.grantCard({
+  const iosDaiyu = market.grantCard({
     ownerId: 'ios-player',
     templateId: 'lindaiyu',
     xp: 260,
@@ -60,6 +87,17 @@ function createSeededMarket() {
     wins: 6,
     origin: '紅樓雅集',
     inActiveDeck: true,
+    locked: true,
+  });
+  // Archived bulk Lv.1 duplicate demonstrating 靜心藏匣 Bulk Archive Drawer.
+  market.grantCard({
+    ownerId: 'ios-player',
+    templateId: 'guanyu',
+    xp: 0,
+    appearances: 0,
+    wins: 0,
+    origin: '群英秘匣餘卡',
+    archived: true,
   });
 
   // Steam player's cards
@@ -81,13 +119,14 @@ function createSeededMarket() {
     wins: 2,
     origin: '墨卷秘匣（賺取靈幣）',
   });
-  market.grantCard({
+  const steamZhuge = market.grantCard({
     ownerId: 'steam-player',
     templateId: 'zhugeliang',
     xp: 280,
     appearances: 9,
     wins: 6,
     origin: '赤燼關對局',
+    forTrade: true,
   });
 
   // Web player's cards
@@ -100,7 +139,7 @@ function createSeededMarket() {
     wins: 17,
     origin: '神契匣 · 定海神珍',
   });
-  market.grantCard({
+  const webTieshan = market.grantCard({
     ownerId: 'web-player',
     templateId: 'tieshan',
     printingId: 'wx01-010-aa1',
@@ -108,14 +147,69 @@ function createSeededMarket() {
     appearances: 5,
     wins: 3,
     origin: '芭蕉洞試煉',
+    forTrade: true,
   });
-  market.grantCard({
+  const webNezha = market.grantCard({
     ownerId: 'web-player',
     templateId: 'nezha',
     xp: 90,
     appearances: 3,
     wins: 2,
     origin: '山海行旅',
+  });
+
+  // Seed Collector Showcases & Leader Portraits (領契肖像 + 3 張珍藏展架).
+  market.setProfileShowcase({
+    actorId: 'ios-player',
+    leaderAssetId: iosWukong.assetId,
+    showcaseAssetIds: [iosWukong.assetId, iosGuanyin.assetId, iosDaiyu.assetId],
+  });
+  market.setProfileShowcase({
+    actorId: 'steam-player',
+    leaderAssetId: steamBaigu.assetId,
+    showcaseAssetIds: [steamBaigu.assetId, steamLiuer.assetId, steamZhuge.assetId],
+  });
+  market.setProfileShowcase({
+    actorId: 'web-player',
+    leaderAssetId: webWukongTr.assetId,
+    showcaseAssetIds: [webWukongTr.assetId, webTieshan.assetId, webNezha.assetId],
+  });
+
+  // Seed Mutual Cross-Platform Wishlists (iOS wants Steam's Zhugeliang & Baigu Leader; Steam wants iOS's Guanyu & Guanyin AA!).
+  market.addWishlistItem({
+    actorId: 'ios-player',
+    templateId: 'zhugeliang',
+    minLevel: 2,
+    featured: true,
+    idempotencyKey: 'seed-wish-ios-1',
+  });
+  market.addWishlistItem({
+    actorId: 'ios-player',
+    templateId: 'baigu',
+    treatment: 'leader',
+    featured: true,
+    idempotencyKey: 'seed-wish-ios-2',
+  });
+  market.addWishlistItem({
+    actorId: 'steam-player',
+    templateId: 'guanyu',
+    minLevel: 2,
+    featured: true,
+    idempotencyKey: 'seed-wish-steam-1',
+  });
+  market.addWishlistItem({
+    actorId: 'steam-player',
+    templateId: 'guanyin',
+    treatment: 'aa',
+    featured: true,
+    idempotencyKey: 'seed-wish-steam-2',
+  });
+  market.addWishlistItem({
+    actorId: 'web-player',
+    templateId: 'liuer',
+    treatment: 'ink',
+    featured: true,
+    idempotencyKey: 'seed-wish-web-1',
   });
 
   // Seed initial cross-platform stalls, 1 barter offer, 1 want order, and 1 historical sale for reference band.
@@ -191,7 +285,11 @@ const reducedMotion =
 
 const state = {
   activeActor: 'ios-player',
-  activeTab: 'stalls', // 'stalls' | 'barter' | 'wants' | 'bag' | 'pulse' | 'alerts'
+  activeTab: 'stalls', // 'stalls' | 'barter' | 'wants' | 'bag' | 'pulse' | 'alerts' | 'profile'
+  bagLayout: 'copies', // 'copies' | 'groups'
+  bagFilter: 'all', // 'all' | 'tradable' | 'for-trade' | 'locked' | 'active-market'
+  expandedGroupId: null,
+  viewedProfileId: 'steam-player',
   filters: { faction: 'all', treatment: 'all', minLevel: 1, query: '', sort: 'newest' },
   modal: null, // { type: 'provenance' | 'propose-barter' | 'seal-confirm', ... }
   redeemCodeInput: ctx.seedCode,
@@ -402,6 +500,8 @@ function miniCardMarkup(asset) {
   const card = getCard(asset.templateId);
   const pres = cardPresentation(card, { printId: asset.printingId, size: 'thumb' });
   const faction = FACTIONS[card.faction];
+  const xpInfo = getXPProgress(asset.xp);
+  const pct = Math.max(4, Math.round(xpInfo.progress * 100));
   return `
     <div class="mini-card-wrap">
       <div class="card" data-rarity="${esc(asset.rarity)}" data-treatment="${esc(asset.treatment)}">
@@ -409,6 +509,7 @@ function miniCardMarkup(asset) {
         <span class="card-shade" aria-hidden="true"></span>
         <span class="card-rarity-frame" aria-hidden="true"></span>
         ${printFrameMarkup(card, { printId: asset.printingId })}
+        <span class="card-lv-seal${xpInfo.maxed ? ' is-max' : ''}" title="Lv.${asset.level} · ${asset.xp} / 700 XP">${xpInfo.maxed ? 'Lv.5 圓滿' : `Lv.${asset.level}`}</span>
         <div class="card-top">
           <span class="card-faction-rarity">
             <span class="faction-label" style="--faction:${faction.color}">${faction.icon} ${esc(faction.name)}</span>
@@ -422,6 +523,7 @@ function miniCardMarkup(asset) {
             <span class="card-stat">傷<strong>${card.damage}</strong></span>
           </div>
         </div>
+        <div class="card-xp-hairline" aria-hidden="true"><span style="width:${pct}%"></span></div>
       </div>
     </div>
   `;
@@ -435,13 +537,17 @@ function platformBadge(platform) {
 function eligibleBagAssets(actorId) {
   const acct = ctx.market.accounts.get(actorId);
   const now = ctx.market._nowMs();
-  return [...ctx.market.assets.values()].filter(
-    a =>
-      a.ownerId === actorId &&
-      a.custody === 'owned' &&
-      !acct.activeDeckAssetIds.includes(a.assetId) &&
-      (!a.tradeLockUntil || Date.parse(a.tradeLockUntil) <= now),
-  );
+  return [...ctx.market.assets.values()]
+    .filter(
+      a =>
+        a.ownerId === actorId &&
+        a.custody === 'owned' &&
+        !a.locked &&
+        !acct.activeDeckAssetIds.includes(a.assetId) &&
+        (!a.tradeLockUntil || Date.parse(a.tradeLockUntil) <= now),
+    )
+    // Surface Trade Binder (待交換架) copies first in Direct Barter & Friend Code pickers!
+    .sort((a, b) => Number(b.forTrade) - Number(a.forTrade) || b.level - a.level);
 }
 
 function renderStallsTab() {
@@ -758,65 +864,185 @@ function renderBagTab() {
   const acct = ctx.market.accounts.get(actor);
   const policy = shellAdapter.getPolicy();
   const now = ctx.market._nowMs();
-  const owned = [...ctx.market.assets.values()].filter(a => a.ownerId === actor);
+  const allOwned = [...ctx.market.assets.values()].filter(a => a.ownerId === actor);
+  const archivedCopies = allOwned.filter(a => a.archived && a.custody === 'owned');
+  const activeBinder = allOwned.filter(a => !a.archived || a.custody !== 'owned');
+  const forTradeCount = activeBinder.filter(a => a.forTrade && a.custody === 'owned').length;
+  const lockedCount = activeBinder.filter(a => a.locked).length;
+
+  const matchesBagFilter = a => {
+    const inDeck = acct.activeDeckAssetIds.includes(a.assetId);
+    const onCooldown = a.tradeLockUntil && Date.parse(a.tradeLockUntil) > now;
+    if (state.bagFilter === 'tradable') return a.custody === 'owned' && !a.locked && !inDeck && !onCooldown;
+    if (state.bagFilter === 'for-trade') return a.forTrade && a.custody === 'owned';
+    if (state.bagFilter === 'locked') return a.locked;
+    if (state.bagFilter === 'active-market') return a.custody === 'listed' || a.custody === 'escrowed';
+    return true;
+  };
+
+  const renderCopyCard = a => {
+    const inDeck = acct.activeDeckAssetIds.includes(a.assetId);
+    const onCooldown = a.tradeLockUntil && Date.parse(a.tradeLockUntil) > now;
+    const canList = a.custody === 'owned' && !a.locked && !inDeck && !onCooldown;
+    const sealReceipt = ctx.market.sealedCollectibles.get(a.assetId);
+    const refBand = ctx.market.getReferenceBand(a.templateId, a.treatment);
+    const suggestedPrice = refBand ? refBand.median : 240;
+
+    let chip = '<span class="status-chip owned">可交易</span>';
+    if (a.custody === 'sealed') chip = '<span class="status-chip sealed">已封印上鏈 (ERC-721)</span>';
+    else if (a.custody === 'listed') chip = '<span class="status-chip listed">集市寄售中</span>';
+    else if (a.custody === 'escrowed') chip = '<span class="status-chip escrowed">交換託管中</span>';
+    else if (a.locked) chip = '<span class="status-chip locked">🔒 已鎖定珍藏</span>';
+    else if (a.forTrade) chip = '<span class="status-chip for-trade">🏷️ 待交換架</span>';
+    else if (inDeck) chip = '<span class="status-chip deck">出戰牌組保護中</span>';
+    else if (onCooldown) chip = '<span class="status-chip cooldown">轉手冷卻 24h（仍可立即出戰）</span>';
+
+    const previewFee = calculateMarketFee(suggestedPrice);
+    return `
+      <article class="stall-card" data-bag-asset="${esc(a.assetId)}">
+        <div class="stall-card-top">
+          ${miniCardMarkup(a)}
+          <div class="stall-meta">
+            <div class="stall-title-row">
+              <h3>${esc(getCard(a.templateId).name)}</h3>
+              <span class="lv-pill">Lv.${a.level}</span>
+            </div>
+            <div class="print-chip-row">
+              ${chip}
+              ${a.wins >= 5 ? `<span class="veteran-crest">歷戰 ${a.wins} 勝</span>` : ''}
+            </div>
+            <div class="stat-line">${a.xp} XP · 勝 ${a.wins} / 戰 ${a.appearances}</div>
+            <div class="stat-line">${refBand ? `行情中位 ${refBand.median} 靈幣` : '尚無近期參考價'} · ${esc(a.assetId)}</div>
+            ${sealReceipt ? `<div class="stat-line" style="color:var(--gold)">${esc(sealReceipt.collectibleAssetId)} · Base Sepolia</div>` : ''}
+          </div>
+        </div>
+        <div class="stall-actions">
+          <button type="button" class="btn-sm" data-action="inspect-provenance" data-asset-id="${esc(a.assetId)}">同行記</button>
+          ${
+            a.custody === 'owned'
+              ? `<button type="button" class="btn-sm" data-action="toggle-lock" data-asset-id="${esc(a.assetId)}">${a.locked ? '解鎖' : '🔒 鎖定'}</button>
+                 <button type="button" class="btn-sm" data-action="toggle-for-trade" data-asset-id="${esc(a.assetId)}" ${inDeck || a.locked ? 'disabled' : ''}>${a.forTrade ? '移出交換架' : '🏷️ 待交換'}</button>
+                 <button type="button" class="btn-sm" data-action="toggle-deck" data-asset-id="${esc(a.assetId)}">${inDeck ? '移出牌組' : '編入牌組'}</button>
+                 ${!a.locked && !inDeck && !a.forTrade ? `<button type="button" class="btn-sm" data-action="toggle-archive" data-asset-id="${esc(a.assetId)}">收入藏匣</button>` : ''}`
+              : ''
+          }
+          ${
+            policy.canSealOnChain && canList
+              ? `<button type="button" class="btn-sm" data-action="open-seal" data-asset-id="${esc(a.assetId)}">封印上鏈預覽</button>`
+              : ''
+          }
+        </div>
+        ${
+          canList
+            ? `<form class="form-row list-card-form" data-asset-id="${esc(a.assetId)}" style="border-top:1px solid var(--line);padding-top:10px">
+                 <input class="market-input" type="number" name="price" min="20" max="100000" value="${suggestedPrice}" style="width:92px" aria-label="上架靈幣">
+                 <button type="submit" class="btn-sm gold" style="flex:1">上架（實得約 ${previewFee.netCoins}）</button>
+               </form>`
+            : ''
+        }
+      </article>
+    `;
+  };
+
+  let mainGridHtml = '';
+  if (state.bagLayout === 'groups' && !state.expandedGroupId) {
+    const groups = ctx.market.getBackpackGroups(actor, { includeArchived: false }).filter(g => g.copies.some(matchesBagFilter));
+    mainGridHtml = groups.length
+      ? `<div class="bag-grid">
+           ${groups
+             .map(g => {
+               const range = g.minLevel === g.maxLevel ? `Lv.${g.minLevel}` : `Lv.${g.minLevel}–${g.maxLevel}`;
+               return `
+                 <article class="stall-card" data-group-template="${esc(g.templateId)}">
+                   <div class="stall-card-top">
+                     ${miniCardMarkup(g.cover)}
+                     <div class="stall-meta">
+                       <div class="stall-title-row">
+                         <h3>${esc(g.cardName)}</h3>
+                         <span class="stack-count-badge">藏 ×${g.totalCount}</span>
+                       </div>
+                       <div class="stat-line">${range} · ${g.prints.length} 種版別</div>
+                       <div class="print-chip-row">
+                         ${g.prints
+                           .map(
+                             p =>
+                               `<span class="status-chip">${esc(PRINT_TREATMENTS[p.treatment]?.name ?? p.treatment)} ×${p.count}</span>`,
+                           )
+                           .join('')}
+                       </div>
+                       <div class="stat-line">待交換 ${g.forTradeCount} · 鎖定 ${g.lockedCount} · 寄售／託管 ${g.listedCount}</div>
+                       ${g.referenceBand ? `<div class="stat-line" style="color:var(--gold)">參考中位 ${g.referenceBand.median} 靈幣</div>` : ''}
+                     </div>
+                   </div>
+                   <div class="stall-actions">
+                     <button type="button" class="btn-sm gold" data-action="expand-bag-group" data-template-id="${esc(g.templateId)}">展開此角色 ${g.totalCount} 張副本 ↗</button>
+                   </div>
+                 </article>`;
+             })
+             .join('')}
+         </div>`
+      : '<div class="empty-state">目前篩選下沒有相符的角色收藏。</div>';
+  } else {
+    const visibleCopies = activeBinder.filter(
+      a => (!state.expandedGroupId || a.templateId === state.expandedGroupId) && matchesBagFilter(a),
+    );
+    const backBanner = state.expandedGroupId
+      ? `<div style="margin-bottom:12px"><button type="button" class="btn-sm" data-action="close-bag-group">← 返回依角色收納（${esc(getCard(state.expandedGroupId).name)}）</button></div>`
+      : '';
+    mainGridHtml = `${backBanner}${
+      visibleCopies.length
+        ? `<div class="bag-grid">${visibleCopies.map(renderCopyCard).join('')}</div>`
+        : '<div class="empty-state">目前篩選下沒有相符的卡牌副本。</div>'
+    }`;
+  }
 
   return `
-    <div class="bag-grid">
-      ${owned
-        .map(a => {
-          const inDeck = acct.activeDeckAssetIds.includes(a.assetId);
-          const onCooldown = a.tradeLockUntil && Date.parse(a.tradeLockUntil) > now;
-          const canList = a.custody === 'owned' && !inDeck && !onCooldown;
-          const sealReceipt = ctx.market.sealedCollectibles.get(a.assetId);
-          let chip = '<span class="status-chip owned">可交易</span>';
-          if (a.custody === 'sealed') chip = '<span class="status-chip sealed">已封印上鏈 (ERC-721)</span>';
-          else if (a.custody === 'listed') chip = '<span class="status-chip listed">集市寄售中</span>';
-          else if (a.custody === 'escrowed') chip = '<span class="status-chip escrowed">交換託管中</span>';
-          else if (inDeck) chip = '<span class="status-chip deck">出戰牌組保護中</span>';
-          else if (onCooldown) chip = '<span class="status-chip cooldown">轉手冷卻 24h（仍可立即出戰）</span>';
-
-          const previewFee = calculateMarketFee(240);
-          return `
-            <article class="stall-card">
-              <div class="stall-card-top">
-                ${miniCardMarkup(a)}
-                <div class="stall-meta">
-                  <div class="stall-title-row">
-                    <h3>${esc(getCard(a.templateId).name)}</h3>
-                    <span class="lv-pill">Lv.${a.level}</span>
-                  </div>
-                  <div>${chip}</div>
-                  <div class="stat-line">${a.xp} XP · 勝 ${a.wins} / 戰 ${a.appearances}</div>
-                  <div class="stat-line">編號：${esc(a.assetId)}</div>
-                  ${sealReceipt ? `<div class="stat-line" style="color:var(--gold)">${esc(sealReceipt.collectibleAssetId)} · Base Sepolia</div>` : ''}
-                </div>
-              </div>
-              <div class="stall-actions">
-                <button type="button" class="btn-sm" data-action="inspect-provenance" data-asset-id="${esc(a.assetId)}">歷戰履歷</button>
-                ${
-                  a.custody === 'owned'
-                    ? `<button type="button" class="btn-sm" data-action="toggle-deck" data-asset-id="${esc(a.assetId)}">${inDeck ? '移出出戰牌組' : '加入出戰牌組'}</button>`
-                    : ''
-                }
-                ${
-                  policy.canSealOnChain && canList
-                    ? `<button type="button" class="btn-sm" data-action="open-seal" data-asset-id="${esc(a.assetId)}">封印上鏈預覽</button>`
-                    : ''
-                }
-              </div>
-              ${
-                canList
-                  ? `<form class="form-row list-card-form" data-asset-id="${esc(a.assetId)}" style="border-top:1px solid var(--line);padding-top:10px">
-                       <input class="market-input" type="number" name="price" min="20" max="100000" value="240" style="width:92px" aria-label="上架靈幣">
-                       <button type="submit" class="btn-sm gold" style="flex:1">上架（實得約 ${previewFee.netCoins}）</button>
-                     </form>`
-                  : ''
-              }
-            </article>
-          `;
-        })
-        .join('')}
+    <div class="bag-toolbar">
+      <div class="pill-group" role="group" aria-label="行囊顯示方式">
+        <button type="button" class="pill-btn ${state.bagLayout === 'groups' ? 'active' : ''}" data-action="bag-layout" data-layout="groups">依角色收納</button>
+        <button type="button" class="pill-btn ${state.bagLayout === 'copies' ? 'active' : ''}" data-action="bag-layout" data-layout="copies">逐張查看（${activeBinder.length}）</button>
+      </div>
+      <div class="pill-group" role="group" aria-label="保管狀態篩選">
+        <button type="button" class="pill-btn ${state.bagFilter === 'all' ? 'active' : ''}" data-action="bag-filter" data-filter="all">全部</button>
+        <button type="button" class="pill-btn ${state.bagFilter === 'tradable' ? 'active' : ''}" data-action="bag-filter" data-filter="tradable">可交易</button>
+        <button type="button" class="pill-btn ${state.bagFilter === 'for-trade' ? 'active' : ''}" data-action="bag-filter" data-filter="for-trade">待交換架 ${forTradeCount}</button>
+        <button type="button" class="pill-btn ${state.bagFilter === 'locked' ? 'active' : ''}" data-action="bag-filter" data-filter="locked">已鎖定 ${lockedCount}</button>
+        <button type="button" class="pill-btn ${state.bagFilter === 'active-market' ? 'active' : ''}" data-action="bag-filter" data-filter="active-market">寄售／託管</button>
+      </div>
     </div>
+
+    ${mainGridHtml}
+
+    <details class="archive-drawer" ${archivedCopies.length ? '' : ''}>
+      <summary>靜心藏匣（餘卡收納抽屜 · ${archivedCopies.length} 張）— 折疊 Lv.1 重複餘卡，保持行囊清爽且零容量付費牆</summary>
+      <div style="margin-top:12px">
+        ${
+          archivedCopies.length
+            ? `<div class="bag-grid">
+                 ${archivedCopies
+                   .map(
+                     a => `
+                     <article class="stall-card">
+                       <div class="stall-card-top">
+                         ${miniCardMarkup(a)}
+                         <div class="stall-meta">
+                           <div class="stall-title-row"><h3>${esc(getCard(a.templateId).name)}</h3><span class="status-chip archived">靜心藏匣</span></div>
+                           <div class="stat-line">${a.xp} XP · 來源：${esc(a.origin)}</div>
+                           <div class="stat-line">編號：${esc(a.assetId)}</div>
+                         </div>
+                       </div>
+                       <div class="stall-actions">
+                         <button type="button" class="btn-sm gold" data-action="toggle-archive" data-asset-id="${esc(a.assetId)}">移回行囊</button>
+                         <button type="button" class="btn-sm" data-action="inspect-provenance" data-asset-id="${esc(a.assetId)}">同行記</button>
+                       </div>
+                     </article>`,
+                   )
+                   .join('')}
+               </div>`
+            : '<div class="empty-state">靜心藏匣目前為空；可將多餘未培養的重複卡點「收入藏匣」收納。</div>'
+        }
+      </div>
+    </details>
 
     ${
       policy.canSealOnChain
@@ -839,6 +1065,210 @@ function renderBagTab() {
            </section>`
         : ''
     }
+  `;
+}
+
+function renderProfileTab() {
+  const viewerId = state.activeActor;
+  const targetId = ctx.market.accounts.has(state.viewedProfileId) ? state.viewedProfileId : viewerId;
+  const prof = ctx.market.getPublicProfile(targetId, { viewerId });
+  const isSelf = targetId === viewerId;
+  const allPersonas = [...ctx.market.accounts.values()].filter(a => !a.accountId.startsWith('wash-ring-'));
+  const myOwnedTemplates = new Set(
+    [...ctx.market.assets.values()].filter(a => a.ownerId === viewerId).map(a => a.templateId),
+  );
+  const missingCodex = CARDS.filter(c => !myOwnedTemplates.has(c.id)).slice(0, 8);
+
+  return `
+    <div class="profile-switcher">
+      <div class="pill-group" role="group" aria-label="造訪執令者名帖">
+        ${allPersonas
+          .map(
+            p => `
+            <button type="button" class="pill-btn ${p.accountId === targetId ? 'active' : ''}" data-action="view-profile" data-profile-id="${esc(p.accountId)}">
+              ${p.accountId === viewerId ? '我的名帖 · ' : '造訪 '}${esc(p.handle)} (${esc(PLATFORM_LABELS[p.platform].short)})
+            </button>`,
+          )
+          .join('')}
+      </div>
+      <span class="stat-line">參考 Pokémon TCG Pocket 展架心願單 × Urban Rivals 實戰估值</span>
+    </div>
+
+    ${
+      prof.mutualMatch?.isMutual
+        ? `<section class="mutual-match-banner" aria-label="雙向心願配對通知">
+             <div>
+               <strong>✨ 雙向心願配對！你與 ${esc(prof.handle)} 可 0% 契稅直接互換</strong>
+               <div class="stat-line">
+                 你持有對方心願：<strong>${esc(getCard(prof.mutualMatch.youCanOffer[0].asset.templateId).name)} Lv.${prof.mutualMatch.youCanOffer[0].asset.level}</strong>
+                 ⇄ 對方持有你的心願：<strong>${esc(getCard(prof.mutualMatch.theyCanOffer[0].asset.templateId).name)} Lv.${prof.mutualMatch.theyCanOffer[0].asset.level}</strong>
+               </div>
+             </div>
+             <button
+               type="button"
+               class="btn-sm gold"
+               data-action="quick-mutual-code"
+               data-offer-asset="${esc(prof.mutualMatch.youCanOffer[0].asset.assetId)}"
+               data-want-template="${esc(prof.mutualMatch.theyCanOffer[0].asset.templateId)}"
+             >一鍵建立 0% 契稅暗號互換 ↗</button>
+           </section>`
+        : ''
+    }
+
+    <section class="profile-hero-card">
+      <div>${prof.leaderCard ? miniCardMarkup(prof.leaderCard) : '<div class="empty-state">尚未設領契</div>'}</div>
+      <div>
+        <div class="eyebrow">COLLECTOR & TRADER PROFILE · 執令者名帖</div>
+        <h2 style="margin:4px 0 6px;font-family:var(--serif);letter-spacing:2px">
+          ${esc(prof.handle)} ${platformBadge(prof.platform)}
+        </h2>
+        <p class="stat-line" style="margin:0">${esc(prof.bio || '山海同行，以契會友。')}</p>
+        <div class="profile-stats-row">
+          <span>圖鑑入藏<strong>${prof.codexCollected} / ${prof.codexTotal}</strong></span>
+          <span>持有總卡<strong>${prof.totalCards}</strong></span>
+          <span>擂台積分<strong>${prof.arenaPoints}</strong></span>
+          <span>跨平台實證成交<strong>${prof.verifiedTrades} 筆</strong></span>
+        </div>
+      </div>
+    </section>
+
+    <div class="two-col">
+      <section class="panel">
+        <h2>珍藏展架（${prof.showcaseCards.length} / 3）</h2>
+        <p class="stat-line" style="margin-top:0">點擊任意展架卡牌，直接查閱該卡的歷戰履歷與行情估值。</p>
+        ${
+          prof.showcaseCards.length
+            ? `<div class="showcase-grid">
+                 ${prof.showcaseCards
+                   .map(
+                     a => `
+                     <article class="offer-row" style="margin:0">
+                       <div class="stall-card-top">
+                         ${miniCardMarkup(a)}
+                         <div class="stall-meta">
+                           <strong>${esc(getCard(a.templateId).name)}</strong>
+                           <span class="stat-line">${esc(PRINT_TREATMENTS[a.treatment]?.name ?? a.treatment)}</span>
+                           <span class="stat-line">勝 ${a.wins} / 戰 ${a.appearances}</span>
+                           <button type="button" class="btn-sm" data-action="inspect-provenance" data-asset-id="${esc(a.assetId)}">同行記</button>
+                         </div>
+                       </div>
+                     </article>`,
+                   )
+                   .join('')}
+               </div>`
+            : '<div class="empty-state">尚未設定珍藏展架（可於行囊卡片「同行記」內一鍵置入展架）。</div>'
+        }
+
+        <h2 style="margin-top:20px">${isSelf ? '我的' : `${esc(prof.handle)} 的`}待交換架（${prof.tradeBinder.length}）</h2>
+        ${
+          prof.tradeBinder.length
+            ? `<div class="showcase-grid">
+                 ${prof.tradeBinder
+                   .map(
+                     a => `
+                     <article class="offer-row" style="margin:0">
+                       <div class="stall-card-top">
+                         ${miniCardMarkup(a)}
+                         <div class="stall-meta">
+                           <strong>${esc(getCard(a.templateId).name)}</strong>
+                           <span class="status-chip for-trade">🏷️ 待交換架</span>
+                           <span class="stat-line">${a.xp} XP · ${esc(PRINT_TREATMENTS[a.treatment]?.name ?? a.treatment)}</span>
+                           <button type="button" class="btn-sm" data-action="inspect-provenance" data-asset-id="${esc(a.assetId)}">同行記</button>
+                         </div>
+                       </div>
+                     </article>`,
+                   )
+                   .join('')}
+               </div>`
+            : '<div class="empty-state">目前待交換架為空；在「我的行囊」點「🏷️ 待交換」即可標記願交換的餘卡。</div>'
+        }
+      </section>
+
+      <section class="panel">
+        <h2>${isSelf ? '我的' : `${esc(prof.handle)} 的`}求緣心願單（${prof.wishlist.length} / 20）</h2>
+        <p class="stat-line" style="margin-top:0">最多置頂 3 張於名帖；獲得該卡時自動完成移出，並可一鍵同步「到價提醒」。</p>
+        ${
+          prof.wishlist.length
+            ? prof.wishlist
+                .map(w => {
+                  const card = getCard(w.templateId);
+                  const tr = w.treatment ? PRINT_TREATMENTS[w.treatment]?.name : '不限版別';
+                  return `
+                    <div class="offer-row">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                        <strong>${w.featured ? '★ ' : ''}${esc(card.name)} · ${esc(tr)} · Lv.${w.minLevel}+</strong>
+                        <span class="status-chip ${w.featured ? 'triggered' : 'owned'}">${w.featured ? '名帖置頂' : '心願清單'}</span>
+                      </div>
+                      <div class="stat-line">
+                        ${w.maxAlertPrice ? `已連動到價提醒 ≤ ${w.maxAlertPrice} 靈幣 · ` : ''}入手後自動完成：${w.autoRemove ? '開' : '關'}
+                      </div>
+                      <div class="stall-actions">
+                        <button type="button" class="btn-sm" data-action="codex-find-stalls" data-query="${esc(card.name)}">搜集市攤位 ↗</button>
+                        ${isSelf ? `<button type="button" class="btn-sm danger" data-action="remove-wishlist" data-wishlist-id="${esc(w.wishlistId)}">移出心願</button>` : ''}
+                      </div>
+                    </div>`;
+                })
+                .join('')
+            : '<div class="empty-state">尚未加入任何心願卡牌。</div>'
+        }
+
+        ${
+          isSelf
+            ? `<form id="wishlist-add-form" class="form-grid" style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px">
+                 <div class="form-row">
+                   <label class="form-label">加入心願角色
+                     <select class="market-select" name="templateId">
+                       ${CARDS.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}
+                     </select>
+                   </label>
+                   <label class="form-label">版別
+                     <select class="market-select" name="treatment">
+                       <option value="">不限版別</option>
+                       ${Object.entries(PRINT_TREATMENTS)
+                         .map(([k, t]) => `<option value="${k}">${esc(t.name)} ${t.code}</option>`)
+                         .join('')}
+                     </select>
+                   </label>
+                 </div>
+                 <div class="form-row">
+                   <label class="form-label">最低等級
+                     <select class="market-select" name="minLevel">
+                       ${[1, 2, 3, 4, 5].map(lv => `<option value="${lv}">Lv.${lv}+</option>`).join('')}
+                     </select>
+                   </label>
+                   <label class="form-label">連動到價提醒（選填靈幣）
+                     <input class="market-input" type="number" name="maxAlertPrice" min="20" max="100000" placeholder="例如 300">
+                   </label>
+                 </div>
+                 <button type="submit" class="btn-sm gold">加入心願單（自動置頂名帖）</button>
+               </form>`
+            : ''
+        }
+      </section>
+    </div>
+
+    <section class="panel" style="margin-top:16px">
+      <h2>圖鑑尋緣快選（Codex → Market 閉環）</h2>
+      <p class="stat-line" style="margin-top:0">以下為你目前尚未入藏的山海角色：點選即可帶著條件直達「集市攤位」，或一鍵加入心願單並建立到價提醒。</p>
+      <div class="codex-quick-grid">
+        ${missingCodex
+          .map(
+            c => `
+            <article class="codex-missing-card">
+              <div style="display:flex;justify-content:space-between;gap:6px;align-items:baseline">
+                <strong>${esc(c.name)}</strong>
+                <span class="stat-line">${FACTIONS[c.faction].icon} ${esc(FACTIONS[c.faction].name)} · ${c.stars}★</span>
+              </div>
+              <div class="stat-line">${esc(c.title)}</div>
+              <div class="stall-actions">
+                <button type="button" class="btn-sm" data-action="codex-find-stalls" data-query="${esc(c.name)}">搜攤位 ↗</button>
+                <button type="button" class="btn-sm gold" data-action="codex-quick-wish" data-template-id="${esc(c.id)}">＋ 心願＆提醒</button>
+              </div>
+            </article>`,
+          )
+          .join('')}
+      </div>
+    </section>
   `;
 }
 
@@ -1074,13 +1504,51 @@ function renderModal() {
     }
     const card = getCard(asset.templateId);
     const treat = PRINT_TREATMENTS[asset.treatment];
+    const xpInfo = getXPProgress(asset.xp);
+    const refBand = ctx.market.getReferenceBand(asset.templateId, asset.treatment);
+    const isOwner = asset.ownerId === state.activeActor;
+    const ownerAcct = ctx.market.accounts.get(state.activeActor);
+    const inShowcase = ownerAcct?.showcaseAssetIds?.includes(asset.assetId);
+    const isLeader = ownerAcct?.leaderAssetId === asset.assetId;
+    const inDeck = ownerAcct?.activeDeckAssetIds?.includes(asset.assetId);
+    const onCooldown = asset.tradeLockUntil && Date.parse(asset.tradeLockUntil) > ctx.market._nowMs();
+    const canList = isOwner && asset.custody === 'owned' && !asset.locked && !inDeck && !onCooldown;
+    const suggested = refBand ? refBand.median : 240;
+
     modalRoot.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal" role="dialog" aria-modal="true" aria-label="卡牌歷戰履歷">
+        <div class="modal" role="dialog" aria-modal="true" aria-label="卡牌同行記與行情估值">
           <button type="button" class="modal-close" data-action="close-modal" aria-label="關閉">×</button>
-          <div class="eyebrow">CARD PROVENANCE · 歷戰履歷</div>
-          <h2>${esc(card.name)} · ${esc(treat.name)}</h2>
-          <p class="stat-line">伺服器唯一編號：${esc(asset.assetId)} · Lv.${asset.level}（${asset.xp} XP）· 勝 ${asset.wins} / 戰 ${asset.appearances} · 轉手絕不歸零或複製歷練</p>
+          <div class="eyebrow">CARD PASSPORT & VALUATION · 同行記與歷戰履歷</div>
+          <h2>${esc(card.name)} · ${esc(treat.name)} (${treat.code})</h2>
+          <p class="stat-line">伺服器編號：${esc(asset.assetId)} · ${xpInfo.maxed ? 'Lv.5 歷練圓滿' : `Lv.${asset.level}`}（${asset.xp} / 700 XP）· 勝 ${asset.wins} / 戰 ${asset.appearances} ${asset.wins >= 5 ? '· 歷戰老將' : ''}</p>
+          <div class="passport-xp-bar" aria-hidden="true"><span style="width:${Math.round(xpInfo.progress * 100)}%"></span></div>
+
+          <div class="passport-val-box">
+            <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center">
+              <strong>近期誠實行情參考（排除洗售）</strong>
+              <span style="color:var(--gold);font-family:Georgia,serif;font-size:15px">${refBand ? `中位 ${refBand.median} 靈幣（${refBand.min}–${refBand.max} · ${refBand.count} 筆）` : '尚無近期成交 · 建議起標 240 靈幣'}</span>
+            </div>
+            ${
+              isOwner && asset.custody === 'owned'
+                ? `<div class="stall-actions">
+                     <button type="button" class="btn-sm" data-action="toggle-lock" data-asset-id="${esc(asset.assetId)}">${asset.locked ? '解鎖此卡' : '🔒 鎖定珍藏'}</button>
+                     <button type="button" class="btn-sm" data-action="toggle-for-trade" data-asset-id="${esc(asset.assetId)}" ${inDeck || asset.locked ? 'disabled' : ''}>${asset.forTrade ? '移出待交換架' : '🏷️ 放入待交換架'}</button>
+                     <button type="button" class="btn-sm" data-action="toggle-showcase" data-asset-id="${esc(asset.assetId)}">${inShowcase ? '移出珍藏展架' : '★ 置入珍藏展架'}</button>
+                     <button type="button" class="btn-sm" data-action="set-leader-card" data-asset-id="${esc(asset.assetId)}" ${isLeader ? 'disabled' : ''}>${isLeader ? '✓ 目前領契肖像' : '設為領契肖像'}</button>
+                   </div>`
+                : ''
+            }
+            ${
+              canList
+                ? `<form class="form-row list-card-form" data-asset-id="${esc(asset.assetId)}" style="border-top:1px solid var(--line);padding-top:8px">
+                     <input class="market-input" type="number" name="price" min="20" max="100000" value="${suggested}" style="width:104px" aria-label="快捷上架靈幣">
+                     <button type="submit" class="btn-sm gold" style="flex:1">一鍵上架集市（實得 ${calculateMarketFee(suggested).netCoins} 靈幣）</button>
+                   </form>`
+                : ''
+            }
+          </div>
+
           <ul class="provenance-list">
             ${asset.provenance
               .map(
@@ -1129,7 +1597,7 @@ function renderModal() {
                         a => `
                         <label class="pick-option">
                           <input type="checkbox" name="offered" value="${esc(a.assetId)}">
-                          <span><strong>${esc(getCard(a.templateId).name)}</strong> Lv.${a.level} (${a.xp} XP · ${esc(PRINT_TREATMENTS[a.treatment].name)})</span>
+                          <span>${a.forTrade ? '<span class="status-chip for-trade">待交換架</span> ' : ''}<strong>${esc(getCard(a.templateId).name)}</strong> Lv.${a.level} (${a.xp} XP · ${esc(PRINT_TREATMENTS[a.treatment].name)})</span>
                         </label>`,
                       )
                       .join('')
@@ -1205,6 +1673,7 @@ function render() {
   else if (state.activeTab === 'wants') bodyHtml = renderWantsTab();
   else if (state.activeTab === 'pulse') bodyHtml = renderPulseTab();
   else if (state.activeTab === 'alerts') bodyHtml = renderAlertsTab();
+  else if (state.activeTab === 'profile') bodyHtml = renderProfileTab();
   else bodyHtml = renderBagTab();
 
   appEl.innerHTML = `
@@ -1263,6 +1732,9 @@ function render() {
       <button type="button" role="tab" aria-selected="${state.activeTab === 'alerts'}" class="market-tab ${state.activeTab === 'alerts' ? 'active' : ''}" data-action="switch-tab" data-tab="alerts">
         消息與提醒 <span class="tab-badge">${unreadCount}</span>
       </button>
+      <button type="button" role="tab" aria-selected="${state.activeTab === 'profile'}" class="market-tab ${state.activeTab === 'profile' ? 'active' : ''}" data-action="switch-tab" data-tab="profile">
+        名帖與圖鑑 <span class="tab-badge">${ctx.market.getWishlist(state.activeActor).length}</span>
+      </button>
     </nav>
 
     <main>${bodyHtml}</main>
@@ -1292,7 +1764,7 @@ function render() {
       }
     </footer>
 
-    ${shellAdapter.renderDock(state.activeTab === 'bag' ? 'bag' : 'market')}
+    ${shellAdapter.renderDock(state.activeTab === 'bag' ? 'bag' : state.activeTab === 'profile' ? 'home' : 'market')}
   `;
 
   renderModal();
@@ -1459,12 +1931,111 @@ document.addEventListener('click', event => {
     if (dest === 'bag') {
       state.activeTab = 'bag';
       render();
+    } else if (dest === 'home') {
+      state.activeTab = 'profile';
+      state.viewedProfileId = state.activeActor;
+      render();
     } else if (dest === 'market') {
       state.activeTab = ctx.market.getUnreadCount(state.activeActor) > 0 && state.activeTab !== 'alerts' ? 'alerts' : 'stalls';
       render();
     } else {
       showToast(`五欄主選單對接預覽：「${target.innerText.trim()}」將由主遊戲外殼（index.html）承接，目前保持獨立隔離預覽。`);
     }
+  } else if (action === 'bag-layout') {
+    state.bagLayout = target.dataset.layout;
+    state.expandedGroupId = null;
+    playStampFoley('tab');
+    render();
+  } else if (action === 'bag-filter') {
+    state.bagFilter = target.dataset.filter;
+    playStampFoley('tab');
+    render();
+  } else if (action === 'expand-bag-group') {
+    state.expandedGroupId = target.dataset.templateId;
+    playStampFoley('tab');
+    render();
+  } else if (action === 'close-bag-group') {
+    state.expandedGroupId = null;
+    playStampFoley('tab');
+    render();
+  } else if (action === 'toggle-lock') {
+    handleAction(() => {
+      const a = ctx.market.assets.get(target.dataset.assetId);
+      const updated = ctx.market.setAssetTag({ actorId: state.activeActor, assetId: a.assetId, locked: !a.locked });
+      playStampFoley(updated.locked ? 'settle' : 'tab');
+      showToast(updated.locked ? '🔒 已鎖定此卡（防止誤上架或交換）。' : '已解鎖此卡。');
+    });
+  } else if (action === 'toggle-for-trade') {
+    handleAction(() => {
+      const a = ctx.market.assets.get(target.dataset.assetId);
+      const updated = ctx.market.setAssetTag({ actorId: state.activeActor, assetId: a.assetId, forTrade: !a.forTrade });
+      playStampFoley('swap');
+      showToast(updated.forTrade ? '🏷️ 已加入待交換架（將於名帖與以契易契優先顯示）。' : '已移出待交換架。');
+    });
+  } else if (action === 'toggle-archive') {
+    handleAction(() => {
+      const a = ctx.market.assets.get(target.dataset.assetId);
+      const updated = ctx.market.setAssetTag({ actorId: state.activeActor, assetId: a.assetId, archived: !a.archived });
+      playStampFoley('tab');
+      showToast(updated.archived ? '📦 已收納至靜心藏匣。' : '已從靜心藏匣移回行囊。');
+    });
+  } else if (action === 'toggle-showcase') {
+    handleAction(() => {
+      const acct = ctx.market.accounts.get(state.activeActor);
+      const id = target.dataset.assetId;
+      const cur = acct.showcaseAssetIds;
+      const next = cur.includes(id) ? cur.filter(x => x !== id) : [...cur.slice(-2), id];
+      ctx.market.setProfileShowcase({ actorId: state.activeActor, showcaseAssetIds: next });
+      playStampFoley('pulse');
+      showToast(next.includes(id) ? '★ 已置入名帖珍藏展架！' : '已移出名帖珍藏展架。');
+    });
+  } else if (action === 'set-leader-card') {
+    handleAction(() => {
+      ctx.market.setProfileShowcase({ actorId: state.activeActor, leaderAssetId: target.dataset.assetId });
+      playStampFoley('settle');
+      showToast('已設為名帖領契肖像！');
+    });
+  } else if (action === 'view-profile') {
+    state.viewedProfileId = target.dataset.profileId;
+    playStampFoley('tab');
+    render();
+  } else if (action === 'remove-wishlist') {
+    handleAction(() => {
+      ctx.market.removeWishlistItem({ actorId: state.activeActor, wishlistId: target.dataset.wishlistId });
+      playStampFoley('cancel');
+      showToast('已移出心願單（連動提醒同步取消）。');
+    });
+  } else if (action === 'codex-find-stalls') {
+    state.filters.query = target.dataset.query || '';
+    state.activeTab = 'stalls';
+    playStampFoley('tab');
+    render();
+    showToast(`已依圖鑑目標「${state.filters.query}」篩選集市攤位。`);
+  } else if (action === 'codex-quick-wish') {
+    handleAction(() => {
+      const tid = target.dataset.templateId;
+      ctx.market.addWishlistItem({
+        actorId: state.activeActor,
+        templateId: tid,
+        featured: true,
+        maxAlertPrice: 320,
+      });
+      playStampFoley('pulse');
+      showToast(`已將 ${getCard(tid).name} 加入心願單並建立 ≤320 靈幣到價提醒！`);
+    });
+  } else if (action === 'quick-mutual-code') {
+    handleAction(() => {
+      const fc = ctx.market.createFriendTradeCode({
+        actorId: state.activeActor,
+        offeredAssetIds: [target.dataset.offerAsset],
+        wantTemplateId: target.dataset.wantTemplate,
+        note: '雙向心願配對 0% 契稅互換！',
+      });
+      state.redeemCodeInput = fc.code;
+      state.activeTab = 'barter';
+      playStampFoley('swap');
+      showToast(`已依雙向心願配對建立 0% 契稅暗號 ${fc.code}！請切換對方帳號一鍵兌換。`);
+    });
   }
 });
 
@@ -1547,6 +2118,7 @@ document.addEventListener('submit', event => {
         assetId: form.dataset.assetId,
         priceCoins,
       });
+      state.modal = null;
       playStampFoley('settle');
       showToast(`已上架至集市攤位（標價 ${l.priceCoins}，實得 ${l.sellerNetCoins} 靈幣）！`);
     });
@@ -1570,6 +2142,22 @@ document.addEventListener('submit', event => {
       });
       playStampFoley('settle');
       showToast(`已模擬綁定 Base Sepolia 錢包：${res.linkedWallet.slice(0, 10)}…`);
+    });
+  } else if (form.id === 'wishlist-add-form') {
+    handleAction(() => {
+      const rawPrice = form.elements.maxAlertPrice.value.trim();
+      const item = ctx.market.addWishlistItem({
+        actorId: state.activeActor,
+        templateId: form.elements.templateId.value,
+        treatment: form.elements.treatment.value || null,
+        minLevel: Number(form.elements.minLevel.value),
+        featured: true,
+        maxAlertPrice: rawPrice ? Number(rawPrice) : null,
+      });
+      playStampFoley('pulse');
+      showToast(
+        `已加入心願單（${getCard(item.templateId).name}${item.maxAlertPrice ? ` · 連動到價提醒 ≤${item.maxAlertPrice}` : ''}）！`,
+      );
     });
   }
 });

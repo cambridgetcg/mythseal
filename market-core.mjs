@@ -7,7 +7,7 @@
  *    and Escrowed Want Board.
  *  - Anti-abuse: self-trade block, play maturity gate, 24h post-trade re-list cooldown (playable immediately),
  *    and 72h reciprocal wash-trade detection excluded from reference medians. */
-import { FACTIONS, getCard } from './engine.mjs';
+import { CARDS, FACTIONS, getCard } from './engine.mjs';
 import { getInstanceLevel, MAX_CARD_XP } from './collection.mjs';
 import { CARD_RARITIES } from './progression.mjs';
 import { defaultPrintId, getPrintForCard } from './printing-catalogue.mjs';
@@ -18,6 +18,9 @@ export const MAX_LISTING_PRICE = 100_000;
 export const MAX_BARTER_CARDS = 3;
 export const DEFAULT_TRADE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 export const WASH_WINDOW_MS = 72 * 60 * 60 * 1000;
+export const MAX_WISHLIST_ITEMS = 20;
+export const MAX_FEATURED_WISHLIST = 3;
+export const MAX_SHOWCASE_CARDS = 3;
 export const PLATFORMS = Object.freeze(['web', 'ios', 'android', 'steam']);
 
 export const PLATFORM_LABELS = Object.freeze({
@@ -89,6 +92,7 @@ export class CrossPlatformMarket {
     this.alertSerial = 0;
     this.eventSerial = 0;
     this.sealSerial = 0;
+    this.wishlistSerial = 0;
 
     this.mintedCoinsTotal = 0;
     this.escrowedCoinsTotal = 0;
@@ -101,6 +105,7 @@ export class CrossPlatformMarket {
     this.wants = new Map();
     this.friendCodes = new Map(); // code -> record
     this.alerts = new Map(); // alertId -> price alert record
+    this.wishlists = new Map(); // wishlistId -> wishlist item record
     this.events = []; // append-only notification events
     this.subscribers = new Set(); // live push listeners (SSE / UI)
     this.sealedCollectibles = new Map(); // assetId -> Base Sepolia seal preview receipt
@@ -246,6 +251,9 @@ export class CrossPlatformMarket {
     if (asset.custody !== 'owned') {
       throw new MarketError('ASSET_UNAVAILABLE', `Card ${assetId} is currently ${asset.custody}.`, 409);
     }
+    if (asset.locked) {
+      throw new MarketError('ASSET_LOCKED', 'Unlock this protected card in your backpack before trading it.', 409);
+    }
     if (!allowActiveDeck && acct.activeDeckAssetIds.includes(assetId)) {
       throw new MarketError('ASSET_IN_ACTIVE_DECK', 'Remove the card from your active deck before trading it.', 409);
     }
@@ -289,7 +297,46 @@ export class CrossPlatformMarket {
     }
   }
 
-  registerAccount({ accountId, handle, platform = 'web', startingCoins = 0, completedMatches = 0 }) {
+  _onAssetTransferred(asset, previousOwnerId, newOwnerId) {
+    asset.locked = false;
+    asset.forTrade = false;
+    asset.archived = false;
+    const prevAcct = this.accounts.get(previousOwnerId);
+    if (prevAcct) {
+      if (prevAcct.leaderAssetId === asset.assetId) prevAcct.leaderAssetId = null;
+      prevAcct.showcaseAssetIds = prevAcct.showcaseAssetIds.filter(id => id !== asset.assetId);
+    }
+    this._autoFulfillWishlists(newOwnerId, asset);
+  }
+
+  _autoFulfillWishlists(accountId, asset) {
+    let fulfilled = 0;
+    for (const w of this.wishlists.values()) {
+      if (w.status !== 'active' || !w.autoRemove) continue;
+      if (w.accountId !== accountId) continue;
+      if (w.templateId !== asset.templateId) continue;
+      if (w.treatment && w.treatment !== asset.treatment) continue;
+      if (asset.level < w.minLevel) continue;
+      w.status = 'fulfilled';
+      w.fulfilledAt = this._nowIso();
+      fulfilled++;
+      if (w.linkedAlertId) {
+        const al = this.alerts.get(w.linkedAlertId);
+        if (al && al.status === 'active') al.status = 'cancelled';
+      }
+    }
+    return fulfilled;
+  }
+
+  registerAccount({
+    accountId,
+    handle,
+    platform = 'web',
+    startingCoins = 0,
+    completedMatches = 0,
+    bio = '',
+    arenaPoints = 1000,
+  }) {
     if (!PLATFORMS.includes(platform)) throw new MarketError('INVALID_PLATFORM', `Unknown platform: ${platform}`);
     if (!Number.isInteger(startingCoins) || startingCoins < 0) {
       throw new MarketError('INVALID_AMOUNT', 'startingCoins must be a non-negative integer.');
@@ -304,6 +351,10 @@ export class CrossPlatformMarket {
       coins: startingCoins,
       completedMatches,
       activeDeckAssetIds: [],
+      leaderAssetId: null,
+      showcaseAssetIds: [],
+      bio: String(bio ?? '').trim().slice(0, 120),
+      arenaPoints: Math.max(0, Number(arenaPoints) || 0),
       linkedWallet: null,
       createdAt: this._nowIso(),
     };
@@ -321,9 +372,15 @@ export class CrossPlatformMarket {
     wins = 0,
     origin = 'campaign-reward',
     inActiveDeck = false,
+    locked = false,
+    forTrade = false,
+    archived = false,
   }) {
     const acct = this._requireAccount(ownerId);
     getCard(templateId);
+    if (locked && forTrade) {
+      throw new MarketError('INVALID_TAG', 'A card cannot be both locked and marked for trade.');
+    }
     const print = getPrintForCard(templateId, printingId ?? defaultPrintId(templateId));
     const boundedXp = Math.max(0, Math.min(MAX_CARD_XP, Number(xp) || 0));
     const level = getInstanceLevel(boundedXp);
@@ -342,6 +399,9 @@ export class CrossPlatformMarket {
       appearances: Math.max(wins, appearances),
       wins,
       origin,
+      locked: Boolean(locked),
+      forTrade: Boolean(forTrade),
+      archived: Boolean(archived),
       tradeLockUntil: null,
       revision: 1,
       createdAt: at,
@@ -510,6 +570,7 @@ export class CrossPlatformMarket {
       asset.custody = 'owned';
       asset.revision += 1;
       this._applyTradeLock(asset);
+      this._onAssetTransferred(asset, seller.accountId, actorId);
       asset.provenance.push({
         type: 'stall-sale',
         listingId,
@@ -714,6 +775,7 @@ export class CrossPlatformMarket {
       targetAsset.custody = 'owned';
       targetAsset.revision += 1;
       this._applyTradeLock(targetAsset);
+      this._onAssetTransferred(targetAsset, seller.accountId, proposer.accountId);
       targetAsset.provenance.push({
         type: 'barter-swap',
         barterId,
@@ -733,6 +795,7 @@ export class CrossPlatformMarket {
         a.custody = 'owned';
         a.revision += 1;
         this._applyTradeLock(a);
+        this._onAssetTransferred(a, proposer.accountId, seller.accountId);
         a.provenance.push({
           type: 'barter-swap',
           barterId,
@@ -939,6 +1002,7 @@ export class CrossPlatformMarket {
           a.custody = 'owned';
           a.revision += 1;
           this._applyTradeLock(a);
+          this._onAssetTransferred(a, creator.accountId, redeemer.accountId);
           a.provenance.push({
             type: 'friend-code-swap',
             code: normalized,
@@ -955,6 +1019,7 @@ export class CrossPlatformMarket {
           a.custody = 'owned';
           a.revision += 1;
           this._applyTradeLock(a);
+          this._onAssetTransferred(a, redeemer.accountId, creator.accountId);
           a.provenance.push({
             type: 'friend-code-swap',
             code: normalized,
@@ -1118,6 +1183,7 @@ export class CrossPlatformMarket {
       asset.custody = 'owned';
       asset.revision += 1;
       this._applyTradeLock(asset);
+      this._onAssetTransferred(asset, seller.accountId, seeker.accountId);
       asset.provenance.push({
         type: 'want-fulfill',
         wantOrderId,
@@ -1353,6 +1419,336 @@ export class CrossPlatformMarket {
       });
       return structuredClone(receipt);
     });
+  }
+
+  /** 6. Storage Hygiene (Lock / Trade Binder / Bulk Archive), Public Wishlist, Collector Showcase & Mutual Matchmaking. */
+  setAssetTag({ actorId, assetId, locked, forTrade, archived }) {
+    const acct = this._requireAccount(actorId);
+    const asset = this.assets.get(assetId);
+    if (!asset || asset.ownerId !== actorId) {
+      throw new MarketError('ASSET_NOT_OWNED', `Account ${actorId} does not own ${assetId}.`, 403);
+    }
+    if (asset.custody !== 'owned') {
+      throw new MarketError('ASSET_UNAVAILABLE', `Cannot change tags while card is ${asset.custody}.`, 409);
+    }
+    const nextLocked = locked === undefined ? asset.locked : Boolean(locked);
+    let nextForTrade = forTrade === undefined ? asset.forTrade : Boolean(forTrade);
+    let nextArchived = archived === undefined ? asset.archived : Boolean(archived);
+
+    if (locked === true && forTrade === true) {
+      throw new MarketError('INVALID_TAG', 'A card cannot be both locked and marked for trade.');
+    }
+    if (nextLocked) {
+      nextForTrade = false;
+      nextArchived = false;
+    }
+    if (nextForTrade) {
+      if (acct.activeDeckAssetIds.includes(assetId)) {
+        throw new MarketError('ASSET_IN_ACTIVE_DECK', 'Remove the card from your active deck before placing it in your Trade Binder.', 409);
+      }
+      nextArchived = false;
+    }
+    asset.locked = nextLocked;
+    asset.forTrade = nextForTrade;
+    asset.archived = nextArchived;
+    asset.revision += 1;
+    return structuredClone(asset);
+  }
+
+  setProfileShowcase({ actorId, leaderAssetId, showcaseAssetIds, bio }) {
+    const acct = this._requireAccount(actorId);
+    if (leaderAssetId !== undefined) {
+      if (leaderAssetId !== null) {
+        const a = this.assets.get(leaderAssetId);
+        if (!a || a.ownerId !== actorId) {
+          throw new MarketError('ASSET_NOT_OWNED', 'Leader portrait must be a card you own.', 403);
+        }
+      }
+      acct.leaderAssetId = leaderAssetId;
+    }
+    if (showcaseAssetIds !== undefined) {
+      if (!Array.isArray(showcaseAssetIds) || showcaseAssetIds.length > MAX_SHOWCASE_CARDS) {
+        throw new MarketError('INVALID_SHOWCASE', `Showcase holds at most ${MAX_SHOWCASE_CARDS} cards.`);
+      }
+      const unique = [...new Set(showcaseAssetIds)];
+      for (const id of unique) {
+        const a = this.assets.get(id);
+        if (!a || a.ownerId !== actorId) {
+          throw new MarketError('ASSET_NOT_OWNED', `Showcase card ${id} is not owned by ${actorId}.`, 403);
+        }
+      }
+      acct.showcaseAssetIds = unique;
+    }
+    if (bio !== undefined) {
+      acct.bio = String(bio ?? '').trim().slice(0, 120);
+    }
+    return {
+      accountId: acct.accountId,
+      leaderAssetId: acct.leaderAssetId,
+      showcaseAssetIds: [...acct.showcaseAssetIds],
+      bio: acct.bio,
+    };
+  }
+
+  addWishlistItem({
+    actorId,
+    templateId,
+    treatment = null,
+    minLevel = 1,
+    featured = false,
+    autoRemove = true,
+    maxAlertPrice = null,
+    idempotencyKey,
+  }) {
+    return this._idempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'addWishlist', templateId, treatment, minLevel, featured, autoRemove, maxAlertPrice },
+      () => {
+        this._requireAccount(actorId);
+        getCard(templateId);
+        if (treatment && !['base', 'aa', 'leader', 'ink', 'treasure'].includes(treatment)) {
+          throw new MarketError('INVALID_TREATMENT', `Unknown treatment: ${treatment}`);
+        }
+        if (!Number.isInteger(minLevel) || minLevel < 1 || minLevel > 5) {
+          throw new MarketError('INVALID_LEVEL', 'minLevel must be an integer 1..5.');
+        }
+        const activeMine = [...this.wishlists.values()].filter(w => w.accountId === actorId && w.status === 'active');
+        if (activeMine.some(w => w.templateId === templateId && (w.treatment ?? null) === (treatment ?? null))) {
+          throw new MarketError('WISHLIST_DUPLICATE', 'That card & treatment is already on your wishlist.', 409);
+        }
+        if (activeMine.length >= MAX_WISHLIST_ITEMS) {
+          throw new MarketError('WISHLIST_FULL', `Wishlist holds at most ${MAX_WISHLIST_ITEMS} active entries.`, 409);
+        }
+        const activeFeatured = activeMine.filter(w => w.featured);
+        const shouldFeature = Boolean(featured) || activeFeatured.length < MAX_FEATURED_WISHLIST;
+        if (featured && activeFeatured.length >= MAX_FEATURED_WISHLIST) {
+          // Demote oldest featured item cleanly so user can always pin a new favorite to their Profile!
+          activeFeatured.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+          activeFeatured[0].featured = false;
+        }
+
+        let linkedAlertId = null;
+        if (maxAlertPrice !== null && maxAlertPrice !== undefined && maxAlertPrice !== '') {
+          const price = Number(maxAlertPrice);
+          const al = this.createPriceAlert({
+            actorId,
+            templateId,
+            treatment,
+            minLevel,
+            maxPriceCoins: price,
+            idempotencyKey: idempotencyKey ? `${idempotencyKey}:alert` : undefined,
+          });
+          linkedAlertId = al.alertId;
+        }
+
+        const wishlistId = `ms-wish-${String(++this.wishlistSerial).padStart(6, '0')}`;
+        const item = {
+          wishlistId,
+          accountId: actorId,
+          templateId,
+          treatment: treatment || null,
+          minLevel,
+          featured: shouldFeature,
+          autoRemove: Boolean(autoRemove),
+          maxAlertPrice: linkedAlertId ? Number(maxAlertPrice) : null,
+          linkedAlertId,
+          status: 'active',
+          createdAt: this._nowIso(),
+          fulfilledAt: null,
+        };
+        this.wishlists.set(wishlistId, item);
+        return structuredClone(item);
+      },
+    );
+  }
+
+  removeWishlistItem({ actorId, wishlistId, idempotencyKey }) {
+    return this._idempotent(actorId, idempotencyKey, { op: 'removeWishlist', wishlistId }, () => {
+      const item = this.wishlists.get(wishlistId);
+      if (!item) throw new MarketError('UNKNOWN_WISHLIST', `Unknown wishlist item ${wishlistId}`, 404);
+      if (item.accountId !== actorId) throw new MarketError('FORBIDDEN', 'Only the owner may remove a wishlist item.', 403);
+      if (item.status !== 'active') throw new MarketError('WISHLIST_NOT_ACTIVE', `Wishlist item is ${item.status}.`, 409);
+      item.status = 'removed';
+      if (item.linkedAlertId) {
+        const al = this.alerts.get(item.linkedAlertId);
+        if (al && al.status === 'active') al.status = 'cancelled';
+      }
+      return structuredClone(item);
+    });
+  }
+
+  getWishlist(actorId, { activeOnly = true } = {}) {
+    this._requireAccount(actorId);
+    return [...this.wishlists.values()]
+      .filter(w => w.accountId === actorId && (!activeOnly || w.status === 'active'))
+      .sort((a, b) => Number(b.featured) - Number(a.featured) || Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .map(w => structuredClone(w));
+  }
+
+  /** Character-stacked Backpack view (mirrors Mythseal's 依角色收納 + Trade Binder / Archive counts). */
+  getBackpackGroups(actorId, { includeArchived = false } = {}) {
+    const acct = this._requireAccount(actorId);
+    const now = this._nowMs();
+    const deckSet = new Set(acct.activeDeckAssetIds);
+    const groups = new Map();
+    const priority = { base: 0, aa: 1, leader: 2, treasure: 3, ink: 4 };
+
+    for (const a of this.assets.values()) {
+      if (a.ownerId !== actorId) continue;
+      if (!includeArchived && a.archived) continue;
+      let g = groups.get(a.templateId);
+      if (!g) {
+        const card = getCard(a.templateId);
+        g = {
+          templateId: a.templateId,
+          cardName: card.name,
+          faction: card.faction,
+          stars: card.stars,
+          cover: a,
+          copies: [],
+          totalCount: 0,
+          forTradeCount: 0,
+          lockedCount: 0,
+          listedCount: 0,
+          deckCount: 0,
+          cooldownCount: 0,
+          minLevel: a.level,
+          maxLevel: a.level,
+          prints: new Map(),
+        };
+        groups.set(a.templateId, g);
+      }
+      g.copies.push(structuredClone(a));
+      g.totalCount++;
+      if (a.forTrade) g.forTradeCount++;
+      if (a.locked) g.lockedCount++;
+      if (a.custody === 'listed' || a.custody === 'escrowed') g.listedCount++;
+      if (deckSet.has(a.assetId)) g.deckCount++;
+      if (a.tradeLockUntil && Date.parse(a.tradeLockUntil) > now) g.cooldownCount++;
+      g.minLevel = Math.min(g.minLevel, a.level);
+      g.maxLevel = Math.max(g.maxLevel, a.level);
+      const pEntry = g.prints.get(a.printingId) ?? { printingId: a.printingId, treatment: a.treatment, count: 0 };
+      pEntry.count++;
+      g.prints.set(a.printingId, pEntry);
+      if (
+        (priority[a.treatment] ?? 0) > (priority[g.cover.treatment] ?? 0) ||
+        ((priority[a.treatment] ?? 0) === (priority[g.cover.treatment] ?? 0) && a.xp > g.cover.xp)
+      ) {
+        g.cover = a;
+      }
+    }
+
+    return [...groups.values()]
+      .map(g => ({
+        ...g,
+        cover: structuredClone(g.cover),
+        prints: [...g.prints.values()].sort((a, b) => (priority[b.treatment] ?? 0) - (priority[a.treatment] ?? 0)),
+        referenceBand: this.getReferenceBand(g.templateId, g.cover.treatment),
+      }))
+      .sort((a, b) => b.maxLevel - a.maxLevel || b.totalCount - a.totalCount || a.cardName.localeCompare(b.cardName, 'zh-Hant'));
+  }
+
+  /** Public Collector & Trader Profile (執令者名帖) + live Mutual Wishlist Matchmaking (雙向心願配對). */
+  getPublicProfile(targetAccountId, { viewerId = null } = {}) {
+    const target = this._requireAccount(targetAccountId);
+    const now = this._nowMs();
+    const owned = [...this.assets.values()].filter(a => a.ownerId === targetAccountId);
+    const uniqueTemplates = new Set(owned.map(a => a.templateId));
+    const verifiedTrades = this.tradeHistory.filter(
+      t => !this._isSymmetricWashTrade(t) && (t.sellerId === targetAccountId || t.buyerId === targetAccountId),
+    ).length;
+
+    const leaderCard = target.leaderAssetId ? this.assets.get(target.leaderAssetId) : owned[0] ?? null;
+    const showcaseCards = target.showcaseAssetIds
+      .map(id => this.assets.get(id))
+      .filter(a => a && a.ownerId === targetAccountId)
+      .map(a => structuredClone(a));
+
+    const tradeBinder = owned
+      .filter(
+        a =>
+          a.forTrade &&
+          a.custody === 'owned' &&
+          !a.locked &&
+          (!a.tradeLockUntil || Date.parse(a.tradeLockUntil) <= now),
+      )
+      .map(a => structuredClone(a));
+
+    const openStalls = this.browseListings().filter(l => l.sellerId === targetAccountId);
+    const activeWishlist = this.getWishlist(targetAccountId, { activeOnly: true });
+    const featuredWishlist = activeWishlist.filter(w => w.featured).slice(0, MAX_FEATURED_WISHLIST);
+
+    // Compute live Mutual Matchmaking (Your Trade Binder ∩ Their Wishlist, and Their Trade Binder/Stalls ∩ Your Wishlist)!
+    let mutualMatch = null;
+    if (viewerId && viewerId !== targetAccountId && this.accounts.has(viewerId)) {
+      const viewerAcct = this.accounts.get(viewerId);
+      const viewerDeck = new Set(viewerAcct.activeDeckAssetIds);
+      const viewerWishlist = this.getWishlist(viewerId, { activeOnly: true });
+      const viewerTradable = [...this.assets.values()].filter(
+        a =>
+          a.ownerId === viewerId &&
+          a.custody === 'owned' &&
+          !a.locked &&
+          !viewerDeck.has(a.assetId) &&
+          (!a.tradeLockUntil || Date.parse(a.tradeLockUntil) <= now),
+      );
+
+      const matchesWish = (asset, w) =>
+        asset.templateId === w.templateId &&
+        (!w.treatment || asset.treatment === w.treatment) &&
+        asset.level >= w.minLevel;
+
+      // Cards Viewer holds (prioritizing Trade Binder!) that Target wants:
+      const youCanOffer = [];
+      for (const w of activeWishlist) {
+        const hits = viewerTradable
+          .filter(a => matchesWish(a, w))
+          .sort((a, b) => Number(b.forTrade) - Number(a.forTrade) || b.level - a.level);
+        if (hits.length) {
+          youCanOffer.push({ wishlistItem: w, asset: structuredClone(hits[0]), fromTradeBinder: hits[0].forTrade });
+        }
+      }
+
+      // Cards Target has in Trade Binder or Open Stalls that Viewer wants:
+      const targetPool = [
+        ...tradeBinder.map(a => ({ asset: a, source: 'trade-binder', listingId: null, priceCoins: null })),
+        ...openStalls.map(l => ({ asset: l.card, source: 'stall', listingId: l.listingId, priceCoins: l.priceCoins })),
+      ];
+      const theyCanOffer = [];
+      for (const w of viewerWishlist) {
+        const hit = targetPool.find(p => matchesWish(p.asset, w));
+        if (hit) {
+          theyCanOffer.push({ wishlistItem: w, ...hit });
+        }
+      }
+
+      mutualMatch = {
+        youCanOffer,
+        theyCanOffer,
+        isMutual: youCanOffer.length > 0 && theyCanOffer.length > 0,
+      };
+    }
+
+    return {
+      accountId: target.accountId,
+      handle: target.handle,
+      platform: target.platform,
+      bio: target.bio,
+      arenaPoints: target.arenaPoints,
+      completedMatches: target.completedMatches,
+      verifiedTrades,
+      totalCards: owned.length,
+      codexCollected: uniqueTemplates.size,
+      codexTotal: CARDS.length,
+      leaderCard: leaderCard ? structuredClone(leaderCard) : null,
+      showcaseCards,
+      featuredWishlist,
+      wishlist: activeWishlist,
+      tradeBinder,
+      openStalls,
+      mutualMatch,
+    };
   }
 
   /** Symmetric 72h reciprocal pair check: quarantines BOTH the opening leg and return leg of an A<->B wash cycle. */

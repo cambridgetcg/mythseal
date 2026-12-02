@@ -445,6 +445,73 @@ async function run() {
       listenClient.release();
     }
 
+    // -------------------------------------------------------------------------
+    // 7. BACKPACK STORAGE HYGIENE (LOCK/TRADE BINDER), WISHLIST AUTO-FULFILL & MUTUAL PROFILE MATCH
+    // -------------------------------------------------------------------------
+    // Locking expAsset1 blocks listing with 409 ASSET_LOCKED; setting forTrade unlocks & puts it in Trade Binder.
+    await market.setAssetTag({ actorId: uWeb, assetId: expAsset1.assetId, locked: true });
+    await assert.rejects(
+      () =>
+        market.createListing({
+          actorId: uWeb,
+          assetId: expAsset1.assetId,
+          priceCoins: 200,
+          platform: 'web',
+          idempotencyKey: 'pg-locked-blocked',
+        }),
+      err => err.code === 'ASSET_LOCKED' && err.status === 409,
+    );
+    await market.setAssetTag({ actorId: uWeb, assetId: expAsset1.assetId, locked: false, forTrade: true });
+    await market.setAssetTag({ actorId: uSteam, assetId: expAsset2.assetId, forTrade: true });
+
+    // Mutual Wishlist: uSteam wants nezha (with auto-linked Price Alert <= 230), uWeb wants niumowang!
+    const wishSteam = await market.addWishlistItem({
+      actorId: uSteam,
+      templateId: 'nezha',
+      featured: true,
+      autoRemove: true,
+      maxAlertPrice: 230,
+      idempotencyKey: 'pg-wish-steam',
+    });
+    assert.ok(wishSteam.linkedAlertId, 'Wishlist with maxAlertPrice must atomically create linked price_alert');
+    await market.addWishlistItem({
+      actorId: uWeb,
+      templateId: 'niumowang',
+      featured: true,
+      autoRemove: true,
+      idempotencyKey: 'pg-wish-web',
+    });
+    await market.setProfileShowcase({
+      actorId: uSteam,
+      handle: '霧隱行者',
+      platform: 'steam',
+      leaderAssetId: expAsset2.assetId,
+      showcaseAssetIds: [expAsset2.assetId],
+      bio: 'Steam Deck 收集玩家',
+    });
+
+    const prof = await market.getPublicProfile(uSteam, { viewerId: uWeb });
+    assert.equal(prof.handle, '霧隱行者');
+    assert.equal(prof.showcaseCards.length, 1);
+    assert.equal(prof.mutualMatch.isMutual, true, 'PostgreSQL getPublicProfile must detect live Mutual Match');
+
+    // When uSteam buys uWeb's nezha stall, uSteam's auto_remove wishlist must transition to 'fulfilled'!
+    const wishFulfillList = await market.createListing({
+      actorId: uWeb,
+      assetId: expAsset1.assetId,
+      priceCoins: 200,
+      platform: 'web',
+      idempotencyKey: 'pg-wish-fulfill-list',
+    });
+    await market.buyListing({
+      actorId: uSteam,
+      listingId: wishFulfillList.listingId,
+      buyerPlatform: 'steam',
+      idempotencyKey: 'pg-wish-fulfill-buy',
+    });
+    const steamActiveWishes = await market.getWishlist(uSteam, { activeOnly: true });
+    assert.equal(steamActiveWishes.length, 0, 'Acquiring a wishlisted card must auto-fulfill active wishlist item');
+
     const audit = await market.getEconomyAudit();
     assert.equal(audit.escrowedCoinsTotal, 0, 'Zero coins may remain stuck in escrow after sweepExpired');
     assert.equal(audit.ledgerBalanced, true, 'accounts SUM(coins) must equal currency_entries SUM(delta)');
@@ -452,9 +519,11 @@ async function run() {
     assert.ok(audit.burnedCoinsTotal > 0, 'Burned market coin sink must be positive');
 
     console.log(
-      `READY: PostgresMarketEngine v2 verified (buyVsBarterWinner=${winnerKind}, friendCodeRace=1win/1conflict, wantRace=1win/1conflict, washRefMedian=${refBand.median}, sweep=1/1/1/1, pgNotifyDelivered=${receivedNotifies.length}, burnedCoins=${audit.burnedCoinsTotal}, ledgerBalanced=${audit.ledgerBalanced})`,
+      `READY: PostgresMarketEngine v2 verified (buyVsBarterWinner=${winnerKind}, friendCodeRace=1win/1conflict, wantRace=1win/1conflict, washRefMedian=${refBand.median}, sweep=1/1/1/1, pgNotifyDelivered=${receivedNotifies.length}, mutualMatch=true, wishAutoFulfilled=true, burnedCoins=${audit.burnedCoinsTotal}, ledgerBalanced=${audit.ledgerBalanced})`,
     );
   } finally {
+    await pool.query('UPDATE game_ledger.accounts SET leader_asset_id = NULL, showcase_asset_ids = \'{}\' WHERE user_id = ANY($1::uuid[])', [allUsers]);
+    await pool.query('DELETE FROM game_ledger.wishlists WHERE account_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM game_ledger.market_events WHERE recipient_id = ANY($1::uuid[]) OR actor_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM game_ledger.price_alerts WHERE account_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM game_ledger.market_trade_history WHERE seller_id = ANY($1::uuid[]) OR buyer_id = ANY($1::uuid[])', [allUsers]);
