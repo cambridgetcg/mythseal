@@ -42,3 +42,21 @@ import {
   - `POST /api/v1/ledger/market/notifications/read`
 - **Live SSE Stream (`tools/market-dev-server.mjs` / Worker edge):**
   - `GET /api/v1/ledger/market/stream` streams `event: market_event` filtered strictly to the authenticated `recipientId`.
+
+---
+
+## 2. Backpack, Storage Hygiene, Levels & Public Trader Profile Contract (`20261202161500_market_profile_wishlist.sql`)
+
+All four collection-to-market pieces operate strictly on T0 earned-only server assets (`Web / iOS / Android / Steam` safe):
+
+1. **Storage Hygiene (`game_ledger.card_assets`):**
+   - `locked` (`🔒 鎖定珍藏`, blocks trading with `409 ASSET_LOCKED`) and `for_trade` (`🏷️ 待交換架`, Trade Binder) are mutually exclusive by DB CHECK constraint (`not (locked and for_trade)`).
+   - `archived` (`靜心藏匣`, Bulk Archive Drawer) folds surplus Lv.1 duplicates out of the active binder with zero bag-capacity paywalls.
+2. **Level & Growth Visual Grammar:**
+   - Card thumbnails keep battle Stars distinct from progression Level via a compact corner **Lv Seal (`Lv.1–4` jade-gold, `Lv.5 圓滿` gold)**, a **3px bottom XP hairline**, and a **Veteran Crest (`歷戰 N 勝`)** for `wins >= 5`.
+   - Full `同行記` Card Passport adds a live non-wash `getReferenceBand` valuation strip + 1-tap Lock / Trade Binder / Showcase / Quick-List controls.
+3. **Public Trader Profile & Mutual Wishlist Matchmaking (`game_ledger.accounts` + `game_ledger.wishlists`):**
+   - `leader_asset_id` (`領契肖像`) + `showcase_asset_ids` (`珍藏展架`, max 3) + `wishlists` (max 20 active, up to 3 `featured`, `auto_remove = true` auto-fulfills on acquisition, optional atomic `linked_alert_id`).
+   - `GET /api/v1/ledger/market/profile/:accountId` computes live **`mutualMatch`** (`Viewer Tradable/Trade Binder ∩ Target Wishlist` AND `Target Trade Binder/Stalls ∩ Viewer Wishlist`) to power 1-tap `0%`-fee Friend Trade Code swaps.
+   - HTTP routes: `POST /api/v1/ledger/market/assets/:assetId/tags`, `GET/POST/DELETE /api/v1/ledger/market/wishlist`, `GET /api/v1/ledger/market/profile/:accountId`, `POST /api/v1/ledger/market/profile`.
+

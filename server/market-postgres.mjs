@@ -6,7 +6,7 @@
  *  - 72h Reciprocal Wash-Trade SQL detection & non-wash percentile_cont(0.5) reference medians
  *  - Deadlock-free canonical lock ordering: listing -> barter/code/want -> card_assets(id) -> accounts(uuid).
  * Server-only module (excluded from dist/ web and native store bundles). */
-import { FACTIONS, getCard } from '../engine.mjs';
+import { CARDS, FACTIONS, getCard } from '../engine.mjs';
 import { CARD_RARITIES } from '../progression.mjs';
 import { getPrintForCard } from '../printing-catalogue.mjs';
 import {
@@ -14,7 +14,10 @@ import {
   DEFAULT_TRADE_COOLDOWN_MS,
   MarketError,
   MAX_BARTER_CARDS,
+  MAX_FEATURED_WISHLIST,
   MAX_LISTING_PRICE,
+  MAX_SHOWCASE_CARDS,
+  MAX_WISHLIST_ITEMS,
   MIN_LISTING_PRICE,
   PLATFORMS,
 } from '../market-core.mjs';
@@ -233,7 +236,7 @@ export class PostgresMarketEngine {
       }
     }
     const assetsRes = await client.query(
-      `SELECT asset_id, template_id, printing_id, owner_id, custody, xp, level, provenance, trade_lock_until
+      `SELECT asset_id, template_id, printing_id, owner_id, custody, locked, for_trade, archived, xp, level, provenance, trade_lock_until
        FROM game_ledger.card_assets
        WHERE asset_id = ANY($1::text[])
        ORDER BY asset_id
@@ -256,6 +259,9 @@ export class PostgresMarketEngine {
       }
       if (a.custody !== 'owned') {
         throw new MarketError('ASSET_UNAVAILABLE', `Card ${id} is currently "${a.custody}".`, 409);
+      }
+      if (a.locked) {
+        throw new MarketError('ASSET_LOCKED', `Unlock card ${id} before trading it.`, 409);
       }
       if (deck.has(id)) {
         throw new MarketError('ASSET_IN_ACTIVE_DECK', 'Remove card from active deck before trading.', 409);
@@ -469,11 +475,21 @@ export class PostgresMarketEngine {
         );
         await client.query(
           `UPDATE game_ledger.card_assets
-           SET owner_id = $2, custody = 'owned', trade_lock_until = $3, provenance = $4::jsonb,
+           SET owner_id = $2, custody = 'owned', locked = false, for_trade = false, archived = false,
+               trade_lock_until = $3, provenance = $4::jsonb,
                revision = revision + 1, updated_at = pg_catalog.now()
            WHERE asset_id = $1`,
           [asset.asset_id, buyerId, this._nextLockIso(now), JSON.stringify(nextProv)],
         );
+        await this._postTransferCleanupAndWishlist(client, {
+          assetId: asset.asset_id,
+          templateId: asset.template_id,
+          treatment: print.treatment,
+          level: asset.level,
+          previousOwnerId: listing.seller_id,
+          newOwnerId: buyerId,
+          nowIso,
+        });
         await client.query(
           `UPDATE game_ledger.trade_listings
            SET status = 'filled', buyer_id = $2, buyer_platform = $3, fee_coins = $4, seller_net_coins = $5, filled_at = pg_catalog.now()
@@ -736,27 +752,49 @@ export class PostgresMarketEngine {
           ...(Array.isArray(target.provenance) ? target.provenance : []),
           { type: 'barter-swap', barterId, platformPair, sweetenerCoins: offeredCoins, xp: target.xp, level: target.level, at: nowIso },
         ];
+        const targetPrint = getPrintForCard(target.template_id, target.printing_id);
         await client.query(
           `UPDATE game_ledger.card_assets
-           SET owner_id = $2, custody = 'owned', trade_lock_until = $3, provenance = $4::jsonb,
+           SET owner_id = $2, custody = 'owned', locked = false, for_trade = false, archived = false,
+               trade_lock_until = $3, provenance = $4::jsonb,
                revision = revision + 1, updated_at = pg_catalog.now()
            WHERE asset_id = $1`,
           [target.asset_id, offer.proposer_id, lockIso, JSON.stringify(targetProv)],
         );
+        await this._postTransferCleanupAndWishlist(client, {
+          assetId: target.asset_id,
+          templateId: target.template_id,
+          treatment: targetPrint.treatment,
+          level: target.level,
+          previousOwnerId: sellerId,
+          newOwnerId: offer.proposer_id,
+          nowIso,
+        });
 
         for (const oid of offer.offered_asset_ids) {
           const oa = byId.get(oid);
+          const oaPrint = getPrintForCard(oa.template_id, oa.printing_id);
           const oProv = [
             ...(Array.isArray(oa.provenance) ? oa.provenance : []),
             { type: 'barter-swap', barterId, platformPair, xp: oa.xp, level: oa.level, at: nowIso },
           ];
           await client.query(
             `UPDATE game_ledger.card_assets
-             SET owner_id = $2, custody = 'owned', trade_lock_until = $3, provenance = $4::jsonb,
+             SET owner_id = $2, custody = 'owned', locked = false, for_trade = false, archived = false,
+                 trade_lock_until = $3, provenance = $4::jsonb,
                  revision = revision + 1, updated_at = pg_catalog.now()
              WHERE asset_id = $1`,
             [oid, sellerId, lockIso, JSON.stringify(oProv)],
           );
+          await this._postTransferCleanupAndWishlist(client, {
+            assetId: oid,
+            templateId: oa.template_id,
+            treatment: oaPrint.treatment,
+            level: oa.level,
+            previousOwnerId: offer.proposer_id,
+            newOwnerId: sellerId,
+            nowIso,
+          });
         }
 
         await client.query(
@@ -932,30 +970,52 @@ export class PostgresMarketEngine {
         const tradeId = await this._nextId(client, 'trade_hist_serial_seq', 'ms-hist');
 
         for (const oa of offeredRes.rows) {
+          const oaPrint = getPrintForCard(oa.template_id, oa.printing_id);
           const prov = [
             ...(Array.isArray(oa.provenance) ? oa.provenance : []),
             { type: 'friend-code-swap', code: normalized, platformPair, xp: oa.xp, level: oa.level, at: nowIso },
           ];
           await client.query(
             `UPDATE game_ledger.card_assets
-             SET owner_id = $2, custody = 'owned', trade_lock_until = $3, provenance = $4::jsonb,
+             SET owner_id = $2, custody = 'owned', locked = false, for_trade = false, archived = false,
+                 trade_lock_until = $3, provenance = $4::jsonb,
                  revision = revision + 1, updated_at = pg_catalog.now()
              WHERE asset_id = $1`,
             [oa.asset_id, redeemerId, lockIso, JSON.stringify(prov)],
           );
+          await this._postTransferCleanupAndWishlist(client, {
+            assetId: oa.asset_id,
+            templateId: oa.template_id,
+            treatment: oaPrint.treatment,
+            level: oa.level,
+            previousOwnerId: fc.creator_id,
+            newOwnerId: redeemerId,
+            nowIso,
+          });
         }
         for (const ca of counterAssets) {
+          const caPrint = getPrintForCard(ca.template_id, ca.printing_id);
           const prov = [
             ...(Array.isArray(ca.provenance) ? ca.provenance : []),
             { type: 'friend-code-swap', code: normalized, platformPair, xp: ca.xp, level: ca.level, at: nowIso },
           ];
           await client.query(
             `UPDATE game_ledger.card_assets
-             SET owner_id = $2, custody = 'owned', trade_lock_until = $3, provenance = $4::jsonb,
+             SET owner_id = $2, custody = 'owned', locked = false, for_trade = false, archived = false,
+                 trade_lock_until = $3, provenance = $4::jsonb,
                  revision = revision + 1, updated_at = pg_catalog.now()
              WHERE asset_id = $1`,
             [ca.asset_id, fc.creator_id, lockIso, JSON.stringify(prov)],
           );
+          await this._postTransferCleanupAndWishlist(client, {
+            assetId: ca.asset_id,
+            templateId: ca.template_id,
+            treatment: caPrint.treatment,
+            level: ca.level,
+            previousOwnerId: redeemerId,
+            newOwnerId: fc.creator_id,
+            nowIso,
+          });
         }
 
         await client.query(
@@ -1145,11 +1205,21 @@ export class PostgresMarketEngine {
         );
         await client.query(
           `UPDATE game_ledger.card_assets
-           SET owner_id = $2, custody = 'owned', trade_lock_until = $3, provenance = $4::jsonb,
+           SET owner_id = $2, custody = 'owned', locked = false, for_trade = false, archived = false,
+               trade_lock_until = $3, provenance = $4::jsonb,
                revision = revision + 1, updated_at = pg_catalog.now()
            WHERE asset_id = $1`,
           [asset.asset_id, want.seeker_id, this._nextLockIso(now), JSON.stringify(nextProv)],
         );
+        await this._postTransferCleanupAndWishlist(client, {
+          assetId: asset.asset_id,
+          templateId: asset.template_id,
+          treatment: print.treatment,
+          level: asset.level,
+          previousOwnerId: sellerId,
+          newOwnerId: want.seeker_id,
+          nowIso,
+        });
         await client.query(
           `UPDATE game_ledger.want_orders
            SET status = 'filled', seller_id = $2, fulfilled_asset_id = $3, filled_at = pg_catalog.now()
@@ -1746,6 +1816,424 @@ export class PostgresMarketEngine {
           };
         })
         .filter(item => (faction === 'all' || item.cardMeta.faction === faction) && (treatment === 'all' || item.card.treatment === treatment));
+    });
+  }
+
+  /** Resets previous owner's showcase/leader pointers and auto-fulfills matching auto_remove wishlists on transfer. */
+  async _postTransferCleanupAndWishlist(client, { assetId, templateId, treatment, level, previousOwnerId, newOwnerId, nowIso }) {
+    await client.query(
+      `UPDATE game_ledger.accounts
+       SET leader_asset_id = CASE WHEN leader_asset_id = $2 THEN NULL ELSE leader_asset_id END,
+           showcase_asset_ids = array_remove(showcase_asset_ids, $2),
+           updated_at = pg_catalog.now()
+       WHERE user_id = $1`,
+      [previousOwnerId, assetId],
+    );
+    const fulfilledRes = await client.query(
+      `UPDATE game_ledger.wishlists
+       SET status = 'fulfilled', fulfilled_at = $5
+       WHERE account_id = $1
+         AND status = 'active'
+         AND auto_remove = true
+         AND template_id = $2
+         AND (treatment IS NULL OR treatment = $3)
+         AND min_level <= $4
+       RETURNING linked_alert_id`,
+      [newOwnerId, templateId, treatment, level, nowIso],
+    );
+    const alertIds = fulfilledRes.rows.map(r => r.linked_alert_id).filter(Boolean);
+    if (alertIds.length) {
+      await client.query(
+        `UPDATE game_ledger.price_alerts SET status = 'cancelled' WHERE alert_id = ANY($1::text[]) AND status = 'active'`,
+        [alertIds],
+      );
+    }
+    return fulfilledRes.rowCount;
+  }
+
+  /** 5. Storage Hygiene (Lock / Trade Binder / Archive), Public Wishlist, Collector Showcase & Mutual Matchmaking. */
+  async setAssetTag({ actorId, assetId, locked, forTrade, archived }) {
+    const actor = assertUuid(actorId, 'actorId');
+    return this._withTx(async client => {
+      const aRes = await client.query(
+        `SELECT asset_id, owner_id, custody, locked, for_trade, archived
+         FROM game_ledger.card_assets WHERE asset_id = $1 FOR UPDATE`,
+        [assetId],
+      );
+      if (!aRes.rows.length || aRes.rows[0].owner_id !== actor) {
+        throw new MarketError('ASSET_NOT_OWNED', `Account ${actor} does not own ${assetId}.`, 403);
+      }
+      const cur = aRes.rows[0];
+      if (cur.custody !== 'owned') {
+        throw new MarketError('ASSET_UNAVAILABLE', `Cannot change tags while card is ${cur.custody}.`, 409);
+      }
+      if (locked === true && forTrade === true) {
+        throw new MarketError('INVALID_TAG', 'A card cannot be both locked and marked for trade.');
+      }
+      const nextLocked = locked === undefined ? cur.locked : Boolean(locked);
+      let nextForTrade = forTrade === undefined ? cur.for_trade : Boolean(forTrade);
+      let nextArchived = archived === undefined ? cur.archived : Boolean(archived);
+      if (nextLocked) {
+        nextForTrade = false;
+        nextArchived = false;
+      }
+      if (nextForTrade) {
+        const acctRes = await client.query('SELECT active_deck_asset_ids FROM game_ledger.accounts WHERE user_id = $1', [actor]);
+        if (acctRes.rows[0]?.active_deck_asset_ids?.includes(assetId)) {
+          throw new MarketError('ASSET_IN_ACTIVE_DECK', 'Remove card from active deck before placing in Trade Binder.', 409);
+        }
+        nextArchived = false;
+      }
+      await client.query(
+        `UPDATE game_ledger.card_assets
+         SET locked = $2, for_trade = $3, archived = $4, revision = revision + 1, updated_at = pg_catalog.now()
+         WHERE asset_id = $1`,
+        [assetId, nextLocked, nextForTrade, nextArchived],
+      );
+      return { assetId, locked: nextLocked, forTrade: nextForTrade, archived: nextArchived };
+    });
+  }
+
+  async setProfileShowcase({ actorId, handle, platform, leaderAssetId, showcaseAssetIds, bio }) {
+    const actor = assertUuid(actorId, 'actorId');
+    if (platform !== undefined) assertPlatform(platform);
+    return this._withTx(async client => {
+      const curRes = await client.query(
+        `SELECT handle, platform, leader_asset_id, showcase_asset_ids, bio
+         FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE`,
+        [actor],
+      );
+      if (!curRes.rows.length) throw new MarketError('UNKNOWN_ACCOUNT', `Account not initialized: ${actor}`, 404);
+      const cur = curRes.rows[0];
+
+      const nextHandle = handle === undefined ? cur.handle : String(handle ?? '').trim().slice(0, 48);
+      const nextPlatform = platform === undefined ? cur.platform : platform;
+      const nextBio = bio === undefined ? cur.bio : String(bio ?? '').trim().slice(0, 120);
+      let nextLeader = cur.leader_asset_id;
+      let nextShowcase = cur.showcase_asset_ids;
+
+      if (leaderAssetId !== undefined) {
+        if (leaderAssetId !== null) {
+          const own = await client.query('SELECT owner_id FROM game_ledger.card_assets WHERE asset_id = $1', [leaderAssetId]);
+          if (!own.rows.length || own.rows[0].owner_id !== actor) {
+            throw new MarketError('ASSET_NOT_OWNED', 'Leader portrait must be owned by account.', 403);
+          }
+        }
+        nextLeader = leaderAssetId;
+      }
+      if (showcaseAssetIds !== undefined) {
+        if (!Array.isArray(showcaseAssetIds) || showcaseAssetIds.length > MAX_SHOWCASE_CARDS) {
+          throw new MarketError('INVALID_SHOWCASE', `Showcase holds at most ${MAX_SHOWCASE_CARDS} cards.`);
+        }
+        const unique = [...new Set(showcaseAssetIds)];
+        if (unique.length) {
+          const ownRes = await client.query(
+            'SELECT asset_id FROM game_ledger.card_assets WHERE asset_id = ANY($1::text[]) AND owner_id = $2',
+            [unique, actor],
+          );
+          if (ownRes.rows.length !== unique.length) {
+            throw new MarketError('ASSET_NOT_OWNED', 'All showcase cards must be owned by account.', 403);
+          }
+        }
+        nextShowcase = unique;
+      }
+
+      await client.query(
+        `UPDATE game_ledger.accounts
+         SET handle = $2, platform = $3, leader_asset_id = $4, showcase_asset_ids = $5, bio = $6, updated_at = pg_catalog.now()
+         WHERE user_id = $1`,
+        [actor, nextHandle, nextPlatform, nextLeader, nextShowcase, nextBio],
+      );
+      return {
+        accountId: actor,
+        handle: nextHandle,
+        platform: nextPlatform,
+        leaderAssetId: nextLeader,
+        showcaseAssetIds: nextShowcase,
+        bio: nextBio,
+      };
+    });
+  }
+
+  async addWishlistItem({
+    actorId,
+    templateId,
+    treatment = null,
+    minLevel = 1,
+    featured = false,
+    autoRemove = true,
+    maxAlertPrice = null,
+    idempotencyKey,
+  }) {
+    getCard(templateId);
+    if (treatment && !['base', 'aa', 'leader', 'ink', 'treasure'].includes(treatment)) {
+      throw new MarketError('INVALID_TREATMENT', `Unknown treatment: ${treatment}`);
+    }
+    if (!Number.isInteger(minLevel) || minLevel < 1 || minLevel > 5) {
+      throw new MarketError('INVALID_LEVEL', 'minLevel must be 1..5.');
+    }
+    if (maxAlertPrice !== null && maxAlertPrice !== undefined) {
+      if (!Number.isInteger(maxAlertPrice) || maxAlertPrice < MIN_LISTING_PRICE || maxAlertPrice > MAX_LISTING_PRICE) {
+        throw new MarketError('INVALID_PRICE', `maxAlertPrice must be ${MIN_LISTING_PRICE}..${MAX_LISTING_PRICE}.`);
+      }
+    }
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'pg:addWishlist', templateId, treatment, minLevel, featured, autoRemove, maxAlertPrice },
+      async (client, accountId) => {
+        const acct = await client.query('SELECT user_id FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE', [accountId]);
+        if (!acct.rows.length) throw new MarketError('UNKNOWN_ACCOUNT', `Account not initialized: ${accountId}`, 404);
+
+        const activeRes = await client.query(
+          `SELECT wishlist_id, template_id, treatment, featured, created_at
+           FROM game_ledger.wishlists
+           WHERE account_id = $1 AND status = 'active'
+           ORDER BY created_at ASC`,
+          [accountId],
+        );
+        if (activeRes.rows.some(r => r.template_id === templateId && (r.treatment ?? null) === (treatment ?? null))) {
+          throw new MarketError('WISHLIST_DUPLICATE', 'That card & treatment is already on your wishlist.', 409);
+        }
+        if (activeRes.rows.length >= MAX_WISHLIST_ITEMS) {
+          throw new MarketError('WISHLIST_FULL', `Wishlist holds at most ${MAX_WISHLIST_ITEMS} active entries.`, 409);
+        }
+        const activeFeatured = activeRes.rows.filter(r => r.featured);
+        const shouldFeature = Boolean(featured) || activeFeatured.length < MAX_FEATURED_WISHLIST;
+        if (featured && activeFeatured.length >= MAX_FEATURED_WISHLIST) {
+          await client.query(`UPDATE game_ledger.wishlists SET featured = false WHERE wishlist_id = $1`, [
+            activeFeatured[0].wishlist_id,
+          ]);
+        }
+
+        const nowIso = this.nowFn().toISOString();
+        let linkedAlertId = null;
+        if (maxAlertPrice !== null && maxAlertPrice !== undefined) {
+          linkedAlertId = await this._nextId(client, 'alert_serial_seq', 'ms-alert');
+          await client.query(
+            `INSERT INTO game_ledger.price_alerts
+               (alert_id, account_id, template_id, treatment, min_level, max_price_coins, status, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, 'active', $7)`,
+            [linkedAlertId, accountId, templateId, treatment, minLevel, maxAlertPrice, nowIso],
+          );
+        }
+
+        const wishlistId = await this._nextId(client, 'wishlist_serial_seq', 'ms-wish');
+        await client.query(
+          `INSERT INTO game_ledger.wishlists
+             (wishlist_id, account_id, template_id, treatment, min_level, featured, auto_remove, max_alert_price, linked_alert_id, status, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active', $10)`,
+          [
+            wishlistId,
+            accountId,
+            templateId,
+            treatment,
+            minLevel,
+            shouldFeature,
+            Boolean(autoRemove),
+            maxAlertPrice ?? null,
+            linkedAlertId,
+            nowIso,
+          ],
+        );
+        return {
+          wishlistId,
+          accountId,
+          templateId,
+          treatment,
+          minLevel,
+          featured: shouldFeature,
+          autoRemove: Boolean(autoRemove),
+          maxAlertPrice: maxAlertPrice ?? null,
+          linkedAlertId,
+          status: 'active',
+          createdAt: nowIso,
+        };
+      },
+    );
+  }
+
+  async removeWishlistItem({ actorId, wishlistId, idempotencyKey }) {
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'pg:removeWishlist', wishlistId },
+      async (client, accountId) => {
+        const res = await client.query(
+          'SELECT wishlist_id, account_id, status, linked_alert_id FROM game_ledger.wishlists WHERE wishlist_id = $1 FOR UPDATE',
+          [wishlistId],
+        );
+        if (!res.rows.length) throw new MarketError('UNKNOWN_WISHLIST', `Unknown wishlist item ${wishlistId}`, 404);
+        const w = res.rows[0];
+        if (w.account_id !== accountId) throw new MarketError('FORBIDDEN', 'Only the owner may remove a wishlist item.', 403);
+        if (w.status !== 'active') throw new MarketError('WISHLIST_NOT_ACTIVE', `Wishlist item is ${w.status}.`, 409);
+
+        await client.query(`UPDATE game_ledger.wishlists SET status = 'removed' WHERE wishlist_id = $1`, [wishlistId]);
+        if (w.linked_alert_id) {
+          await client.query(
+            `UPDATE game_ledger.price_alerts SET status = 'cancelled' WHERE alert_id = $1 AND status = 'active'`,
+            [w.linked_alert_id],
+          );
+        }
+        return { wishlistId, status: 'removed' };
+      },
+    );
+  }
+
+  async getWishlist(actorId, { activeOnly = true } = {}) {
+    const accountId = assertUuid(actorId, 'actorId');
+    return this._withTx(async client => {
+      const res = await client.query(
+        `SELECT wishlist_id, account_id, template_id, treatment, min_level, featured, auto_remove, max_alert_price, linked_alert_id, status, created_at, fulfilled_at
+         FROM game_ledger.wishlists
+         WHERE account_id = $1 AND (NOT $2::boolean OR status = 'active')
+         ORDER BY featured DESC, created_at DESC`,
+        [accountId, Boolean(activeOnly)],
+      );
+      return res.rows.map(r => ({
+        wishlistId: r.wishlist_id,
+        accountId: r.account_id,
+        templateId: r.template_id,
+        treatment: r.treatment,
+        minLevel: r.min_level,
+        featured: r.featured,
+        autoRemove: r.auto_remove,
+        maxAlertPrice: r.max_alert_price === null ? null : Number(r.max_alert_price),
+        linkedAlertId: r.linked_alert_id,
+        status: r.status,
+        createdAt: r.created_at,
+        fulfilledAt: r.fulfilled_at,
+      }));
+    });
+  }
+
+  async getPublicProfile(targetAccountId, { viewerId = null } = {}) {
+    const targetId = assertUuid(targetAccountId, 'targetAccountId');
+    const viewer = viewerId ? assertUuid(viewerId, 'viewerId') : null;
+    return this._withTx(async client => {
+      const nowIso = this.nowFn().toISOString();
+      const acctRes = await client.query(
+        `SELECT user_id, handle, platform, bio, arena_points, leader_asset_id, showcase_asset_ids
+         FROM game_ledger.accounts WHERE user_id = $1`,
+        [targetId],
+      );
+      if (!acctRes.rows.length) throw new MarketError('UNKNOWN_ACCOUNT', `Unknown account: ${targetId}`, 404);
+      const acct = acctRes.rows[0];
+
+      const ownedRes = await client.query(
+        `SELECT asset_id, template_id, printing_id, custody, locked, for_trade, archived, xp, level, appearances, wins, trade_lock_until
+         FROM game_ledger.card_assets WHERE owner_id = $1`,
+        [targetId],
+      );
+      const mapAsset = r => {
+        const print = getPrintForCard(r.template_id, r.printing_id);
+        return {
+          assetId: r.asset_id,
+          templateId: r.template_id,
+          printingId: r.printing_id,
+          treatment: print.treatment,
+          custody: r.custody,
+          locked: r.locked,
+          forTrade: r.for_trade,
+          archived: r.archived,
+          xp: r.xp,
+          level: r.level,
+          appearances: r.appearances,
+          wins: r.wins,
+          tradeLockUntil: r.trade_lock_until,
+        };
+      };
+      const owned = ownedRes.rows.map(mapAsset);
+      const byId = new Map(owned.map(a => [a.assetId, a]));
+      const uniqueTemplates = new Set(owned.map(a => a.templateId));
+
+      const tradesRes = await client.query(
+        `SELECT COUNT(*)::int AS cnt FROM game_ledger.market_trade_history
+         WHERE NOT wash_flag AND (seller_id = $1 OR buyer_id = $1)`,
+        [targetId],
+      );
+      const wishRes = await client.query(
+        `SELECT wishlist_id, template_id, treatment, min_level, featured, auto_remove, max_alert_price, linked_alert_id, status
+         FROM game_ledger.wishlists
+         WHERE account_id = $1 AND status = 'active'
+         ORDER BY featured DESC, created_at DESC`,
+        [targetId],
+      );
+      const targetWishlist = wishRes.rows.map(r => ({
+        wishlistId: r.wishlist_id,
+        templateId: r.template_id,
+        treatment: r.treatment,
+        minLevel: r.min_level,
+        featured: r.featured,
+        autoRemove: r.auto_remove,
+        maxAlertPrice: r.max_alert_price === null ? null : Number(r.max_alert_price),
+        linkedAlertId: r.linked_alert_id,
+        status: r.status,
+      }));
+      const tradeBinder = owned.filter(
+        a => a.forTrade && a.custody === 'owned' && !a.locked && (!a.tradeLockUntil || Date.parse(a.tradeLockUntil) <= Date.parse(nowIso)),
+      );
+
+      let mutualMatch = null;
+      if (viewer && viewer !== targetId) {
+        const vAcctRes = await client.query('SELECT active_deck_asset_ids FROM game_ledger.accounts WHERE user_id = $1', [viewer]);
+        if (vAcctRes.rows.length) {
+          const deckSet = new Set(vAcctRes.rows[0].active_deck_asset_ids);
+          const vOwnedRes = await client.query(
+            `SELECT asset_id, template_id, printing_id, custody, locked, for_trade, archived, xp, level, appearances, wins, trade_lock_until
+             FROM game_ledger.card_assets
+             WHERE owner_id = $1 AND custody = 'owned' AND NOT locked
+               AND (trade_lock_until IS NULL OR trade_lock_until <= $2::timestamptz)`,
+            [viewer, nowIso],
+          );
+          const vTradable = vOwnedRes.rows.map(mapAsset).filter(a => !deckSet.has(a.assetId));
+          const vWishRes = await client.query(
+            `SELECT wishlist_id, template_id, treatment, min_level, featured
+             FROM game_ledger.wishlists WHERE account_id = $1 AND status = 'active'`,
+            [viewer],
+          );
+          const matchesWish = (asset, w) =>
+            asset.templateId === w.template_id && (!w.treatment || asset.treatment === w.treatment) && asset.level >= w.min_level;
+
+          const youCanOffer = [];
+          for (const w of targetWishlist) {
+            const hits = vTradable
+              .filter(a => a.templateId === w.templateId && (!w.treatment || a.treatment === w.treatment) && a.level >= w.minLevel)
+              .sort((a, b) => Number(b.forTrade) - Number(a.forTrade) || b.level - a.level);
+            if (hits.length) youCanOffer.push({ wishlistItem: w, asset: hits[0], fromTradeBinder: hits[0].forTrade });
+          }
+
+          const theyCanOffer = [];
+          for (const vw of vWishRes.rows) {
+            const hit = tradeBinder.find(a => matchesWish(a, vw));
+            if (hit) theyCanOffer.push({ wishlistItem: { wishlistId: vw.wishlist_id, templateId: vw.template_id, treatment: vw.treatment, minLevel: vw.min_level }, asset: hit, source: 'trade-binder' });
+          }
+
+          mutualMatch = {
+            youCanOffer,
+            theyCanOffer,
+            isMutual: youCanOffer.length > 0 && theyCanOffer.length > 0,
+          };
+        }
+      }
+
+      return {
+        accountId: targetId,
+        handle: acct.handle || targetId.slice(0, 8),
+        platform: acct.platform,
+        bio: acct.bio,
+        arenaPoints: acct.arena_points,
+        verifiedTrades: tradesRes.rows[0].cnt,
+        totalCards: owned.length,
+        codexCollected: uniqueTemplates.size,
+        codexTotal: CARDS.length,
+        leaderCard: acct.leader_asset_id ? byId.get(acct.leader_asset_id) ?? null : owned[0] ?? null,
+        showcaseCards: acct.showcase_asset_ids.map(id => byId.get(id)).filter(Boolean),
+        featuredWishlist: targetWishlist.filter(w => w.featured).slice(0, MAX_FEATURED_WISHLIST),
+        wishlist: targetWishlist,
+        tradeBinder,
+        mutualMatch,
+      };
     });
   }
 

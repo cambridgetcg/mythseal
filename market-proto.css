@@ -113,6 +113,265 @@
   word-break: break-all;
 }
 
+/* Level & Growth visual grammar: compact corner Lv seal + 3px bottom XP hairline + Veteran crest */
+.mini-card-wrap {
+  position: relative;
+}
+
+.card-lv-seal {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 6;
+  padding: 2px 5px;
+  border-radius: 3px;
+  border: 1px solid #d8bd8370;
+  background: #0b1913e6;
+  color: #f2dca3;
+  font-family: Georgia, serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  line-height: 1.1;
+}
+
+.card-lv-seal.is-max {
+  border-color: #f5df9c;
+  background: linear-gradient(135deg, #ebd295, #be9547);
+  color: #162218;
+  box-shadow: 0 2px 8px #0008;
+}
+
+.card-xp-hairline {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: #050c09b8;
+  overflow: hidden;
+  z-index: 6;
+}
+
+.card-xp-hairline > span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #6eb789, #f0d797);
+}
+
+.veteran-crest {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid #e4c78566;
+  background: #232a19;
+  color: #f2d99b;
+  font-size: 10px;
+}
+
+.status-chip.for-trade {
+  border-color: #7cc49688;
+  background: #142b1f;
+  color: #b7ebd0;
+}
+
+.status-chip.locked {
+  border-color: #d8bd8388;
+  background: #242112;
+  color: #f0d89a;
+}
+
+.status-chip.archived {
+  border-color: #8b9a9555;
+  background: #111917;
+  color: #a9b8b2;
+}
+
+/* Backpack toolbar & character stacks */
+.bag-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #0c1913cc;
+}
+
+.pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pill-btn {
+  padding: 6px 11px;
+  min-height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #0a1711;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pill-btn.active {
+  border-color: var(--gold);
+  background: #1f3326;
+  color: var(--paper);
+}
+
+.stack-count-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #d8bd8328;
+  border: 1px solid #d8bd8366;
+  color: var(--gold);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.print-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.archive-drawer {
+  margin-top: 18px;
+  padding: 13px 16px;
+  border: 1px dashed #8bad934a;
+  border-radius: 6px;
+  background: #09140fcc;
+}
+
+.archive-drawer summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--paper);
+  font-weight: 500;
+}
+
+/* Card Passport Valuation Strip */
+.passport-val-box {
+  margin-top: 12px;
+  padding: 11px 13px;
+  border: 1px solid #d8bd834d;
+  border-radius: 5px;
+  background: #0b1812dd;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.passport-xp-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: #07110c;
+  border: 1px solid #8bad9338;
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.passport-xp-bar > span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #74bd91, #ebd49a);
+}
+
+/* Public Trader Profile & Mutual Wishlist Matchmaking */
+.profile-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.profile-hero-card {
+  padding: 16px 18px;
+  border: 1px solid #d8bd8355;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #192d22eb, #0b1611f2);
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.profile-stats-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.profile-stats-row strong {
+  color: var(--gold);
+  font-family: Georgia, serif;
+  font-size: 15px;
+  margin-left: 3px;
+}
+
+.mutual-match-banner {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border: 1px solid #79c99688;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #163324ee, #0d2017f2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mutual-match-banner strong {
+  color: #b7f0ca;
+  font-size: 14px;
+}
+
+.showcase-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+.codex-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.codex-missing-card {
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #0a1711cc;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@media (max-width: 640px) {
+  .profile-hero-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .market-shell {
   width: min(1240px, calc(100% - 36px));
   margin: 0 auto;
