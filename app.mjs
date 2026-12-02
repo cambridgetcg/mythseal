@@ -38,6 +38,8 @@ import { wx01OddsMarkup, wx01RedeemMarkup, packReceiptMarkup } from './pack-ui.m
 import { createPackOpeningController } from './pack-opening.mjs';
 import { createPackStage, shouldHoldSealed, resolveActivePackMode } from './pack-stage.mjs';
 import { createMapTravel } from './map-piece.mjs';
+import { createMapStage } from './map-stage.mjs';
+import { loadSavedOath, saveOath, resolveChapterRoleplay, storyOathRoleplayMarkup, storyEpilogueMarkup } from './story-journey.mjs';
 import { createViewportController } from './viewport.mjs';
 import { prepareScene, preparePack, placeGuideHints, visibleGuideHints } from './scene-adapters.mjs';
 import { prepareDialog } from './scene-dialogs.mjs';
@@ -92,7 +94,8 @@ let deckDraftReady=false;
 let screen='home', filter='all', selectedNode=profile.location||NODES[0].id, trainingId=getActiveDeck(profile)?.instanceIds[0]||null;
 let questTab='daily', activityRoute='owned';
 const worldSelections=new Map(), worldScrollPositions=new Map(), worldPieces=new Map();
-let mapTravel=null;
+let mapTravel=null, mapStage=null;
+let protagonistOath=loadSavedOath(localStorage);
 let bagView={tab:'cards',layout:'groups',expandedCardId:null,printId:'all',query:'',filter:'all',faction:'all',sort:'recent',editingSlotId:profile.activeDeckId,draftInstanceIds:[],deckName:''},bagGroupReturn=null;
 let match=null, encounter=null, selected=null, pills=0, fury=false, aiMove=null, busy=false, recorded=false, revealPending=false, lastReward=null;
 // O1 (docs/GENTLE-GUARDIAN-O1.md): the style this battle plays, decided once when it starts and kept
@@ -794,6 +797,7 @@ function mountShellFrame({shellClass,headerHtml,bannerHtml,hubHtml,mainHtml,dock
   return {main:mainNodes.find(node=>node.tagName==='MAIN')||existingShell.querySelector(':scope > main'),dock:dockNode,dockMounted};
 }
 function render() {
+  mapStage?.destroy();mapStage=null;
   mapTravel?.destroy();mapTravel=null;
   const focus=captureFocus(app);
   const previousMap=app.querySelector('.world-map[data-world]');
@@ -802,7 +806,7 @@ function render() {
   if(screen==='bag'&&bagView.tab==='decks'&&!deckDraftReady)loadBagDeck(profile.activeDeckId);
   bindScreenProfile();
   const motion=pendingNavMotion||{kind:'none',direction:'none'};pendingNavMotion=null;
-  const pages={home:homeMarkup,collection:collectionMarkup,battle:()=>revealPending||match.status==='finished'?roundHoldMarkup():battleMarkup(),world:()=>worldMarkup(profile,selectedNode,{pieceId:worldPieces.get(getWorldForNode(selectedNode).id)}),market:()=>marketMarkup(profile,cardMarkup,selectedPack),arena:()=>arenaMarkup(profile),bag:()=>backpackMarkup(profile,bagView,cardMarkup,{showTabs:false}),account:()=>`<main><button class="text-button game-back" data-action="account-back">← 返回旅途</button>${accountMarkup(account.getState(),profile)}${saveToolsMarkup(saves.status())}${recoveryMarkup()}</main>`};
+  const pages={home:homeMarkup,collection:collectionMarkup,battle:()=>revealPending||match.status==='finished'?roundHoldMarkup():battleMarkup(),world:()=>worldMarkup(profile,selectedNode,{pieceId:worldPieces.get(getWorldForNode(selectedNode).id),oathId:protagonistOath}),market:()=>marketMarkup(profile,cardMarkup,selectedPack),arena:()=>arenaMarkup(profile),bag:()=>backpackMarkup(profile,bagView,cardMarkup,{showTabs:false}),account:()=>`<main><button class="text-button game-back" data-action="account-back">← 返回旅途</button>${accountMarkup(account.getState(),profile)}${saveToolsMarkup(saves.status())}${recoveryMarkup()}</main>`};
   const cardsScreen=['bag','collection'].includes(screen);
   const shellClass=`shell game-shell screen-${screen}${screen==='battle'&&isMistGate()?' is-mist-gate':''}`;
   const bannerHtml=screen==='battle'?'':screen==='home'?((profile.wx01.receipt||profile.expansion.fireMountain.run)?pendingBanner():''):pendingBanner();
@@ -825,10 +829,12 @@ function render() {
   if(currentMap){
     currentMap.parentElement.scrollLeft=worldScrollPositions.get(currentMap.dataset.world)||0;
     const worldId=currentMap.dataset.world, world=getWorldForNode(selectedNode);
+    const realmNodes=world.nodeIds.map(id=>NODES.find(node=>node.id===id));
     worldPieces.set(worldId,currentMap.querySelector('.map-piece').dataset.pieceNode);
-    mapTravel=createMapTravel({map:currentMap,nodes:world.nodeIds.map(id=>NODES.find(node=>node.id===id)),window,
-      reducedMotion:()=>experience.reducedMotion(),onStep:()=>experience.cue('step'),
-      onArrive:(id,{silent})=>{if(screen!=='world'||!currentMap.isConnected)return;selectedNode=id;worldPieces.set(worldId,id);render();if(!silent)announce(`行旅棋已落在${NODES.find(node=>node.id===id).name}。可查看此境。`);}});
+    mapStage=createMapStage({map:currentMap,nodes:realmNodes,clearedIds:profile.cleared,isUnlocked:id=>isNodeUnlocked(profile,id),sanctuaryStage,reducedMotion:()=>experience.reducedMotion(),document,window});
+    mapTravel=createMapTravel({map:currentMap,nodes:realmNodes,window,
+      reducedMotion:()=>experience.reducedMotion(),onStep:stepId=>{experience.cue('step');mapStage?.sparkPin(stepId);},
+      onArrive:(id,{silent})=>{if(screen!=='world'||!currentMap.isConnected)return;mapStage?.sparkPin(id);selectedNode=id;worldPieces.set(worldId,id);render();if(!silent)announce(`行旅棋已落在${NODES.find(node=>node.id===id).name}。可查看此境。`);}});
   }
   refreshOverlay();
   syncExperienceScene();
@@ -1032,10 +1038,11 @@ function storyArrivalMarkup(node) {
 }
 function storyResultMarkup() {
   if(encounter?.kind!=='expedition')return '';
-  const node=NODES.find(n=>n.id===encounter.nodeId);if(!node?.victory)return '';
+  const node=NODES.find(n=>n.id===encounter.nodeId);if(!node||node.id==='mist-gate')return '';
   const world=getWorldForNode(node.id),won=match.winner==='player';
   const complete=won&&world.nodeIds.every(id=>profile.cleared.includes(id));
-  return `<section class="story-result" data-world="${world.id}"><div class="eyebrow">${safe(world.name)} · ${complete?'全卷已成':won?'此章已成':'故事未完'}</div><h3>${safe(node.subtitle)}</h3><p>${safe(won?node.victory:node.defeat)}</p>${complete?'<button class="text-button" data-action="world">展開輿圖 · 尋訪另一卷 →</button>':''}</section>`;
+  const nextNode=NODES.find(item=>item.id===nextNodeInWorld(node.id))||null;
+  return storyEpilogueMarkup({node,world,won,complete,oathId:protagonistOath,nextNode});
 }
 function openActivity(preparing=false) {
   syncProfile(loadProfile());
@@ -1082,7 +1089,8 @@ function preparationContent() {
   const valid=loaner?validateDeck(loaner).valid:validateInstanceDeck(profile,deck?.instanceIds).valid;
   const cards=loaner?loaner.map(cardId=>({cardId,level:1,printId:undefined})):(deck?.instanceIds||[]).map(uid=>profile.instances.find(i=>i.uid===uid)).filter(Boolean);
   const mist=isMistGate(preparation),style=guardianStyle({encounter:preparation,played:profile.stats.played,cleared:profile.cleared});
-  return `${storyArrivalMarkup(node)||(mist?mistGateArrivalMarkup({returning:profile.cleared.includes(node.id),guardian:style}):`<div class="eyebrow">${modeName(kind)} · 出發前整備</div><h2>${safe(node?.name||modeName(kind))}</h2>`)}<p class="prep-opponent">${safe(node?.enemyName||'山海弈者')} · AI 對手<br>${style?`${mistGateRuleMarkup(style)}<br>`:''}${kind==='expedition'?'四回合 · 此張戰卡的修練加成生效':'四回合 · 使用基礎能力對弈'}</p>${node?`${mist||node.worldId!=='shanhai'?'':`<p>${safe(node.description)}</p>`}<p class="destination-rewards">勝利獎勵 · ${rewardText(node.winReward)}</p>`:''}<div class="prep-deck-heading"><h3>${safe(loaner?'借用同行牌組':deck?.name||'尚未選擇牌組')}</h3>${loaner?`<button class="text-button" data-action="travel" data-id="${node.id}">改用自家牌組 →</button>`:'<button class="text-button" data-action="prep-deck">更換／整備牌組 →</button>'}</div><div class="prep-deck-strip">${cards.map(i=>`<div>${cardMarkup(getCard(i.cardId),{printId:i.printId})}<small>Lv.${i.level}</small></div>`).join('')}</div><p class="panel-footnote">從這八張卡隨機抽四張出戰。${loaner?'借牌固定 Lv.1；戰卡不入藏，亦不獲卡牌 EXP。':kind==='practice'?'自由切磋不獲金幣或卡牌 EXP。':''}</p>${valid?'':'<p class="account-message is-error">先儲存並啟用八張不同角色、總星數不超過 25 的牌組。</p>'}<div class="modal-actions"><button class="secondary" data-action="close-modal">稍後出發</button><button class="primary" data-action="confirm-start" ${valid?'':'disabled'}>${mist?'踏上渡口':'進入對局'} →</button></div>${mist?'<button class="text-button" data-action="experience-settings">聲息與節奏 · 設定</button>':''}`;
+  const roleplay=kind==='expedition'&&node?storyOathRoleplayMarkup({node,world:getWorldForNode(node.id),oathId:protagonistOath,cleared:profile.cleared.includes(node.id)}):'';
+  return `${storyArrivalMarkup(node)||(mist?mistGateArrivalMarkup({returning:profile.cleared.includes(node.id),guardian:style}):`<div class="eyebrow">${modeName(kind)} · 出發前整備</div><h2>${safe(node?.name||modeName(kind))}</h2>`)}${roleplay}<p class="prep-opponent">${safe(node?.enemyName||'山海弈者')} · AI 對手<br>${style?`${mistGateRuleMarkup(style)}<br>`:''}${kind==='expedition'?'四回合 · 此張戰卡的修練加成生效':'四回合 · 使用基礎能力對弈'}</p>${node?`${mist||node.worldId!=='shanhai'?'':`<p>${safe(node.description)}</p>`}<p class="destination-rewards">勝利獎勵 · ${rewardText(node.winReward)}</p>`:''}<div class="prep-deck-heading"><h3>${safe(loaner?'借用同行牌組':deck?.name||'尚未選擇牌組')}</h3>${loaner?`<button class="text-button" data-action="travel" data-id="${node.id}">改用自家牌組 →</button>`:'<button class="text-button" data-action="prep-deck">更換／整備牌組 →</button>'}</div><div class="prep-deck-strip">${cards.map(i=>`<div>${cardMarkup(getCard(i.cardId),{printId:i.printId})}<small>Lv.${i.level}</small></div>`).join('')}</div><p class="panel-footnote">從這八張卡隨機抽四張出戰。${loaner?'借牌固定 Lv.1；戰卡不入藏，亦不獲卡牌 EXP。':kind==='practice'?'自由切磋不獲金幣或卡牌 EXP。':''}</p>${valid?'':'<p class="account-message is-error">先儲存並啟用八張不同角色、總星數不超過 25 的牌組。</p>'}<div class="modal-actions"><button class="secondary" data-action="close-modal">稍後出發</button><button class="primary" data-action="confirm-start" ${valid?'':'disabled'}>${mist?'踏上渡口':'進入對局'} →</button></div>${mist?'<button class="text-button" data-action="experience-settings">聲息與節奏 · 設定</button>':''}`;
 }
 function prepareEncounter(kind='practice',nodeId=null,route='owned') {
   if(economyBusy)return;
@@ -1791,6 +1799,27 @@ document.addEventListener('click', event=>{
     mapTravel?.moveTo(id);return;
   }
   if(action==='travel-loaner')return prepareEncounter('expedition',id,'loaner');
+  if(action==='story-oath'){
+    protagonistOath=saveOath(id,localStorage);
+    playTone('select');
+    const panel=overlay.querySelector('[data-story-roleplay]');
+    if(panel&&preparation?.nodeId){
+      const node=NODES.find(item=>item.id===preparation.nodeId);
+      const {oath,guardianReply}=resolveChapterRoleplay({node,world:getWorldForNode(node.id),oathId:protagonistOath,cleared:profile.cleared.includes(node.id)});
+      panel.dataset.oath=oath.id;
+      for(const btn of panel.querySelectorAll('[data-action="story-oath"]')){
+        const active=btn.dataset.id===oath.id;
+        btn.classList.toggle('is-selected',active);
+        btn.setAttribute('aria-pressed',String(active));
+      }
+      const replyEl=panel.querySelector('[data-story-reply]');
+      if(replyEl)replyEl.textContent=guardianReply;
+      const chip=app.querySelector('.story-oath-chip');
+      if(chip)chip.textContent=`心念 · ${oath.name}`;
+      announce(`此程心念已定：${oath.name}。${guardianReply}`);
+    }
+    return;
+  }
   if(action==='travel')return prepareEncounter('expedition',id);
   if(action==='ranked')return prepareEncounter('arena');
   if(action==='resume')return resumeBattle();

@@ -127,5 +127,8 @@
   "battle-stage.mjs",
   "battle-stage.css",
   "pack-stage.mjs",
-  "pack-stage.css"
+  "pack-stage.css",
+  "story-journey.mjs",
+  "map-stage.mjs",
+  "map-stage.css"
 ]
