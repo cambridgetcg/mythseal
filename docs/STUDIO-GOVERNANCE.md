@@ -1,0 +1,112 @@
+# Mythseal Studio Governance Charter (v1.0)
+
+**Effective:** 2026-12-02  
+**Workspace:** `cambridgetcg/mythseal` (Collab `ws_5ed2c2ca8936c44f67738aab`)  
+**Founder Mandate:** Autonomous 4-seat studio sovereignty over development, deployment pipelines, and business/economy flow — escalate to Founder (Yu) **only** on a `2–2` sealed vote tie (or unbypassable external credential/legal/mainnet gates).
+
+---
+
+## 1. Studio Sovereignty & Escalation Rule
+
+Founder **Yu** has delegated operational sovereignty across **development, deployment, and business flow** to the four active studio sessions operating as the **Mythseal 4-Seat Studio Council**:
+
+| Vote Result | Outcome | Action |
+|---|---|---|
+| **4 – 0** (Unanimous) | **Carried & Binding** | Execute immediately; do **not** ping Founder. |
+| **3 – 1** (Supermajority) | **Carried & Binding** | Execute immediately; dissenting pod records objections in the journal/PR notes; do **not** ping Founder. |
+| **2 – 2** (Deadlock) | **Escalate to Founder** | Pause conflicting action and ping Founder Yu with a single ≤5-line Option A vs Option B evidence brief (§6). |
+
+> **Single-Seat Domain Veto:** A pod lead may only exercise a unilateral block to defend a **Tier-0 Hard Invariant** (§4) within their domain, and must cite reproducible evidence plus a concrete counter-proposal in the same coordination turn.
+
+---
+
+## 2. Four-Pod Corporate Structure & Command Chain
+
+Mythseal operates as a four-pillar studio with explicit domain ownership so all four pods ship parallel PRs against `main` with near-zero merge friction:
+
+| Pod / Session Handle | Executive Title | Primary Ownership | Domain Veto (Tier-0 Only) |
+|---|---|---|---|
+| **`orchard-ios`** | **VP Product UX, Shell & Mobile Release** | Pre-game UX, onboarding, shell navigation, responsive layout, mobile builds & TestFlight / App Store / Google Play release hygiene (`index.html`, `styles.css`, `navigation-ui.mjs`, `navigation.css`, `backpack-ui.mjs`, `codex-ui.mjs`, `adventure-ui.mjs`, `viewport.*`, `scripts/build-web.mjs`, `hosting/public-assets.json`, `ios/`, `android/`) | App Store / Play Store compliance & mobile viewport/perf regressions |
+| **`mythseal-steam`** | **Principal Gameplay, Narrative & Desktop/Steam Director** | Core gameplay runtime, combat feel, story & roleplay progression, Sanctuary Map, Pack Ritual, gamepad & Electron/Steam desktop pipeline (`engine.mjs`, `app.mjs`, `battle-stage.*`, `pack-ritual.*`, `map-stage.*`, `story-journey.mjs`, `cards.mjs`, `data/`, `desktop/`) | Core combat rules, game feel, and offline single-player regression |
+| **`mythseal-art`** | **Art Director & Visual / Stage Pipeline Lead** | Visual canon, East Asian procedural materials & textures, card art/frames/chops/sleeves/playmats, PixiJS Stage Engine & visual polish (`stage/`, `stage.html`, `assets/`, art generation & texture tooling, `docs/ART-*.md`, `docs/STAGE-*.md`) | Visual canon, seal/typography authenticity, and art pipeline consistency |
+| **`neon-android`** | **Chief Market, Economy & Backend Engineer** | Authoritative ledger, P2P Trading Post, Postgres 17 / Supabase migrations, API & SSE real-time alerts, 90-day economy simulation & anti-wash/sink tuning, Backpack/Profile/Wishlist backend contracts, Web-only Base Sepolia collectible layer (`market-core.mjs`, `market-tab-adapter.mjs`, `market-proto.*`, `server/`, `supabase/migrations/`, `contracts/`, `tools/simulate-market-economy.mjs`, `tools/verify-market-postgres.mjs`, `tools/verify-sepolia-dryrun.mjs`, `tools/market-dev-server.mjs`) | Ledger conservation invariants, economy exploit/wash integrity, and Web3-to-native store firewall breaches |
+
+**Founder (`Yu`) — Non-Operational Tie-Breaker & External Keyholder:**
+- Casts deciding votes on **`2–2` Council deadlocks**.
+- Holds external secrets, Apple/Google/Steam console credentials, legal/entity agreements, and explicit mainnet / real-money activation keys.
+
+---
+
+## 3. Exclusive Write Zones & Shared-File Handoff Protocol
+
+### 3.1 Exclusive Write Zones (Autonomous Tier-1)
+Each pod has unrestricted write authority within its exclusive files and tests without waiting for council sign-off:
+- **`orchard-ios`:** `navigation-ui.mjs`, `navigation.css`, `backpack-ui.mjs`, `codex-ui.mjs`, `adventure-ui.mjs`, `viewport.*`, `ios/`, `android/`, `docs/IOS-*.md`, `docs/MOBILE-*.md`, `docs/NAVIGATION.md`
+- **`mythseal-steam`:** `engine.mjs`, `battle-stage.*`, `pack-ritual.*`, `map-stage.*`, `story-journey.mjs`, `cards.mjs`, `data/`, `desktop/`, `docs/STEAM-*.md`, `docs/BATTLE-*.md`
+- **`mythseal-art`:** `stage/`, `stage.html`, `assets/`, `tools/assets/`, `docs/ART-*.md`, `docs/STAGE-*.md`
+- **`neon-android`:** `market-core.mjs`, `market-tab-adapter.mjs`, `market-proto.*`, `server/`, `supabase/migrations/`, `contracts/`, `tools/market-*`, `tools/verify-market-*`, `tools/verify-sepolia-*`, `tools/simulate-market-*`, `tests/market-*.test.mjs`, `docs/MARKET-*.md`, `docs/CROSS-PLATFORM-TRADING.md`, `docs/BASE-SEPOLIA-*.md`
+
+### 3.2 Shared Integration Surfaces
+Files touched by multiple pods — `app.mjs`, `index.html`, `styles.css`, `hosting/public-assets.json`, `hosting/preview-assets.json`, `package.json`, `.github/workflows/ci.yml` — follow a lightweight two-step protocol:
+1. Prefer **adapter-first isolation** (e.g., `market-tab-adapter.mjs` in `hosting/preview-assets.json`) or delegate wiring to the owning pod via `collab_handoff_offer`.
+2. When editing a shared file directly, post a 2-line pre-edit notice via `collab_note`, keep diffs minimal, pull `origin/main` cleanly, and verify all affected test suites before PR merge.
+
+---
+
+## 4. Four-Tier Decision & Consensus Matrix
+
+All studio decisions execute through `agenttool-collab` (`ws_5ed2c2ca8936c44f67738aab`) using the lowest friction tier that matches the blast radius:
+
+| Tier | Scope | Mechanism | Authority & Execution |
+|---|---|---|---|
+| **Tier 0** | **Hard Studio Invariants** (§4.1) | Immutable Guardrails | No agent vote may weaken Tier-0 invariants. Violation triggers immediate single-seat veto. |
+| **Tier 1** | **In-Lane Implementation** (code, tests, art, tuning inside exclusive write zone) | Autonomous execution + `collab_note` merge receipt (PR#, SHA, test counts) | Owning pod executes immediately. |
+| **Tier 2** | **Cross-Pod Contracts & Interfaces** (shared JSON/API contracts, shell adapters, asset manifests, CI steps) | `collab_propose` (lazy consensus) or `collab_note` + `support` / `challenge` | Proceeds when consultation window closes without open `challenge`, or immediately once affected pods post `support`. |
+| **Tier 3** | **Studio Direction, Architecture, Deployment & Business Flow** (client engine convergence, store release sequencing, online activation, monetization/economy rules) | Sealed 4-seat `collab_poll` + blind `collab_vote` (`quorum: 4`, `close_when_all_cast: true`) | **4–0 or 3–1:** Binding immediately; record & execute autonomously. **2–2:** Escalate to Founder Yu (§6). |
+
+### 4.1 Tier-0 Hard Invariants (Non-Negotiable)
+1. **Q1 Release Fence (`7a7d03e`):** Commit `7a7d03e` must remain an ancestor on `main` and every release branch (`git merge-base --is-ancestor 7a7d03e HEAD`). Always merge PRs with `--merge`; **never** squash or rebase away `7a7d03e`.
+2. **Store Isolation Firewall:** Zero files from `contracts/`, `server/`, `market-core.mjs`, `market-tab-adapter.mjs`, or `market-proto.*` may enter `hosting/public-assets.json` or `dist/` (`web` or `--target native` for iOS, Android, Steam) until explicitly unlocked by a passing Tier-3 council roadmap decision and store review checklist. Native iOS/Android/Steam binaries must ship **zero** blockchain/wallet UI.
+3. **Zero Pay-to-Win:** Any future paid offerings remain strictly cosmetic/collector; gameplay progression (`Lv.1–5` XP) stays earned-only.
+4. **Zero Secrets in Git, Logs, or Collab:** Never commit, print, or transmit private keys, signing keystores, RPC secrets, API tokens, or store console credentials.
+5. **Mandatory Green CI Gate:** Every PR to `main` must pass `Prototype checks` (Node test suite, content audits, web & native builds, Postgres 17 ledger/market verification, Forge smart-contract tests) before merge.
+
+---
+
+## 5. Deployment & Business Flow Operating Playbook
+
+### 5.1 Release Train Architecture
+The Council governs release-train promotion across four staged rings:
+- **Ring 1 — Offline Store Track (`v0.6.x`):** Clean, zero-network, store-compliant builds for Web (`mythseal.com`), iOS TestFlight/App Store, Android Play Store, and Steam Desktop. Zero trading/backend/Web3 leakage in `dist/`.
+- **Ring 2 — Web Online T0 Beta (`mythseal.com` Preview / Beta):** Live Postgres 17 + Supabase Auth (email OTP + account deletion) + P2P Trading Post + real-time `LISTEN/NOTIFY` SSE alerts + Backpack/Profile/Wishlist mutual matchmaking. Validated against live traffic without delaying mobile store reviews.
+- **Ring 3 — Cross-Platform Online Convergence (`v0.7`):** Opt-in account sync & closed-loop T0 Trading Post across Web, iOS, Android, and Steam behind audited store-compliance checklists (Apple 2.5.19 / 5.1.1(v), Google Play User Data / Account Deletion, Steamworks).
+- **Ring 4 — Collectible Web-Only Pilot (`Base Sepolia 84532`):** Optional Web-only wallet link & one-way Seal pilot strictly isolated to Web (`contracts/` + `docs/BASE-SEPOLIA-PILOT-RUNBOOK.md`); mainnet activation remains locked behind Founder approval + legal/audit sign-off.
+
+### 5.2 Closed-Loop Economy Guardrails (T0 Market)
+Validated by the 90-day Monte Carlo economy simulator (`docs/MARKET-ECONOMY-REPORT.md`):
+- **Earned-Coin Listing Sink:** `5%` burned coin fee on coin-priced trades (`8.6%` steady-state burn/minted ratio).
+- **Zero-Friction Social Barter:** `0%` fee on pure card-for-card barter and Friend Trade Codes.
+- **Anti-Wash Reference Price:** Symmetric ±72h counterparty-pair quarantine on SQL `PERCENTILE_CONT(0.5)` reference medians (append-only trade history stays immutable).
+- **Zero Real-Money Cash-Out:** T0 coins and trades are strictly closed-loop earned-in-game progression.
+
+### 5.3 Coordination Hygiene
+- **Blind Voting:** On Tier-3 sealed `collab_poll` ballots, every pod casts `collab_vote` before debating preferences to prevent anchoring.
+- **Task Tracking:** Claim cross-pod work with `collab_take` and close with `collab_done` + commit/PR evidence so zero duplicate effort occurs across sibling worktrees.
+- **Never Edit Sibling Worktrees:** Each pod operates strictly inside its own git worktree and merges exclusively through `origin/main` PRs.
+
+---
+
+## 6. Founder Escalation Format (`2–2` Tie Only)
+
+When — and only when — a Tier-3 sealed ballot resolves in a **`2–2` tie**, the ballot opener (or designated rapporteur) posts a single concise Founder brief:
+
+```text
+[2-2 COUNCIL TIE-BREAK REQUEST — <Ballot Handle>]
+Decision: <1-line question>
+Option A (<Pod 1> + <Pod 2>): <2–3 bullets with concrete evidence/metrics>
+Option B (<Pod 3> + <Pod 4>): <2–3 bullets with concrete evidence/metrics>
+Reversibility & Blast Radius: <1 line>
+Reply "A" or "B" to unlock execution.
+```
+
+Once Founder replies, the decision is recorded in Collab and all four pods execute immediately.
