@@ -250,6 +250,8 @@ class MythsealStage {
     this.shakeMag = 0;
     this.shakeDirX = 0;
     this.shakeDirY = 0;
+    this.pillTrayPulse = 0;
+    this.chroniclerForm = this._loadChroniclerForm();
     this.displayedPlayerHp = RULES.life;
     this.displayedOpponentHp = RULES.life;
     this.displayedPlayerAtk = 0;
@@ -259,6 +261,21 @@ class MythsealStage {
     this.whisperDimmed = false;
 
     this.layout = {};
+  }
+
+  _loadChroniclerForm() {
+    try {
+      const raw = localStorage.getItem('shanhai.stage.chronicler.v1');
+      if (raw === 'lantern' || raw === 'piying' || raw === 'crane') return raw;
+    } catch {}
+    return 'lantern';
+  }
+
+  setChroniclerForm(formKey) {
+    if (formKey !== 'lantern' && formKey !== 'piying' && formKey !== 'crane') return;
+    this.chroniclerForm = formKey;
+    try { localStorage.setItem('shanhai.stage.chronicler.v1', formKey); } catch {}
+    if (this.packScene) this.packScene.syncChroniclerForm?.(formKey);
   }
 
   async boot() {
@@ -3185,44 +3202,76 @@ class MythsealStage {
     } else {
       const rulesCfg = this._getRulesConfig();
       if (rulesCfg.dripPills > 0) {
-        const pGain = Math.min(RULES.pills, nextState.player.pills + rulesCfg.dripPills) - nextState.player.pills;
+        const startPlayerPills = nextState.player.pills;
+        const pGain = Math.min(RULES.pills, startPlayerPills + rulesCfg.dripPills) - startPlayerPills;
         const oGain = Math.min(RULES.pills, nextState.opponent.pills + rulesCfg.dripPills) - nextState.opponent.pills;
-        nextState.player.pills += pGain;
-        nextState.opponent.pills += oGain;
         if (pGain > 0 || oGain > 0) {
           const cx = this.layout.cx;
           const cy = this.layout.gong.y;
           const pDest = this.pillTray.group.position;
           const oDest = this.enemyPillCrest.group.position;
-          this.audio.refundChime();
+          const en = this.locale === 'en';
+          const finalPlayerPills = startPlayerPills + pGain;
+          const finalOppPills = nextState.opponent.pills + oGain;
+          nextState.opponent.pills = finalOppPills;
+
+          // Staggered Clash Royale-style Elixir-Pop orb flight & elastic tray bounce!
           for (let k = 0; k < pGain; k++) {
-            this.vfx.flyOrb(cx - 10 + k * 20, cy, pDest.x, pDest.y, {
+            const stepNum = k;
+            this.vfx.flyOrb(cx - 12 + k * 24, cy, pDest.x, pDest.y, {
               color: this.palette.pillActiveFill,
-              size: 13,
-              duration: 0.34 + k * 0.08,
-              arc: -44 - k * 14,
+              size: 14,
+              duration: 0.30 + k * 0.14,
+              arc: -48 - k * 18,
+              onArrive: () => {
+                if (seq !== this.roundSeq) return;
+                nextState.player.pills = Math.min(finalPlayerPills, nextState.player.pills + 1);
+                this.audio.pillRampPop(stepNum);
+                this.pillTrayPulse = 1;
+                this.vfx.shockwave(pDest.x, pDest.y, {
+                  color: this.palette.pillActiveFill,
+                  maxRadius: 56 + stepNum * 14,
+                  lineWidth: 2.6,
+                  duration: 0.34,
+                });
+                this.vfx.burst(pDest.x, pDest.y, {
+                  count: 8,
+                  colors: [this.palette.pillActiveFill, 0xffe9a6, 0xffffff],
+                  speedMin: 40,
+                  speedMax: 140,
+                  sizeMin: 4,
+                  sizeMax: 9,
+                  lifeMin: 0.22,
+                  lifeMax: 0.44,
+                  gravity: 60,
+                });
+                this._updatePillTrayVisuals();
+              },
             });
           }
           for (let k = 0; k < oGain; k++) {
             this.vfx.flyOrb(cx - 10 + k * 20, cy, oDest.x, oDest.y, {
               color: 0xf2c272,
               size: 12,
-              duration: 0.34 + k * 0.08,
+              duration: 0.30 + k * 0.14,
               arc: -36 - k * 12,
             });
           }
-          this.vfx.floatingStamp(cx, cy - 58, `+${rulesCfg.dripPills} 仙丹`, {
+          this.vfx.floatingStamp(cx, cy - 58, en ? `+${rulesCfg.dripPills} Pills` : `+${rulesCfg.dripPills} 仙丹`, {
             color: this.palette.lightMode ? '#7a4a12' : '#fce39c',
             strokeColor: this.palette.lightMode ? '#f6eedc' : '#09120d',
             size: 30,
-            subtext: `漸丹補氣 · 我方 ${nextState.player.pills} 丹 / 對手 ${nextState.opponent.pills} 丹`,
-            duration: 0.78,
+            subtext: en
+              ? `Pill Ramp · You ${finalPlayerPills} / Foe ${finalOppPills}`
+              : `漸丹補氣 · 我方 ${finalPlayerPills} 丹 / 對手 ${finalOppPills} 丹`,
+            duration: 0.82,
             rise: 30,
           });
-          this.enemyPillCrest.val.text = `${nextState.opponent.pills} 丹`;
-          this._updatePillTrayVisuals();
+          this.enemyPillCrest.val.text = en ? `${finalOppPills} Pills` : `${finalOppPills} 丹`;
           await sleep(820);
           if (seq !== this.roundSeq) return;
+          nextState.player.pills = finalPlayerPills;
+          this._updatePillTrayVisuals();
         }
       }
       this._beginRound(seq);
@@ -3444,6 +3493,16 @@ class MythsealStage {
       this.gong.halo.scale.set(1 + Math.sin(this.time * 4.4) * 0.08);
     } else {
       this.gong.halo.alpha *= Math.exp(-8 * dt);
+    }
+
+    // 5b. Elastic pop-rebound on the player Pill Tray when +2 Pills land!
+    if (this.pillTrayPulse > 0.005 && this.pillTray?.group) {
+      this.pillTrayPulse *= Math.exp(-9.5 * dt);
+      const bump = 1 + Math.sin(this.pillTrayPulse * Math.PI) * 0.14;
+      this.pillTray.group.scale.set(bump);
+    } else if (this.pillTray?.group && this.pillTray.group.scale.x !== 1) {
+      this.pillTrayPulse = 0;
+      this.pillTray.group.scale.set(1);
     }
 
     // 6. Enemy hidden-pill orbiting "?" mist orbs

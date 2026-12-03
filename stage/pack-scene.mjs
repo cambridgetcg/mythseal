@@ -20,18 +20,26 @@ const PACK_H = 368;
 const TEAR_Y = -PACK_H / 2 + 54;
 
 const MODE_LABELS = {
-  ordinary: { title: '西行啟封', color: '#f5de9c', glow: 0xf2d17c },
-  aa: { title: '異畫降臨 · AA', color: '#ffe58f', glow: 0xffd05c },
-  leader: { title: '領契顯威 · LAA', color: '#fff0b3', glow: 0xffde75 },
-  treasure: { title: '天工神兵 · TR', color: '#ffdf70', glow: 0xffb336 },
-  ink: { title: '墨卷傳世 · INK', color: '#ff967a', glow: 0xff5a3c },
-  god: { title: '萬象神包 · GOD PACK', color: '#ffe999', glow: 0xff6b3d },
+  ordinary: { title: '西行啟封', en: 'WESTWARD UNSEALED', color: '#f5de9c', glow: 0xf2d17c },
+  aa: { title: '異畫降臨 · AA', en: 'ALT ART · AA', color: '#ffe58f', glow: 0xffd05c },
+  leader: { title: '領契顯威 · LAA', en: 'LEADER ART · LAA', color: '#fff0b3', glow: 0xffde75 },
+  treasure: { title: '天工神兵 · TR', en: 'TREASURE · TR', color: '#ffdf70', glow: 0xffb336 },
+  ink: { title: '墨卷傳世 · INK', en: 'INK SCROLL · INK', color: '#ff967a', glow: 0xff5a3c },
+  god: { title: '萬象神包 · GOD PACK', en: 'MYTHIC GOD PACK!', color: '#ffe999', glow: 0xff6b3d },
 };
 
 const RARITY_LABELS = {
-  common: '凡品',
-  rare: '良品',
-  epic: '珍品',
+  common: { zh: '凡品', en: 'COMMON' },
+  rare: { zh: '良品', en: 'RARE' },
+  epic: { zh: '珍品', en: 'EPIC' },
+};
+
+const TREATMENT_EN = {
+  base: 'BASE',
+  aa: 'ALT ART',
+  leader: 'LEADER ART',
+  treasure: 'TREASURE',
+  ink: 'INK SCROLL',
 };
 
 let packSheenTex = null;
@@ -82,6 +90,8 @@ export class PackOpeningScene {
     this.packTiltY = 0;
     this.packAlpha = 1;
     this.forceGodNext = false;
+    this.basePackScale = 1;
+    this.chroniclerForm = stage.chroniclerForm || 'lantern';
 
     this._buildPackVisual();
     this._buildControls();
@@ -177,7 +187,8 @@ export class PackOpeningScene {
       .stroke({ width: 2.2, color: 0xf5dfaa, alpha: 0.22, cap: 'round' });
     this.packEmblem.addChild(embBg);
 
-    // Embossed 24k Gold-Foil & Paper-Cut Chronicler Silhouette (matches World Map navigator!)
+    // ══ FORM 1 CREST: Embossed 24k Gold-Foil Lantern-Bearing Chronicler ══
+    this.packHeroLantern = new PIXI.Container();
     const heroG = new PIXI.Graphics();
     // Diagonal Blank Scroll (萬象無字卷) behind shoulder
     heroG.moveTo(-22, 16).lineTo(14, -22).stroke({ width: 7, color: 0xf3e4be, cap: 'round' });
@@ -209,7 +220,7 @@ export class PackOpeningScene {
     // Curved bamboo lantern staff
     heroG.moveTo(8, 2).quadraticCurveTo(26, -18, 34, -10)
       .stroke({ width: 2.2, color: 0xd9ad5c, cap: 'round' });
-    this.packEmblem.addChild(heroG);
+    this.packHeroLantern.addChild(heroG);
 
     // Live breathing Paper Lantern suspended from the Chronicler's staff on the pack!
     this.packLantern = new PIXI.Container();
@@ -227,7 +238,65 @@ export class PackOpeningScene {
     plG.roundRect(-4, 21, 8, 2.2, 1).fill({ color: 0x3b2412 });
     plG.moveTo(0, 23).lineTo(0, 31).stroke({ width: 1.8, color: 0xd93a26, cap: 'round' });
     this.packLantern.addChild(this.packLanternGlow, plG);
-    this.packEmblem.addChild(this.packLantern);
+    this.packHeroLantern.addChild(this.packLantern);
+
+    // ══ FORM 2 CREST: Piying Shadow-Puppet Seal Artisan (皮影掌印使) ══
+    this.packHeroPiying = new PIXI.Container();
+    const pyHero = new PIXI.Graphics();
+    pyHero.moveTo(-3, -24).bezierCurveTo(-24, -46, -34, -26, -42, -10)
+      .stroke({ width: 2.4, color: 0xffcb66, alpha: 0.94, cap: 'round' });
+    pyHero.moveTo(3, -24).bezierCurveTo(22, -46, 34, -28, 42, -12)
+      .stroke({ width: 2.4, color: 0xff6b45, alpha: 0.94, cap: 'round' });
+    pyHero.poly([0, -14, 20, 8, 24, 38, 10, 42, 0, 36, -10, 42, -24, 38, -20, 8])
+      .fill({ color: 0xb8301e, alpha: 0.9 })
+      .stroke({ width: 2.2, color: 0xffe28f });
+    pyHero.poly([0, -8, 10, 10, 0, 26, -10, 10])
+      .fill({ color: 0xffb347, alpha: 0.88 })
+      .stroke({ width: 1.2, color: 0x38120a });
+    pyHero.circle(0, -18, 10).fill({ color: 0xf8e3b2 }).stroke({ width: 1.6, color: 0x38150c });
+    pyHero.poly([-11, -24, 0, -36, 11, -24, 6, -20, -6, -20])
+      .fill({ color: 0xd93a26 }).stroke({ width: 1.5, color: 0xffe49e });
+    for (const [jx, jy] of [[-10, 2], [10, 2], [0, 10], [-12, 22], [12, 22]]) {
+      pyHero.circle(jx, jy, 2.5).fill({ color: 0xfff3c4 }).stroke({ width: 0.9, color: 0x3b1b0a });
+    }
+    this.packHeroPiying.addChild(pyHero);
+    this.packPiyingSeals = [];
+    for (let i = 0; i < 2; i++) {
+      const s = new PIXI.Graphics();
+      s.circle(0, 0, 12).fill({ color: i === 0 ? 0xffc857 : 0x6de3b3, alpha: 0.3 });
+      s.roundRect(-5.5, -7, 11, 14, 2.5).fill({ color: i === 0 ? 0xd93826 : 0x1d6b52 })
+        .stroke({ width: 1.2, color: 0xffe8a3 });
+      s.circle(0, 0, 2).fill({ color: 0xfff8dc });
+      this.packHeroPiying.addChild(s);
+      this.packPiyingSeals.push(s);
+    }
+
+    // ══ FORM 3 CREST: Origami Ink-Crane Messenger (紙鳶墨鶴使) ══
+    this.packHeroCrane = new PIXI.Container();
+    this.packCraneLeft = new PIXI.Graphics();
+    this.packCraneLeft.poly([0, 4, -36, -16, -42, 6, -16, 16])
+      .fill({ color: 0xf5ecd6 }).stroke({ width: 1.8, color: 0xebca78 });
+    this.packCraneLeft.poly([-26, -11, -36, -16, -42, 6, -30, 10])
+      .fill({ color: 0x16241f });
+    this.packCraneRight = new PIXI.Graphics();
+    this.packCraneRight.poly([0, 4, 36, -16, 42, 6, 16, 16])
+      .fill({ color: 0xeee0be }).stroke({ width: 1.8, color: 0xebca78 });
+    this.packCraneRight.poly([26, -11, 36, -16, 42, 6, 30, 10])
+      .fill({ color: 0x16241f });
+    const pcBody = new PIXI.Graphics();
+    pcBody.poly([0, -10, 14, 8, 0, 26, -14, 8])
+      .fill({ color: 0xfbf4e2 }).stroke({ width: 1.8, color: 0xe6be68 });
+    pcBody.poly([3, -7, 14, -28, 28, -22, 13, -18, 9, -2])
+      .fill({ color: 0xfbf4e2 }).stroke({ width: 1.6, color: 0xe6be68 });
+    pcBody.circle(15, -25, 3.2).fill({ color: 0xd93826 });
+    pcBody.poly([-6, 12, -26, 26, -18, 36, -2, 22])
+      .fill({ color: 0x192822 }).stroke({ width: 1.4, color: 0xf2cf7e });
+    pcBody.moveTo(22, -21).quadraticCurveTo(32, -8, 27, 4)
+      .stroke({ width: 2, color: 0xd93a26, cap: 'round' });
+    this.packHeroCrane.addChild(this.packCraneLeft, this.packCraneRight, pcBody);
+
+    this.packEmblem.addChild(this.packHeroLantern, this.packHeroPiying, this.packHeroCrane);
+    this.syncChroniclerForm(this.chroniclerForm);
 
     this.packSeries = new PIXI.Text({
       text: 'WX-01 · 執卷秘匣',
@@ -481,9 +550,17 @@ export class PackOpeningScene {
     }
   }
 
+  syncChroniclerForm(formKey) {
+    this.chroniclerForm = formKey || 'lantern';
+    if (this.packHeroLantern) this.packHeroLantern.visible = this.chroniclerForm === 'lantern';
+    if (this.packHeroPiying) this.packHeroPiying.visible = this.chroniclerForm === 'piying';
+    if (this.packHeroCrane) this.packHeroCrane.visible = this.chroniclerForm === 'crane';
+  }
+
   show() {
     this.active = true;
     this.root.visible = true;
+    this.syncChroniclerForm(this.stage.chroniclerForm);
     this.relayout();
     if (this.phase === 'idle') {
       this.prepareFreshPack();
@@ -503,6 +580,7 @@ export class PackOpeningScene {
     this._paintControls();
 
     const pScale = narrow ? Math.min(0.84, w / 360) : Math.min(1.06, s * 1.04);
+    this.basePackScale = pScale;
     this.packContainer.position.set(cx, cy - (narrow ? 12 : 4));
     this.packContainer.scale.set(pScale);
 
@@ -654,17 +732,20 @@ export class PackOpeningScene {
     if (this.tearProgress - this.lastTearTick >= 0.11) {
       this.lastTearTick = this.tearProgress;
       this.stage.audio.packTearTick(this.tearProgress);
+      if (this.tearProgress >= 0.42) {
+        this.stage.audio.packChargeTick(this.tearProgress);
+      }
       const sx = globalX ?? (this.packContainer.x - PACK_W * 0.45 + PACK_W * 0.9 * this.tearProgress);
       const sy = globalY ?? (this.packContainer.y + TEAR_Y * this.packContainer.scale.y);
       this.stage.vfx.burst(sx, sy, {
-        count: 5,
-        colors: [0xffe799, 0xff9e4d, 0xffffff],
-        speedMin: 40,
-        speedMax: 160,
+        count: Math.round(5 + this.tearProgress * 6),
+        colors: this.forceGodNext ? [0xffe799, 0xff5a3c, 0xffffff] : [0xffe799, 0xff9e4d, 0xffffff],
+        speedMin: 48,
+        speedMax: 160 + this.tearProgress * 120,
         sizeMin: 4,
-        sizeMax: 9,
+        sizeMax: 9 + this.tearProgress * 4,
         lifeMin: 0.16,
-        lifeMax: 0.34,
+        lifeMax: 0.38,
         gravity: 140,
       });
     }
@@ -730,6 +811,14 @@ export class PackOpeningScene {
       lineWidth: isMythic ? 6 : 4,
       duration: isMythic ? 0.68 : 0.48,
     });
+    // Supercell Starr-Drop / Magical Chest radiant sunburst on pack unseal!
+    this.stage.vfx.sunburst(px, py + TEAR_Y * 0.3, {
+      color: modeMeta.glow,
+      rays: isMythic ? 16 : (isSpecial ? 12 : 8),
+      maxRadius: isMythic ? 360 : (isSpecial ? 245 : 165),
+      duration: isMythic ? 0.92 : (isSpecial ? 0.68 : 0.48),
+      spin: isMythic ? 1.15 : 0.72,
+    });
     this.stage.vfx.burst(px, py + TEAR_Y * 0.5, {
       count: isMythic ? 54 : (isSpecial ? 34 : 22),
       colors: isMythic ? [0xffe799, 0xff5a3c, 0xffffff] : [0xffe8a3, 0xffb34d, 0xffffff],
@@ -742,12 +831,15 @@ export class PackOpeningScene {
       gravity: 160,
     });
 
+    const en = this._isEn();
     if (isSpecial) {
-      this.stage.vfx.floatingStamp(px, py - 88, modeMeta.title, {
+      this.stage.vfx.floatingStamp(px, py - 88, en ? modeMeta.en : modeMeta.title, {
         color: modeMeta.color,
         strokeColor: '#1f0804',
-        size: isMythic ? 38 : 30,
-        subtext: pack.forced ? '第 12 抽保底觸發！' : '點擊或滑過卡牌逐張揭曉',
+        size: isMythic ? (en ? 32 : 38) : (en ? 26 : 30),
+        subtext: pack.forced
+          ? (en ? '12-Pack Special Pity Triggered!' : '第 12 抽保底觸發！')
+          : (en ? 'Tap each card to unveil' : '點擊或滑過卡牌逐張揭曉'),
         duration: 1.4,
         rise: 28,
       });
@@ -812,7 +904,7 @@ export class PackOpeningScene {
     });
 
     this.phase = 'revealing';
-    this.primaryBtn.txt.text = '一鍵全翻 (Space)';
+    this.primaryBtn.txt.text = this._isEn() ? 'Flip All Cards (Space)' : '一鍵全翻 (Space)';
     this._positionRevealedCards();
     this.stage._announce('卡包已啟封，請點擊或按 1 至 3 鍵逐張翻開三張戰卡。');
   }
@@ -839,6 +931,13 @@ export class PackOpeningScene {
         if (isMythic) {
           this.stage.hitstop = 0.06;
           this.stage.shakeMag = Math.max(this.stage.shakeMag, 18);
+          this.stage.vfx.sunburst(cx, cy, {
+            color: treatment === 'ink' ? 0xff623b : 0xffd25c,
+            rays: 14,
+            maxRadius: 270,
+            duration: 0.86,
+            spin: 1.1,
+          });
           this.stage.vfx.shockwave(cx, cy, { color: treatment === 'ink' ? 0xff5a3c : 0xffd25c, maxRadius: 240, lineWidth: 5, duration: 0.56 });
           this.stage.vfx.inkSplatter(cx, cy, 18);
           this.stage.vfx.burst(cx, cy, {
@@ -854,6 +953,13 @@ export class PackOpeningScene {
           });
         } else if (isSpecial) {
           this.stage.shakeMag = Math.max(this.stage.shakeMag, 9);
+          this.stage.vfx.sunburst(cx, cy, {
+            color: 0xffe184,
+            rays: 10,
+            maxRadius: 195,
+            duration: 0.68,
+            spin: 0.85,
+          });
           this.stage.vfx.shockwave(cx, cy, { color: 0xf7df8d, maxRadius: 185, lineWidth: 3.5, duration: 0.46 });
           this.stage.vfx.burst(cx, cy, {
             count: 22,
@@ -870,13 +976,17 @@ export class PackOpeningScene {
           this.stage.vfx.shockwave(cx, cy, { color: 0xe6d39c, maxRadius: 120, lineWidth: 2, duration: 0.36 });
         }
 
+        const en = this._isEn();
         const treat = PRINT_TREATMENTS[treatment];
-        const tag = isSpecial ? `${treat.name} ${treat.code}` : RARITY_LABELS[entry.rarity] || '本畫';
+        const rarityMeta = RARITY_LABELS[entry.rarity] || { zh: '本畫', en: 'BASE' };
+        const tag = isSpecial
+          ? (en ? `${TREATMENT_EN[treatment] || treat.code} · ${treat.code}` : `${treat.name} ${treat.code}`)
+          : (en ? rarityMeta.en : rarityMeta.zh);
         this.stage.vfx.floatingStamp(cx, cy - 122, isSpecial ? tag : (isNew ? 'NEW!' : tag), {
           color: isMythic ? '#ffdf78' : (isSpecial ? '#fff0ad' : '#f2e4c2'),
           strokeColor: '#1a0a05',
-          size: isMythic ? 30 : (isSpecial ? 24 : 18),
-          subtext: isNew ? `新收藏 · ${entity.card.name}` : entity.card.name,
+          size: isMythic ? (en ? 24 : 30) : (isSpecial ? (en ? 20 : 24) : 18),
+          subtext: isNew ? (en ? `NEW · ${entity.card.name}` : `新收藏 · ${entity.card.name}`) : entity.card.name,
           duration: isSpecial ? 1.35 : 0.9,
           rise: 26,
         });
@@ -932,27 +1042,58 @@ export class PackOpeningScene {
       this._advanceTear(this.tearProgress + dt * 2.9);
     }
 
-    // Animate sealed / tearing booster pack
+    // Animate sealed / tearing booster pack with Supercell escalating strain & tension wobble!
     if (this.packContainer.visible) {
       const floatY = (this.phase === 'sealed' || this.phase === 'tearing') ? Math.sin(time * 2.1) * 5.5 : 0;
+      const basePosX = this.stage.layout.cx;
       const basePosY = this.stage.layout.cy - (this.stage.layout.narrow ? 12 : 4);
-      this.packContainer.y = basePosY + floatY;
-      this.packContainer.rotation += (this.packTiltX * 0.09 - this.packContainer.rotation) * (1 - Math.exp(-10 * dt));
+      const strain = this.phase === 'tearing' ? this.tearProgress : 0;
+      const jitterAmp = strain * strain * 5.5;
+      const jitterX = jitterAmp > 0 ? Math.sin(time * 74) * jitterAmp : 0;
+      const jitterY = jitterAmp > 0 ? Math.cos(time * 68) * jitterAmp * 0.65 : 0;
+      this.packContainer.x = basePosX + jitterX;
+      this.packContainer.y = basePosY + floatY + jitterY;
+
+      // Chunky Supercell squash-strain as the seal pulls open!
+      const sx = this.basePackScale * (1 + strain * 0.065);
+      const sy = this.basePackScale * (1 - strain * 0.045);
+      this.packContainer.scale.set(sx, sy);
+
+      this.packContainer.rotation += (this.packTiltX * 0.09 + strain * 0.04 - this.packContainer.rotation) * (1 - Math.exp(-10 * dt));
       this.packBody.skew.x += (this.packTiltX * 0.045 - this.packBody.skew.x) * (1 - Math.exp(-10 * dt));
       this.packSheen.position.set(
         (Math.sin(time * 1.05) * 0.5 + this.packTiltX * 0.85) * PACK_W * 0.65,
         Math.sin(time * 0.8) * 40,
       );
 
-      // Subtle Chronicler emblem parallax + breathing Paper Lantern flame on the pack!
+      // Escalating aura heat as tear builds!
+      if (this.packAura) {
+        this.packAura.tint = this.forceGodNext ? 0xff6b3d : 0xf2c86b;
+        this.packAura.alpha = 0.16 + Math.sin(time * 3.2) * 0.04 + strain * 0.45;
+        this.packAura.scale.set(1 + strain * 0.14);
+      }
+
+      // Subtle Chronicler emblem parallax + live Form animations inside the pack medallion!
       if (this.packEmblem) {
         this.packEmblem.x += (this.packTiltX * 4.5 - this.packEmblem.x) * (1 - Math.exp(-8 * dt));
         this.packEmblem.y += (10 + this.packTiltY * 3.5 - this.packEmblem.y) * (1 - Math.exp(-8 * dt));
       }
-      if (this.packLantern) {
-        this.packLantern.rotation = Math.sin(time * 2.5) * 0.08 - this.packTiltX * 0.18;
-        this.packLanternGlow.scale.set(0.92 + Math.sin(time * 4.8) * 0.12 + this.tearProgress * 0.35);
-        this.packLanternGlow.alpha = 0.42 + Math.sin(time * 4.8) * 0.1 + this.tearProgress * 0.35;
+      if (this.packLantern && this.packHeroLantern?.visible) {
+        this.packLantern.rotation = Math.sin(time * 2.5) * 0.08 - this.packTiltX * 0.18 + strain * Math.sin(time * 40) * 0.16;
+        this.packLanternGlow.scale.set(0.92 + Math.sin(time * 4.8) * 0.12 + strain * 0.45);
+        this.packLanternGlow.alpha = 0.42 + Math.sin(time * 4.8) * 0.1 + strain * 0.4;
+      }
+      if (this.packPiyingSeals && this.packHeroPiying?.visible) {
+        this.packPiyingSeals.forEach((s, i) => {
+          const a = time * (2.2 + strain * 6) + i * Math.PI;
+          s.position.set(Math.cos(a) * 34, 6 + Math.sin(a) * 14);
+          s.scale.set(0.85 + Math.sin(a) * 0.18);
+        });
+      }
+      if (this.packCraneLeft && this.packCraneRight && this.packHeroCrane?.visible) {
+        const f = Math.sin(time * (3.6 + strain * 14)) * (0.14 + strain * 0.25);
+        this.packCraneLeft.rotation = f;
+        this.packCraneRight.rotation = -f;
       }
 
       // Tear guide gliding spark across ribbon

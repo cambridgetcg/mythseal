@@ -61,6 +61,7 @@ export class StageVfx {
     this.stamps = [];
     this.beams = [];
     this.sweeps = [];
+    this.sunbursts = [];
 
     this._initAmbient();
   }
@@ -209,6 +210,47 @@ export class StageVfx {
     this.rings.push({ g, color, maxRadius, lineWidth, age: 0, duration });
   }
 
+  sunburst(x, y, {
+    color = 0xffe48f,
+    rays = 12,
+    maxRadius = 250,
+    duration = 0.72,
+    spin = 0.9,
+  } = {}) {
+    // Rotating Supercell-style volumetric light-beam flare for Mythic pulls & Form shifts!
+    const container = new PIXI.Container();
+    container.position.set(x, y);
+
+    const g = new PIXI.Graphics();
+    g.blendMode = 'add';
+    const step = (Math.PI * 2) / rays;
+    for (let i = 0; i < rays; i++) {
+      const a0 = i * step - step * 0.17;
+      const a1 = i * step + step * 0.17;
+      const r = i % 2 === 0 ? maxRadius : maxRadius * 0.72;
+      g.moveTo(0, 0)
+        .lineTo(Math.cos(a0) * r, Math.sin(a0) * r)
+        .lineTo(Math.cos(a1) * r, Math.sin(a1) * r)
+        .closePath()
+        .fill({ color, alpha: i % 2 === 0 ? 0.28 : 0.16 });
+    }
+    container.addChild(g);
+
+    // Soft radial core glow (zero hard-edged disc!)
+    const core = new PIXI.Sprite(getDotTexture());
+    core.anchor.set(0.5);
+    core.blendMode = 'add';
+    core.tint = color;
+    core.width = maxRadius * 0.9;
+    core.height = maxRadius * 0.9;
+    core.alpha = 0.55;
+    container.addChild(core);
+
+    container.scale.set(0.15);
+    this.fxLayer.addChild(container);
+    this.sunbursts.push({ g: container, age: 0, duration, spin });
+  }
+
   flyOrb(x0, y0, x1, y1, { color = 0x79f2be, size = 16, duration = 0.34, arc = -58, onArrive = null } = {}) {
     const sp = new PIXI.Sprite(getDotTexture());
     sp.anchor.set(0.5);
@@ -355,6 +397,22 @@ export class StageVfx {
         color: r.color,
         alpha: (1 - t) * 0.9,
       });
+    }
+
+    // 3b. Rotating radiant sunburst flares
+    for (let i = this.sunbursts.length - 1; i >= 0; i--) {
+      const sb = this.sunbursts[i];
+      sb.age += dt;
+      if (sb.age >= sb.duration) {
+        sb.g.destroy({ children: true });
+        this.sunbursts.splice(i, 1);
+        continue;
+      }
+      const t = sb.age / sb.duration;
+      const pop = t < 0.22 ? 0.15 + 1.05 * Math.sin((t / 0.22) * Math.PI * 0.5) : 1.2 - 0.18 * (t - 0.22);
+      sb.g.scale.set(pop);
+      sb.g.rotation += sb.spin * dt;
+      sb.g.alpha = t < 0.18 ? t / 0.18 : Math.pow(1 - (t - 0.18) / 0.82, 1.45);
     }
 
     // 4. Flying jade bead projectiles

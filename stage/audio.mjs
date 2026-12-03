@@ -350,6 +350,62 @@ export class StageAudio {
     this._jadeBell(now + 0.09, 1174.66, 0.105, 0.36);
   }
 
+  pillRampPop(step = 0) {
+    if (!this.unlock()) return;
+    const now = this.ctx.currentTime;
+    // Clash Royale-inspired crisp bubbly jade-elixir arrival pop!
+    const base = PENTATONIC_HZ[Math.min(PENTATONIC_HZ.length - 1, 2 + step * 2)];
+    this._tone(now, 0.095, { freq: base * 0.62, freqEnd: base * 1.12, type: 'sine', gain: 0.135, attack: 0.004 });
+    this._jadeBell(now + 0.014, base, 0.125, 0.34);
+    this._noiseBurst(now, 0.025, { freq: 3400, q: 2.8, gain: 0.04 });
+  }
+
+  pawnHop() {
+    if (!this.unlock()) return;
+    const now = this.ctx.currentTime;
+    // Supercell chunky spring-launch whoosh + wooden clack
+    this._tone(now, 0.11, { freq: 240, freqEnd: 540, type: 'triangle', gain: 0.09, attack: 0.004 });
+    this._noiseBurst(now, 0.065, { freq: 880, freqEnd: 2100, q: 1.6, gain: 0.075 });
+  }
+
+  pawnLand() {
+    if (!this.unlock()) return;
+    const now = this.ctx.currentTime;
+    // Warm carved-jade landing thump + gentle bell overtone
+    this._drumThump(now, 155, 58, 0.2, 0.11);
+    this._jadeBell(now + 0.01, 739.99, 0.065, 0.24);
+  }
+
+  pawnEmote() {
+    if (!this.unlock()) return;
+    const now = this.ctx.currentTime;
+    // Playful Brawl Stars-inspired 3-note ascending pentatonic sparkle
+    this._noiseBurst(now, 0.055, { freq: 1400, freqEnd: 2900, q: 1.9, gain: 0.06 });
+    [739.99, 880.0, 1174.66].forEach((hz, i) => {
+      this._jadeBell(now + i * 0.055, hz, 0.095, 0.34);
+    });
+  }
+
+  formShift() {
+    if (!this.unlock()) return;
+    const now = this.ctx.currentTime;
+    // Crisp parchment-fold poof + golden seal chord
+    this._noiseBurst(now, 0.14, { freq: 640, freqEnd: 2800, q: 1.2, gain: 0.11 });
+    this._drumThump(now + 0.01, 140, 62, 0.18, 0.16);
+    [587.33, 880.0, 1174.66, 1479.98].forEach((hz, i) => {
+      this._jadeBell(now + 0.025 + i * 0.042, hz, 0.09, 0.44);
+    });
+  }
+
+  packChargeTick(level = 0.5) {
+    if (!this.unlock()) return;
+    const now = this.ctx.currentTime;
+    const p = Math.max(0, Math.min(1, level));
+    const hz = 520 + p * 680;
+    this._jadeBell(now, hz, 0.08 + p * 0.05, 0.28);
+    this._tone(now, 0.08, { freq: hz * 0.5, freqEnd: hz * 0.75, type: 'triangle', gain: 0.05, attack: 0.003 });
+  }
+
   packTearTick(progress = 0.5) {
     if (!this.unlock()) return;
     const now = this.ctx.currentTime;

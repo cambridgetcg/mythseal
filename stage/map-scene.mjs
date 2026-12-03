@@ -1042,6 +1042,44 @@ function makeVignetteTexture() {
   return PIXI.Texture.from(c);
 }
 
+function makeLanternLightTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(128, 128, 6, 128, 128, 124);
+  g.addColorStop(0.0, 'rgba(255, 234, 168, 0.42)');
+  g.addColorStop(0.32, 'rgba(255, 194, 88, 0.20)');
+  g.addColorStop(0.68, 'rgba(235, 148, 52, 0.06)');
+  g.addColorStop(1.0, 'rgba(235, 148, 52, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  return PIXI.Texture.from(c);
+}
+
+function makeFireflyTexture() {
+  const c = document.createElement('canvas');
+  c.width = 24;
+  c.height = 24;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(12, 12, 1, 12, 12, 11);
+  g.addColorStop(0.0, 'rgba(255, 252, 232, 1)');
+  g.addColorStop(0.42, 'rgba(255, 212, 112, 0.65)');
+  g.addColorStop(1.0, 'rgba(255, 180, 68, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 24, 24);
+  return PIXI.Texture.from(c);
+}
+
+export const CHRONICLER_FORMS = Object.freeze([
+  { key: 'lantern', zh: '掌燈', en: 'Lantern', shortZh: '燈', titleZh: '執卷掌燈行者', titleEn: 'Lantern Chronicler', lightColor: 0xffd26e },
+  { key: 'piying', zh: '皮影', en: 'Piying', shortZh: '影', titleZh: '皮影掌印使', titleEn: 'Piying Artisan', lightColor: 0xff8a4c },
+  { key: 'crane', zh: '墨鶴', en: 'Crane', shortZh: '鶴', titleZh: '紙鳶墨鶴使', titleEn: 'Ink-Crane Envoy', lightColor: 0x9ef0d0 },
+]);
+
+const POKE_EMOTES_ZH = ['燈', '卷', '印', '緣', '行'];
+const POKE_EMOTES_EN = ['LIGHT', 'SCROLL', 'SEAL', 'FATE', 'WALK'];
+
 export class WorldMapScene {
   constructor(stage) {
     this.stage = stage;
@@ -1064,15 +1102,23 @@ export class WorldMapScene {
     this.pointerOffsetX = 0;
     this.pointerOffsetY = 0;
 
-    // Pawn parabolic hop & Piying shadow-puppet lantern physics state
+    // Pawn parabolic hop, Supercell squash-and-stretch, emote & Piying lantern physics
     this.pawnX = 0;
     this.pawnY = 0;
     this.pawnHop = null;
     this.pawnFacing = 1; // 1 right, -1 left
     this.pawnTilt = 0;
+    this.pawnLandSpring = 0;
+    this.pawnEmote = null;
+    this.pokeCount = 0;
     this.lanternAngle = 0;
     this.lanternVel = 0;
     this.lastSparkAt = 0;
+    this.lastTrailAt = 0;
+    this.trailBeads = [];
+    this.fireflies = [];
+    this.formButtons = [];
+    this.chroniclerForm = stage.chroniclerForm || 'lantern';
 
     this.nodeDisplays = [];
     this.mapRect = { x: 0, y: 0, w: 1000, h: 600 };
@@ -1107,15 +1153,55 @@ export class WorldMapScene {
     this.mapShade.anchor.set(0.5);
     this.mapInner.addChild(this.mapShade);
 
-    // 2. Branching gold-ink journey roads + dynamic node markers + carved jade pawn
+    // 1b. Real-time warm radial lantern illumination pool on the ink scroll!
+    this.lanternLight = new PIXI.Sprite(makeLanternLightTexture());
+    this.lanternLight.anchor.set(0.5);
+    this.lanternLight.blendMode = 'add';
+    this.lanternLight.width = 270;
+    this.lanternLight.height = 270;
+    this.mapInner.addChild(this.lanternLight);
+
+    // 2. Branching gold-ink journey roads + dry-brush hop trail + dynamic nodes + Habby next beacon
     this.roadGraphic = new PIXI.Graphics();
     this.mapInner.addChild(this.roadGraphic);
+
+    this.trailLayer = new PIXI.Container();
+    this.mapInner.addChild(this.trailLayer);
 
     this.nodesLayer = new PIXI.Container();
     this.mapInner.addChild(this.nodesLayer);
 
-    // Living Articulated Paper-Cut / Piying Navigator: 執卷掌燈行者 (The Lantern-Bearing Chronicler)
+    // Subtle Habby-style bobbing quest beacon above the next uncleared node
+    this.nextBeacon = new PIXI.Container();
+    const nbG = new PIXI.Graphics();
+    nbG.poly([0, 9, -6.5, -1, 0, 2, 6.5, -1]).fill({ color: 0xffdf7a })
+      .stroke({ width: 1.2, color: 0xb82e1e, alpha: 0.95 });
+    nbG.circle(0, -5, 2.5).fill({ color: 0xff5a3c });
+    this.nextBeacon.addChild(nbG);
+    this.nextBeacon.visible = false;
+    this.mapInner.addChild(this.nextBeacon);
+
+    // Living Articulated Navigator with 3 Mythseal Forms (Lantern / Piying / Ink-Crane)
     this._buildChroniclerPawn();
+
+    // Orbiting warm lantern fireflies around the Chronicler (Habby diorama cozy warmth!)
+    const ffTex = makeFireflyTexture();
+    for (let i = 0; i < 8; i++) {
+      const sp = new PIXI.Sprite(ffTex);
+      sp.anchor.set(0.5);
+      sp.blendMode = 'add';
+      const sz = 5 + (i % 3) * 2.5;
+      sp.width = sz;
+      sp.height = sz;
+      this.mapInner.addChild(sp);
+      this.fireflies.push({
+        sp,
+        radius: 26 + (i % 4) * 14,
+        speed: (i % 2 === 0 ? 1 : -1) * (0.65 + (i % 3) * 0.25),
+        phase: (i / 8) * Math.PI * 2,
+        yLift: -8 - (i % 3) * 10,
+      });
+    }
 
     // 3. Map Outer Scroll Border Frame
     this.mapBorder = new PIXI.Graphics();
@@ -1147,6 +1233,7 @@ export class WorldMapScene {
     this.uiLayer.addChild(this.headerSub);
 
     this._buildEncounterCard();
+    this._buildFormSwitcher();
     this._rebuildRealmNodes();
 
     // Pointer parallax listener
@@ -1161,6 +1248,15 @@ export class WorldMapScene {
 
   _buildChroniclerPawn() {
     this.pawn = new PIXI.Container();
+    // Interactive Brawl Stars-style tap-to-poke delight right on the navigator!
+    this.pawn.eventMode = 'static';
+    this.pawn.cursor = 'pointer';
+    this.pawn.hitArea = new PIXI.Circle(0, -14, 30);
+    this.pawn.on('pointertap', (e) => {
+      e.stopPropagation();
+      this.stage.audio.unlock();
+      this.pokeChronicler();
+    });
 
     // Soft scroll shadow & carved jade base seal
     this.pawnShadow = new PIXI.Graphics();
@@ -1176,11 +1272,13 @@ export class WorldMapScene {
 
     this.pawnBody = new PIXI.Container();
 
+    // ══ FORM 1: 執卷掌燈行者 (Lantern-Bearing Chronicler) ══
+    this.formLantern = new PIXI.Container();
+
     // 1. Crossed Blank Scroll (萬象無字卷) slung behind the Chronicler's shoulder
     const scrollG = new PIXI.Graphics();
     scrollG.moveTo(-14, -10).lineTo(9, -31).stroke({ width: 6.5, color: 0xf0e2be, cap: 'round' });
     scrollG.moveTo(-14, -10).lineTo(9, -31).stroke({ width: 1.2, color: 0x997942, alpha: 0.65 });
-    // Vermilion silk binding band + 24k gold scroll knobs (軸頭)
     scrollG.circle(-15.5, -8.5, 3).fill({ color: 0xf7d87c }).stroke({ width: 0.8, color: 0x5c3a12 });
     scrollG.circle(10.5, -32.5, 3).fill({ color: 0xf7d87c }).stroke({ width: 0.8, color: 0x5c3a12 });
     scrollG.moveTo(-4, -18).lineTo(-1, -22).stroke({ width: 3, color: 0xc93524 });
@@ -1190,16 +1288,13 @@ export class WorldMapScene {
 
     // 3. Layered Piying / Paper-Cut Ink-Lacquer Traveler Cloak (墨金披風)
     const cloakG = new PIXI.Graphics();
-    // Outer silhouette cloak
     cloakG.poly([0, -28, 12, -14, 15, 3, 7, 6, 0, 3, -7, 6, -15, 3, -11, -14])
       .fill({ color: 0x16241f, alpha: 0.98 })
       .stroke({ width: 1.6, color: 0xf2d180, alpha: 0.95 });
-    // Inner celadon-jade robe lapel & gold embroidery hem
     cloakG.poly([0, -24, 5, -10, 4, 4, -4, 4, -5, -10])
       .fill({ color: 0x265445, alpha: 0.94 });
     cloakG.moveTo(-11, 1).quadraticCurveTo(0, 5, 11, 1)
       .stroke({ width: 1.1, color: 0xf7df98, alpha: 0.72 });
-    // Cinnabar waist seal clasp (腰間朱印)
     cloakG.roundRect(-3.2, -12, 6.4, 6.4, 1.5).fill({ color: 0xd43826 })
       .stroke({ width: 0.9, color: 0xffe49e });
 
@@ -1208,7 +1303,6 @@ export class WorldMapScene {
     hatG.moveTo(-20, -25).quadraticCurveTo(0, -40, 20, -25).quadraticCurveTo(0, -21, -20, -25).closePath()
       .fill({ color: 0x2c2015, alpha: 0.98 })
       .stroke({ width: 1.7, color: 0xf7da88, alpha: 0.98 });
-    // Woven bamboo ribs
     hatG.moveTo(0, -33).lineTo(-11, -24.5)
       .moveTo(0, -33).lineTo(11, -24.5)
       .moveTo(0, -33).lineTo(0, -23.5)
@@ -1228,7 +1322,6 @@ export class WorldMapScene {
     this.lanternHalo.blendMode = 'add';
 
     const lanG = new PIXI.Graphics();
-    // Cord + wooden cap + warm rice-paper lantern body + crimson tassel
     lanG.moveTo(0, 0).lineTo(0, 4).stroke({ width: 1.1, color: 0xf2d080 });
     lanG.roundRect(-3.8, 3.5, 7.6, 2.2, 1).fill({ color: 0x3b2412 });
     lanG.roundRect(-5.2, 5.5, 10.4, 11.5, 4.5)
@@ -1239,9 +1332,254 @@ export class WorldMapScene {
     lanG.moveTo(0, 18.5).lineTo(0, 24).stroke({ width: 1.5, color: 0xd93a26, cap: 'round' });
 
     this.pawnLantern.addChild(this.lanternHalo, lanG);
-    this.pawnBody.addChild(scrollG, this.pawnRibbon, cloakG, hatG, staffG, this.pawnLantern);
+    this.formLantern.addChild(scrollG, this.pawnRibbon, cloakG, hatG, staffG, this.pawnLantern);
+
+    // ══ FORM 2: 皮影掌印使 (Piying Shadow-Puppet Seal Artisan) ══
+    this.formPiying = new PIXI.Container();
+    const pyG = new PIXI.Graphics();
+    // Sweeping twin opera-phoenix plumes (翎子)
+    pyG.moveTo(-2, -33).bezierCurveTo(-18, -48, -24, -36, -30, -24)
+      .stroke({ width: 1.7, color: 0xffc966, alpha: 0.92, cap: 'round' });
+    pyG.moveTo(2, -33).bezierCurveTo(16, -49, 25, -39, 31, -27)
+      .stroke({ width: 1.7, color: 0xff6b45, alpha: 0.92, cap: 'round' });
+    // Translucent oiled-parchment crimson & amber layered shadow-puppet robe
+    pyG.poly([0, -26, 14, -12, 17, 4, 8, 7, 0, 3, -8, 7, -17, 4, -14, -12])
+      .fill({ color: 0xb8301e, alpha: 0.88 })
+      .stroke({ width: 1.8, color: 0xffe08a, alpha: 0.98 });
+    // Paper-cut amber filigree chest cutout
+    pyG.poly([0, -22, 7, -11, 0, -1, -7, -11])
+      .fill({ color: 0xffb347, alpha: 0.86 })
+      .stroke({ width: 1, color: 0x3a120a });
+    // Carved jade opera crown & profile mask
+    pyG.circle(0, -28, 7.2).fill({ color: 0xf8e3b2, alpha: 0.96 }).stroke({ width: 1.4, color: 0x38150c });
+    pyG.poly([-8, -32, 0, -40, 8, -32, 4, -29, -4, -29])
+      .fill({ color: 0xd93a26 }).stroke({ width: 1.2, color: 0xffe49e });
+    // Authentic Piying brass articulation pin joints!
+    for (const [jx, jy] of [[-7, -16], [7, -16], [0, -11], [-9, -3], [9, -3]]) {
+      pyG.circle(jx, jy, 1.8).fill({ color: 0xfff3c4 }).stroke({ width: 0.7, color: 0x3b1b0a });
+    }
+    this.formPiying.addChild(pyG);
+
+    // Two orbiting glowing jade seal talismans around the Piying Artisan!
+    this.piyingSeals = [];
+    for (let i = 0; i < 2; i++) {
+      const seal = new PIXI.Container();
+      const sg = new PIXI.Graphics();
+      sg.circle(0, 0, 9).fill({ color: i === 0 ? 0xffc857 : 0x6de3b3, alpha: 0.28 });
+      sg.roundRect(-4.5, -5.5, 9, 11, 2)
+        .fill({ color: i === 0 ? 0xd93826 : 0x1d6b52 })
+        .stroke({ width: 1.1, color: 0xffe8a3 });
+      sg.circle(0, 0, 1.6).fill({ color: 0xfff8dc });
+      seal.addChild(sg);
+      this.formPiying.addChild(seal);
+      this.piyingSeals.push(seal);
+    }
+
+    // ══ FORM 3: 紙鳶墨鶴使 (Origami Ink-Crane Messenger) ══
+    this.formCrane = new PIXI.Container();
+    // Articulated flapping paper wings
+    this.craneLeftWing = new PIXI.Graphics();
+    this.craneLeftWing.poly([0, -16, -24, -28, -28, -14, -12, -8])
+      .fill({ color: 0xf4ead2, alpha: 0.98 })
+      .stroke({ width: 1.5, color: 0xe6be68 });
+    this.craneLeftWing.poly([-18, -25, -24, -28, -28, -14, -21, -12])
+      .fill({ color: 0x16241f, alpha: 0.94 });
+
+    this.craneRightWing = new PIXI.Graphics();
+    this.craneRightWing.poly([0, -16, 24, -28, 28, -14, 12, -8])
+      .fill({ color: 0xede0be, alpha: 0.98 })
+      .stroke({ width: 1.5, color: 0xe6be68 });
+    this.craneRightWing.poly([18, -25, 24, -28, 28, -14, 21, -12])
+      .fill({ color: 0x16241f, alpha: 0.94 });
+
+    const craneBody = new PIXI.Graphics();
+    // Faceted folded origami diamond torso & tail
+    craneBody.poly([0, -24, 10, -13, 0, -2, -10, -13])
+      .fill({ color: 0xfbf4e2, alpha: 0.99 })
+      .stroke({ width: 1.4, color: 0xd9a84e });
+    craneBody.moveTo(0, -24).lineTo(0, -2).stroke({ width: 0.9, color: 0xc29848, alpha: 0.65 });
+    // Graceful folded crane neck + beak + vermilion red-crowned crane dot (丹頂)
+    craneBody.poly([2, -22, 10, -35, 19, -31, 9, -29, 7, -18])
+      .fill({ color: 0xfbf4e2 })
+      .stroke({ width: 1.3, color: 0xe6be68 });
+    craneBody.circle(10.5, -33.5, 2.4).fill({ color: 0xd93826 });
+    // Ink-tipped origami tail plume
+    craneBody.poly([-4, -12, -17, -4, -12, 3, -2, -6])
+      .fill({ color: 0x1b2b24 })
+      .stroke({ width: 1.2, color: 0xf2cf7e });
+    // Trailing tiny vermilion message ribbon from crane beak
+    craneBody.moveTo(15, -30).quadraticCurveTo(22, -22, 19, -15)
+      .stroke({ width: 1.4, color: 0xd93a26, cap: 'round' });
+    this.formCrane.addChild(this.craneLeftWing, this.craneRightWing, craneBody);
+
+    this.pawnBody.addChild(this.formLantern, this.formPiying, this.formCrane);
     this.pawn.addChild(this.pawnShadow, this.pawnAura, this.pawnPedestal, this.pawnBody);
     this.mapInner.addChild(this.pawn);
+    this._applyChroniclerFormVisibility();
+  }
+
+  _buildFormSwitcher() {
+    this.formPill = new PIXI.Container();
+    this.uiLayer.addChild(this.formPill);
+
+    this.formPillBg = new PIXI.Graphics();
+    this.formPill.addChild(this.formPillBg);
+
+    this.formButtons = CHRONICLER_FORMS.map((form) => {
+      const btn = new PIXI.Container();
+      btn.eventMode = 'static';
+      btn.cursor = 'pointer';
+      const bg = new PIXI.Graphics();
+      const txt = new PIXI.Text({
+        text: form.zh,
+        style: { fontFamily: SERIF, fontSize: 11, fontWeight: '700', letterSpacing: 1, fill: '#f4e4bc' },
+      });
+      txt.anchor.set(0.5);
+      btn.addChild(bg, txt);
+      btn.on('pointerover', () => {
+        if (this.chroniclerForm !== form.key) btn.scale.set(1.06);
+        this.stage.audio.cardHover();
+      });
+      btn.on('pointerout', () => btn.scale.set(1.0));
+      btn.on('pointertap', (e) => {
+        e.stopPropagation();
+        this.stage.audio.unlock();
+        this.setChroniclerForm(form.key);
+      });
+      this.formPill.addChild(btn);
+      return { form, btn, bg, txt };
+    });
+  }
+
+  _applyChroniclerFormVisibility() {
+    const f = this.chroniclerForm;
+    if (this.formLantern) this.formLantern.visible = f === 'lantern';
+    if (this.formPiying) this.formPiying.visible = f === 'piying';
+    if (this.formCrane) this.formCrane.visible = f === 'crane';
+    const meta = CHRONICLER_FORMS.find((c) => c.key === f) || CHRONICLER_FORMS[0];
+    if (this.lanternLight) this.lanternLight.tint = meta.lightColor;
+  }
+
+  setChroniclerForm(formKey) {
+    if (formKey === this.chroniclerForm) {
+      this.pokeChronicler();
+      return;
+    }
+    const meta = CHRONICLER_FORMS.find((c) => c.key === formKey);
+    if (!meta) return;
+    this.chroniclerForm = formKey;
+    this.stage.setChroniclerForm?.(formKey);
+    this._applyChroniclerFormVisibility();
+    this._paintFormSwitcher();
+
+    // Supercell / Habby joyful transformation burst!
+    this.pawnLandSpring = 1.0;
+    this.pawnEmote = { age: 0, duration: 0.44 };
+    this.stage.audio.formShift();
+    const gp = this.pawn.getGlobalPosition();
+    this.stage.vfx.sunburst(gp.x, gp.y - 12, {
+      color: meta.lightColor,
+      rays: 10,
+      maxRadius: 92,
+      duration: 0.56,
+      spin: 1.4,
+    });
+    this.stage.vfx.shockwave(gp.x, gp.y - 8, {
+      color: meta.lightColor,
+      maxRadius: 74,
+      lineWidth: 2.6,
+      duration: 0.42,
+    });
+    this.stage.vfx.burst(gp.x, gp.y - 12, {
+      count: 16,
+      colors: [meta.lightColor, 0xffe9a6, 0xffffff],
+      speedMin: 48,
+      speedMax: 170,
+      sizeMin: 4,
+      sizeMax: 10,
+      lifeMin: 0.28,
+      lifeMax: 0.56,
+      gravity: 40,
+    });
+    this.stage.vfx.floatingStamp(gp.x, gp.y - 56, this._isEn() ? meta.titleEn : meta.titleZh, {
+      color: '#fff2c4',
+      strokeColor: '#1b0d06',
+      size: this._isEn() ? 15 : 17,
+      duration: 0.95,
+      rise: 24,
+    });
+  }
+
+  pokeChronicler() {
+    if (!this.active || this.diving) return;
+    this.pokeCount += 1;
+    this.pawnEmote = { age: 0, duration: 0.54 };
+    this.pawnLandSpring = 0.85;
+    this.lanternVel += this.pawnFacing * 8.5;
+    this.stage.audio.pawnEmote();
+    const meta = CHRONICLER_FORMS.find((c) => c.key === this.chroniclerForm) || CHRONICLER_FORMS[0];
+    const gp = this.pawn.getGlobalPosition();
+    this.stage.vfx.shockwave(gp.x, gp.y - 4, {
+      color: meta.lightColor,
+      maxRadius: 62,
+      lineWidth: 2.2,
+      duration: 0.38,
+    });
+    this.stage.vfx.burst(gp.x, gp.y - 18, {
+      count: 12,
+      colors: [meta.lightColor, 0xfff2c2, 0xff7b4d],
+      speedMin: 45,
+      speedMax: 145,
+      sizeMin: 3.5,
+      sizeMax: 8,
+      lifeMin: 0.26,
+      lifeMax: 0.52,
+      gravity: 60,
+    });
+    const list = this._isEn() ? POKE_EMOTES_EN : POKE_EMOTES_ZH;
+    const word = list[this.pokeCount % list.length];
+    this.stage.vfx.floatingStamp(gp.x, gp.y - 52, word, {
+      color: '#ffdf82',
+      strokeColor: '#1c0a04',
+      size: this._isEn() ? 15 : 22,
+      duration: 0.78,
+      rise: 28,
+    });
+  }
+
+  _paintFormSwitcher() {
+    if (!this.formPill || !this.formButtons.length) return;
+    const p = this.stage.palette;
+    const narrow = Boolean(this.stage.layout.narrow);
+    const en = this._isEn();
+    const btnW = narrow ? 32 : (en ? 62 : 52);
+    const btnH = narrow ? 24 : 26;
+    const gap = 4;
+    const pad = 4;
+    const totalW = pad * 2 + btnW * this.formButtons.length + gap * (this.formButtons.length - 1);
+    const totalH = btnH + pad * 2;
+
+    this.formPillBg.clear();
+    this.formPillBg.roundRect(-totalW, 0, totalW, totalH, 15)
+      .fill({ color: p.hudFill, alpha: 0.90 })
+      .stroke({ width: 1.3, color: p.hudBorder, alpha: p.lightMode ? 0.6 : 0.45 });
+
+    this.formButtons.forEach((item, i) => {
+      const active = item.form.key === this.chroniclerForm;
+      const cx = -totalW + pad + btnW / 2 + i * (btnW + gap);
+      const cy = totalH / 2;
+      item.btn.position.set(cx, cy);
+      item.bg.clear();
+      if (active) {
+        item.bg.roundRect(-btnW / 2, -btnH / 2, btnW, btnH, 11)
+          .fill({ color: p.gongReadyFill, alpha: 0.96 })
+          .stroke({ width: 1.1, color: p.gongReadyBorder, alpha: 0.92 });
+      }
+      item.txt.text = narrow ? item.form.shortZh : (en ? item.form.en : item.form.zh);
+      item.txt.style.fontSize = narrow ? 11 : (en ? 10.5 : 11.5);
+      item.txt.style.letterSpacing = en ? 0.3 : 1;
+      item.txt.style.fill = active ? p.gongReadyText : (p.lightMode ? '#4a3520' : '#d9caa2');
+    });
   }
 
   _isEn() {
@@ -1372,11 +1710,13 @@ export class WorldMapScene {
 
       let lastTap = 0;
       group.on('pointerover', () => {
-        group.scale.set(1.1);
+        const nd = this.nodeDisplays[idx];
+        if (nd) nd.hovered = true;
         this.stage.audio.cardHover();
       });
       group.on('pointerout', () => {
-        group.scale.set(1.0);
+        const nd = this.nodeDisplays[idx];
+        if (nd) nd.hovered = false;
       });
       group.on('pointertap', (e) => {
         e.stopPropagation();
@@ -1390,7 +1730,7 @@ export class WorldMapScene {
         lastTap = now;
       });
 
-      this.nodeDisplays.push({ enc, group, halo, ring, clearedTick, label, tag, px: 0, py: 0 });
+      this.nodeDisplays.push({ enc, group, halo, ring, clearedTick, label, tag, px: 0, py: 0, popSpring: 0, hovered: false });
     });
   }
 
@@ -1641,6 +1981,7 @@ export class WorldMapScene {
     this.encBtnSub.style.fill = p.lightMode ? '#ffe8b8' : p.gongSubText;
 
     this._drawMapBorder();
+    this._paintFormSwitcher();
   }
 
   _drawMapBorder() {
@@ -1740,6 +2081,10 @@ export class WorldMapScene {
     this.encCard.position.set(cx, h - (narrow ? 86 : 86));
     this.encCard.scale.set(cardScale);
 
+    if (this.formPill) {
+      this.formPill.position.set(mx + mw - (narrow ? 10 : 14), my + (narrow ? 10 : 14));
+    }
+
     this._paintChrome();
     this._refreshNodes();
   }
@@ -1821,14 +2166,16 @@ export class WorldMapScene {
     this.selectedIndex = clamped;
     const nd = this.nodeDisplays[clamped];
     if (nd && animatePawn) {
-      this.stage.audio.cardPickup();
+      this.stage.audio.pawnHop();
+      nd.popSpring = 0.65;
       this.pawnHop = {
         x0: this.pawnX,
         y0: this.pawnY,
         x1: nd.px,
         y1: nd.py,
         age: 0,
-        duration: 0.36,
+        duration: 0.44,
+        destIdx: clamped,
       };
     } else if (nd) {
       this.pawnX = nd.px;
@@ -1903,80 +2250,175 @@ export class WorldMapScene {
   update(dt, time) {
     if (!this.active) return;
 
-    // 1. Parabolic Chronicler hop + Piying lantern pendulum & crimson ribbon physics!
+    // 1. Supercell 3-Phase Squash-and-Stretch Hop + Anticipation + Elastic Landing + Poke Emote!
     let targetTilt = 0;
     let movePush = 0;
+    let squashX = 1;
+    let squashY = 1;
+    let hopArc = 0;
+    let hoppingAirborne = false;
+
     if (this.pawnHop) {
       const h = this.pawnHop;
       h.age += dt;
       const t = Math.min(1, h.age / h.duration);
-      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
       const dx = h.x1 - h.x0;
       if (Math.abs(dx) > 4) this.pawnFacing = dx >= 0 ? 1 : -1;
-      targetTilt = this.pawnFacing * Math.sin(t * Math.PI) * 0.22;
-      movePush = -this.pawnFacing * Math.sin(t * Math.PI) * 14;
 
-      this.pawnX = h.x0 + dx * ease;
-      this.pawnY = h.y0 + (h.y1 - h.y0) * ease;
-      const arc = Math.sin(t * Math.PI) * 38;
-      this.pawn.position.set(this.pawnX, this.pawnY);
-      this.pawnBody.position.y = -arc;
-      this.pawnPedestal.position.y = -arc * 0.16;
-      this.pawnShadow.scale.set(1 - arc * 0.008);
+      if (t < 0.14) {
+        // Phase 1: Chunky anticipation squat before takeoff!
+        const u = Math.sin((t / 0.14) * Math.PI * 0.5);
+        squashX = 1 + u * 0.24;
+        squashY = 1 - u * 0.24;
+        this.pawnBody.position.y = u * 4.5;
+        this.pawnPedestal.position.y = 0;
+        this.pawnShadow.scale.set(1 + u * 0.14, 1);
+      } else {
+        // Phase 2: Stretched parabolic leap across the ink scroll!
+        hoppingAirborne = true;
+        const f = Math.min(1, (t - 0.14) / 0.86);
+        const ease = f < 0.5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2;
+        const arcSin = Math.sin(f * Math.PI);
+        hopArc = arcSin * 44;
+        targetTilt = this.pawnFacing * arcSin * 0.26;
+        movePush = -this.pawnFacing * arcSin * 16;
 
-      // Gentle golden lantern ember sparks trailing behind the leap!
-      if (time - this.lastSparkAt > 0.075 && t < 0.9) {
-        this.lastSparkAt = time;
-        this.stage.vfx.burst(this.pawnX + this.pawnFacing * 14, this.pawnY - arc - 14, {
-          count: 2,
-          colors: [0xffe494, 0xffb347],
-          speedMin: 12,
-          speedMax: 42,
-          sizeMin: 2.5,
-          sizeMax: 5.5,
-          lifeMin: 0.28,
-          lifeMax: 0.52,
-          gravity: -18,
-        });
+        // Vertical stretch at takeoff & peak, gently readying for landing squash
+        squashX = 1 - arcSin * 0.16;
+        squashY = 1 + arcSin * 0.20;
+
+        this.pawnX = h.x0 + dx * ease;
+        this.pawnY = h.y0 + (h.y1 - h.y0) * ease;
+        this.pawn.position.set(this.pawnX, this.pawnY);
+        this.pawnBody.position.y = -hopArc;
+        this.pawnPedestal.position.y = -hopArc * 0.14;
+        this.pawnShadow.scale.set(Math.max(0.55, 1 - hopArc * 0.0085));
+
+        // Organic fading dry-brush gold-ink trail droplets behind the leap (p5.brush inspired!)
+        if (time - this.lastTrailAt > 0.032 && f < 0.92) {
+          this.lastTrailAt = time;
+          const bead = new PIXI.Graphics();
+          const rad = 2.6 + Math.random() * 3.8;
+          const isInk = Math.random() < 0.35;
+          bead.ellipse(0, 0, rad * 1.45, rad * 0.82)
+            .fill({ color: isInk ? 0x16120d : 0xf7d882, alpha: isInk ? 0.52 : 0.72 });
+          bead.position.set(this.pawnX + (Math.random() - 0.5) * 7, this.pawnY + 5 + (Math.random() - 0.5) * 5);
+          bead.rotation = Math.atan2(h.y1 - h.y0, dx) + (Math.random() - 0.5) * 0.35;
+          this.trailLayer.addChild(bead);
+          this.trailBeads.push({ g: bead, age: 0, life: 0.85 + Math.random() * 0.45 });
+        }
+
+        // Gentle lantern ember / ink-feather sparks trailing in midair!
+        if (time - this.lastSparkAt > 0.06 && f < 0.9) {
+          this.lastSparkAt = time;
+          const meta = CHRONICLER_FORMS.find((c) => c.key === this.chroniclerForm) || CHRONICLER_FORMS[0];
+          this.stage.vfx.burst(this.pawnX + this.pawnFacing * 12, this.pawnY - hopArc - 14, {
+            count: 2,
+            colors: [meta.lightColor, 0xffe494],
+            speedMin: 14,
+            speedMax: 46,
+            sizeMin: 2.5,
+            sizeMax: 5.5,
+            lifeMin: 0.26,
+            lifeMax: 0.50,
+            gravity: -16,
+          });
+        }
       }
 
       if (t >= 1) {
+        const destNode = this.nodeDisplays[h.destIdx];
         this.pawnHop = null;
+        this.pawnLandSpring = 1.0;
         this.pawnBody.position.y = 0;
         this.pawnPedestal.position.y = 0;
         this.pawnShadow.scale.set(1);
-        this.lanternVel += -this.pawnFacing * 5.2;
-        this.stage.audio.cardSnap();
-        this.stage.vfx.shockwave(this.pawnX, this.pawnY, { color: 0xf7df94, maxRadius: 58, lineWidth: 2, duration: 0.34 });
+        this.lanternVel += -this.pawnFacing * 6.8;
+        if (destNode) destNode.popSpring = 1.0;
+        this.stage.shakeMag = Math.max(this.stage.shakeMag, 3.4);
+        this.stage.shakeDirX = 0;
+        this.stage.shakeDirY = 1;
+        this.stage.audio.pawnLand();
+        const gp = this.pawn.getGlobalPosition();
+        this.stage.vfx.shockwave(gp.x, gp.y, { color: 0xf7df94, maxRadius: 64, lineWidth: 2.4, duration: 0.36 });
+        this.stage.vfx.shockwave(gp.x, gp.y, { color: 0xffffff, maxRadius: 36, lineWidth: 1.5, duration: 0.24 });
+      }
+    } else if (this.pawnEmote) {
+      // Playful Brawl Stars-inspired poke bounce-flourish!
+      const em = this.pawnEmote;
+      em.age += dt;
+      const u = Math.min(1, em.age / em.duration);
+      const jump = Math.sin(u * Math.PI);
+      hopArc = jump * 26;
+      this.pawnBody.position.y = -hopArc;
+      this.pawnPedestal.position.y = -hopArc * 0.1;
+      this.pawnShadow.scale.set(1 - jump * 0.2);
+      targetTilt = Math.sin(u * Math.PI * 2) * 0.28;
+      squashX = 1 - Math.sin(u * Math.PI) * 0.14;
+      squashY = 1 + Math.sin(u * Math.PI) * 0.18;
+      if (u >= 1) {
+        this.pawnEmote = null;
+        this.pawnBody.position.y = 0;
+        this.pawnShadow.scale.set(1);
       }
     } else {
-      this.pawnBody.position.y = -Math.abs(Math.sin(time * 2.2)) * 3.5;
+      const idleBob = Math.abs(Math.sin(time * 2.4));
+      this.pawnBody.position.y = -idleBob * (this.chroniclerForm === 'crane' ? 6.5 : 3.6);
       this.pawnPedestal.position.y = 0;
+      squashX = 1 + (1 - idleBob) * 0.035;
+      squashY = 1 - (1 - idleBob) * 0.035;
     }
 
-    // Smooth leaning + damped pendulum swing on the hanging Paper Lantern
+    // Damped elastic landing squash-rebound (Supercell chunky toy feel!)
+    if (this.pawnLandSpring > 0.005) {
+      this.pawnLandSpring *= Math.exp(-9.5 * dt);
+      const wave = Math.cos(this.pawnLandSpring * Math.PI * 2.2) * this.pawnLandSpring;
+      squashX += wave * 0.26;
+      squashY -= wave * 0.24;
+    }
+
+    // Smooth leaning + facing + squash-and-stretch application
     const k = 1 - Math.exp(-12 * dt);
     this.pawnTilt += (targetTilt - this.pawnTilt) * k;
     this.pawnBody.rotation = this.pawnTilt;
-    this.pawnBody.scale.x += (this.pawnFacing - this.pawnBody.scale.x) * (1 - Math.exp(-14 * dt));
+    const smoothFace = this.pawnBody.scale.x === 0 ? this.pawnFacing : Math.sign(this.pawnBody.scale.x);
+    const faceBlend = smoothFace + (this.pawnFacing - smoothFace) * (1 - Math.exp(-18 * dt));
+    const finalFace = Math.abs(faceBlend) < 0.15 ? this.pawnFacing : Math.sign(faceBlend);
+    this.pawnBody.scale.set(finalFace * squashX, squashY);
 
+    // Form-specific live animations (Lantern pendulum / Piying orbiting seals / Crane wingbeats!)
     const windTorque = Math.sin(time * 2.7) * 1.4 + movePush;
     this.lanternVel += (-26 * this.lanternAngle - 4.2 * this.lanternVel + windTorque) * dt;
-    this.lanternAngle = Math.max(-0.75, Math.min(0.75, this.lanternAngle + this.lanternVel * dt));
-    if (this.pawnLantern) {
+    this.lanternAngle = Math.max(-0.78, Math.min(0.78, this.lanternAngle + this.lanternVel * dt));
+    if (this.pawnLantern && this.formLantern?.visible) {
       this.pawnLantern.rotation = this.lanternAngle;
       const pulse = 0.88 + Math.sin(time * 5.2) * 0.14;
       this.lanternHalo.scale.set(pulse);
       this.lanternHalo.alpha = 0.34 + Math.sin(time * 5.2) * 0.08;
     }
+    if (this.piyingSeals && this.formPiying?.visible) {
+      const spinSpeed = (hoppingAirborne || this.pawnEmote) ? 4.8 : 2.1;
+      this.piyingSeals.forEach((seal, i) => {
+        const ang = time * spinSpeed + i * Math.PI;
+        seal.position.set(Math.cos(ang) * 23, -15 + Math.sin(ang) * 9);
+        seal.scale.set(0.86 + Math.sin(ang) * 0.18);
+      });
+    }
+    if (this.craneLeftWing && this.craneRightWing && this.formCrane?.visible) {
+      const flapRate = (hoppingAirborne || this.pawnEmote) ? 17 : 4.2;
+      const flapAmp = (hoppingAirborne || this.pawnEmote) ? 0.56 : 0.22;
+      const flap = Math.sin(time * flapRate) * flapAmp;
+      this.craneLeftWing.rotation = flap;
+      this.craneRightWing.rotation = -flap;
+    }
     if (this.pawnAura) {
-      this.pawnAura.alpha = 0.16 + Math.sin(time * 3.1) * 0.05;
+      this.pawnAura.alpha = 0.18 + Math.sin(time * 3.1) * 0.06;
     }
     // Redraw fluttering vermilion silk hat-sash (Piying wind trail)
-    if (this.pawnRibbon) {
+    if (this.pawnRibbon && this.formLantern?.visible) {
       const wave1 = Math.sin(time * 5.4) * 3.2;
       const wave2 = Math.cos(time * 4.6) * 4.4;
-      const drag = this.pawnHop ? -8 : 0;
+      const drag = hoppingAirborne ? -9 : 0;
       this.pawnRibbon.clear();
       this.pawnRibbon
         .moveTo(-6, -24)
@@ -1988,11 +2430,66 @@ export class WorldMapScene {
         .stroke({ width: 1.6, color: 0xf7b955, alpha: 0.78, cap: 'round' });
     }
 
-    // 2. Pulsing node halos
+    // 1b. Real-time warm radial lantern illumination tracking the swaying lantern tip!
+    if (this.lanternLight) {
+      const lx = this.pawnX + this.pawnFacing * (this.chroniclerForm === 'lantern' ? 20 : 0) - Math.sin(this.lanternAngle) * 14;
+      const ly = this.pawnY - hopArc - 10;
+      this.lanternLight.position.set(lx, ly);
+      const flicker = 0.94 + Math.sin(time * 5.6) * 0.06 + Math.sin(time * 13.3) * 0.025;
+      this.lanternLight.scale.set(flicker);
+      this.lanternLight.alpha = this.stage.palette.lightMode ? 0.36 : 0.78;
+    }
+
+    // 1c. Orbiting golden fireflies in the Chronicler's light halo
+    for (const ff of this.fireflies) {
+      const a = time * ff.speed + ff.phase;
+      ff.sp.position.set(
+        this.pawnX + Math.cos(a) * ff.radius,
+        this.pawnY + ff.yLift - hopArc * 0.4 + Math.sin(a * 1.6) * 10,
+      );
+      ff.sp.alpha = 0.28 + 0.55 * (0.5 + 0.5 * Math.sin(time * 3.8 + ff.phase));
+    }
+
+    // 1d. Fade dry-brush hop trail droplets smoothly into the scroll
+    for (let i = this.trailBeads.length - 1; i >= 0; i--) {
+      const b = this.trailBeads[i];
+      b.age += dt;
+      if (b.age >= b.life) {
+        b.g.destroy();
+        this.trailBeads.splice(i, 1);
+        continue;
+      }
+      const p = b.age / b.life;
+      b.g.alpha = (1 - p) * (1 - p);
+      b.g.scale.set(1 + p * 0.25);
+    }
+
+    // 2. Pulsing node halos + elastic pop springs + Habby "Next Stage" quest beacon
+    let firstUncleared = null;
     this.nodeDisplays.forEach((nd, idx) => {
       const sel = idx === this.selectedIndex;
+      if (!firstUncleared && !this.stage.clearedNodes.has(nd.enc.id)) {
+        firstUncleared = nd;
+      }
       nd.halo.scale.set(sel ? 1.04 + Math.sin(time * 4.2) * 0.16 : 0.92 + Math.sin(time * 2.2 + idx) * 0.08);
+      if (nd.popSpring > 0.005) {
+        nd.popSpring *= Math.exp(-9 * dt);
+      } else {
+        nd.popSpring = 0;
+      }
+      const baseScale = nd.hovered ? 1.1 : 1.0;
+      const springPop = Math.sin(nd.popSpring * Math.PI) * 0.26;
+      nd.group.scale.set(baseScale + springPop);
     });
+
+    if (this.nextBeacon) {
+      if (firstUncleared && firstUncleared !== this.nodeDisplays[this.selectedIndex]) {
+        this.nextBeacon.visible = true;
+        this.nextBeacon.position.set(firstUncleared.px, firstUncleared.py - 36 + Math.sin(time * 5.2) * 4.2);
+      } else {
+        this.nextBeacon.visible = false;
+      }
+    }
 
     // 3. Gentle parallax OR dramatic camera dive into battle
     if (this.diving) {
