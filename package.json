@@ -23,6 +23,7 @@
     "build": "node tools/build.mjs",
     "build:native": "node tools/build.mjs --target native",
     "deploy": "node tools/deploy.mjs",
+    "deploy:staging": "node tools/deploy.mjs --staging",
     "verify:hosting": "node tools/verify-hosting.mjs",
     "connect": "python3 tools/connect.py",
     "connections:check": "node tools/connections.mjs",

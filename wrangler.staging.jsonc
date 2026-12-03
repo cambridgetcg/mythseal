@@ -1,0 +1,32 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "mythseal-staging",
+  "main": "server/account-api.mjs",
+  "account_id": "cf4198e651bf3009877d49f688c9d88e",
+  "compatibility_date": "2026-06-16",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"],
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none"
+  },
+  "routes": [{ "pattern": "staging.mythseal.com", "custom_domain": true }],
+  "vars": {
+    "APP_ORIGIN": "https://staging.mythseal.com",
+    "SUPABASE_URL": "https://staging-unconfigured.supabase.co",
+    "OTP_ENABLED": "true",
+    "JOURNEY_V3_ENABLED": "true",
+    "JOURNEY_V2_ENABLED": "false"
+  },
+  "ratelimits": [
+    { "name": "AUTH_OTP_IP", "namespace_id": "26092111", "simple": { "limit": 5, "period": 60 } },
+    { "name": "BACKUP_RATE_LIMIT", "namespace_id": "26092112", "simple": { "limit": 10, "period": 60 } },
+    { "name": "AUTH_VERIFY_IP", "namespace_id": "26092113", "simple": { "limit": 10, "period": 60 } },
+    { "name": "ACCOUNT_SENSITIVE", "namespace_id": "26092114", "simple": { "limit": 3, "period": 60 } },
+    { "name": "PUBLIC_IP", "namespace_id": "26092115", "simple": { "limit": 20, "period": 60 } }
+  ]
+}
