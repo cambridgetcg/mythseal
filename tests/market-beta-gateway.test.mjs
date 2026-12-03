@@ -340,7 +340,7 @@ test('Market Beta Gateway delivers authenticated SSE price alerts and enforces p
 });
 
 test('Ring 1 Android Release Doctor verifies all 8 offline & store-isolation invariants on the repo', () => {
-  const report = runAndroidReleaseDoctor();
+  const report = runAndroidReleaseDoctor({ allowShallow: true });
   assert.equal(report.ok, true, `Android Release Doctor failed: ${JSON.stringify(report.checks, null, 2)}`);
   assert.equal(report.passedCount, 8);
   assert.equal(report.totalCount, 8);

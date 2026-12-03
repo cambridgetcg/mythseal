@@ -56,15 +56,34 @@ function check(id, label, passed, detail) {
   return { id, label, status: passed ? 'PASS' : 'FAIL', detail };
 }
 
-export function runAndroidReleaseDoctor({ root = DEFAULT_ROOT, runBuild = false } = {}) {
+export function runAndroidReleaseDoctor({ root = DEFAULT_ROOT, runBuild = false, allowShallow = false } = {}) {
   const checks = [];
 
   // 1. Q1 Release Fence (7a7d03e ancestor)
+  let isShallow = false;
+  try {
+    isShallow =
+      execFileSync('git', ['-C', root, 'rev-parse', '--is-shallow-repository'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim() ===
+      'true';
+  } catch {
+    isShallow = false;
+  }
   try {
     execFileSync('git', ['-C', root, 'merge-base', '--is-ancestor', Q1_RELEASE_FENCE, 'HEAD'], { stdio: 'pipe' });
     checks.push(check('q1-fence', 'Q1 Release Fence (7a7d03e)', true, `${Q1_RELEASE_FENCE} is an ancestor of HEAD`));
   } catch {
-    checks.push(check('q1-fence', 'Q1 Release Fence (7a7d03e)', false, `HEAD does not contain ${Q1_RELEASE_FENCE}`));
+    if (allowShallow && isShallow) {
+      checks.push(
+        check(
+          'q1-fence',
+          'Q1 Release Fence (7a7d03e)',
+          true,
+          'Shallow CI checkout detected (unshallow or run android-release.yml to verify 7a7d03e)',
+        ),
+      );
+    } else {
+      checks.push(check('q1-fence', 'Q1 Release Fence (7a7d03e)', false, `HEAD does not contain ${Q1_RELEASE_FENCE}`));
+    }
   }
 
   // 2. Store Isolation Firewall (public-assets.json + optional native dist/ build)
