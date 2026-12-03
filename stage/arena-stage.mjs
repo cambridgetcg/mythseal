@@ -7,7 +7,7 @@
 import * as PIXI from './vendor/pixi.min.mjs';
 import {
   RULES, FACTIONS, createMatch, chooseAIMove, previewMove, resolveRound,
-  hasFactionBonus, getBattleCard,
+  hasFactionBonus, getBattleCard, getCard,
 } from '../engine.mjs';
 import { getPrintForCard } from '../printing-catalogue.mjs';
 import { PRINT_TREATMENTS, cardPresentation } from '../card-presentation.mjs';
@@ -71,6 +71,28 @@ const MAT_STORAGE_KEY = 'mythseal-stage-mats-v1';
 const SLEEVE_STORAGE_KEY = 'mythseal-stage-sleeves-v1';
 const PULLS_STORAGE_KEY = 'mythseal-stage-pulls-v1';
 const PROGRESS_STORAGE_KEY = 'mythseal-stage-progress-v1';
+const RULES_STORAGE_KEY = 'mythseal-stage-rules-v1';
+
+const RULES_MODES = {
+  v07: {
+    key: 'v07',
+    shortLabel: '漸丹 · 五選四',
+    fullLabel: 'v0.7 漸丹五選四',
+    handSize: 5,
+    startPills: 6,
+    dripPills: 2,
+    hint: '起手 6 仙丹 · 每局 +2 丹 · 手牌五選四',
+  },
+  classic: {
+    key: 'classic',
+    shortLabel: '原規 · 12丹',
+    fullLabel: '原規 · 12 仙丹',
+    handSize: 4,
+    startPills: RULES.pills,
+    dripPills: 0,
+    hint: '起手 12 仙丹 · 四牌對決',
+  },
+};
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -103,6 +125,7 @@ class MythsealStage {
     this.coins = prog.coins;
     this.activeEncounter = null;
     this.preferredPrints = {};
+    this.rulesMode = this._loadRulesMode();
     this.mode = 'battle'; // 'map' | 'battle' | 'pack'
     this.binderTab = 'mats'; // 'mats' | 'sleeves' | 'pulls'
     this.deckSync = false;
@@ -200,6 +223,7 @@ class MythsealStage {
     this._buildTableAndHud();
     this._bindGlobalEvents();
     this._bindDomControls();
+    this._syncRulesUi();
     this._updateCoinHud();
 
     this.app.renderer.on('resize', () => this._relayout());
@@ -241,6 +265,63 @@ class MythsealStage {
   _updateCoinHud() {
     const el = document.querySelector('#stage-coins b');
     if (el) el.textContent = String(this.coins);
+  }
+
+  _loadRulesMode() {
+    try {
+      const saved = window.localStorage.getItem(RULES_STORAGE_KEY);
+      if (saved && RULES_MODES[saved]) return saved;
+    } catch {}
+    return 'v07';
+  }
+
+  _saveRulesMode() {
+    try {
+      window.localStorage.setItem(RULES_STORAGE_KEY, this.rulesMode);
+    } catch {}
+  }
+
+  _getRulesConfig() {
+    return RULES_MODES[this.rulesMode] || RULES_MODES.v07;
+  }
+
+  _syncRulesUi() {
+    const cfg = this._getRulesConfig();
+    const btn = document.getElementById('stage-rules');
+    if (btn) {
+      btn.textContent = cfg.shortLabel;
+      btn.classList.toggle('is-v07', cfg.key === 'v07');
+      btn.setAttribute('aria-pressed', String(cfg.key === 'v07'));
+      btn.title = `${cfg.fullLabel}（${cfg.hint}）· 點擊或按 V 切換`;
+    }
+    if (this.whisper && !this.whisperDimmed) {
+      this.whisper.textContent = cfg.key === 'v07'
+        ? '漸丹五選四：起手 6 丹每局 +2 · V 切換原規 · M 典藏匣'
+        : '拖曳戰卡至弈壇 · V 試玩漸丹五選四 · M 典藏匣 · C 換席';
+    }
+  }
+
+  setRulesMode(nextMode, { announce = true } = {}) {
+    const key = RULES_MODES[nextMode] ? nextMode : 'v07';
+    if (this.rulesMode === key) return;
+    this.rulesMode = key;
+    this._saveRulesMode();
+    this._syncRulesUi();
+    const cfg = this._getRulesConfig();
+    if (announce && this.layout.cx) {
+      this.vfx.floatingStamp(this.layout.cx, this.layout.h * 0.28, cfg.fullLabel, {
+        color: this.palette.lightMode ? '#3b2412' : this.palette.hudTitleFill,
+        strokeColor: this.palette.lightMode ? '#f5ecda' : '#070605',
+        size: 28,
+        subtext: cfg.hint,
+        duration: 1.25,
+        rise: 24,
+      });
+    }
+    this._announce(`已切換規則為${cfg.fullLabel}：${cfg.hint}。`);
+    if (this.mode === 'battle') {
+      this.startMatch(this.presetKey, { encounter: this.activeEncounter });
+    }
   }
 
   _loadOwnedMats() {
@@ -1431,6 +1512,12 @@ class MythsealStage {
       }
     });
 
+    document.getElementById('stage-rules')?.addEventListener('click', () => {
+      this.audio.unlock();
+      this.audio.cardSnap();
+      this.setRulesMode(this.rulesMode === 'v07' ? 'classic' : 'v07');
+    });
+
     const soundBtn = document.getElementById('stage-sound');
     soundBtn?.addEventListener('click', () => {
       const next = !this.audio.enabled;
@@ -1542,6 +1629,12 @@ class MythsealStage {
         this.applyPalette(PALETTE_ORDER[nextIdx], { announce: true, sweep: true });
         return;
       }
+      if (e.key === 'v' || e.key === 'V') {
+        this.audio.unlock();
+        this.audio.cardSnap();
+        this.setRulesMode(this.rulesMode === 'v07' ? 'classic' : 'v07');
+        return;
+      }
       if (this.inspectedCard || this.binderOpen) return;
       if (this.mode === 'pack') {
         this.packScene.handleKey(e);
@@ -1558,7 +1651,7 @@ class MythsealStage {
       }
       if (this.phase !== 'planning') return;
 
-      if (e.key >= '1' && e.key <= '4') {
+      if (e.key >= '1' && e.key <= '5') {
         const idx = Number(e.key) - 1;
         const entity = this.playerCards[idx];
         if (entity && !entity.used) {
@@ -1881,6 +1974,30 @@ class MythsealStage {
       opponentName: oppName,
       mode: 'practice',
     });
+
+    // Optional v0.7 Lab Ruleset overlay (strictly in stage harness — zero edits to engine.mjs):
+    // Start at 6 pills + 2 pills/round drip + Draw 5, Play 4 so Round 4 stays a real 2-card showdown!
+    const rulesCfg = this._getRulesConfig();
+    if (rulesCfg.handSize > this.state.player.hand.length) {
+      const pickExtra = (deck, hand) => {
+        const pool = deck.filter((id) => !hand.includes(id));
+        if (!pool.length) return null;
+        return pool[Math.floor(Math.random() * pool.length)];
+      };
+      const extraP = pickExtra(preset.playerDeck, this.state.player.hand);
+      const extraO = pickExtra(oppDeck, this.state.opponent.hand);
+      if (extraP) this.state.player.hand.push(extraP);
+      if (extraO) this.state.opponent.hand.push(extraO);
+      // Fairly recompute initial initiative from the full 5-card hand star sums
+      const starSum = (hand) => hand.reduce((sum, id) => sum + getCard(id).stars, 0);
+      const diff = starSum(this.state.player.hand) - starSum(this.state.opponent.hand);
+      this.state.initiative = diff === 0 ? (Math.random() < 0.5 ? 'player' : 'opponent') : (diff > 0 ? 'player' : 'opponent');
+    }
+    if (rulesCfg.startPills !== RULES.pills) {
+      this.state.player.pills = rulesCfg.startPills;
+      this.state.opponent.pills = rulesCfg.startPills;
+    }
+
     this.displayedPlayerHp = this.state.player.hp;
     this.displayedOpponentHp = this.state.opponent.hp;
     this.audio.setTension(false);
@@ -2035,12 +2152,16 @@ class MythsealStage {
     this._updateGongState();
     this._syncCardTargets();
 
+    const rulesCfg = this._getRulesConfig();
+    const roundSub = r === 1 && rulesCfg.key === 'v07'
+      ? `${playerLeads ? '我方先手' : '敵方先手'} · 漸丹 6+2 · 五選四`
+      : (playerLeads ? '我方先手' : '敵方先手');
     this.vfx.floatingStamp(this.layout.cx, this.layout.cy - 18, `第 ${r} 回合`, {
       color: '#f5dd9d',
       strokeColor: '#07130d',
       size: 40,
-      subtext: playerLeads ? '我方先手' : '敵方先手',
-      duration: 1.05,
+      subtext: roundSub,
+      duration: r === 1 && rulesCfg.key === 'v07' ? 1.35 : 1.05,
       rise: 24,
     });
 
@@ -2585,6 +2706,48 @@ class MythsealStage {
     if (nextState.status === 'finished') {
       this._showFinish(nextState);
     } else {
+      const rulesCfg = this._getRulesConfig();
+      if (rulesCfg.dripPills > 0) {
+        const pGain = Math.min(RULES.pills, nextState.player.pills + rulesCfg.dripPills) - nextState.player.pills;
+        const oGain = Math.min(RULES.pills, nextState.opponent.pills + rulesCfg.dripPills) - nextState.opponent.pills;
+        nextState.player.pills += pGain;
+        nextState.opponent.pills += oGain;
+        if (pGain > 0 || oGain > 0) {
+          const cx = this.layout.cx;
+          const cy = this.layout.gong.y;
+          const pDest = this.pillTray.group.position;
+          const oDest = this.enemyPillCrest.group.position;
+          this.audio.refundChime();
+          for (let k = 0; k < pGain; k++) {
+            this.vfx.flyOrb(cx - 10 + k * 20, cy, pDest.x, pDest.y, {
+              color: this.palette.pillActiveFill,
+              size: 13,
+              duration: 0.34 + k * 0.08,
+              arc: -44 - k * 14,
+            });
+          }
+          for (let k = 0; k < oGain; k++) {
+            this.vfx.flyOrb(cx - 10 + k * 20, cy, oDest.x, oDest.y, {
+              color: 0xf2c272,
+              size: 12,
+              duration: 0.34 + k * 0.08,
+              arc: -36 - k * 12,
+            });
+          }
+          this.vfx.floatingStamp(cx, cy - 58, `+${rulesCfg.dripPills} 仙丹`, {
+            color: this.palette.lightMode ? '#7a4a12' : '#fce39c',
+            strokeColor: this.palette.lightMode ? '#f6eedc' : '#09120d',
+            size: 30,
+            subtext: `漸丹補氣 · 我方 ${nextState.player.pills} 丹 / 對手 ${nextState.opponent.pills} 丹`,
+            duration: 0.78,
+            rise: 30,
+          });
+          this.enemyPillCrest.val.text = `${nextState.opponent.pills} 丹`;
+          this._updatePillTrayVisuals();
+          await sleep(820);
+          if (seq !== this.roundSeq) return;
+        }
+      }
       this._beginRound(seq);
     }
   }
@@ -2702,9 +2865,15 @@ class MythsealStage {
     if (!this.layout.w) return;
     const { cx, narrow, playerHandY, enemyHandY, playerHandScale, enemyHandScale, altarCardScale, playerAltar, opponentAltar } = this.layout;
 
-    // 1. Player fanned hand (4 cards curved smoothly; hovering spreads neighbors organically!)
+    // 1. Player fanned hand (supports 4-card Classic & 5-card v0.7 hands smoothly!)
     const hoverIdx = this.playerCards.findIndex((c) => c.hovered && !c.selected && !c.used);
-    const pStep = narrow ? Math.min(this.layout.w * 0.215, 86) : Math.min(176 * this.layout.s, 178);
+    const pCount = Math.max(1, this.playerCards.length);
+    const pMid = (pCount - 1) / 2;
+    const pFive = pCount >= 5;
+    const pBaseScale = playerHandScale * (pFive && narrow ? 0.93 : 1);
+    const pStep = narrow
+      ? (pFive ? Math.min((this.layout.w - 110) / Math.max(1, pCount - 1), 68) : Math.min(this.layout.w * 0.215, 86))
+      : (pFive ? Math.min(156 * this.layout.s, (this.layout.w - 180) / pCount, 160) : Math.min(176 * this.layout.s, 178));
     this.playerCards.forEach((c, i) => {
       if (c.dragging) return;
       if (c.selected) {
@@ -2712,34 +2881,39 @@ class MythsealStage {
         c.root.zIndex = 240;
         return;
       }
-      const offset = i - 1.5;
+      const offset = i - pMid;
       let spreadPush = 0;
       if (hoverIdx !== -1 && hoverIdx !== i) {
-        spreadPush = (i < hoverIdx ? -1 : 1) * (narrow ? 10 : 22);
+        spreadPush = (i < hoverIdx ? -1 : 1) * (narrow ? (pFive ? 8 : 10) : (pFive ? 18 : 22));
       }
       const isHover = hoverIdx === i && this.phase === 'planning';
       const x = cx + offset * pStep + spreadPush;
-      const arcY = Math.abs(offset) * Math.abs(offset) * (narrow ? 6 : 9);
+      const arcY = Math.abs(offset) * Math.abs(offset) * (narrow ? (pFive ? 4.2 : 6) : (pFive ? 7.2 : 9));
       const y = playerHandY + arcY - (isHover ? (narrow ? 28 : 44) : 0) + (c.used ? 22 : 0);
-      const rot = isHover ? 0 : offset * 0.055;
-      const scale = isHover ? playerHandScale * 1.15 : playerHandScale * (c.used ? 0.86 : 1);
+      const rot = isHover ? 0 : offset * (pFive ? 0.044 : 0.055);
+      const scale = isHover ? pBaseScale * 1.15 : pBaseScale * (c.used ? 0.86 : 1);
       c.setTarget({ x, y, scale, rot, lift: isHover ? 1.45 : (c.used ? 0 : 0.25) });
       c.root.zIndex = isHover ? 320 : 100 + i;
     });
 
     // 2. Opponent hand along top edge
-    const eStep = narrow ? Math.min(this.layout.w * 0.21, 86) : 122 * this.layout.s;
+    const eCount = Math.max(1, this.opponentCards.length);
+    const eMid = (eCount - 1) / 2;
+    const eFive = eCount >= 5;
+    const eStep = narrow
+      ? (eFive ? Math.min((this.layout.w - 92) / Math.max(1, eCount - 1), 66) : Math.min(this.layout.w * 0.21, 86))
+      : (eFive ? Math.min(112 * this.layout.s, (this.layout.w - 260) / eCount) : 122 * this.layout.s);
     this.opponentCards.forEach((c, i) => {
       if (c.announced) {
         c.setTarget({ x: opponentAltar.x, y: opponentAltar.y, scale: altarCardScale, rot: 0, lift: 0.65 });
         c.root.zIndex = 230;
         return;
       }
-      const offset = i - 1.5;
+      const offset = i - eMid;
       const x = cx + offset * eStep;
-      const arcY = -Math.abs(offset) * Math.abs(offset) * 4;
+      const arcY = -Math.abs(offset) * Math.abs(offset) * (eFive ? 3.2 : 4);
       const y = enemyHandY + arcY - (c.used ? 12 : 0);
-      const rot = -offset * 0.04;
+      const rot = -offset * (eFive ? 0.032 : 0.04);
       c.setTarget({ x, y, scale: enemyHandScale * (c.used ? 0.88 : 1), rot, lift: 0.15 });
       c.root.zIndex = 60 + i;
     });

@@ -21,10 +21,13 @@
       <button type="button" data-mode="battle" class="is-active">對決</button>
       <button type="button" data-mode="pack">啟封開包</button>
     </div>
-    <div class="stage-deck-switch" role="group" aria-label="試玩對局">
-      <button type="button" data-preset="westward" class="is-active">天宮試劍</button>
-      <button type="button" data-preset="starter">初入玄門</button>
-      <button type="button" data-preset="classics">千古群英</button>
+    <div class="stage-battle-bar" role="group" aria-label="試玩對局與規則切換">
+      <div class="stage-deck-switch" role="group" aria-label="試玩對局">
+        <button type="button" data-preset="westward" class="is-active">天宮試劍</button>
+        <button type="button" data-preset="starter">初入玄門</button>
+        <button type="button" data-preset="classics">千古群英</button>
+      </div>
+      <button type="button" id="stage-rules" class="stage-pill-btn stage-rules-btn is-v07" aria-pressed="true" title="切換對局規則 (V)：漸丹五選四 (起手6丹+每局+2丹·5牌選4) ⇄ 原規12丹">漸丹 · 五選四</button>
     </div>
   </nav>
 

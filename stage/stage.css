@@ -90,6 +90,12 @@ html, body {
   filter: brightness(1.1);
 }
 
+.stage-battle-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .stage-deck-switch,
 .stage-mode-switch {
   display: inline-flex;
@@ -103,8 +109,8 @@ html, body {
   -webkit-backdrop-filter: blur(8px);
 }
 
-body[data-mode="pack"] .stage-deck-switch,
-body[data-mode="map"] .stage-deck-switch {
+body[data-mode="pack"] .stage-battle-bar,
+body[data-mode="map"] .stage-battle-bar {
   display: none;
 }
 
@@ -153,6 +159,8 @@ body[data-mode="map"] #stage-rematch {
   height: 30px;
   padding: 0 11px;
   border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: color 0.18s, background 0.18s, border-color 0.18s, transform 0.14s;
 }
@@ -217,6 +225,22 @@ body[data-light="true"] .stage-mode-switch button.is-active {
 
 .stage-pill-btn[aria-pressed="false"] {
   opacity: 0.56;
+}
+
+.stage-rules-btn[aria-pressed="false"] {
+  opacity: 0.88;
+}
+
+.stage-rules-btn.is-v07 {
+  background: linear-gradient(180deg, rgba(240, 206, 132, 0.24), rgba(186, 146, 74, 0.14)), var(--stage-ink);
+  box-shadow: inset 0 0 0 1px rgba(240, 206, 132, 0.36);
+}
+
+body[data-light="true"] .stage-rules-btn.is-v07 {
+  background: rgba(122, 86, 46, 0.16);
+  color: #2c1d0f;
+  border-color: rgba(108, 74, 38, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(108, 74, 38, 0.28);
 }
 
 /* ── Collectible Playmat Binder Drawer (弈席匣) ─────────────────────────── */
@@ -665,6 +689,16 @@ body[data-light="true"] .mat-card {
   border: 0;
 }
 
+@media (max-width: 1180px) {
+  .stage-battle-bar {
+    position: fixed;
+    top: max(54px, calc(env(safe-area-inset-top) + 42px));
+    left: 50%;
+    transform: translateX(-50%);
+    gap: 6px;
+  }
+}
+
 @media (max-width: 680px) {
   .stage-corner { top: max(8px, env(safe-area-inset-top)); gap: 4px; }
   .stage-corner-tl { left: max(8px, env(safe-area-inset-left)); }
@@ -675,15 +709,15 @@ body[data-light="true"] .mat-card {
   .stage-deck-switch,
   .stage-mode-switch { padding: 2px; gap: 1px; }
   .stage-deck-switch button,
-  .stage-mode-switch button { height: 24px; padding: 0 5px; font-size: 9.5px; letter-spacing: 0.2px; }
-  .stage-deck-switch {
-    position: fixed;
+  .stage-mode-switch button { height: 22px; padding: 0 5px; font-size: 9px; letter-spacing: 0.1px; }
+  .stage-battle-bar {
     top: max(40px, calc(env(safe-area-inset-top) + 32px));
-    left: 50%;
-    transform: translateX(-50%);
+    gap: 5px;
+    max-width: calc(100vw - 12px);
   }
   .stage-pill-btn,
-  .stage-mat-btn { height: 28px; padding: 0 7px; font-size: 9.5px; letter-spacing: 0.3px; }
+  .stage-mat-btn { height: 26px; padding: 0 7px; font-size: 9px; letter-spacing: 0.2px; }
+  .stage-rules-btn { white-space: nowrap; padding: 0 8px; }
   .stage-coin-pill { display: none; }
   .stage-mat-btn { gap: 5px; }
   .mat-swatch-dot { width: 10px; height: 10px; }
