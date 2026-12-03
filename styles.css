@@ -23,3 +23,9 @@ button,a[href],input,select,textarea,label,summary,[role="button"],[role="tab"]{
 .card-art,.card-shade,.inheritance-material-art{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 /* 16px is a floor, not a clamp: a field drawn larger keeps its size (旅程閣's one-time code field is 20px, account.css). */
 @media(pointer:coarse){input,select,textarea{font-size:16px!important}.account-auth input[name=token]{font-size:20px!important}}
+/* Zero-byte system font stacks & Latin tracking guards per locale (docs/I18N-PLAN.md §3.3–3.5). */
+:root:lang(zh-Hans){--serif:"Songti SC","Noto Serif SC","STSong",serif;--sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+:root:lang(en),:root:lang(en-XA){--serif:"Iowan Old Style","Palatino Linotype",Georgia,serif;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+:lang(en) .hero-seal,:lang(en) .map-inscription,:lang(en-XA) .hero-seal,:lang(en-XA) .map-inscription{writing-mode:horizontal-tb;letter-spacing:1.2px}
+:lang(en) .brand-name,:lang(en-XA) .brand-name{letter-spacing:1.2px}
+:lang(en) .primary,:lang(en) .secondary,:lang(en) .text-button,:lang(en) .lobby-arrival h1,:lang(en) .lobby-route h2,:lang(en-XA) .primary,:lang(en-XA) .secondary,:lang(en-XA) .lobby-arrival h1,:lang(en-XA) .lobby-route h2{letter-spacing:.3px}

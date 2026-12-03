@@ -38,3 +38,12 @@ html,body{overscroll-behavior:none}
 .game-shell .game-header{container-type:inline-size}
 @media(max-width:350px){.game-shell .game-header{gap:4px}}
 @container (max-width:329px){.game-shell .game-header .game-brand{min-width:44px;justify-content:center}.game-shell .game-header .game-brand>span{display:none}.game-shell .game-header .game-header-resources{gap:4px}.game-shell .game-header .game-header-resources>span{gap:2px}.game-shell .game-header .wallet-icon{width:12px;height:12px}}
+/* Compact story-dispatch on 720p-class desktop heights, keep story-oath tap targets >= 44px on mobile, and prevent adventure.css grid-column:2 from crushing prep-opponent inside dialog lists (viewport-smoke). */
+@media(max-height:760px){.scene-world .story-dispatch{margin:5px 0 2px;padding:6px 10px;gap:8px}.scene-world .story-dispatch-objective{margin-top:2px;line-height:1.45}}
+@media(max-height:460px){.scene-dialog .story-roleplay-panel{margin:0;padding:6px 10px}.scene-dialog .story-roleplay-head{margin-bottom:4px}.scene-dialog .story-guardian-reply{margin-top:5px;padding:4px 8px}.scene-dialog .story-guardian-reply p{line-height:1.45}}
+.story-oath-btn{min-height:44px!important}
+.scene-dialog .dialog-page-list>.destination-rewards{grid-column:auto;grid-row:auto;display:block}
+@media(max-width:600px){.battle-table .battle-edge[data-side="player"] .battle-identity{flex:1 1 0%;overflow:hidden}.battle-table .battle-edge[data-side="player"] .battle-resources.resources{flex:0 0 auto}.battle-table .battle-identity .battle-oath-whisper{display:block;max-width:100%}}
+/* Latin dock labels stay single-line and overflow-free down to 302px folded cover widths. */
+:lang(en) .game-shell .game-destination,:lang(en-XA) .game-shell .game-destination{letter-spacing:.2px;font-size:10px}
+@media(max-width:350px){:lang(en) .game-shell .game-destination,:lang(en-XA) .game-shell .game-destination{font-size:9px;letter-spacing:0;padding:3px 1px}}
