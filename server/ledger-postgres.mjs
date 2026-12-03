@@ -33,6 +33,8 @@ import {
 } from './collectible-protocol.mjs';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Shared advisory-lock namespace across PostgresAuthoritativeLedger and PostgresMarketEngine (LG5). */
+export const GAME_LEDGER_ADVISORY_SEED = 20261201;
 
 function assertUuid(value, label = 'actorId') {
   if (typeof value !== 'string' || !UUID_RE.test(value)) {
@@ -95,9 +97,9 @@ export class PostgresAuthoritativeLedger {
     }
     const requestHash = sha256Canonical(payload);
     return this._withTx(async client => {
-      // Serialize concurrent retries of the exact same (actor, idempotencyKey).
+      // Serialize concurrent retries of the exact same (actor, idempotencyKey) on the unified LG5 namespace.
       await client.query(
-        'SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 20261201))',
+        `SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, ${GAME_LEDGER_ADVISORY_SEED}))`,
         [`${actor}:${idempotencyKey}`],
       );
       const existing = await client.query(
@@ -230,7 +232,7 @@ export class PostgresAuthoritativeLedger {
     const actor = assertUuid(actorId, 'actorId');
     return this._withTx(async client => {
       const acctRes = await client.query(
-        'SELECT user_id, coins, active_deck_asset_ids, revision FROM game_ledger.accounts WHERE user_id = $1',
+        'SELECT user_id, public_id, coins, active_deck_asset_ids, revision FROM game_ledger.accounts WHERE user_id = $1',
         [actor],
       );
       if (!acctRes.rows.length) throw new LedgerError('UNKNOWN_ACCOUNT', `Account not initialized: ${actor}`, 404);
@@ -246,6 +248,7 @@ export class PostgresAuthoritativeLedger {
       );
       return {
         accountId: actor,
+        publicId: acct.public_id,
         coins: Number(acct.coins),
         revision: Number(acct.revision),
         activeDeckAssetIds: acct.active_deck_asset_ids,
@@ -272,10 +275,12 @@ export class PostgresAuthoritativeLedger {
     const boundedLimit = Math.max(1, Math.min(100, Number(limit) || 50));
     return this._withTx(async client => {
       const res = await client.query(
-        `SELECT l.listing_id, l.asset_id, l.seller_id, l.price_coins, l.status, l.created_at,
+        `SELECT l.listing_id, l.asset_id, acct.public_id AS seller_public_id, acct.handle AS seller_handle,
+                l.price_coins, l.status, l.created_at,
                 a.template_id, a.printing_id, a.xp, a.level, a.appearances, a.wins, a.provenance
          FROM game_ledger.trade_listings l
          JOIN game_ledger.card_assets a ON a.asset_id = l.asset_id
+         JOIN game_ledger.accounts acct ON acct.user_id = l.seller_id
          WHERE l.status = 'open'
          ORDER BY l.created_at DESC
          LIMIT $1`,
@@ -284,7 +289,8 @@ export class PostgresAuthoritativeLedger {
       return res.rows.map(r => ({
         listingId: r.listing_id,
         assetId: r.asset_id,
-        sellerId: r.seller_id,
+        sellerPublicId: r.seller_public_id,
+        sellerHandle: r.seller_handle || r.seller_public_id,
         priceCoins: Number(r.price_coins),
         status: r.status,
         createdAt: r.created_at,
@@ -551,169 +557,8 @@ export class PostgresAuthoritativeLedger {
     });
   }
 
-  async createTradeListing({ actorId, assetId, priceCoins, idempotencyKey }) {
-    assertNotUntrustedClientSave({ assetId });
-    if (!Number.isInteger(priceCoins) || priceCoins <= 0) {
-      throw new LedgerError('INVALID_PRICE', 'Listing price must be a positive integer in earned coins.');
-    }
-    return this._executeIdempotent(actorId, idempotencyKey, { op: 'createTradeListing', assetId, priceCoins }, async (client, actor) => {
-      const acctRes = await client.query(
-        'SELECT active_deck_asset_ids FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE',
-        [actor],
-      );
-      if (!acctRes.rows.length) throw new LedgerError('UNKNOWN_ACCOUNT', `Account not initialized: ${actor}`, 404);
-      if (acctRes.rows[0].active_deck_asset_ids.includes(assetId)) {
-        throw new LedgerError('ASSET_IN_ACTIVE_DECK', 'Remove the card from your active deck before listing it.', 409);
-      }
-      const assetRes = await client.query(
-        'SELECT asset_id, owner_id, custody FROM game_ledger.card_assets WHERE asset_id = $1 FOR UPDATE',
-        [assetId],
-      );
-      if (!assetRes.rows.length || assetRes.rows[0].owner_id !== actor) {
-        throw new LedgerError('ASSET_NOT_OWNED', `Account ${actor} does not own asset ${assetId}.`, 403);
-      }
-      if (assetRes.rows[0].custody !== 'owned') {
-        throw new LedgerError('ASSET_UNAVAILABLE', `Asset ${assetId} cannot be listed while "${assetRes.rows[0].custody}".`, 409);
-      }
-      const listingId = await this._nextId(client, 'listing_serial_seq', 'ms-trade');
-      await client.query(
-        `UPDATE game_ledger.card_assets SET custody = 'listed', revision = revision + 1, updated_at = pg_catalog.now() WHERE asset_id = $1`,
-        [assetId],
-      );
-      await client.query(
-        `INSERT INTO game_ledger.trade_listings (listing_id, asset_id, seller_id, price_coins, status)
-         VALUES ($1, $2, $3, $4, 'open')`,
-        [listingId, assetId, actor, priceCoins],
-      );
-      return { listingId, assetId, sellerId: actor, buyerId: null, priceCoins, status: 'open' };
-    });
-  }
-
-  async cancelTradeListing({ actorId, listingId, idempotencyKey }) {
-    return this._executeIdempotent(actorId, idempotencyKey, { op: 'cancelTradeListing', listingId }, async (client, actor) => {
-      const res = await client.query(
-        'SELECT listing_id, asset_id, seller_id, price_coins, status FROM game_ledger.trade_listings WHERE listing_id = $1 FOR UPDATE',
-        [listingId],
-      );
-      if (!res.rows.length) throw new LedgerError('UNKNOWN_LISTING', `Unknown listing ${listingId}`, 404);
-      const listing = res.rows[0];
-      if (listing.seller_id !== actor) throw new LedgerError('FORBIDDEN', 'Only the seller can cancel a listing.', 403);
-      if (listing.status !== 'open') throw new LedgerError('LISTING_NOT_OPEN', `Listing is ${listing.status}.`, 409);
-
-      await client.query(`UPDATE game_ledger.trade_listings SET status = 'cancelled' WHERE listing_id = $1`, [listingId]);
-      await client.query(
-        `UPDATE game_ledger.card_assets SET custody = 'owned', revision = revision + 1, updated_at = pg_catalog.now() WHERE asset_id = $1`,
-        [listing.asset_id],
-      );
-      return { listingId, assetId: listing.asset_id, sellerId: actor, status: 'cancelled' };
-    });
-  }
-
-  /** Atomic P2P trade with deterministic lock ordering (listing -> asset -> accounts ordered by UUID) to prevent deadlocks. */
-  async fillTradeListing({ actorId, listingId, idempotencyKey }) {
-    return this._executeIdempotent(actorId, idempotencyKey, { op: 'fillTradeListing', listingId }, async (client, buyerId) => {
-      const listRes = await client.query(
-        'SELECT listing_id, asset_id, seller_id, price_coins, status FROM game_ledger.trade_listings WHERE listing_id = $1 FOR UPDATE',
-        [listingId],
-      );
-      if (!listRes.rows.length) throw new LedgerError('UNKNOWN_LISTING', `Unknown listing ${listingId}`, 404);
-      const listing = listRes.rows[0];
-      if (listing.status !== 'open') throw new LedgerError('LISTING_NOT_OPEN', `Listing is ${listing.status}.`, 409);
-      if (listing.seller_id === buyerId) {
-        throw new LedgerError('SELF_TRADE_FORBIDDEN', 'Self-trading is forbidden.', 403);
-      }
-
-      const assetRes = await client.query(
-        'SELECT asset_id, owner_id, custody, xp, level, provenance FROM game_ledger.card_assets WHERE asset_id = $1 FOR UPDATE',
-        [listing.asset_id],
-      );
-      const asset = assetRes.rows[0];
-      if (!asset || asset.owner_id !== listing.seller_id || asset.custody !== 'listed') {
-        throw new LedgerError('LISTING_STATE_CORRUPT', 'Listed asset is no longer available.', 409);
-      }
-
-      // Lock buyer and seller accounts in canonical UUID order to eliminate deadlocks.
-      const pair = [buyerId, listing.seller_id].sort();
-      const acctsRes = await client.query(
-        'SELECT user_id, coins FROM game_ledger.accounts WHERE user_id = ANY($1::uuid[]) ORDER BY user_id FOR UPDATE',
-        [pair],
-      );
-      const byUser = new Map(acctsRes.rows.map(r => [r.user_id, Number(r.coins)]));
-      if (!byUser.has(buyerId)) throw new LedgerError('UNKNOWN_ACCOUNT', `Buyer account not initialized: ${buyerId}`, 404);
-      if (!byUser.has(listing.seller_id)) throw new LedgerError('UNKNOWN_ACCOUNT', 'Seller account missing.', 404);
-
-      const price = Number(listing.price_coins);
-      const buyerBefore = byUser.get(buyerId);
-      if (buyerBefore < price) {
-        throw new LedgerError('INSUFFICIENT_COINS', 'Not enough earned coins to complete trade.', 409);
-      }
-      const buyerAfter = buyerBefore - price;
-      const sellerAfter = byUser.get(listing.seller_id) + price;
-      const at = this.nowFn().toISOString();
-
-      await client.query(
-        'UPDATE game_ledger.accounts SET coins = $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE user_id = $1',
-        [buyerId, buyerAfter],
-      );
-      await client.query(
-        'UPDATE game_ledger.accounts SET coins = $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE user_id = $1',
-        [listing.seller_id, sellerAfter],
-      );
-
-      const nextProvenance = [
-        ...(Array.isArray(asset.provenance) ? asset.provenance : []),
-        {
-          type: 'p2p-trade',
-          listingId,
-          from: listing.seller_id,
-          to: buyerId,
-          priceCoins: price,
-          xpAtTrade: asset.xp,
-          levelAtTrade: asset.level,
-          at,
-        },
-      ];
-      await client.query(
-        `UPDATE game_ledger.card_assets
-         SET owner_id = $2, custody = 'owned', provenance = $3::jsonb,
-             revision = revision + 1, updated_at = pg_catalog.now()
-         WHERE asset_id = $1`,
-        [listing.asset_id, buyerId, JSON.stringify(nextProvenance)],
-      );
-      await client.query(
-        `UPDATE game_ledger.trade_listings
-         SET status = 'filled', buyer_id = $2, filled_at = pg_catalog.now()
-         WHERE listing_id = $1`,
-        [listingId, buyerId],
-      );
-      await client.query(
-        `INSERT INTO game_ledger.currency_entries (settlement_key, account_id, delta, reason)
-         VALUES ($1, $2, $3, $4), ($5, $6, $7, $8)`,
-        [
-          `trade-buy:${listingId}`,
-          buyerId,
-          -price,
-          `trade-buy:${listingId}`,
-          `trade-sell:${listingId}`,
-          listing.seller_id,
-          price,
-          `trade-sell:${listingId}`,
-        ],
-      );
-
-      return {
-        listingId,
-        assetId: listing.asset_id,
-        sellerId: listing.seller_id,
-        buyerId,
-        priceCoins: price,
-        preservedXp: asset.xp,
-        preservedLevel: asset.level,
-        buyerCoins: buyerAfter,
-        sellerCoins: sellerAfter,
-      };
-    });
-  }
+  // Legacy zero-fee createTradeListing / cancelTradeListing / fillTradeListing paths removed per Phase T Gate LG4.
+  // All P2P trades execute exclusively through PostgresMarketEngine (5% coin sink, cooldown, wash-trade SQL guard).
 
   async issueWalletLinkChallenge({ actorId, address, domain, uri, ttlSeconds = 300 }) {
     const actor = assertUuid(actorId, 'actorId');

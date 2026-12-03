@@ -215,7 +215,7 @@ test('Cosmetic Playmat & Sleeve profile loadout syncs over Market Beta API and r
         showcaseAssetIds: [wukong.assetId],
         playmatId: 'sajin-lacquer',
         sleeveId: 'song-celadon',
-        bio: '灑金漆面 + 哥窯青瓷卡背',
+        bio: 'craft-collector',
       }),
     }),
     BASE_ENV,

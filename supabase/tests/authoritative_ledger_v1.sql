@@ -176,6 +176,36 @@ begin
   end;
   if not denied then raise exception 'game_api was allowed to UPDATE append-only market_trade_history'; end if;
 
+  -- 9. Phase T Gates LG5 (game_api_worker LOGIN role), LG11 (append-only ugc_reports), and LG1 (DELETE FROM auth.users with trade history).
+  execute 'reset role';
+  execute 'set local role game_api_worker';
+  execute 'set local role game_api';
+  perform 1 from game_ledger.accounts where user_id = u1;
+
+  insert into game_ledger.ugc_reports(report_id, reporter_id, target_public_id, listing_id, reason)
+    values ('ms-rep-111111111111111111111111', u2, (select public_id from game_ledger.accounts where user_id = u1), 'ms-trade-000002', 'spam');
+
+  denied := false;
+  begin
+    delete from game_ledger.ugc_reports where report_id = 'ms-rep-111111111111111111111111';
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then raise exception 'game_api was allowed to DELETE append-only ugc_reports'; end if;
+
+  -- Real DELETE FROM auth.users on a trader with trade_listings + market_trade_history MUST succeed (LG1)!
+  execute 'reset role';
+  delete from auth.users where id = u1;
+  if (select status from game_ledger.accounts where user_id = u1) <> 'deleted' then
+    raise exception 'Deleting auth.users row did not pseudonymize game_ledger.accounts';
+  end if;
+  if (select handle from game_ledger.accounts where user_id = u1) <> '已註銷旅人' then
+    raise exception 'Deleted trader handle was not pseudonymized';
+  end if;
+  if (select status from game_ledger.trade_listings where listing_id = 'ms-trade-000002') <> 'cancelled' then
+    raise exception 'Open listing of deleted trader was not cancelled atomically';
+  end if;
+
   execute 'reset role';
 end $$;
 

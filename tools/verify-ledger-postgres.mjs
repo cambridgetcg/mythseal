@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { privateKeyToAccount } from 'viem/accounts';
 import { PostgresAuthoritativeLedger } from '../server/ledger-postgres.mjs';
+import { PostgresMarketEngine } from '../server/market-postgres.mjs';
 
 const { Pool } = pg;
 
@@ -52,6 +53,16 @@ async function run() {
       chainId: 84532,
       nowFn: () => new Date('2026-12-01T22:10:00Z'),
     });
+    const market = new PostgresMarketEngine({
+      pool,
+      useGameApiRole: true,
+      nowFn: () => new Date('2026-12-01T22:10:00Z'),
+    });
+
+    // LG4: Legacy zero-fee listing/fill methods must be removed from PostgresAuthoritativeLedger.
+    assert.equal(ledger.createTradeListing, undefined);
+    assert.equal(ledger.fillTradeListing, undefined);
+    assert.equal(ledger.cancelTradeListing, undefined);
 
     await ledger.registerEdition({
       editionId,
@@ -106,15 +117,24 @@ async function run() {
     const trainedXp = settlement.awardedAssets.find(a => a.id === earned.assetId)?.xp ?? 0;
     assert.ok(trainedXp > 0, 'Expected trained XP > 0 after Postgres-settled battle');
 
-    // 3. Concurrent dual-buyer race on the SAME P2P listing: exactly ONE wins, coins conserved!
-    const listing = await ledger.createTradeListing({
+    // 3. Concurrent dual-buyer race on the SAME P2P listing via 5%-fee Market v2 (LG2 + LG4)!
+    // Remove earned card from active deck before listing (matches real market rule).
+    await pool.query('UPDATE game_ledger.accounts SET active_deck_asset_ids = $2 WHERE user_id = $1', [
+      sellerId,
+      s1.activeDeckAssetIds,
+    ]);
+    const listing = await market.createListing({
       actorId: sellerId,
       assetId: earned.assetId,
       priceCoins: 250,
+      platform: 'web',
       idempotencyKey: 'pg-list-1',
     });
     const openBefore = await ledger.listOpenListings();
-    assert.ok(openBefore.some(l => l.listingId === listing.listingId && l.card.xp === trainedXp));
+    const matchedOpen = openBefore.find(l => l.listingId === listing.listingId && l.card.xp === trainedXp);
+    assert.ok(matchedOpen, 'Open listing must reflect server-settled battle XP');
+    assert.match(matchedOpen.sellerPublicId, /^ms-trd-[0-9a-f]{12}$/, 'LG2: open listing must expose opaque sellerPublicId');
+    assert.equal(matchedOpen.sellerId, undefined, 'LG2: open listing must never expose raw auth UUID sellerId');
 
     const preCoinsTotal =
       (await ledger.getAccountSnapshot(sellerId)).coins +
@@ -122,21 +142,25 @@ async function run() {
       (await ledger.getAccountSnapshot(buyer2Id)).coins;
 
     const raceResults = await Promise.allSettled([
-      ledger.fillTradeListing({ actorId: buyer1Id, listingId: listing.listingId, idempotencyKey: 'b1-buy' }),
-      ledger.fillTradeListing({ actorId: buyer2Id, listingId: listing.listingId, idempotencyKey: 'b2-buy' }),
+      market.buyListing({ actorId: buyer1Id, listingId: listing.listingId, buyerPlatform: 'web', idempotencyKey: 'b1-buy' }),
+      market.buyListing({ actorId: buyer2Id, listingId: listing.listingId, buyerPlatform: 'web', idempotencyKey: 'b2-buy' }),
     ]);
     const fulfilled = raceResults.filter(r => r.status === 'fulfilled');
     const rejected = raceResults.filter(r => r.status === 'rejected');
     assert.equal(fulfilled.length, 1, 'Exactly one buyer must win concurrent listing race');
     assert.equal(rejected.length, 1, 'Second concurrent buyer must be rejected');
     assert.equal(rejected[0].reason.code, 'LISTING_NOT_OPEN');
-    assert.equal(fulfilled[0].value.preservedXp, trainedXp);
+    assert.equal(fulfilled[0].value.feeBurned, 12, '5% burned coin sink on 250 coins must equal 12');
 
     const postCoinsTotal =
       (await ledger.getAccountSnapshot(sellerId)).coins +
       (await ledger.getAccountSnapshot(buyer1Id)).coins +
       (await ledger.getAccountSnapshot(buyer2Id)).coins;
-    assert.equal(postCoinsTotal, preCoinsTotal, 'Total earned coins must be strictly conserved across race');
+    assert.equal(
+      postCoinsTotal + fulfilled[0].value.feeBurned,
+      preCoinsTotal,
+      'Total earned coins + 5% burned sink must be strictly conserved across race',
+    );
 
     // 4. Real cryptographic SIWE linking + concurrent edition seal cap=1 race!
     const w1 = privateKeyToAccount('0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d');
@@ -200,11 +224,14 @@ async function run() {
     await pool.query('DELETE FROM game_ledger.seal_outbox WHERE edition_id = $1', [editionId]);
     await pool.query('DELETE FROM game_ledger.collectible_assets WHERE edition_id = $1', [editionId]);
     await pool.query('DELETE FROM game_ledger.collectible_editions WHERE edition_id = $1', [editionId]);
+    await pool.query('DELETE FROM game_ledger.market_events WHERE recipient_id = ANY($1::uuid[]) OR actor_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
+    await pool.query('DELETE FROM game_ledger.market_trade_history WHERE seller_id = ANY($1::uuid[]) OR buyer_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
     await pool.query('DELETE FROM game_ledger.trade_listings WHERE seller_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
     await pool.query('DELETE FROM game_ledger.growth_events WHERE match_id IN (SELECT match_id FROM game_ledger.matches WHERE actor_id = ANY($1::uuid[]))', [[sellerId, buyer1Id, buyer2Id]]);
     await pool.query('DELETE FROM game_ledger.currency_entries WHERE account_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
     await pool.query('DELETE FROM game_ledger.command_receipts WHERE actor_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
     await pool.query('DELETE FROM auth.users WHERE id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
+    await pool.query('DELETE FROM game_ledger.accounts WHERE user_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
     await pool.end();
   }
 }

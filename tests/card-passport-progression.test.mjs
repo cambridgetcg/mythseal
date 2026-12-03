@@ -197,19 +197,35 @@ test('Full Pokémon-grade lifecycle: OT birth DNA, battle growth, Stall/Friend-C
   assert.equal(pReturned.digestValid, true);
 });
 
-test('HTTP /api/v1/ledger/market/assets/:id/passport and /battle endpoints work end-to-end', async () => {
+test('HTTP /api/v1/ledger/market/assets/:id/passport strips internal auth IDs (LG2) and rejects removed client-reported /battle (LG4)', async () => {
   const ledger = new AuthoritativeLedger();
   const market = new CrossPlatformMarket();
-  market.registerAccount({ accountId: 'u-web', handle: '雲闕', platform: 'web', startingCoins: 400, completedMatches: 3 });
+  market.registerAccount({ accountId: 'u-web', handle: '雲闕藏家', platform: 'web', startingCoins: 400, completedMatches: 3 });
   const card = market.grantCard({ ownerId: 'u-web', templateId: 'nezha', xp: 70, appearances: 2, wins: 2, origin: '東海試煉' });
+
+  // Server-side engine progression works internally when called by authoritative match settlement.
+  const bBody = market.recordCardBattle({
+    actorId: 'u-web',
+    assetId: card.assetId,
+    mode: 'expedition',
+    won: true,
+    roundsWonByCard: 1,
+    clutchWin: false,
+    idempotencyKey: 'server-battle-1',
+  });
+  assert.equal(bBody.leveledUp, true);
+  assert.equal(bBody.previousLevel, 1);
+  assert.equal(bBody.newLevel, 2);
+  assert.equal(bBody.xpBreakdown.gainedXp, 26);
 
   const handler = createLedgerHandler({
     ledger,
     market,
-    authenticate: async () => ({ id: 'u-web' }),
+    authenticate: async () => ({ id: 'u-web', platform: 'web' }),
   });
   const env = { LEDGER_ENABLED: 'true', APP_ORIGIN: 'https://mythseal.com' };
 
+  // LG4: Client-reported HTTP POST /battle MUST be removed (404).
   const battleRes = await handler(
     new Request(`https://mythseal.com/api/v1/ledger/market/assets/${card.assetId}/battle`, {
       method: 'POST',
@@ -222,12 +238,7 @@ test('HTTP /api/v1/ledger/market/assets/:id/passport and /battle endpoints work 
     }),
     env,
   );
-  assert.equal(battleRes.status, 200);
-  const bBody = await battleRes.json();
-  assert.equal(bBody.leveledUp, true);
-  assert.equal(bBody.previousLevel, 1);
-  assert.equal(bBody.newLevel, 2);
-  assert.equal(bBody.xpBreakdown.gainedXp, 26);
+  assert.equal(battleRes.status, 404);
 
   const passRes = await handler(
     new Request(`https://mythseal.com/api/v1/ledger/market/assets/${card.assetId}/passport?chapters=1`),
@@ -239,4 +250,6 @@ test('HTTP /api/v1/ledger/market/assets/:id/passport and /battle endpoints work 
   assert.equal(pass.livingHistory.level, 2);
   assert.equal(pass.holderState.effectiveExpeditionLevel, 2);
   assert.equal(pass.digestValid, true);
+  assert.equal(pass.birthDna.originalOwnerId, undefined, 'LG2: passport HTTP must not expose originalOwnerId');
+  assert.equal(pass.holderState.ownerId, undefined, 'LG2: passport HTTP must not expose ownerId');
 });

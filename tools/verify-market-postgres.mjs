@@ -586,16 +586,134 @@ async function run() {
       'DB trigger must reject stripping earned ribbons',
     );
 
+    // -------------------------------------------------------------------------
+    // 9. PHASE T GATES: LG1 (TRADER-SAFE AUTH DELETE), LG2 (PUBLIC IDs), LG6 (CARD CONSERVATION), LG11 (REPORT/BLOCK)
+    // -------------------------------------------------------------------------
+    // 9a. LG2: Public profile lookup via opaque publicId (no auth UUID leaked in browse/wants/profile).
+    const webSnap = await ledger.getAccountSnapshot(uWeb);
+    assert.match(webSnap.publicId, /^ms-trd-[0-9a-f]{12}$/);
+    const steamSnap = await ledger.getAccountSnapshot(uSteam);
+    const publicSteamProf = await market.getPublicProfile(steamSnap.publicId, { viewerId: uWeb });
+    assert.equal(publicSteamProf.publicId, steamSnap.publicId);
+    assert.equal(publicSteamProf.accountId, undefined);
+
+    // 9b. Open stall + counterparty barter + open want for uWeb, then test LG11 Report/Block & LG6 Card Audit!
+    const delAssetWeb = await ledger.grantEarnedAsset({
+      actorId: uWeb,
+      templateId: 'bajie',
+      origin: 'mkt-pg-phase-t',
+      idempotencyKey: 'grant-del-web-phase-t',
+    });
+    const delListing = await market.createListing({
+      actorId: uWeb,
+      assetId: delAssetWeb.assetId,
+      priceCoins: 240,
+      platform: 'web',
+      note: 'fair-swap',
+      idempotencyKey: 'pg-phase-t-list',
+    });
+    const liveListings = await market.browseListings({ viewerId: uAndroid });
+    const foundDel = liveListings.find(l => l.listingId === delListing.listingId);
+    assert.ok(foundDel);
+    assert.equal(foundDel.sellerPublicId, webSnap.publicId, 'LG2: browseListings exposes opaque sellerPublicId');
+    assert.equal(foundDel.sellerId, undefined, 'LG2: browseListings must never expose raw auth UUID sellerId');
+
+    // LG11: Report + Block hides uWeb's listing from uAndroid, and Unblock restores it!
+    const rep = await market.reportUgc({
+      actorId: uAndroid,
+      targetPublicId: webSnap.publicId,
+      listingId: delListing.listingId,
+      reason: 'spam',
+    });
+    assert.match(rep.reportId, /^ms-rep-/);
+    await market.blockTrader({ actorId: uAndroid, targetPublicId: webSnap.publicId });
+    assert.equal(
+      (await market.browseListings({ viewerId: uAndroid })).some(l => l.listingId === delListing.listingId),
+      false,
+      'LG11: blocked trader listings must be hidden from blocker',
+    );
+    assert.deepEqual(await market.listBlockedTraders(uAndroid), [webSnap.publicId]);
+    await market.unblockTrader({ actorId: uAndroid, targetPublicId: webSnap.publicId });
+    assert.equal(
+      (await market.browseListings({ viewerId: uAndroid })).some(l => l.listingId === delListing.listingId),
+      true,
+    );
+
+    const steamCoinsBeforeBarter = (await ledger.getAccountSnapshot(uSteam)).coins;
+    await market.proposeBarterOnListing({
+      actorId: uSteam,
+      listingId: delListing.listingId,
+      offeredAssetIds: [expAsset2.assetId],
+      offeredCoins: 80,
+      platform: 'steam',
+      note: 'open-to-barter',
+      idempotencyKey: 'pg-phase-t-barter',
+    });
+    await market.postWantOrder({
+      actorId: uWeb,
+      templateId: 'wukong',
+      offerCoins: 150,
+      platform: 'web',
+      note: 'looking-for-aa',
+      idempotencyKey: 'pg-phase-t-want',
+    });
+
+    // LG6 mid-escrow check: 1 listed card + 1 escrowed card, 0 duplicate escrows -> cardsConserved === true!
+    const midAudit = await market.getEconomyAudit();
+    assert.equal(midAudit.listedCardAssets, 1);
+    assert.equal(midAudit.openListingAssets, 1);
+    assert.equal(midAudit.escrowedCardAssets, 1);
+    assert.equal(midAudit.openEscrowAssets, 1);
+    assert.equal(midAudit.duplicateEscrowAssets, 0);
+    assert.equal(midAudit.cardsConserved, true);
+
+    // 9c. LG1 LIVE PROOF: REAL `DELETE FROM auth.users WHERE id = uWeb` on a trader with active escrows,
+    // completed trades, and currency_entries MUST succeed atomically with ZERO FK violations!
+    await pool.query('DELETE FROM auth.users WHERE id = $1', [uWeb]);
+
+    // Counterparty uSteam receives 100% of their 80 coins & expAsset2 back!
+    assert.equal((await ledger.getAccountSnapshot(uSteam)).coins, steamCoinsBeforeBarter);
+    const steamBarterCard = (await pool.query('SELECT custody FROM game_ledger.card_assets WHERE asset_id = $1', [expAsset2.assetId])).rows[0];
+    assert.equal(steamBarterCard.custody, 'owned');
+
+    // uWeb's game_ledger account is pseudonymized and blocked from new trading.
+    const delAcct = (await pool.query('SELECT status, deleted_at, handle FROM game_ledger.accounts WHERE user_id = $1', [uWeb])).rows[0];
+    assert.equal(delAcct.status, 'deleted');
+    assert.ok(delAcct.deleted_at);
+    assert.equal(delAcct.handle, '已註銷旅人');
+    await assert.rejects(
+      () =>
+        market.createListing({
+          actorId: uWeb,
+          assetId: delAssetWeb.assetId,
+          priceCoins: 100,
+          platform: 'web',
+          idempotencyKey: 'pg-deleted-acct-blocked',
+        }),
+      err => err.code === 'ACCOUNT_DELETED' && err.status === 403,
+    );
+
+    // Traded card expAsset1 (held by uSteam, OT = uWeb) keeps OT lineage, XP, ribbons & valid SHA-256 digest!
+    const postDelPassport = await market.getCardPassport(expAsset1.assetId, { viewerClearedChapters: 2 });
+    assert.equal(postDelPassport.birthDna.originalOwnerId, uWeb);
+    assert.equal(postDelPassport.birthDna.originalOwnerPublicId, webSnap.publicId);
+    assert.equal(postDelPassport.livingHistory.xp, 60);
+    assert.equal(postDelPassport.digestValid, true);
+
     const audit = await market.getEconomyAudit();
-    assert.equal(audit.escrowedCoinsTotal, 0, 'Zero coins may remain stuck in escrow after sweepExpired');
+    assert.equal(audit.escrowedCoinsTotal, 0, 'Zero coins may remain stuck in escrow after sweepExpired & trader auth deletion');
     assert.equal(audit.ledgerBalanced, true, 'accounts SUM(coins) must equal currency_entries SUM(delta)');
+    assert.equal(audit.cardsConserved, true, 'LG6: live SQL card conservation audit must pass');
+    assert.equal(audit.duplicateEscrowAssets, 0);
     assert.equal(audit.washExcludedTrades, 1);
     assert.ok(audit.burnedCoinsTotal > 0, 'Burned market coin sink must be positive');
 
     console.log(
-      `READY: PostgresMarketEngine v2 verified (buyVsBarterWinner=${winnerKind}, friendCodeRace=1win/1conflict, wantRace=1win/1conflict, washRefMedian=${refBand.median}, sweep=1/1/1/1, pgNotifyDelivered=${receivedNotifies.length}, mutualMatch=true, wishAutoFulfilled=true, burnedCoins=${audit.burnedCoinsTotal}, ledgerBalanced=${audit.ledgerBalanced})`,
+      `READY: PostgresMarketEngine v2 verified (buyVsBarterWinner=${winnerKind}, friendCodeRace=1win/1conflict, wantRace=1win/1conflict, washRefMedian=${refBand.median}, sweep=1/1/1/1, pgNotifyDelivered=${receivedNotifies.length}, mutualMatch=true, wishAutoFulfilled=true, lg1AuthDeleteSucceeded=true, lg6CardsConserved=${audit.cardsConserved}, burnedCoins=${audit.burnedCoinsTotal}, ledgerBalanced=${audit.ledgerBalanced})`,
     );
   } finally {
+    await pool.query('DELETE FROM game_ledger.ugc_reports WHERE reporter_id = ANY($1::uuid[])', [allUsers]);
+    await pool.query('DELETE FROM game_ledger.blocked_traders WHERE blocker_id = ANY($1::uuid[]) OR blocked_user_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM game_ledger.market_beta_allowlist WHERE account_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('UPDATE game_ledger.accounts SET leader_asset_id = NULL, showcase_asset_ids = \'{}\' WHERE user_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM game_ledger.wishlists WHERE account_id = ANY($1::uuid[])', [allUsers]);
@@ -609,6 +727,7 @@ async function run() {
     await pool.query('DELETE FROM game_ledger.currency_entries WHERE account_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM game_ledger.command_receipts WHERE actor_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM auth.users WHERE id = ANY($1::uuid[])', [allUsers]);
+    await pool.query('DELETE FROM game_ledger.accounts WHERE user_id = ANY($1::uuid[])', [allUsers]);
     await pool.end();
   }
 }
