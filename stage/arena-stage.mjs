@@ -2030,6 +2030,13 @@ class MythsealStage {
 
     stage.on('pointermove', (e) => {
       const p = e.global;
+      if (this.inspectOverlay?.group.visible && this.inspectOverlay.previewEntity) {
+        const pv = this.inspectOverlay.previewEntity;
+        const hw = Math.max(80, CARD_W * pv.scale * 0.65);
+        const hh = Math.max(110, CARD_H * pv.scale * 0.65);
+        pv.pointerTiltX = Math.max(-1, Math.min(1, (p.x - pv.x) / hw));
+        pv.pointerTiltY = Math.max(-1, Math.min(1, (p.y - pv.y) / hh));
+      }
       if (this.dragCard) {
         const dx = p.x - this.dragStartX;
         const dy = p.y - this.dragStartY;

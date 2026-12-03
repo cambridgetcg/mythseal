@@ -18,12 +18,163 @@ const SERIF = '"Songti TC", "Noto Serif TC", "STSong", Georgia, serif';
 const SANS = '"PingFang TC", "Noto Sans TC", -apple-system, sans-serif';
 
 const TREATMENT_PALETTE = {
-  base: { border: 0xc9b078, inner: 0x6f5f3c, sheen: 0xfff2cc, sheenAlpha: 0.16, foil: false },
-  aa: { border: 0xf2d991, inner: 0xc29e4c, sheen: 0xffe9a6, sheenAlpha: 0.3, foil: true },
-  leader: { border: 0xf7e4ad, inner: 0xd9a84e, sheen: 0xfff5c9, sheenAlpha: 0.34, foil: true },
-  ink: { border: 0xe6dcc4, inner: 0xd95944, sheen: 0xffd2be, sheenAlpha: 0.32, foil: true },
-  treasure: { border: 0xffdf80, inner: 0xe6a139, sheen: 0xffefc2, sheenAlpha: 0.4, foil: true },
+  base: { border: 0xc9b078, inner: 0x6f5f3c, sheen: 0xfff2cc, sheenAlpha: 0.16, foil: false, holoColor: [1.0, 0.92, 0.72], holoAccent: [0.85, 0.78, 0.62], holoBoost: 0.35 },
+  aa: { border: 0xf2d991, inner: 0xc29e4c, sheen: 0xffe9a6, sheenAlpha: 0.3, foil: true, holoColor: [1.0, 0.90, 0.62], holoAccent: [0.58, 0.95, 0.84], holoBoost: 0.92 },
+  leader: { border: 0xf7e4ad, inner: 0xd9a84e, sheen: 0xfff5c9, sheenAlpha: 0.34, foil: true, holoColor: [1.0, 0.93, 0.64], holoAccent: [0.46, 0.92, 0.74], holoBoost: 1.05 },
+  ink: { border: 0xe6dcc4, inner: 0xd95944, sheen: 0xffd2be, sheenAlpha: 0.32, foil: true, holoColor: [1.0, 0.52, 0.34], holoAccent: [1.0, 0.86, 0.52], holoBoost: 1.15 },
+  treasure: { border: 0xffdf80, inner: 0xe6a139, sheen: 0xffefc2, sheenAlpha: 0.4, foil: true, holoColor: [1.0, 0.85, 0.36], holoAccent: [1.0, 0.97, 0.80], holoBoost: 1.28 },
 };
+
+const CARD_DEPTH_URLS = {
+  'wukong-alt': new URL('./art/card-depth/wukong-alt.webp', import.meta.url).href,
+  'wukong-ink': new URL('./art/card-depth/wukong-ink.webp', import.meta.url).href,
+  'wukong-treasure': new URL('./art/card-depth/wukong-treasure.webp', import.meta.url).href,
+  'baigu-leader': new URL('./art/card-depth/baigu-leader.webp', import.meta.url).href,
+  'bailong-aa': new URL('./art/card-depth/bailong-aa.webp', import.meta.url).href,
+  'bajie-aa': new URL('./art/card-depth/bajie-aa.webp', import.meta.url).href,
+  'guanyin-aa': new URL('./art/card-depth/guanyin-aa.webp', import.meta.url).href,
+  'liuer-ink': new URL('./art/card-depth/liuer-ink.webp', import.meta.url).href,
+  'niumowang-leader': new URL('./art/card-depth/niumowang-leader.webp', import.meta.url).href,
+  'tang-aa': new URL('./art/card-depth/tang-aa.webp', import.meta.url).href,
+  'tang-leader': new URL('./art/card-depth/tang-leader.webp', import.meta.url).href,
+  'tieshan-aa': new URL('./art/card-depth/tieshan-aa.webp', import.meta.url).href,
+  'wukong-leader': new URL('./art/card-depth/wukong-leader.webp', import.meta.url).href,
+  'duying-tr': new URL('./art/card-depth/duying-tr.webp', import.meta.url).href,
+  'nezha-ink': new URL('./art/card-depth/nezha-ink.webp', import.meta.url).href,
+  'qingxiao-aa': new URL('./art/card-depth/qingxiao-aa.webp', import.meta.url).href,
+};
+
+function getCardDepthUrl(artSrc) {
+  if (!artSrc) return null;
+  const stem = String(artSrc).split('/').pop().replace(/\.(webp|png|jpg|jpeg)$/i, '');
+  return CARD_DEPTH_URLS[stem] || null;
+}
+
+const CARD_HOLO_VERT = `
+in vec2 aPosition;
+out vec2 vTextureCoord;
+out vec2 vFilterUv;
+
+uniform vec4 uInputSize;
+uniform vec4 uOutputFrame;
+uniform vec4 uOutputTexture;
+uniform mat3 uFilterMatrix;
+
+vec4 filterVertexPosition(void) {
+  vec2 position = aPosition * uOutputFrame.zw + uOutputFrame.xy;
+  position.x = position.x * (2.0 / uOutputTexture.x) - 1.0;
+  position.y = position.y * (2.0 * uOutputTexture.z / uOutputTexture.y) - uOutputTexture.z;
+  return vec4(position, 0.0, 1.0);
+}
+
+vec2 filterTextureCoord(void) {
+  return aPosition * (uOutputFrame.zw * uInputSize.zw);
+}
+
+void main(void) {
+  gl_Position = filterVertexPosition();
+  vTextureCoord = filterTextureCoord();
+  vFilterUv = (uFilterMatrix * vec3(vTextureCoord, 1.0)).xy;
+}
+`;
+
+const CARD_HOLO_FRAG = `
+in vec2 vTextureCoord;
+in vec2 vFilterUv;
+out vec4 finalColor;
+
+uniform sampler2D uTexture;
+uniform sampler2D uDepthNormalTex;
+uniform vec4 uInputClamp;
+uniform highp vec4 uInputSize;
+uniform vec4 uTiltAndParams; // xy: tilt (-1..1), z: parallaxPx, w: holoIntensity
+uniform vec3 uHoloColor;
+uniform vec3 uHoloAccent;
+uniform vec2 uTimeAndFoil;   // x: time, y: isFoil
+
+void main(void) {
+  vec2 fuv = clamp(vFilterUv, 0.002, 0.998);
+  vec3 dn0 = texture(uDepthNormalTex, fuv).rgb;
+  float depth = dn0.b;
+
+  // Feather parallax softly near artwork boundaries so frame edges never tear
+  vec2 edge = smoothstep(0.0, 0.10, fuv) * smoothstep(0.0, 0.10, 1.0 - fuv);
+  float edgeFade = edge.x * edge.y;
+
+  // 1. True 2.5D Parallax Depth Displacement (foreground armor/weapons pop toward gaze!)
+  vec2 tilt = uTiltAndParams.xy;
+  float parallaxPx = uTiltAndParams.z;
+  float layerShift = (depth - 0.45) * edgeFade;
+  vec2 tcOffset = tilt * layerShift * parallaxPx * uInputSize.zw;
+  vec2 shiftedTc = clamp(vTextureCoord - tcOffset, uInputClamp.xy, uInputClamp.zw);
+  vec4 base = texture(uTexture, shiftedTc);
+
+  // 2. Reconstruct tangent-space surface normal at the parallax-shifted hero point!
+  vec2 shiftedFuv = clamp(fuv - tilt * layerShift * (parallaxPx * 0.0038), 0.002, 0.998);
+  vec3 dn = texture(uDepthNormalTex, shiftedFuv).rgb;
+  vec2 nxy = dn.rg * 2.0 - 1.0;
+  float nz = sqrt(max(0.14, 1.0 - clamp(dot(nxy, nxy), 0.0, 0.95)));
+  vec3 N = normalize(vec3(nxy.x, nxy.y, nz));
+
+  // 3. Virtual moving studio light & iridescent metallic foil sheen along engraved contours!
+  float t = uTimeAndFoil.x;
+  vec3 L = normalize(vec3(tilt.x * 1.45 + sin(t * 1.15) * 0.24, -tilt.y * 1.35 - 0.34, 0.82));
+  vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+  float ndoth = clamp(dot(N, H), 0.0, 1.0);
+  float crispSpec = pow(ndoth, 18.0);
+  float satinSheen = pow(ndoth, 4.2);
+
+  // Diagonal prismatic foil shimmer modulated by actual 3D surface slope & foreground depth
+  float wave = 0.5 + 0.5 * sin(dot(N.xy, vec2(5.4, -4.2)) + (shiftedFuv.x * 4.5 + shiftedFuv.y * 3.2) + tilt.x * 4.6 + t * 1.1);
+  vec3 foilTint = mix(uHoloColor, uHoloAccent, wave);
+
+  float intensity = uTiltAndParams.w;
+  float fgMask = 0.45 + 0.55 * depth;
+  float rimSlope = clamp(1.0 - N.z, 0.0, 1.0);
+
+  vec3 glint = foilTint * (crispSpec * 0.62 + satinSheen * 0.22 * fgMask + rimSlope * (0.28 + 0.32 * wave) * fgMask) * intensity;
+  // Subtle micro-contrast polish so gilded bevels pop like Pokémon TCG Pocket
+  vec3 outRgb = base.rgb * (0.97 + 0.07 * satinSheen * intensity) + glint;
+  finalColor = vec4(clamp(outRgb, 0.0, 1.0), base.a);
+}
+`;
+
+class CardHoloDepthFilter extends PIXI.Filter {
+  constructor(depthSprite, palette) {
+    const uniforms = new PIXI.UniformGroup({
+      uFilterMatrix: { value: new PIXI.Matrix(), type: 'mat3x3<f32>' },
+      uTiltAndParams: { value: new Float32Array([0, 0, 5.5, 0.55]), type: 'vec4<f32>' },
+      uHoloColor: { value: new Float32Array(palette.holoColor || [1.0, 0.9, 0.62]), type: 'vec3<f32>' },
+      uHoloAccent: { value: new Float32Array(palette.holoAccent || [0.58, 0.95, 0.84]), type: 'vec3<f32>' },
+      uTimeAndFoil: { value: new Float32Array([0, palette.foil ? 1 : 0]), type: 'vec2<f32>' },
+    });
+    const glProgram = PIXI.GlProgram.from({
+      vertex: CARD_HOLO_VERT,
+      fragment: CARD_HOLO_FRAG,
+      name: 'mythseal-card-holo-depth',
+    });
+    const src = depthSprite.texture.source;
+    super({
+      glProgram,
+      resources: {
+        holoUniforms: uniforms,
+        uDepthNormalTex: src,
+        uDepthNormalSampler: src.style,
+      },
+    });
+    this._depthSprite = depthSprite;
+    this._depthSprite.renderable = false;
+  }
+
+  apply(filterManager, input, output, clearMode) {
+    const u = this.resources.holoUniforms.uniforms;
+    filterManager.calculateSpriteMatrix(u.uFilterMatrix, this._depthSprite);
+    const src = this._depthSprite.texture.source;
+    this.resources.uDepthNormalTex = src;
+    this.resources.uDepthNormalSampler = src.style;
+    filterManager.applyFilter(this, input, output, clearMode);
+  }
+}
 
 function hexToNum(hex) {
   return Number.parseInt(String(hex || '#d9c58a').replace('#', ''), 16);
@@ -98,17 +249,28 @@ function getGlowTexture() {
 }
 
 const atlasCache = new Map();
+const cardDepthCache = new Map();
 
 export async function preloadPrintTextures(printList) {
   const uniqueSrcs = [...new Set(printList.map(p => p.art.src))];
   await Promise.all(uniqueSrcs.map(async src => {
-    if (atlasCache.has(src)) return;
-    try {
-      const tex = await PIXI.Assets.load(src);
-      atlasCache.set(src, tex);
-    } catch (err) {
-      console.warn('Stage texture load warning:', src, err);
+    const tasks = [];
+    if (!atlasCache.has(src)) {
+      tasks.push(
+        PIXI.Assets.load(src)
+          .then((tex) => atlasCache.set(src, tex))
+          .catch((err) => console.warn('Stage texture load warning:', src, err)),
+      );
     }
+    const depthUrl = getCardDepthUrl(src);
+    if (depthUrl && !cardDepthCache.has(src)) {
+      tasks.push(
+        PIXI.Assets.load(depthUrl)
+          .then((dTex) => cardDepthCache.set(src, dTex))
+          .catch((err) => console.warn('Card depth-normal load warning:', depthUrl, err)),
+      );
+    }
+    await Promise.all(tasks);
   }));
 }
 
@@ -177,10 +339,14 @@ export class CardEntity {
     this.springStiffness = 220;
     this.springDamping = 21;
 
-    // Sheen sweep angle driven by velocity + pointer tilt
+    // Sheen sweep angle & 2.5D holo-depth tilt state
     this.sheenOffset = -1.2;
     this.pointerTiltX = 0;
     this.pointerTiltY = 0;
+    this.smoothTiltX = 0;
+    this.smoothTiltY = 0;
+    this.holoFilter = null;
+    this.depthSprite = null;
 
     this.root = new PIXI.Container();
     this.root.eventMode = 'static';
@@ -244,6 +410,24 @@ export class CardEntity {
     this.artSprite.scale.set(cover);
     this.artSprite.position.set(0, -hh + innerH * 0.41);
     artLayer.addChild(this.artSprite);
+
+    // 2.5D Depth-Anything-V2 Parallax & Normal-Mapped Foil Glint Shader on Special Prints!
+    const depthTex = cardDepthCache.get(this.print.art.src);
+    if (depthTex && (this.print.art.columns || 1) === 1) {
+      this.depthSprite = new PIXI.Sprite(depthTex);
+      this.depthSprite.anchor.set(0.5, 0.38);
+      this.depthSprite.width = this.artSprite.width;
+      this.depthSprite.height = this.artSprite.height;
+      this.depthSprite.position.copyFrom(this.artSprite.position);
+      this.depthSprite.renderable = false;
+      artLayer.addChild(this.depthSprite);
+      try {
+        this.holoFilter = new CardHoloDepthFilter(this.depthSprite, this.palette);
+        this.artSprite.filters = [this.holoFilter];
+      } catch (err) {
+        console.warn('Card holo depth filter warning:', err);
+      }
+    }
 
     // Ink-wash gradient shade for legibility
     const shade = new PIXI.Sprite(getShadeTexture());
@@ -742,7 +926,7 @@ export class CardEntity {
     this.highlightRing.tint = this.fury ? 0xff6b47 : (this.pills > 0 ? this.pillColor : 0xf7e3a8);
     this.highlightRing.alpha += (ringTarget - this.highlightRing.alpha) * rate;
 
-    // Foil / specular sheen sweep driven by tilt, velocity & subtle breathing
+    // Foil / specular sheen sweep + 2.5D Holographic Depth-Parallax & Normal-Mapped Glint!
     const sweepBase = this.palette.foil
       ? Math.sin(time * 1.15 + this.phase) * 0.68
       : Math.sin(time * 0.65 + this.phase) * 0.45;
@@ -750,6 +934,27 @@ export class CardEntity {
     this.sheenOffset += (targetSheen - this.sheenOffset) * (1 - Math.exp(-8 * dt));
     this.sheen.position.set(this.sheenOffset * CARD_W * 0.62, this.sheenOffset * CARD_H * 0.32);
     this.sheen.alpha = this.used ? 0.03 : this.palette.sheenAlpha * (this.hovered || this.dragging || this.inspecting ? 1.65 : 1.0);
+
+    if (this.holoFilter) {
+      const engaged = this.hovered || this.dragging || this.inspecting || this.selected;
+      const idleX = Math.sin(time * 1.35 + this.phase) * (this.inspecting ? 0.32 : 0.24);
+      const idleY = Math.cos(time * 1.05 + this.phase) * (this.inspecting ? 0.22 : 0.16);
+      const velTiltX = Math.max(-0.85, Math.min(0.85, this.vx * 0.0011));
+      const desiredX = engaged ? (this.pointerTiltX * 0.95 + velTiltX + idleX * 0.35) : idleX;
+      const desiredY = engaged ? (this.pointerTiltY * 0.85 + idleY * 0.35) : idleY;
+      const tiltRate = 1 - Math.exp(-11 * dt);
+      this.smoothTiltX += (desiredX - this.smoothTiltX) * tiltRate;
+      this.smoothTiltY += (desiredY - this.smoothTiltY) * tiltRate;
+
+      const u = this.holoFilter.resources.holoUniforms.uniforms;
+      u.uTiltAndParams[0] = Math.max(-1.15, Math.min(1.15, this.smoothTiltX));
+      u.uTiltAndParams[1] = Math.max(-1.15, Math.min(1.15, this.smoothTiltY));
+      // Deeper parallax pop when inspecting or hovering a special print!
+      u.uTiltAndParams[2] = this.inspecting ? 12.5 : (engaged ? 8.5 : 4.2);
+      const boost = this.palette.holoBoost || 0.85;
+      u.uTiltAndParams[3] = this.used ? 0.12 : boost * (this.inspecting ? 1.15 : (engaged ? 0.95 : 0.58));
+      u.uTimeAndFoil[0] = time + this.phase;
+    }
 
     // Resonance spark gentle pulse
     if (this.bonusSpark) {
