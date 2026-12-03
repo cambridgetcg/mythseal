@@ -11,6 +11,7 @@ import { CARD_RARITIES } from '../progression.mjs';
 import { getPrintForCard } from '../printing-catalogue.mjs';
 import {
   calculateMarketFee,
+  COSMETIC_ID_RE,
   DEFAULT_TRADE_COOLDOWN_MS,
   MarketError,
   MAX_BARTER_CARDS,
@@ -1894,12 +1895,18 @@ export class PostgresMarketEngine {
     });
   }
 
-  async setProfileShowcase({ actorId, handle, platform, leaderAssetId, showcaseAssetIds, bio }) {
+  async setProfileShowcase({ actorId, handle, platform, leaderAssetId, showcaseAssetIds, bio, playmatId, sleeveId }) {
     const actor = assertUuid(actorId, 'actorId');
     if (platform !== undefined) assertPlatform(platform);
+    if (playmatId !== undefined && !COSMETIC_ID_RE.test(String(playmatId ?? '').trim())) {
+      throw new MarketError('INVALID_COSMETIC', `Invalid playmatId: ${playmatId}`);
+    }
+    if (sleeveId !== undefined && !COSMETIC_ID_RE.test(String(sleeveId ?? '').trim())) {
+      throw new MarketError('INVALID_COSMETIC', `Invalid sleeveId: ${sleeveId}`);
+    }
     return this._withTx(async client => {
       const curRes = await client.query(
-        `SELECT handle, platform, leader_asset_id, showcase_asset_ids, bio
+        `SELECT handle, platform, leader_asset_id, showcase_asset_ids, bio, playmat_id, sleeve_id
          FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE`,
         [actor],
       );
@@ -1909,6 +1916,8 @@ export class PostgresMarketEngine {
       const nextHandle = handle === undefined ? cur.handle : String(handle ?? '').trim().slice(0, 48);
       const nextPlatform = platform === undefined ? cur.platform : platform;
       const nextBio = bio === undefined ? cur.bio : String(bio ?? '').trim().slice(0, 120);
+      const nextPlaymat = playmatId === undefined ? cur.playmat_id : String(playmatId).trim();
+      const nextSleeve = sleeveId === undefined ? cur.sleeve_id : String(sleeveId).trim();
       let nextLeader = cur.leader_asset_id;
       let nextShowcase = cur.showcase_asset_ids;
 
@@ -1940,9 +1949,10 @@ export class PostgresMarketEngine {
 
       await client.query(
         `UPDATE game_ledger.accounts
-         SET handle = $2, platform = $3, leader_asset_id = $4, showcase_asset_ids = $5, bio = $6, updated_at = pg_catalog.now()
+         SET handle = $2, platform = $3, leader_asset_id = $4, showcase_asset_ids = $5, bio = $6,
+             playmat_id = $7, sleeve_id = $8, updated_at = pg_catalog.now()
          WHERE user_id = $1`,
-        [actor, nextHandle, nextPlatform, nextLeader, nextShowcase, nextBio],
+        [actor, nextHandle, nextPlatform, nextLeader, nextShowcase, nextBio, nextPlaymat, nextSleeve],
       );
       return {
         accountId: actor,
@@ -1950,8 +1960,51 @@ export class PostgresMarketEngine {
         platform: nextPlatform,
         leaderAssetId: nextLeader,
         showcaseAssetIds: nextShowcase,
+        playmatId: nextPlaymat,
+        sleeveId: nextSleeve,
         bio: nextBio,
       };
+    });
+  }
+
+  async setBetaAccess({ accountId, enabled = true, cohort = 'beta-wave-1', inviteCode = null }) {
+    const actor = assertUuid(accountId, 'accountId');
+    const cleanCohort = String(cohort || 'beta-wave-1').trim().slice(0, 48);
+    const cleanCode = inviteCode === null || inviteCode === undefined ? null : String(inviteCode).trim().slice(0, 48);
+    return this._withTx(async client => {
+      const acct = await client.query('SELECT user_id FROM game_ledger.accounts WHERE user_id = $1', [actor]);
+      if (!acct.rows.length) throw new MarketError('UNKNOWN_ACCOUNT', `Account not initialized: ${actor}`, 404);
+      const res = await client.query(
+        `INSERT INTO game_ledger.market_beta_allowlist (account_id, cohort, invite_code, enabled, revoked_at)
+         VALUES ($1, $2, $3, $4, CASE WHEN $4 THEN NULL ELSE pg_catalog.now() END)
+         ON CONFLICT (account_id) DO UPDATE
+           SET cohort = EXCLUDED.cohort,
+               invite_code = EXCLUDED.invite_code,
+               enabled = EXCLUDED.enabled,
+               revoked_at = CASE WHEN EXCLUDED.enabled THEN NULL ELSE pg_catalog.now() END
+         RETURNING account_id, cohort, invite_code, enabled, granted_at, revoked_at`,
+        [actor, cleanCohort, cleanCode, Boolean(enabled)],
+      );
+      const r = res.rows[0];
+      return {
+        accountId: r.account_id,
+        cohort: r.cohort,
+        inviteCode: r.invite_code,
+        enabled: r.enabled,
+        grantedAt: r.granted_at,
+        revokedAt: r.revoked_at,
+      };
+    });
+  }
+
+  async isBetaAllowed(accountId) {
+    const actor = assertUuid(accountId, 'accountId');
+    return this._withTx(async client => {
+      const res = await client.query(
+        'SELECT enabled FROM game_ledger.market_beta_allowlist WHERE account_id = $1',
+        [actor],
+      );
+      return Boolean(res.rows.length && res.rows[0].enabled);
     });
   }
 
@@ -2113,7 +2166,7 @@ export class PostgresMarketEngine {
     return this._withTx(async client => {
       const nowIso = this.nowFn().toISOString();
       const acctRes = await client.query(
-        `SELECT user_id, handle, platform, bio, arena_points, leader_asset_id, showcase_asset_ids
+        `SELECT user_id, handle, platform, bio, arena_points, leader_asset_id, showcase_asset_ids, playmat_id, sleeve_id
          FROM game_ledger.accounts WHERE user_id = $1`,
         [targetId],
       );
@@ -2222,6 +2275,8 @@ export class PostgresMarketEngine {
         handle: acct.handle || targetId.slice(0, 8),
         platform: acct.platform,
         bio: acct.bio,
+        playmatId: acct.playmat_id,
+        sleeveId: acct.sleeve_id,
         arenaPoints: acct.arena_points,
         verifiedTrades: tradesRes.rows[0].cnt,
         totalCards: owned.length,

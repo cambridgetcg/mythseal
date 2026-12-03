@@ -487,13 +487,25 @@ async function run() {
       platform: 'steam',
       leaderAssetId: expAsset2.assetId,
       showcaseAssetIds: [expAsset2.assetId],
+      playmatId: 'sajin-lacquer',
+      sleeveId: 'song-celadon',
       bio: 'Steam Deck 收集玩家',
     });
 
     const prof = await market.getPublicProfile(uSteam, { viewerId: uWeb });
     assert.equal(prof.handle, '霧隱行者');
+    assert.equal(prof.playmatId, 'sajin-lacquer');
+    assert.equal(prof.sleeveId, 'song-celadon');
     assert.equal(prof.showcaseCards.length, 1);
     assert.equal(prof.mutualMatch.isMutual, true, 'PostgreSQL getPublicProfile must detect live Mutual Match');
+
+    // Ring 2 Closed-Beta Allowlist persistence & revocation under game_api RLS.
+    assert.equal(await market.isBetaAllowed(uWeb), false);
+    const betaGrant = await market.setBetaAccess({ accountId: uWeb, enabled: true, cohort: 'beta-wave-1', inviteCode: 'WAVE1-TEST' });
+    assert.equal(betaGrant.enabled, true);
+    assert.equal(await market.isBetaAllowed(uWeb), true);
+    await market.setBetaAccess({ accountId: uWeb, enabled: false, cohort: 'beta-wave-1', inviteCode: 'WAVE1-TEST' });
+    assert.equal(await market.isBetaAllowed(uWeb), false);
 
     // When uSteam buys uWeb's nezha stall, uSteam's auto_remove wishlist must transition to 'fulfilled'!
     const wishFulfillList = await market.createListing({
@@ -522,6 +534,7 @@ async function run() {
       `READY: PostgresMarketEngine v2 verified (buyVsBarterWinner=${winnerKind}, friendCodeRace=1win/1conflict, wantRace=1win/1conflict, washRefMedian=${refBand.median}, sweep=1/1/1/1, pgNotifyDelivered=${receivedNotifies.length}, mutualMatch=true, wishAutoFulfilled=true, burnedCoins=${audit.burnedCoinsTotal}, ledgerBalanced=${audit.ledgerBalanced})`,
     );
   } finally {
+    await pool.query('DELETE FROM game_ledger.market_beta_allowlist WHERE account_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('UPDATE game_ledger.accounts SET leader_asset_id = NULL, showcase_asset_ids = \'{}\' WHERE user_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM game_ledger.wishlists WHERE account_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM game_ledger.market_events WHERE recipient_id = ANY($1::uuid[]) OR actor_id = ANY($1::uuid[])', [allUsers]);

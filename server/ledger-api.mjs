@@ -517,9 +517,27 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
             platform: body.platform,
             leaderAssetId: body.leaderAssetId,
             showcaseAssetIds: body.showcaseAssetIds,
+            playmatId: body.playmatId,
+            sleeveId: body.sleeveId,
             bio: body.bio,
           });
           return jsonReply(res, 200);
+        }
+
+        if (method === 'GET' && path === '/api/v1/ledger/market/beta-health') {
+          const [audit, listings] = await Promise.all([
+            market.getEconomyAudit(),
+            market.browseListings({}),
+          ]);
+          const balanced = audit.ledgerBalanced ?? Boolean(audit.coinsConserved && audit.cardsConserved);
+          return jsonReply(
+            {
+              ok: balanced,
+              activeListings: listings.length,
+              economy: audit,
+            },
+            balanced ? 200 : 503,
+          );
         }
       }
 

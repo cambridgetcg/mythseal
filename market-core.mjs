@@ -22,6 +22,16 @@ export const MAX_WISHLIST_ITEMS = 20;
 export const MAX_FEATURED_WISHLIST = 3;
 export const MAX_SHOWCASE_CARDS = 3;
 export const PLATFORMS = Object.freeze(['web', 'ios', 'android', 'steam']);
+export const COSMETIC_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+export const CULTURAL_MATERIAL_IDS = Object.freeze([
+  'default',
+  'sajin-lacquer',
+  'xuan-paper',
+  'tihong-ruyi',
+  'dunhuang-lapis',
+  'suzhou-silk',
+  'song-celadon',
+]);
 
 export const PLATFORM_LABELS = Object.freeze({
   web: Object.freeze({ name: 'Web · mythseal.com', short: 'Web', canSealOnChain: true }),
@@ -106,6 +116,7 @@ export class CrossPlatformMarket {
     this.friendCodes = new Map(); // code -> record
     this.alerts = new Map(); // alertId -> price alert record
     this.wishlists = new Map(); // wishlistId -> wishlist item record
+    this.betaAllowlist = new Map(); // accountId -> Ring 2 closed-beta allowlist entry
     this.events = []; // append-only notification events
     this.subscribers = new Set(); // live push listeners (SSE / UI)
     this.sealedCollectibles = new Map(); // assetId -> Base Sepolia seal preview receipt
@@ -353,6 +364,8 @@ export class CrossPlatformMarket {
       activeDeckAssetIds: [],
       leaderAssetId: null,
       showcaseAssetIds: [],
+      playmatId: 'default',
+      sleeveId: 'default',
       bio: String(bio ?? '').trim().slice(0, 120),
       arenaPoints: Math.max(0, Number(arenaPoints) || 0),
       linkedWallet: null,
@@ -1455,7 +1468,7 @@ export class CrossPlatformMarket {
     return structuredClone(asset);
   }
 
-  setProfileShowcase({ actorId, leaderAssetId, showcaseAssetIds, bio }) {
+  setProfileShowcase({ actorId, leaderAssetId, showcaseAssetIds, bio, playmatId, sleeveId }) {
     const acct = this._requireAccount(actorId);
     if (leaderAssetId !== undefined) {
       if (leaderAssetId !== null) {
@@ -1482,12 +1495,47 @@ export class CrossPlatformMarket {
     if (bio !== undefined) {
       acct.bio = String(bio ?? '').trim().slice(0, 120);
     }
+    if (playmatId !== undefined) {
+      const nextMat = String(playmatId ?? '').trim();
+      if (!COSMETIC_ID_RE.test(nextMat)) {
+        throw new MarketError('INVALID_COSMETIC', `Invalid playmatId: ${playmatId}`);
+      }
+      acct.playmatId = nextMat;
+    }
+    if (sleeveId !== undefined) {
+      const nextSleeve = String(sleeveId ?? '').trim();
+      if (!COSMETIC_ID_RE.test(nextSleeve)) {
+        throw new MarketError('INVALID_COSMETIC', `Invalid sleeveId: ${sleeveId}`);
+      }
+      acct.sleeveId = nextSleeve;
+    }
     return {
       accountId: acct.accountId,
       leaderAssetId: acct.leaderAssetId,
       showcaseAssetIds: [...acct.showcaseAssetIds],
+      playmatId: acct.playmatId,
+      sleeveId: acct.sleeveId,
       bio: acct.bio,
     };
+  }
+
+  setBetaAccess({ accountId, enabled = true, cohort = 'beta-wave-1', inviteCode = null }) {
+    this._requireAccount(accountId);
+    const entry = {
+      accountId,
+      enabled: Boolean(enabled),
+      cohort: String(cohort || 'beta-wave-1').slice(0, 48),
+      inviteCode: inviteCode ? String(inviteCode).slice(0, 48) : null,
+      grantedAt: this._nowIso(),
+      revokedAt: enabled ? null : this._nowIso(),
+    };
+    this.betaAllowlist.set(accountId, entry);
+    return structuredClone(entry);
+  }
+
+  isBetaAllowed(accountId) {
+    const entry = this.betaAllowlist.get(accountId);
+    return Boolean(entry && entry.enabled);
   }
 
   addWishlistItem({
@@ -1735,6 +1783,8 @@ export class CrossPlatformMarket {
       handle: target.handle,
       platform: target.platform,
       bio: target.bio,
+      playmatId: target.playmatId ?? 'default',
+      sleeveId: target.sleeveId ?? 'default',
       arenaPoints: target.arenaPoints,
       completedMatches: target.completedMatches,
       verifiedTrades,
