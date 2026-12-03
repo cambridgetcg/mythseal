@@ -487,13 +487,25 @@ async function run() {
       platform: 'steam',
       leaderAssetId: expAsset2.assetId,
       showcaseAssetIds: [expAsset2.assetId],
+      playmatId: 'sajin-lacquer',
+      sleeveId: 'song-celadon',
       bio: 'Steam Deck 收集玩家',
     });
 
     const prof = await market.getPublicProfile(uSteam, { viewerId: uWeb });
     assert.equal(prof.handle, '霧隱行者');
+    assert.equal(prof.playmatId, 'sajin-lacquer');
+    assert.equal(prof.sleeveId, 'song-celadon');
     assert.equal(prof.showcaseCards.length, 1);
     assert.equal(prof.mutualMatch.isMutual, true, 'PostgreSQL getPublicProfile must detect live Mutual Match');
+
+    // Ring 2 Closed-Beta Allowlist persistence & revocation under game_api RLS.
+    assert.equal(await market.isBetaAllowed(uWeb), false);
+    const betaGrant = await market.setBetaAccess({ accountId: uWeb, enabled: true, cohort: 'beta-wave-1', inviteCode: 'WAVE1-TEST' });
+    assert.equal(betaGrant.enabled, true);
+    assert.equal(await market.isBetaAllowed(uWeb), true);
+    await market.setBetaAccess({ accountId: uWeb, enabled: false, cohort: 'beta-wave-1', inviteCode: 'WAVE1-TEST' });
+    assert.equal(await market.isBetaAllowed(uWeb), false);
 
     // When uSteam buys uWeb's nezha stall, uSteam's auto_remove wishlist must transition to 'fulfilled'!
     const wishFulfillList = await market.createListing({
@@ -512,6 +524,64 @@ async function run() {
     const steamActiveWishes = await market.getWishlist(uSteam, { activeOnly: true });
     assert.equal(steamActiveWishes.length, 0, 'Acquiring a wishlisted card must auto-fulfill active wishlist item');
 
+    // -------------------------------------------------------------------------
+    // 8. POKÉMON-STYLE CARD PASSPORT, 1.5x TRADED XP, RIBBONS & POSTGRES IMMUTABILITY TRIGGER
+    // -------------------------------------------------------------------------
+    // expAsset1 was minted by uWeb (birthPlatform=web) and bought by uSteam (steam) above -> traded cross-platform!
+    const tradedPassport = await market.getCardPassport(expAsset1.assetId, { viewerClearedChapters: 2 });
+    assert.equal(tradedPassport.birthDna.originalOwnerId, uWeb, 'Original Trainer (OT) must remain uWeb after trade');
+    assert.equal(tradedPassport.holderState.ownerId, uSteam);
+    assert.equal(tradedPassport.holderState.isTradedCard, true);
+    assert.equal(tradedPassport.holderState.xpMultiplier, 1.5);
+    assert.equal(tradedPassport.holderState.bond, 10, 'Stall trade must reset holder bond to 10');
+    assert.equal(tradedPassport.livingHistory.tradeCount, 1);
+    assert.equal(tradedPassport.livingHistory.ownerHistory.length, 1);
+    assert.ok(
+      tradedPassport.livingHistory.ribbons.some(r => r.id === 'cross-realm-voyager'),
+      'Cross-platform trade (web -> steam) must stamp cross-realm-voyager ribbon',
+    );
+    assert.equal(tradedPassport.digestValid, true, 'PostgreSQL state_digest must match canonical SHA-256');
+
+    // Battle with traded card earns 1.5x Traded XP Boost + clutch & fire-mountain ribbons + bond growth!
+    const tradedBattle = await market.recordCardBattle({
+      actorId: uSteam,
+      assetId: expAsset1.assetId,
+      mode: 'expedition',
+      won: true,
+      roundsWonByCard: 2,
+      clutchWin: true,
+      fireMountainClear: true,
+      idempotencyKey: 'pg-traded-battle-1',
+    });
+    // base 20 + 2*6 + 8 clutch = 40 * 1.5 = 60 XP!
+    assert.equal(tradedBattle.xpBreakdown.gainedXp, 60);
+    assert.equal(tradedBattle.isTradedCard, true);
+    assert.equal(tradedBattle.bond, 16);
+    assert.ok(tradedBattle.ribbons.includes('clutch-hero'));
+    assert.ok(tradedBattle.ribbons.includes('fire-mountain-victor'));
+
+    // Friend Trade Code swap (fcOfferWeb) must have stamped oathbound-traveler + friend bond 25!
+    const friendPassport = await market.getCardPassport(fcOfferWeb.assetId);
+    assert.equal(friendPassport.holderState.bond, 25, 'Friend Trade Code must set warmer starting bond 25');
+    assert.ok(friendPassport.livingHistory.ribbons.some(r => r.id === 'oathbound-traveler'));
+
+    // Prove PostgreSQL BEFORE UPDATE immutability trigger actively blocks tampering!
+    await assert.rejects(
+      () => pool.query('UPDATE game_ledger.card_assets SET original_owner_id = $2 WHERE asset_id = $1', [expAsset1.assetId, uSteam]),
+      err => /CARD_PASSPORT_IMMUTABLE_OT/.test(err.message),
+      'DB trigger must reject mutating original_owner_id',
+    );
+    await assert.rejects(
+      () => pool.query('UPDATE game_ledger.card_assets SET xp = 0 WHERE asset_id = $1', [expAsset1.assetId]),
+      err => /CARD_PASSPORT_MONOTONIC_VIOLATION/.test(err.message),
+      'DB trigger must reject rolling back xp',
+    );
+    await assert.rejects(
+      () => pool.query('UPDATE game_ledger.card_assets SET ribbons = \'{}\' WHERE asset_id = $1', [expAsset1.assetId]),
+      err => /CARD_PASSPORT_RIBBON_STRIPPED/.test(err.message),
+      'DB trigger must reject stripping earned ribbons',
+    );
+
     const audit = await market.getEconomyAudit();
     assert.equal(audit.escrowedCoinsTotal, 0, 'Zero coins may remain stuck in escrow after sweepExpired');
     assert.equal(audit.ledgerBalanced, true, 'accounts SUM(coins) must equal currency_entries SUM(delta)');
@@ -522,6 +592,7 @@ async function run() {
       `READY: PostgresMarketEngine v2 verified (buyVsBarterWinner=${winnerKind}, friendCodeRace=1win/1conflict, wantRace=1win/1conflict, washRefMedian=${refBand.median}, sweep=1/1/1/1, pgNotifyDelivered=${receivedNotifies.length}, mutualMatch=true, wishAutoFulfilled=true, burnedCoins=${audit.burnedCoinsTotal}, ledgerBalanced=${audit.ledgerBalanced})`,
     );
   } finally {
+    await pool.query('DELETE FROM game_ledger.market_beta_allowlist WHERE account_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('UPDATE game_ledger.accounts SET leader_asset_id = NULL, showcase_asset_ids = \'{}\' WHERE user_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM game_ledger.wishlists WHERE account_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM game_ledger.market_events WHERE recipient_id = ANY($1::uuid[]) OR actor_id = ANY($1::uuid[])', [allUsers]);

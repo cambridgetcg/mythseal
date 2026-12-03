@@ -22,6 +22,165 @@ export const MAX_WISHLIST_ITEMS = 20;
 export const MAX_FEATURED_WISHLIST = 3;
 export const MAX_SHOWCASE_CARDS = 3;
 export const PLATFORMS = Object.freeze(['web', 'ios', 'android', 'steam']);
+export const COSMETIC_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+export const CULTURAL_MATERIAL_IDS = Object.freeze([
+  'default',
+  'sajin-lacquer',
+  'xuan-paper',
+  'tihong-ruyi',
+  'dunhuang-lapis',
+  'suzhou-silk',
+  'song-celadon',
+]);
+
+// Pokémon-inspired per-copy progression constants (0 P2W: combat power strictly caps at Lv.5 / 700 XP).
+export const CARD_TEMPERAMENTS = Object.freeze(['剛猛', '沉靜', '靈巧', '玄妙', '仁厚', '孤傲']);
+export const TRADED_XP_MULTIPLIER = 1.5;
+export const INITIAL_OWNER_BOND = 15;
+export const FRIEND_TRADE_BOND = 25;
+export const MARKET_TRADE_BOND = 10;
+export const MAX_CARD_BOND = 100;
+export const MASTERY_XP_STEP = 500;
+export const REALM_OBEDIENCE_CAPS = Object.freeze([2, 2, 3, 4, 5, 5]);
+
+export const CARD_RIBBONS = Object.freeze({
+  'orig-master': Object.freeze({ id: 'orig-master', name: '原主親育', icon: '👑', desc: '由原主親手培育至 Lv.5 圓滿' }),
+  'lv5-perfected': Object.freeze({ id: 'lv5-perfected', name: '百煉圓滿', icon: '✦', desc: '歷練達到 Lv.5 圓滿之境' }),
+  'veteran-10': Object.freeze({ id: 'veteran-10', name: '十勝老將', icon: '⚔️', desc: '累積 10 場權威對局勝利' }),
+  'legend-50': Object.freeze({ id: 'legend-50', name: '百戰傳奇', icon: '🏮', desc: '累積 50 場權威對局勝利' }),
+  'clutch-hero': Object.freeze({ id: 'clutch-hero', name: '絕境逆轉', icon: '🔥', desc: '於低血或末回絕境逆轉取勝' }),
+  'fire-mountain-victor': Object.freeze({ id: 'fire-mountain-victor', name: '火獄凱旋', icon: '⛰️', desc: '通過火焰山試煉凱旋' }),
+  'oathbound-traveler': Object.freeze({ id: 'oathbound-traveler', name: '結契旅伴', icon: '🤝', desc: '經由 0% 好友暗號結契交換' }),
+  'cross-realm-voyager': Object.freeze({ id: 'cross-realm-voyager', name: '跨界行者', icon: '🌐', desc: '跨越不同裝置平台流通同行' }),
+});
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+/** Zero-dependency pure-JS FIPS 180-4 SHA-256 (identical output in browser ESM and Node). */
+export function sha256Utf8Hex(text) {
+  const bytes = new TextEncoder().encode(String(text));
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const buf = new Uint8Array(paddedLen);
+  buf.set(bytes);
+  buf[bytes.length] = 0x80;
+  const view = new DataView(buf.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+  let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+
+  for (let off = 0; off < paddedLen; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0;
+      d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+  }
+  return [h0, h1, h2, h3, h4, h5, h6, h7].map(v => v.toString(16).padStart(8, '0')).join('');
+}
+
+export function deterministicTemperament(assetId, templateId) {
+  const input = `${assetId || ''}:${templateId || ''}`;
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return CARD_TEMPERAMENTS[h % CARD_TEMPERAMENTS.length];
+}
+
+export function getMasteryRank(lifetimeXp) {
+  const xp = Math.max(0, Number(lifetimeXp) || 0);
+  if (xp < MAX_CARD_XP) return 0;
+  return 1 + Math.floor((xp - MAX_CARD_XP) / MASTERY_XP_STEP);
+}
+
+/** Pokémon Gym-Badge style Realm Obedience Cap: traded Lv.5 cards keep full XP/level, syncing combat bonus to holder's cleared Expedition chapters. */
+export function computeEffectiveExpeditionLevel(cardLevel, clearedChapters = 5) {
+  const lv = Math.max(1, Math.min(5, Number(cardLevel) || 1));
+  const idx = Math.max(0, Math.min(REALM_OBEDIENCE_CAPS.length - 1, Math.floor(Number(clearedChapters) || 0)));
+  return Math.min(lv, REALM_OBEDIENCE_CAPS[idx]);
+}
+
+/** Action-aware per-card battle XP with Pokémon 1.5x Traded Card Boost (reverts to 1.0x if returned to Original Owner). */
+export function computeCardBattleXp({
+  mode = 'expedition',
+  won = false,
+  roundsWonByCard = 0,
+  clutchWin = false,
+  isTradedCard = false,
+} = {}) {
+  if (!['expedition', 'arena', 'practice'].includes(mode)) {
+    throw new MarketError('INVALID_MODE', `Unknown battle mode: ${mode}`);
+  }
+  if (mode === 'practice') {
+    return { baseXp: 0, roundBonus: 0, clutchBonus: 0, multiplier: 1, gainedXp: 0 };
+  }
+  const baseXp = mode === 'expedition' ? (won ? 20 : 12) : won ? 12 : 8;
+  const clampedRounds = Math.max(0, Math.min(4, Math.floor(Number(roundsWonByCard) || 0)));
+  const roundBonus = clampedRounds * 6;
+  const clutchBonus = won && clutchWin ? 8 : 0;
+  const multiplier = isTradedCard ? TRADED_XP_MULTIPLIER : 1.0;
+  const gainedXp = Math.round((baseXp + roundBonus + clutchBonus) * multiplier);
+  return { baseXp, roundBonus, clutchBonus, multiplier, gainedXp };
+}
+
+/** Deterministic SHA-256 commitment over Bucket 1 (Birth DNA) + Bucket 2 (Monotonic Living History); independent of holder-scoped flags/bond. */
+export function computeCardStateDigest(asset) {
+  const ribbons = [...new Set(Array.isArray(asset.ribbons) ? asset.ribbons : [])].sort();
+  return sha256Utf8Hex(
+    stableJson({
+      schema: 'mythseal.card-passport.v1',
+      assetId: asset.assetId,
+      templateId: asset.templateId,
+      printingId: asset.printingId,
+      origin: asset.origin,
+      originalOwnerId: asset.originalOwnerId ?? asset.ownerId,
+      birthPlatform: asset.birthPlatform ?? 'web',
+      temperament: asset.temperament ?? '沉靜',
+      xp: Number(asset.xp) || 0,
+      lifetimeXp: Math.max(Number(asset.lifetimeXp) || 0, Number(asset.xp) || 0),
+      level: Number(asset.level) || 1,
+      appearances: Number(asset.appearances) || 0,
+      wins: Number(asset.wins) || 0,
+      clutchWins: Number(asset.clutchWins) || 0,
+      ribbons,
+      epithet: asset.epithet || '',
+      tradeCount: Number(asset.tradeCount) || 0,
+    }),
+  );
+}
+
+function mergeRibbons(existing, additions) {
+  return [...new Set([...(Array.isArray(existing) ? existing : []), ...additions.filter(r => Boolean(CARD_RIBBONS[r]))])];
+}
 
 export const PLATFORM_LABELS = Object.freeze({
   web: Object.freeze({ name: 'Web · mythseal.com', short: 'Web', canSealOnChain: true }),
@@ -106,6 +265,7 @@ export class CrossPlatformMarket {
     this.friendCodes = new Map(); // code -> record
     this.alerts = new Map(); // alertId -> price alert record
     this.wishlists = new Map(); // wishlistId -> wishlist item record
+    this.betaAllowlist = new Map(); // accountId -> Ring 2 closed-beta allowlist entry
     this.events = []; // append-only notification events
     this.subscribers = new Set(); // live push listeners (SSE / UI)
     this.sealedCollectibles = new Map(); // assetId -> Base Sepolia seal preview receipt
@@ -297,15 +457,42 @@ export class CrossPlatformMarket {
     }
   }
 
-  _onAssetTransferred(asset, previousOwnerId, newOwnerId) {
+  _onAssetTransferred(asset, previousOwnerId, newOwnerId, { tradeKind = 'stall', fromPlatform = null, toPlatform = null, at = null } = {}) {
     asset.locked = false;
     asset.forTrade = false;
     asset.archived = false;
     const prevAcct = this.accounts.get(previousOwnerId);
+    const nextAcct = this.accounts.get(newOwnerId);
     if (prevAcct) {
       if (prevAcct.leaderAssetId === asset.assetId) prevAcct.leaderAssetId = null;
       prevAcct.showcaseAssetIds = prevAcct.showcaseAssetIds.filter(id => id !== asset.assetId);
     }
+
+    // Bucket 1 (Birth DNA) & Bucket 2 (Living History) stay 100% intact; append lineage & journey ribbons!
+    const srcPlat = fromPlatform || prevAcct?.platform || 'web';
+    const dstPlat = toPlatform || nextAcct?.platform || 'web';
+    asset.tradeCount = (Number(asset.tradeCount) || 0) + 1;
+    if (!Array.isArray(asset.ownerHistory)) asset.ownerHistory = [];
+    asset.ownerHistory.push({
+      ownerId: previousOwnerId,
+      handle: prevAcct?.handle ?? previousOwnerId,
+      platform: srcPlat,
+      tradeKind,
+      levelAtTransfer: asset.level,
+      xpAtTransfer: asset.xp,
+      lifetimeXpAtTransfer: asset.lifetimeXp ?? asset.xp,
+      winsAtTransfer: asset.wins,
+      at: at || this._nowIso(),
+    });
+    const newRibbons = [];
+    if (tradeKind === 'friend-code') newRibbons.push('oathbound-traveler');
+    if (srcPlat && dstPlat && srcPlat !== dstPlat) newRibbons.push('cross-realm-voyager');
+    asset.ribbons = mergeRibbons(asset.ribbons, newRibbons);
+
+    // Bucket 3 (Holder-Scoped): reset Bond so the new holder builds their own relationship (warmer start on Friend Trade Code).
+    asset.bond = tradeKind === 'friend-code' ? FRIEND_TRADE_BOND : MARKET_TRADE_BOND;
+    asset.stateDigest = computeCardStateDigest(asset);
+
     this._autoFulfillWishlists(newOwnerId, asset);
   }
 
@@ -353,6 +540,8 @@ export class CrossPlatformMarket {
       activeDeckAssetIds: [],
       leaderAssetId: null,
       showcaseAssetIds: [],
+      playmatId: 'default',
+      sleeveId: 'default',
       bio: String(bio ?? '').trim().slice(0, 120),
       arenaPoints: Math.max(0, Number(arenaPoints) || 0),
       linkedWallet: null,
@@ -383,9 +572,14 @@ export class CrossPlatformMarket {
     }
     const print = getPrintForCard(templateId, printingId ?? defaultPrintId(templateId));
     const boundedXp = Math.max(0, Math.min(MAX_CARD_XP, Number(xp) || 0));
+    const lifetimeXp = Math.max(boundedXp, Math.max(0, Number(xp) || 0));
     const level = getInstanceLevel(boundedXp);
     const assetId = `ms-asset-${String(++this.assetSerial).padStart(6, '0')}`;
     const at = this._nowIso();
+    const initialRibbons = [];
+    if (level >= 5) initialRibbons.push('lv5-perfected', 'orig-master');
+    if (wins >= 10) initialRibbons.push('veteran-10');
+    if (wins >= 50) initialRibbons.push('legend-50');
     const asset = {
       assetId,
       templateId,
@@ -393,11 +587,22 @@ export class CrossPlatformMarket {
       treatment: print.treatment,
       rarity: CARD_RARITIES[templateId] ?? 'common',
       ownerId,
+      originalOwnerId: ownerId,
+      originalOwnerHandle: acct.handle,
+      birthPlatform: acct.platform,
+      temperament: deterministicTemperament(assetId, templateId),
       custody: 'owned', // 'owned' | 'listed' | 'escrowed' | 'in_match' | 'sealed'
       xp: boundedXp,
+      lifetimeXp,
       level,
       appearances: Math.max(wins, appearances),
       wins,
+      clutchWins: 0,
+      ribbons: mergeRibbons([], initialRibbons),
+      epithet: '',
+      tradeCount: 0,
+      ownerHistory: [],
+      bond: INITIAL_OWNER_BOND,
       origin,
       locked: Boolean(locked),
       forTrade: Boolean(forTrade),
@@ -405,6 +610,7 @@ export class CrossPlatformMarket {
       tradeLockUntil: null,
       revision: 1,
       createdAt: at,
+      stateDigest: '',
       provenance: [
         {
           type: 'earned',
@@ -417,9 +623,132 @@ export class CrossPlatformMarket {
         },
       ],
     };
+    asset.stateDigest = computeCardStateDigest(asset);
     this.assets.set(assetId, asset);
     if (inActiveDeck) acct.activeDeckAssetIds.push(assetId);
     return structuredClone(asset);
+  }
+
+  /** Settles an authoritative per-card battle result: applies Pokémon 1.5x Traded XP boost, monotonic lifetimeXp/ribbons, and holder Bond. */
+  recordCardBattle({
+    actorId,
+    assetId,
+    mode = 'expedition',
+    won = true,
+    roundsWonByCard = 1,
+    clutchWin = false,
+    fireMountainClear = false,
+    idempotencyKey,
+  }) {
+    return this._idempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'recordCardBattle', assetId, mode, won: Boolean(won), roundsWonByCard, clutchWin: Boolean(clutchWin), fireMountainClear: Boolean(fireMountainClear) },
+      () => {
+        const acct = this._requireAccount(actorId);
+        const asset = this.assets.get(assetId);
+        if (!asset || asset.ownerId !== actorId) {
+          throw new MarketError('ASSET_NOT_OWNED', `Account ${actorId} does not own ${assetId}.`, 403);
+        }
+        if (asset.custody !== 'owned') {
+          throw new MarketError('ASSET_UNAVAILABLE', `Cannot record battle while card is ${asset.custody}.`, 409);
+        }
+        const isTradedCard = asset.ownerId !== asset.originalOwnerId;
+        const xpBreakdown = computeCardBattleXp({ mode, won: Boolean(won), roundsWonByCard, clutchWin: Boolean(clutchWin), isTradedCard });
+        const previousLevel = asset.level;
+        const prevRibbons = new Set(asset.ribbons);
+
+        asset.appearances += 1;
+        if (won) {
+          asset.wins += 1;
+          if (clutchWin) asset.clutchWins = (asset.clutchWins || 0) + 1;
+        }
+        asset.lifetimeXp = Math.max(asset.lifetimeXp ?? asset.xp, asset.xp) + xpBreakdown.gainedXp;
+        asset.xp = Math.min(MAX_CARD_XP, asset.xp + xpBreakdown.gainedXp);
+        asset.level = getInstanceLevel(asset.xp);
+        asset.bond = Math.min(MAX_CARD_BOND, (asset.bond ?? INITIAL_OWNER_BOND) + (won ? 6 : 3));
+
+        const earned = [];
+        if (asset.level >= 5) {
+          earned.push('lv5-perfected');
+          if (!isTradedCard) earned.push('orig-master');
+        }
+        if (asset.wins >= 10) earned.push('veteran-10');
+        if (asset.wins >= 50) earned.push('legend-50');
+        if (won && clutchWin) earned.push('clutch-hero');
+        if (won && fireMountainClear) earned.push('fire-mountain-victor');
+        asset.ribbons = mergeRibbons(asset.ribbons, earned);
+        const newRibbons = asset.ribbons.filter(r => !prevRibbons.has(r));
+
+        asset.revision += 1;
+        asset.stateDigest = computeCardStateDigest(asset);
+        acct.completedMatches += 1;
+
+        return {
+          asset: structuredClone(asset),
+          xpBreakdown,
+          isTradedCard,
+          previousLevel,
+          newLevel: asset.level,
+          leveledUp: asset.level > previousLevel,
+          masteryRank: getMasteryRank(asset.lifetimeXp),
+          newRibbons,
+        };
+      },
+    );
+  }
+
+  /** Full Pokémon-grade Card Passport (同行記) partitioning Birth DNA, Living History, and Holder-Scoped state. */
+  getCardPassport(assetId, { viewerClearedChapters = 5 } = {}) {
+    const asset = this.assets.get(assetId);
+    if (!asset) throw new MarketError('UNKNOWN_ASSET', `Unknown card asset: ${assetId}`, 404);
+    const holder = this.accounts.get(asset.ownerId);
+    const isTradedCard = asset.ownerId !== asset.originalOwnerId;
+    const digest = computeCardStateDigest(asset);
+    return {
+      assetId: asset.assetId,
+      templateId: asset.templateId,
+      printingId: asset.printingId,
+      treatment: asset.treatment,
+      birthDna: {
+        originalOwnerId: asset.originalOwnerId,
+        originalOwnerHandle: asset.originalOwnerHandle,
+        birthPlatform: asset.birthPlatform,
+        origin: asset.origin,
+        temperament: asset.temperament,
+        createdAt: asset.createdAt,
+      },
+      livingHistory: {
+        xp: asset.xp,
+        lifetimeXp: asset.lifetimeXp ?? asset.xp,
+        level: asset.level,
+        masteryRank: getMasteryRank(asset.lifetimeXp ?? asset.xp),
+        appearances: asset.appearances,
+        wins: asset.wins,
+        clutchWins: asset.clutchWins ?? 0,
+        ribbons: (asset.ribbons || []).map(id => CARD_RIBBONS[id] || { id, name: id, icon: '✦', desc: '' }),
+        epithet: asset.epithet || '',
+        tradeCount: asset.tradeCount ?? 0,
+        ownerHistory: structuredClone(asset.ownerHistory || []),
+      },
+      holderState: {
+        ownerId: asset.ownerId,
+        ownerHandle: holder?.handle ?? asset.ownerId,
+        ownerPlatform: holder?.platform ?? 'web',
+        custody: asset.custody,
+        bond: asset.bond ?? INITIAL_OWNER_BOND,
+        isTradedCard,
+        xpMultiplier: isTradedCard ? TRADED_XP_MULTIPLIER : 1.0,
+        effectiveExpeditionLevel: computeEffectiveExpeditionLevel(asset.level, viewerClearedChapters),
+        locked: asset.locked,
+        forTrade: asset.forTrade,
+        archived: asset.archived,
+        tradeLockUntil: asset.tradeLockUntil,
+      },
+      stateDigest: digest,
+      digestValid: digest === asset.stateDigest,
+      provenance: structuredClone(asset.provenance),
+    };
   }
 
   setActiveDeck({ actorId, assetIds }) {
@@ -570,7 +899,12 @@ export class CrossPlatformMarket {
       asset.custody = 'owned';
       asset.revision += 1;
       this._applyTradeLock(asset);
-      this._onAssetTransferred(asset, seller.accountId, actorId);
+      this._onAssetTransferred(asset, seller.accountId, actorId, {
+        tradeKind: 'stall',
+        fromPlatform: listing.sellerPlatform,
+        toPlatform: platform,
+        at,
+      });
       asset.provenance.push({
         type: 'stall-sale',
         listingId,
@@ -775,7 +1109,12 @@ export class CrossPlatformMarket {
       targetAsset.custody = 'owned';
       targetAsset.revision += 1;
       this._applyTradeLock(targetAsset);
-      this._onAssetTransferred(targetAsset, seller.accountId, proposer.accountId);
+      this._onAssetTransferred(targetAsset, seller.accountId, proposer.accountId, {
+        tradeKind: 'barter',
+        fromPlatform: seller.platform,
+        toPlatform: proposer.platform,
+        at,
+      });
       targetAsset.provenance.push({
         type: 'barter-swap',
         barterId,
@@ -795,7 +1134,12 @@ export class CrossPlatformMarket {
         a.custody = 'owned';
         a.revision += 1;
         this._applyTradeLock(a);
-        this._onAssetTransferred(a, proposer.accountId, seller.accountId);
+        this._onAssetTransferred(a, proposer.accountId, seller.accountId, {
+          tradeKind: 'barter',
+          fromPlatform: proposer.platform,
+          toPlatform: seller.platform,
+          at,
+        });
         a.provenance.push({
           type: 'barter-swap',
           barterId,
@@ -1002,7 +1346,12 @@ export class CrossPlatformMarket {
           a.custody = 'owned';
           a.revision += 1;
           this._applyTradeLock(a);
-          this._onAssetTransferred(a, creator.accountId, redeemer.accountId);
+          this._onAssetTransferred(a, creator.accountId, redeemer.accountId, {
+            tradeKind: 'friend-code',
+            fromPlatform: creator.platform,
+            toPlatform: redeemer.platform,
+            at,
+          });
           a.provenance.push({
             type: 'friend-code-swap',
             code: normalized,
@@ -1019,7 +1368,12 @@ export class CrossPlatformMarket {
           a.custody = 'owned';
           a.revision += 1;
           this._applyTradeLock(a);
-          this._onAssetTransferred(a, redeemer.accountId, creator.accountId);
+          this._onAssetTransferred(a, redeemer.accountId, creator.accountId, {
+            tradeKind: 'friend-code',
+            fromPlatform: redeemer.platform,
+            toPlatform: creator.platform,
+            at,
+          });
           a.provenance.push({
             type: 'friend-code-swap',
             code: normalized,
@@ -1183,7 +1537,12 @@ export class CrossPlatformMarket {
       asset.custody = 'owned';
       asset.revision += 1;
       this._applyTradeLock(asset);
-      this._onAssetTransferred(asset, seller.accountId, seeker.accountId);
+      this._onAssetTransferred(asset, seller.accountId, seeker.accountId, {
+        tradeKind: 'want',
+        fromPlatform: platform,
+        toPlatform: order.seekerPlatform,
+        at,
+      });
       asset.provenance.push({
         type: 'want-fulfill',
         wantOrderId,
@@ -1455,7 +1814,7 @@ export class CrossPlatformMarket {
     return structuredClone(asset);
   }
 
-  setProfileShowcase({ actorId, leaderAssetId, showcaseAssetIds, bio }) {
+  setProfileShowcase({ actorId, leaderAssetId, showcaseAssetIds, bio, playmatId, sleeveId }) {
     const acct = this._requireAccount(actorId);
     if (leaderAssetId !== undefined) {
       if (leaderAssetId !== null) {
@@ -1482,12 +1841,47 @@ export class CrossPlatformMarket {
     if (bio !== undefined) {
       acct.bio = String(bio ?? '').trim().slice(0, 120);
     }
+    if (playmatId !== undefined) {
+      const nextMat = String(playmatId ?? '').trim();
+      if (!COSMETIC_ID_RE.test(nextMat)) {
+        throw new MarketError('INVALID_COSMETIC', `Invalid playmatId: ${playmatId}`);
+      }
+      acct.playmatId = nextMat;
+    }
+    if (sleeveId !== undefined) {
+      const nextSleeve = String(sleeveId ?? '').trim();
+      if (!COSMETIC_ID_RE.test(nextSleeve)) {
+        throw new MarketError('INVALID_COSMETIC', `Invalid sleeveId: ${sleeveId}`);
+      }
+      acct.sleeveId = nextSleeve;
+    }
     return {
       accountId: acct.accountId,
       leaderAssetId: acct.leaderAssetId,
       showcaseAssetIds: [...acct.showcaseAssetIds],
+      playmatId: acct.playmatId,
+      sleeveId: acct.sleeveId,
       bio: acct.bio,
     };
+  }
+
+  setBetaAccess({ accountId, enabled = true, cohort = 'beta-wave-1', inviteCode = null }) {
+    this._requireAccount(accountId);
+    const entry = {
+      accountId,
+      enabled: Boolean(enabled),
+      cohort: String(cohort || 'beta-wave-1').slice(0, 48),
+      inviteCode: inviteCode ? String(inviteCode).slice(0, 48) : null,
+      grantedAt: this._nowIso(),
+      revokedAt: enabled ? null : this._nowIso(),
+    };
+    this.betaAllowlist.set(accountId, entry);
+    return structuredClone(entry);
+  }
+
+  isBetaAllowed(accountId) {
+    const entry = this.betaAllowlist.get(accountId);
+    return Boolean(entry && entry.enabled);
   }
 
   addWishlistItem({
@@ -1735,6 +2129,8 @@ export class CrossPlatformMarket {
       handle: target.handle,
       platform: target.platform,
       bio: target.bio,
+      playmatId: target.playmatId ?? 'default',
+      sleeveId: target.sleeveId ?? 'default',
       arenaPoints: target.arenaPoints,
       completedMatches: target.completedMatches,
       verifiedTrades,

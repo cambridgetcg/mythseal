@@ -462,7 +462,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
           return jsonReply(res, 200);
         }
 
-        // Backpack Storage Hygiene (Lock / Trade Binder / Archive), Public Wishlist, and Trader Profile routes.
+        // Backpack Storage Hygiene (Lock / Trade Binder / Archive), Card Passport, Battle XP, Wishlist & Profile routes.
         const tagMatch = path.match(/^\/api\/v1\/ledger\/market\/assets\/(ms-asset-[0-9]{6,})\/tags$/);
         if (method === 'POST' && tagMatch) {
           const body = await readJsonObject(request);
@@ -472,6 +472,30 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
             locked: body.locked,
             forTrade: body.forTrade,
             archived: body.archived,
+          });
+          return jsonReply(res, 200);
+        }
+
+        const passportMatch = path.match(/^\/api\/v1\/ledger\/market\/assets\/(ms-asset-[0-9]{6,})\/passport$/);
+        if (method === 'GET' && passportMatch) {
+          const chapters = Number(url.searchParams.get('chapters') ?? 5);
+          const passport = await market.getCardPassport(passportMatch[1], { viewerClearedChapters: chapters });
+          return jsonReply(passport, 200);
+        }
+
+        const cardBattleMatch = path.match(/^\/api\/v1\/ledger\/market\/assets\/(ms-asset-[0-9]{6,})\/battle$/);
+        if (method === 'POST' && cardBattleMatch) {
+          const idempotencyKey = requireIdempotencyKey(request);
+          const body = await readJsonObject(request);
+          const res = await market.recordCardBattle({
+            actorId,
+            assetId: cardBattleMatch[1],
+            mode: body.mode ?? 'expedition',
+            won: body.won ?? true,
+            roundsWonByCard: body.roundsWonByCard ?? 1,
+            clutchWin: body.clutchWin ?? false,
+            fireMountainClear: body.fireMountainClear ?? false,
+            idempotencyKey,
           });
           return jsonReply(res, 200);
         }
@@ -517,9 +541,27 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
             platform: body.platform,
             leaderAssetId: body.leaderAssetId,
             showcaseAssetIds: body.showcaseAssetIds,
+            playmatId: body.playmatId,
+            sleeveId: body.sleeveId,
             bio: body.bio,
           });
           return jsonReply(res, 200);
+        }
+
+        if (method === 'GET' && path === '/api/v1/ledger/market/beta-health') {
+          const [audit, listings] = await Promise.all([
+            market.getEconomyAudit(),
+            market.browseListings({}),
+          ]);
+          const balanced = audit.ledgerBalanced ?? Boolean(audit.coinsConserved && audit.cardsConserved);
+          return jsonReply(
+            {
+              ok: balanced,
+              activeListings: listings.length,
+              economy: audit,
+            },
+            balanced ? 200 : 503,
+          );
         }
       }
 
