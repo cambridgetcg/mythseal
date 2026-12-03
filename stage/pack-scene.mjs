@@ -130,46 +130,135 @@ export class PackOpeningScene {
     for (let x = -hw + 10; x < hw - 8; x += 8) {
       bodyG.moveTo(x, hh - 20).lineTo(x, hh - 4).stroke({ width: 1.5, color: 0xc9a04e, alpha: 0.45 });
     }
-    // Ornate center medallion & sunburst
-    bodyG.circle(0, 12, 66).stroke({ width: 1.2, color: 0xf2cf7e, alpha: 0.34 });
-    bodyG.circle(0, 12, 54).fill({ color: 0x120b08, alpha: 0.92 })
-      .stroke({ width: 2, color: 0xf5d68a, alpha: 0.88 });
-    // Stylized mountain & moon crest inside pack emblem
-    bodyG.moveTo(-34, 30).lineTo(-10, -14).lineTo(4, 8).lineTo(18, -10).lineTo(36, 30).closePath()
-      .stroke({ width: 2.2, color: 0xf7dc94, alpha: 0.92 });
-    bodyG.circle(20, -22, 10).fill({ color: 0xe64b35, alpha: 0.92 });
+    // Ornate center medallion: Shan-Shui layered mist peaks + Lantern-Bearing Chronicler (執卷掌燈行者)
+    bodyG.circle(0, 10, 72).stroke({ width: 1.1, color: 0xf2cf7e, alpha: 0.34 });
+    bodyG.circle(0, 10, 62).fill({ color: 0x110c09, alpha: 0.94 })
+      .stroke({ width: 2.1, color: 0xf5d68a, alpha: 0.90 });
+    // Cardinal diamond filigree points around medallion
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const dx = Math.cos(a) * 67;
+      const dy = 10 + Math.sin(a) * 67;
+      bodyG.poly([dx, dy - 3.5, dx + 3.5, dy, dx, dy + 3.5, dx - 3.5, dy]).fill({ color: 0xf7da8a, alpha: 0.78 });
+    }
     this.packBody.addChild(bodyG);
 
-    const packSeries = new PIXI.Text({
-      text: 'WX-01 · 典藏擴充包',
-      style: { fontFamily: SERIF, fontSize: 12, letterSpacing: 3, fill: '#f2d38a' },
-    });
-    packSeries.anchor.set(0.5);
-    packSeries.position.set(0, TEAR_Y + 34);
-    this.packBody.addChild(packSeries);
+    // Masked inside-medallion paper-cut artcraft scene (shifts softly in parallax with pack tilt!)
+    const emblemMask = new PIXI.Graphics();
+    emblemMask.circle(0, 10, 60).fill({ color: 0xffffff });
+    this.packBody.addChild(emblemMask);
 
-    const packTitle = new PIXI.Text({
+    this.packEmblem = new PIXI.Container();
+    this.packEmblem.position.set(0, 10);
+    this.packEmblem.mask = emblemMask;
+    this.packBody.addChild(this.packEmblem);
+
+    const embBg = new PIXI.Graphics();
+    // Crimson-gold moon halo & distant Shan-Shui mountain ridge layers (inspired by shan-shui-inf)
+    embBg.circle(-20, -24, 15).fill({ color: 0xd9432e, alpha: 0.92 });
+    embBg.circle(-20, -24, 21).stroke({ width: 1, color: 0xf7d888, alpha: 0.45 });
+    // Far ink ridge
+    embBg.moveTo(-64, 62).lineTo(-64, 18)
+      .quadraticCurveTo(-34, -8, -10, 12)
+      .quadraticCurveTo(18, -14, 42, 8)
+      .quadraticCurveTo(56, 2, 64, 14)
+      .lineTo(64, 62).closePath()
+      .fill({ color: 0x261d15, alpha: 0.92 });
+    // Near cliff ridge with gold ink contour
+    embBg.moveTo(-64, 62).lineTo(-64, 34)
+      .quadraticCurveTo(-24, 14, 6, 30)
+      .quadraticCurveTo(36, 18, 64, 34)
+      .lineTo(64, 62).closePath()
+      .fill({ color: 0x16110d, alpha: 0.98 });
+    embBg.moveTo(-62, 33).quadraticCurveTo(-24, 14, 6, 30).quadraticCurveTo(36, 18, 62, 33)
+      .stroke({ width: 1.2, color: 0xe6be68, alpha: 0.65 });
+    // Subtle drifting mist ribbon
+    embBg.moveTo(-48, 22).quadraticCurveTo(-8, 16, 44, 24)
+      .stroke({ width: 2.2, color: 0xf5dfaa, alpha: 0.22, cap: 'round' });
+    this.packEmblem.addChild(embBg);
+
+    // Embossed 24k Gold-Foil & Paper-Cut Chronicler Silhouette (matches World Map navigator!)
+    const heroG = new PIXI.Graphics();
+    // Diagonal Blank Scroll (萬象無字卷) behind shoulder
+    heroG.moveTo(-22, 16).lineTo(14, -22).stroke({ width: 7, color: 0xf3e4be, cap: 'round' });
+    heroG.circle(-24, 18, 3.6).fill({ color: 0xf8dc82 });
+    heroG.circle(16, -24, 3.6).fill({ color: 0xf8dc82 });
+    heroG.moveTo(-5, 0).lineTo(-1, -4).stroke({ width: 3.5, color: 0xc93524 });
+    // Flowing Piying crimson hat-sash
+    heroG.moveTo(-10, -10).bezierCurveTo(-26, -6, -34, 4, -44, 2)
+      .stroke({ width: 3.2, color: 0xd93a26, alpha: 0.94, cap: 'round' });
+    heroG.moveTo(-8, -9).bezierCurveTo(-22, -2, -30, 8, -38, 11)
+      .stroke({ width: 1.8, color: 0xf5bd5c, alpha: 0.8, cap: 'round' });
+    // Layered ink-lacquer traveler cloak with gold-leaf border
+    heroG.poly([-2, -16, 16, 6, 20, 38, 8, 42, -2, 36, -12, 42, -22, 36, -16, 6])
+      .fill({ color: 0x13211b })
+      .stroke({ width: 2, color: 0xf7dc8e, alpha: 0.96 });
+    heroG.poly([-2, -10, 6, 12, 4, 34, -8, 34, -8, 12])
+      .fill({ color: 0x244f40, alpha: 0.92 });
+    // Cinnabar waist seal clasp
+    heroG.roundRect(-5, 8, 8, 8, 2).fill({ color: 0xd93826 }).stroke({ width: 1, color: 0xffe49e });
+    // Bamboo conical traveler hat (斗笠)
+    heroG.moveTo(-30, -12).quadraticCurveTo(-2, -34, 26, -12).quadraticCurveTo(-2, -6, -30, -12).closePath()
+      .fill({ color: 0x2a1e13 })
+      .stroke({ width: 2.1, color: 0xf9df92 });
+    heroG.moveTo(-2, -23).lineTo(-17, -11.5)
+      .moveTo(-2, -23).lineTo(13, -11.5)
+      .moveTo(-2, -23).lineTo(-2, -10)
+      .stroke({ width: 1, color: 0xd9a84e, alpha: 0.55 });
+    heroG.circle(-2, -23.5, 3).fill({ color: 0xffebb0 });
+    // Curved bamboo lantern staff
+    heroG.moveTo(8, 2).quadraticCurveTo(26, -18, 34, -10)
+      .stroke({ width: 2.2, color: 0xd9ad5c, cap: 'round' });
+    this.packEmblem.addChild(heroG);
+
+    // Live breathing Paper Lantern suspended from the Chronicler's staff on the pack!
+    this.packLantern = new PIXI.Container();
+    this.packLantern.position.set(34, -10);
+    this.packLanternGlow = new PIXI.Graphics();
+    this.packLanternGlow.circle(0, 14, 30).fill({ color: 0xffc857, alpha: 0.44 });
+    this.packLanternGlow.blendMode = 'add';
+    const plG = new PIXI.Graphics();
+    plG.moveTo(0, 0).lineTo(0, 5).stroke({ width: 1.2, color: 0xf5d68a });
+    plG.roundRect(-4.5, 4.5, 9, 2.5, 1).fill({ color: 0x3b2412 });
+    plG.roundRect(-6.5, 7, 13, 14.5, 5.5)
+      .fill({ color: 0xffd56e })
+      .stroke({ width: 1.3, color: 0xfff5d4 });
+    plG.circle(0, 14, 3.8).fill({ color: 0xfffbe8 });
+    plG.roundRect(-4, 21, 8, 2.2, 1).fill({ color: 0x3b2412 });
+    plG.moveTo(0, 23).lineTo(0, 31).stroke({ width: 1.8, color: 0xd93a26, cap: 'round' });
+    this.packLantern.addChild(this.packLanternGlow, plG);
+    this.packEmblem.addChild(this.packLantern);
+
+    this.packSeries = new PIXI.Text({
+      text: 'WX-01 · 執卷秘匣',
+      style: { fontFamily: SERIF, fontSize: 12, letterSpacing: 2.8, fill: '#f2d38a' },
+    });
+    this.packSeries.anchor.set(0.5);
+    this.packSeries.position.set(0, TEAR_Y + 32);
+    this.packBody.addChild(this.packSeries);
+
+    this.packTitle = new PIXI.Text({
       text: '西行奇譚',
       style: {
         fontFamily: SERIF,
-        fontSize: 30,
+        fontSize: 28,
         fontWeight: '800',
         letterSpacing: 6,
         fill: '#fff3d4',
         dropShadow: { color: 0x000000, blur: 8, distance: 2, alpha: 0.9 },
       },
     });
-    packTitle.anchor.set(0.5);
-    packTitle.position.set(0, 108);
-    this.packBody.addChild(packTitle);
+    this.packTitle.anchor.set(0.5);
+    this.packTitle.position.set(0, 108);
+    this.packBody.addChild(this.packTitle);
 
-    const packCount = new PIXI.Text({
-      text: '內含三張戰卡 · 含異畫 / 領契 / 天工 / 墨卷',
+    this.packCount = new PIXI.Text({
+      text: '內含三張戰卡 · 異畫 / 領契 / 天工 / 墨卷',
       style: { fontFamily: SANS, fontSize: 9.5, fill: '#d6ba82', letterSpacing: 0.6 },
     });
-    packCount.anchor.set(0.5);
-    packCount.position.set(0, 134);
-    this.packBody.addChild(packCount);
+    this.packCount.anchor.set(0.5);
+    this.packCount.position.set(0, 134);
+    this.packBody.addChild(this.packCount);
 
     // Moving foil sheen & Sajin gold-flecked lacquer texture masked to pack body
     const sheenMask = new PIXI.Graphics();
@@ -222,18 +311,20 @@ export class PackOpeningScene {
     capG.rect(-hw + 3, TEAR_Y - 14, PACK_W - 6, 12).fill({ color: 0xb83022, alpha: 0.92 });
     this.packCap.addChild(capG);
 
-    const tearCue = new PIXI.Text({
+    this.tearCue = new PIXI.Text({
       text: '向右劃開 · 啟封 ▸▸',
       style: { fontFamily: SERIF, fontSize: 11.5, fontWeight: '700', letterSpacing: 2, fill: '#fff1cc' },
     });
-    tearCue.anchor.set(0.5);
-    tearCue.position.set(0, -hh + 30);
-    this.packCap.addChild(tearCue);
+    this.tearCue.anchor.set(0.5);
+    this.tearCue.position.set(0, -hh + 30);
+    this.packCap.addChild(this.tearCue);
 
-    // Animated guiding spark gliding across tear line
+    // Animated miniature Lantern-Tassel Clasp gliding across the vermilion seal ribbon!
     this.tearGuide = new PIXI.Graphics();
-    this.tearGuide.circle(0, 0, 7).fill({ color: 0xffe99e, alpha: 0.95 });
-    this.tearGuide.circle(0, 0, 15).fill({ color: 0xffc64d, alpha: 0.32 });
+    this.tearGuide.circle(0, 0, 14).fill({ color: 0xffc64d, alpha: 0.28 });
+    this.tearGuide.roundRect(-4.5, -5.5, 9, 11, 4).fill({ color: 0xffdf82 }).stroke({ width: 1.1, color: 0xfff8dc });
+    this.tearGuide.circle(0, 0, 2.5).fill({ color: 0xffffff });
+    this.tearGuide.moveTo(0, 5.5).lineTo(0, 12).stroke({ width: 1.5, color: 0xe6422c, cap: 'round' });
     this.tearGuide.blendMode = 'add';
     this.tearGuide.position.set(-hw + 16, TEAR_Y);
     this.packContainer.addChild(this.tearGuide);
@@ -483,7 +574,7 @@ export class PackOpeningScene {
     this.tearGuide.visible = true;
 
     this._updatePityLabel();
-    this.primaryBtn.txt.text = godShowcase ? '劃開萬象神包！' : '向右劃開或點擊啟封';
+    this.applyLocale();
     this.stage._announce('新的西行奇譚卡包已就位，向右劃開頂部金帶或按空白鍵啟封。');
   }
 
@@ -492,11 +583,61 @@ export class PackOpeningScene {
     this.triggerAutoTear();
   }
 
+  _isEn() {
+    return this.stage.locale === 'en';
+  }
+
+  applyLocale() {
+    const en = this._isEn();
+    if (this.packSeries) {
+      this.packSeries.text = en ? 'WX-01 · SEALBEARER POUCH' : 'WX-01 · 執卷秘匣';
+      this.packSeries.style.letterSpacing = en ? 1.4 : 2.8;
+    }
+    if (this.packTitle) {
+      this.packTitle.text = en ? 'WESTWARD' : '西行奇譚';
+      this.packTitle.style.fontSize = en ? 22 : 28;
+      this.packTitle.style.letterSpacing = en ? 3 : 6;
+    }
+    if (this.packCount) {
+      this.packCount.text = en ? '3 Cards · AA / Leader / Treasure / Ink Scroll' : '內含三張戰卡 · 異畫 / 領契 / 天工 / 墨卷';
+    }
+    if (this.tearCue) {
+      this.tearCue.text = en ? 'SWIPE RIGHT TO UNSEAL ▸▸' : '向右劃開 · 啟封 ▸▸';
+      this.tearCue.style.letterSpacing = en ? 1 : 2;
+    }
+    if (this.bannerText) {
+      this.bannerText.text = en ? 'WX-01 Journey Westward · Unseal Booster' : 'WX-01 西行奇譚 · 啟封試抽';
+      this.bannerText.style.letterSpacing = en ? 1.4 : 4;
+    }
+    if (this.godBtn) {
+      this.godBtn.txt.text = en ? 'God Pack Demo (G)' : '試演萬象神包 (G)';
+      this.godBtn.txt.style.letterSpacing = en ? 0.6 : 2;
+    }
+    if (this.primaryBtn) {
+      if (this.phase === 'complete') {
+        this.primaryBtn.txt.text = en ? 'Open Another (Space)' : '再啟一包 (Space)';
+      } else if (this.phase === 'revealing') {
+        this.primaryBtn.txt.text = en ? 'Flip All Cards (Space)' : '一鍵翻開全卡 (Space)';
+      } else {
+        this.primaryBtn.txt.text = this.forceGodNext
+          ? (en ? 'Unseal God Pack!' : '劃開萬象神包！')
+          : (en ? 'Swipe or Tap to Unseal' : '向右劃開或點擊啟封');
+      }
+      this.primaryBtn.txt.style.letterSpacing = en ? 0.6 : 2;
+    }
+    this._updatePityLabel();
+  }
+
   _updatePityLabel() {
+    const en = this._isEn();
     const nextIsPity = this.dryCount === WX01_DRY_LIMIT - 1;
-    this.pityText.text = nextIsPity
-      ? `異畫保底就緒 (${this.dryCount}/${WX01_DRY_LIMIT}) · 本包必出異畫以上！ · 已啟 ${this.packsOpened} 包`
-      : `異畫保底進度：${this.dryCount} / ${WX01_DRY_LIMIT} · 已啟 ${this.packsOpened} 包 · 已收 ${this.stage.collectedPrints.size} 款版本`;
+    this.pityText.text = en
+      ? (nextIsPity
+          ? `Special Pity Ready (${this.dryCount}/${WX01_DRY_LIMIT}) · Guaranteed AA+! · Opened ${this.packsOpened}`
+          : `Special Pity: ${this.dryCount} / ${WX01_DRY_LIMIT} · Opened ${this.packsOpened} · ${this.stage.collectedPrints.size} Prints`)
+      : (nextIsPity
+          ? `異畫保底就緒 (${this.dryCount}/${WX01_DRY_LIMIT}) · 本包必出異畫以上！ · 已啟 ${this.packsOpened} 包`
+          : `異畫保底進度：${this.dryCount} / ${WX01_DRY_LIMIT} · 已啟 ${this.packsOpened} 包 · 已收 ${this.stage.collectedPrints.size} 款版本`);
     this._paintControls();
   }
 
@@ -746,7 +887,7 @@ export class PackOpeningScene {
 
     if (this.revealedCount >= this.packCards.length) {
       this.phase = 'complete';
-      this.primaryBtn.txt.text = '再啟一包 (Space)';
+      this.primaryBtn.txt.text = this._isEn() ? 'Open Another (Space)' : '再啟一包 (Space)';
     }
   }
 
@@ -802,6 +943,17 @@ export class PackOpeningScene {
         (Math.sin(time * 1.05) * 0.5 + this.packTiltX * 0.85) * PACK_W * 0.65,
         Math.sin(time * 0.8) * 40,
       );
+
+      // Subtle Chronicler emblem parallax + breathing Paper Lantern flame on the pack!
+      if (this.packEmblem) {
+        this.packEmblem.x += (this.packTiltX * 4.5 - this.packEmblem.x) * (1 - Math.exp(-8 * dt));
+        this.packEmblem.y += (10 + this.packTiltY * 3.5 - this.packEmblem.y) * (1 - Math.exp(-8 * dt));
+      }
+      if (this.packLantern) {
+        this.packLantern.rotation = Math.sin(time * 2.5) * 0.08 - this.packTiltX * 0.18;
+        this.packLanternGlow.scale.set(0.92 + Math.sin(time * 4.8) * 0.12 + this.tearProgress * 0.35);
+        this.packLanternGlow.alpha = 0.42 + Math.sin(time * 4.8) * 0.1 + this.tearProgress * 0.35;
+      }
 
       // Tear guide gliding spark across ribbon
       if (this.phase === 'sealed') {

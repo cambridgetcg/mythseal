@@ -26,8 +26,267 @@ const MAP_URLS = {
 /** Main character framing tying all 5 classical realms into one Mythseal arc. */
 export const PROTAGONIST = Object.freeze({
   title: '封契行者 · 執卷人',
+  titleEn: 'Sealbearer · Chronicler',
   relic: '萬象無字卷',
+  relicEn: 'Blank Scroll of Ten Thousand Realms',
   premise: '古卷散佚，許多典籍只記住了最響亮的勝者。你攜一冊《萬象無字卷》踏入山海與諸子古典，在每條岐路落子問心，替被遺忘的同行者留下一筆真實回聲。',
+});
+
+/** Concise literary English translations for all 5 realms & 29 branching encounters. */
+const EN_REALMS = Object.freeze({
+  shanhai: {
+    shortTitle: 'Shanhai',
+    title: 'Vol. I · Shanhai Awakening',
+    source: 'Mythseal Original · Sealbearer Prologue',
+    arc: 'At Misty Ferry you claim the Blank Scroll, choosing the northern Flame peaks or southern Moon Lake to awaken the four clan oaths.',
+  },
+  westward: {
+    shortTitle: 'Westward',
+    title: 'Vol. II · Journey Westward',
+    source: 'Journey to the West (Ch. 1, 4, 27, 40, 58, 61, 98)',
+    arc: 'Voices have faded from the Wordless Scripture. Walk from Flower-Fruit Mtn via White Bone Ridge or Flaming Mountain to Spirit Mountain.',
+  },
+  investiture: {
+    shortTitle: 'Investiture',
+    title: 'Vol. III · Lotus of Investiture',
+    source: 'Investiture of the Gods (Ch. 14) · Shiji Annals',
+    arc: 'An undying lotus flame illuminates a blank destiny roll. Walk with Nezha via Kunlun Peak or Mortal Xiqi to Muye.',
+  },
+  'white-snake': {
+    shortTitle: 'White Snake',
+    title: 'Vol. IV · Rain over West Lake',
+    source: 'Legend of the White Snake · Strange Tales (Liaozhai)',
+    arc: 'A paper umbrella on Broken Bridge binds two realms. Follow Herbal Lane or Jinshan Tide & Lanruo Temple before Leifeng Pagoda.',
+  },
+  'classics-dream': {
+    shortTitle: 'Red Chamber',
+    title: 'Vol. V · Dream & Heroes',
+    source: 'Dream of the Red Chamber (Ch. 3) · Three Kingdoms · Water Margin',
+    arc: 'Inside the Illusory Realm, choose Grand View Garden & Phoenix Pavilion or Jingyang Ridge & Red Cliffs before Wolong’s Grand Board.',
+  },
+});
+
+const EN_NODES = Object.freeze({
+  'mist-gate': {
+    title: 'Misty Ferry', branch: 'Start', source: 'Mythseal Original · Awakening',
+    opp: 'Ferryman of No Shore · Duying',
+    lore: 'A lone lantern sways over the shoreless river. Duying slides the Blank Scroll across the boat table: "Play four rounds and hear the voices left behind."',
+    epilogue: 'Chronicle: The mist parts into two paths—north to Jade Forest & Ember Pass, south across Moon Lake.',
+    tactic: 'Practice pill ramp & clan resonance; watch Duying’s power reduction.',
+  },
+  'jade-forest': {
+    title: 'Jade Forest', branch: 'North · Gale', source: 'Four Clans · Grove Timber',
+    opp: 'Grove Warden · Cangjiao',
+    lore: 'Ancient pines ring with bronze bells. Cangjiao guards the millennium roots, testing whether you can route around heavy defense.',
+    epilogue: 'Chronicle: The Grove opens its boughs—restraint is not retreat, but reserving strength for the decisive round.',
+    tactic: 'Cangjiao reduces damage taken; avoid slamming your biggest burst into a guard round.',
+  },
+  'ember-pass': {
+    title: 'Ember Pass', branch: 'North · Gale', source: 'Four Clans · Ember Beacon',
+    opp: 'Pass Keeper · Chiling',
+    lore: 'Basalt stones radiate furnace heat as Chiling spreads cinder wings: "If you cannot answer straight flame, how will you cross Westward fires?"',
+    epilogue: 'Chronicle: The embers bow aside. You note Chiling’s lesson: fire yields to those who keep pills for the counter-strike.',
+    tactic: 'High-damage Ember rush; protect your HP or win ties with lower stars.',
+  },
+  'sky-palace': {
+    title: 'Cloud Steps', branch: 'North · Gale', source: 'Four Clans · Cloud Astrolabe',
+    opp: 'Star Arbiter · Qingxiao',
+    lore: 'Stairs of cloud rise like an inverted Milky Way. Qingxiao weighs pills like starlight across a calm four-round trial.',
+    epilogue: 'Chronicle: The Cloud Arbiter stamps your Blank Scroll with starlight—the northern road stands open to the Abyss Throne.',
+    tactic: 'Cloud healing and ability locks; lean on late-round pill ramp to close out.',
+  },
+  'moon-lake': {
+    title: 'Moon Lake', branch: 'South · Inquiry', source: 'Four Clans · Moon Reflection',
+    opp: 'Mirror Questioner · Shuangli',
+    lore: 'Starlight ripples on dark water. Shuangli seals card abilities with a sweep of frost: "Stripped of tricks, what remains of your resolve?"',
+    epilogue: 'Chronicle: The lake reflects your own lantern—the Blank Scroll records the move you kept steady under silence.',
+    tactic: 'Shuangli & Xuanjian lock abilities; base Power and clean pill math decide the clash.',
+  },
+  'sea-throne': {
+    title: 'Abyss Throne', branch: 'Finale', source: 'Shanhai Finale · Gate of Classics',
+    opp: 'Throne Watcher · Xuanjian',
+    lore: 'Four currents converge before an empty throne and four glowing literary gates. Xuanjian unrolls a fragment: "Pass here to enter the Classics."',
+    epilogue: 'Chronicle: The Abyss Gate swings wide—Westward, Investiture, White Snake, and Red Chamber resonate in your scroll.',
+    tactic: 'All-clan elites; pace your pills for Rounds 3 and 4.',
+  },
+  'west-huaguo': {
+    title: 'Flower-Fruit Mtn', branch: 'Start', source: 'Journey to the West (Ch. 1 & 4)',
+    opp: 'Great Sage · Sun Wukong',
+    lore: 'A blank scripture page drifts past Water-Curtain Cave. Wukong shoulders his staff and laughs: "Take four rounds with me before you claim the brush!"',
+    epilogue: 'Chronicle: The waterfall parts and the Blank Scroll writes its first word: Depart. Wukong vaults toward Chang’an.',
+    tactic: 'Wukong locks abilities and hits hard; probe cheaply and commit elsewhere.',
+  },
+  'west-changan': {
+    title: 'Chang’an Vigil', branch: 'Fork', source: 'Journey to the West · Echo Vol. I',
+    opp: 'Chang’an Ledger Monk',
+    lore: 'The night ledger remembers only the pilgrim, leaving every well-wisher blank. Keep one lantern burning until the first voice returns.',
+    epilogue: 'Chronicle: Tang Sanzang writes "May every companion’s road be heard." Ahead fork White Bone Ridge and Fire-Cloud Cave.',
+    tactic: 'Low-star companions with healing; plan pill pacing across all four rounds.',
+  },
+  'west-baigu': {
+    title: 'White Bone Ridge', branch: 'North · Inquiry', source: 'Journey to the West (Ch. 27)',
+    opp: 'Witness of Three Forms · Baigu',
+    lore: 'Three contradictory accounts meet on the cold ridge. Baigu lays all three side by side, asking you not to erase them into one verdict.',
+    epilogue: 'Chronicle: Three silhouettes stand distinct in your scroll. Mountain winds carry echoes toward Six-Eared Woods.',
+    tactic: 'Pill refunds, damage reduction, and locks overlap; count remaining pills before Round 4.',
+  },
+  'west-liuer': {
+    title: 'Six-Eared Echo', branch: 'North · Inquiry', source: 'Journey to the West (Ch. 58)',
+    opp: 'Namer of Echoes · Six-Eared Macaque',
+    lore: 'Two identical pilgrims share the same past yet diverge in every choice. Six-Eared asks you to write his own name—not someone else’s shadow.',
+    epilogue: 'Chronicle: Six-Eared signs the scroll as himself. Distant bells ring from Thunderclap Peak.',
+    tactic: 'High damage paired with debuffs and damage reduction; make every final pill count.',
+  },
+  'west-huoyun': {
+    title: 'Fire-Cloud Trial', branch: 'South · Flame', source: 'Journey to the West (Ch. 40)',
+    opp: 'Red Boy of Fire-Cloud Cave',
+    lore: 'A half-scorched family letter curls at the cave mouth. Red Boy steps through Samadhi fire: "Skip the sermon—answer my flame first!"',
+    epilogue: 'Chronicle: The greeting is restored to the letter without breaking its seal. Red smoke rises from Flaming Mountain ahead.',
+    tactic: 'Explosive Ember burst backed by low-star helpers; preserve HP for later rounds.',
+  },
+  'west-huoyan': {
+    title: 'Flaming Mountain', branch: 'South · Flame', source: 'Journey to the West (Ch. 59–61)',
+    opp: 'Bull Demon King & Iron Fan',
+    lore: 'No more testing—Bull Demon King and Princess Iron Fan hold the fiery pass. Borrow a wind to cross without stealing their unspoken care.',
+    epilogue: 'Chronicle: One sweep of the Banana Fan parts the heat. Both sides walk forward on their own feet.',
+    tactic: 'Sustained power, healing, and heavy damage pressure; save pills for the closing clash.',
+  },
+  'west-lingshan': {
+    title: 'Spirit Mountain', branch: 'Finale', source: 'Journey to the West (Ch. 98)',
+    opp: 'Keeper of All Voices · Wukong',
+    lore: 'Thunderclap Hall saves seats for perfect victors, while water-bearers wait outside. Play four last rounds to decide whose voices remain.',
+    epilogue: 'Chronicle: Extra seats appear beyond the hall. The Wordless Scripture stays open—Title "Heard All Voices" earned.',
+    tactic: 'Full mixed gauntlet combining reduction, heals, locks, and pill recovery.',
+  },
+  'gods-chentang': {
+    title: 'Chentang Pass', branch: 'Start', source: 'Investiture of the Gods (Ch. 14)',
+    opp: 'Lotus Fire · Nezha',
+    lore: 'Night tides carry an undying lotus ember. Nezha spins his Wind-Fire Wheels: "If fate was written by others, burn the roll and write anew!"',
+    epilogue: 'Chronicle: The sea calms as the lotus flame steadies. Ahead divide the sky path to Kunlun and the mortal road to Xiqi.',
+    tactic: 'Nezha adds +8 Attack even at 0 pills; read early tempo carefully.',
+  },
+  'gods-kunlun': {
+    title: 'Kunlun Terrace', branch: 'North · Heaven', source: 'Shiji · Annals of the Five Emperors',
+    opp: 'Cloud Sovereign · Yellow Emperor',
+    lore: 'Amid jade mist, the Yellow Emperor unrolls an empty Investiture roster: "If only victors ascend, who keeps a lamp for ordinary travelers?"',
+    epilogue: 'Chronicle: The roster adds no divine rank yet reflects the dawn breaking over Muye.',
+    tactic: 'Healing from Yellow Emperor & Confucius plus Zhuge Liang’s attack debuff—avoid slow attrition.',
+  },
+  'gods-xiqi': {
+    title: 'Xiqi Campfire', branch: 'South · Mortal', source: 'Investiture · Night Watch of Xiqi',
+    opp: 'Lantern Keeper · Guan Yu',
+    lore: 'No general wins forever. Guan Yu sits beside the cooking fires: "Answer this oath of loyalty before speaking of destiny."',
+    epilogue: 'Chronicle: Morning hearth smoke rises over Xiqi; the lotus flame remembers a lantern lit purely for mortals.',
+    tactic: 'Direct-damage pressure; counter with damage reduction or refund-on-loss.',
+  },
+  'gods-xingtan': {
+    title: 'Apricot Altar', branch: 'South · Mortal', source: 'Shiji · House of Confucius',
+    opp: 'Sage of the Altar · Confucius',
+    lore: 'Soft rain falls on apricot blossoms. Confucius sets the stones: "Never mind omens—show me how you weigh advance and restraint."',
+    epilogue: 'Chronicle: Low-star harmony rivals titans. You record "Harmony Without Uniformity" and march toward Muye.',
+    tactic: 'All low-star tactical roster—lower stars win Attack ties, with constant heals & debuffs.',
+  },
+  'gods-muye': {
+    title: 'Muye Gale', branch: 'Finale', source: 'Investiture Finale · Pangu Creation Myth',
+    opp: 'World-Shaper · Pangu',
+    lore: 'The final wind lifts the last page. Pangu stands between sky and earth: "Dare you place mortal names at the top of the scroll?"',
+    epilogue: 'Chronicle: The lotus flame becomes a steady mortal lamp; beyond every divine list, the human world shines bright.',
+    tactic: 'Pangu’s 7 base damage threatens instant KOs—lock his Power bonus or dodge his big bid.',
+  },
+  'snake-bridge': {
+    title: 'Broken Bridge', branch: 'Start', source: 'Legend of the White Snake · Borrowed Umbrella',
+    opp: 'Umbrella Keeper · Shuangli',
+    lore: 'Qingming rain beads on the stone board. Shuangli tilts the paper umbrella: "This sheltered two worlds—learn the rhythm of rain first."',
+    epilogue: 'Chronicle: Raindrops catch two lanterns—herbal fragrance down the lane, and temple bells from Jinshan.',
+    tactic: 'Moon control and damage reduction; keep high base-Power cards ready against locks.',
+  },
+  'snake-herbal': {
+    title: 'Herbal Lane', branch: 'North · Remedy', source: 'White Snake · Bao’an Apothecary',
+    opp: 'Apothecary · Yaoheng',
+    lore: 'Sweet medicine drifts down cobblestone alleys. Yaoheng weighs herbs beside the board: "Healing and play obey one law—never spend every breath at once."',
+    epilogue: 'Chronicle: A spring note is tied to the umbrella handle, pointing toward Leifeng Pagoda at dusk.',
+    tactic: 'Heavy healing and mitigation; calculate lethal lines and use Fury decisively.',
+  },
+  'snake-jinshan': {
+    title: 'Jinshan Tide', branch: 'South · Tide', source: 'White Snake · Flood of Jinshan Temple',
+    opp: 'Tide Listener · Duying',
+    lore: 'River waves thunder beside temple bells. Duying whispers: "Surging tides tempt you to bet every pill—forgetting who remains at low water."',
+    epilogue: 'Chronicle: As the river ebbs, stone steps reveal lantern light leading into Lanruo Woods.',
+    tactic: 'Power debuffs and pill refunds interlock; don’t gift free +2 pill rebounds.',
+  },
+  'snake-lanruo': {
+    title: 'Lanruo Lantern', branch: 'South · Tide', source: 'Strange Tales (Liaozhai) · Lanruo Temple',
+    opp: 'Dream Weaver · Zhimeng',
+    lore: 'A quiet lantern flickers in the ruined shrine as lute notes drift past paper screens: "Between spirit and mortal, whose oath outlasts dawn?"',
+    epilogue: 'Chronicle: The lamp sparks and stamps a moonlit Liaozhai seal onto your scroll. Leifeng Pagoda looms by the lake.',
+    tactic: 'Moon clan synergy stacks debuffs; track the enemy’s banked late-round pills.',
+  },
+  'snake-pagoda': {
+    title: 'Leifeng Pagoda', branch: 'Finale', source: 'White Snake Finale · Evening Pagoda',
+    opp: 'Pagoda Guardian · Guanyin Aspect',
+    lore: 'Sunset gilds West Lake before one last eternal lamp: "Will you spend your final pills to conquer, or to leave a path home?"',
+    epilogue: 'Chronicle: The oiled-paper umbrella returns to waiting hands—and the story keeps one unlocked door.',
+    tactic: 'Guanyin & Lin Daiyu pair dual damage reduction with locks; use 5-pick-4 to ambush Round 4.',
+  },
+  'dream-daiyu': {
+    title: 'Bamboo Pavilion', branch: 'Start', source: 'Dream of the Red Chamber (Ch. 3)',
+    opp: 'Rain Listener · Lin Daiyu',
+    lore: 'Rain drips off green bamboo onto fresh ink. Lin Daiyu looks up: "One who watches every step—where will you place your heart across four moves?"',
+    epilogue: 'Chronicle: Petal shadows split two ways—north to Rongguo Manor & Phoenix Pavilion, south to Jingyang Ridge & Red Cliffs.',
+    tactic: 'Daiyu’s defense pairs with Diaochan’s debuff; chip steadily rather than over-committing.',
+  },
+  'dream-xifeng': {
+    title: 'Phoenix Ledger', branch: 'North · Garden', source: 'Dream of the Red Chamber (Ch. 3)',
+    opp: 'Master of Accounts · Wang Xifeng',
+    lore: 'Laughter arrives before her crimson-gold phoenix hairpin. Wang Xifeng flicks an abacus: "Lose one round? I’ll bill the pills right back!"',
+    epilogue: 'Chronicle: Even the sharpest ledger bends before an unpredictable 5-card hand. Lute music rises deeper in the court.',
+    tactic: 'Multiple refund-on-loss cards—never overbid into a card that refunds 2 pills.',
+  },
+  'dream-diaochan': {
+    title: 'Phoenix Pavilion', branch: 'North · Garden', source: 'Romance of the Three Kingdoms (Ch. 8)',
+    opp: 'Parting Strings · Diaochan',
+    lore: 'Music halts beneath the moonlit pavilion. Diaochan folds her sleeve: "Warlords clash by force, yet easing one point of Power turns the whole tide."',
+    epilogue: 'Chronicle: Softness unravels brute strength. Lanterns converge on Zhuge Liang’s thatched pavilion.',
+    tactic: 'Diaochan & Duying stack Power reduction, shrinking pill multipliers—high base Power shines.',
+  },
+  'dream-shuihu': {
+    title: 'Jingyang Ridge', branch: 'South · Heroes', source: 'Water Margin (Ch. 6 & 22)',
+    opp: 'Wu Song & Lu Zhishen',
+    lore: 'Pine winds roar as Wu Song’s staff and Lu Zhishen’s iron rod bar the ridge: "No tricks—trade four honest blows with us!"',
+    epilogue: 'Chronicle: Both heroes toss their wine bowls laughing. River drums summon you toward Red Cliffs.',
+    tactic: 'Raw offensive brawl (+2 Power, +2 Damage); answer with damage reduction or locks.',
+  },
+  'dream-sanguo': {
+    title: 'Red Cliffs Oath', branch: 'South · Heroes', source: 'Romance of the Three Kingdoms (Ch. 1)',
+    opp: 'Oath of Honor · Guan Yu',
+    lore: 'Before the fire-ships sail, Guan Yu rests a hand on Green Dragon Crescent Blade: "One oath, no regret—play for the whole campaign, not one boast."',
+    epilogue: 'Chronicle: Crescent steel reflects the river glow as Guan Yu gestures toward the Star Pavilion.',
+    tactic: 'Balanced martial & tactical lineup; beware Guan Yu boosted by Ember clan resonance.',
+  },
+  'dream-zhuge': {
+    title: 'Wolong’s Board', branch: 'Finale', source: 'Three Kingdoms (Ch. 38) · Grand Assembly',
+    opp: 'Sleeping Dragon · Zhuge Liang',
+    lore: 'Bamboo shadows sway as Zhuge Liang sweeps his feather fan across all five realms’ legends: "Sign your own Mythseal with this final match."',
+    epilogue: 'Chronicle: The feather fan closes under a sky of stars—all five literary volumes live inside your Blank Scroll.',
+    tactic: 'All-star Classics finale mixing debuffs, locks, refunds, mitigation, and healing.',
+  },
+});
+
+const EN_MAT_NAMES = Object.freeze({
+  obsidian: 'Sajin Obsidian',
+  scroll: 'Xuan Ink Scroll',
+  vermilion: 'Carved Vermilion',
+  indigo: 'Dunhuang Lapis',
+  brocade: 'Suzhou Damask',
+  jade: 'Song Ge Celadon',
+});
+
+const EN_SLEEVE_NAMES = Object.freeze({
+  'ming-gold': 'Obsidian Cloud',
+  'westward-scroll': 'Westward Scroll',
+  'fire-phoenix': 'Ember Phoenix',
+  'liaozhai-moon': 'Lanruo Lantern',
+  'honglou-petal': 'Begonia Brocade',
 });
 
 /**
@@ -805,10 +1064,15 @@ export class WorldMapScene {
     this.pointerOffsetX = 0;
     this.pointerOffsetY = 0;
 
-    // Pawn parabolic hop state
+    // Pawn parabolic hop & Piying shadow-puppet lantern physics state
     this.pawnX = 0;
     this.pawnY = 0;
     this.pawnHop = null;
+    this.pawnFacing = 1; // 1 right, -1 left
+    this.pawnTilt = 0;
+    this.lanternAngle = 0;
+    this.lanternVel = 0;
+    this.lastSparkAt = 0;
 
     this.nodeDisplays = [];
     this.mapRect = { x: 0, y: 0, w: 1000, h: 600 };
@@ -850,21 +1114,8 @@ export class WorldMapScene {
     this.nodesLayer = new PIXI.Container();
     this.mapInner.addChild(this.nodesLayer);
 
-    // Carved Jade-and-Gold Traveler Pawn (執卷人玉棋)
-    this.pawn = new PIXI.Container();
-    this.pawnShadow = new PIXI.Graphics();
-    this.pawnShadow.ellipse(0, 12, 13, 6).fill({ color: 0x000000, alpha: 0.55 });
-    this.pawnBody = new PIXI.Container();
-    const pGlow = new PIXI.Graphics();
-    pGlow.circle(0, -10, 20).fill({ color: 0xffe08a, alpha: 0.28 });
-    pGlow.blendMode = 'add';
-    const pStone = new PIXI.Graphics();
-    pStone.poly([0, -28, 12, -12, 8, 8, -8, 8, -12, -12]).fill({ color: 0x1e5c45 })
-      .stroke({ width: 2, color: 0xf7df94, alpha: 0.98 });
-    pStone.circle(0, -12, 4.5).fill({ color: 0xffe8a3 });
-    this.pawnBody.addChild(pGlow, pStone);
-    this.pawn.addChild(this.pawnShadow, this.pawnBody);
-    this.mapInner.addChild(this.pawn);
+    // Living Articulated Paper-Cut / Piying Navigator: 執卷掌燈行者 (The Lantern-Bearing Chronicler)
+    this._buildChroniclerPawn();
 
     // 3. Map Outer Scroll Border Frame
     this.mapBorder = new PIXI.Graphics();
@@ -908,16 +1159,129 @@ export class WorldMapScene {
     });
   }
 
+  _buildChroniclerPawn() {
+    this.pawn = new PIXI.Container();
+
+    // Soft scroll shadow & carved jade base seal
+    this.pawnShadow = new PIXI.Graphics();
+    this.pawnShadow.ellipse(0, 9, 17, 7).fill({ color: 0x000000, alpha: 0.55 });
+
+    this.pawnAura = new PIXI.Graphics();
+    this.pawnAura.circle(0, -14, 34).fill({ color: 0xffd778, alpha: 0.20 });
+    this.pawnAura.blendMode = 'add';
+
+    this.pawnPedestal = new PIXI.Graphics();
+    this.pawnPedestal.ellipse(0, 6, 13, 5).fill({ color: 0x174435, alpha: 0.96 })
+      .stroke({ width: 1.5, color: 0xf2cf7e, alpha: 0.92 });
+
+    this.pawnBody = new PIXI.Container();
+
+    // 1. Crossed Blank Scroll (萬象無字卷) slung behind the Chronicler's shoulder
+    const scrollG = new PIXI.Graphics();
+    scrollG.moveTo(-14, -10).lineTo(9, -31).stroke({ width: 6.5, color: 0xf0e2be, cap: 'round' });
+    scrollG.moveTo(-14, -10).lineTo(9, -31).stroke({ width: 1.2, color: 0x997942, alpha: 0.65 });
+    // Vermilion silk binding band + 24k gold scroll knobs (軸頭)
+    scrollG.circle(-15.5, -8.5, 3).fill({ color: 0xf7d87c }).stroke({ width: 0.8, color: 0x5c3a12 });
+    scrollG.circle(10.5, -32.5, 3).fill({ color: 0xf7d87c }).stroke({ width: 0.8, color: 0x5c3a12 });
+    scrollG.moveTo(-4, -18).lineTo(-1, -22).stroke({ width: 3, color: 0xc93524 });
+
+    // 2. Fluttering crimson silk hat-sash (朱砂飄帶 — dynamically redrawn in update)
+    this.pawnRibbon = new PIXI.Graphics();
+
+    // 3. Layered Piying / Paper-Cut Ink-Lacquer Traveler Cloak (墨金披風)
+    const cloakG = new PIXI.Graphics();
+    // Outer silhouette cloak
+    cloakG.poly([0, -28, 12, -14, 15, 3, 7, 6, 0, 3, -7, 6, -15, 3, -11, -14])
+      .fill({ color: 0x16241f, alpha: 0.98 })
+      .stroke({ width: 1.6, color: 0xf2d180, alpha: 0.95 });
+    // Inner celadon-jade robe lapel & gold embroidery hem
+    cloakG.poly([0, -24, 5, -10, 4, 4, -4, 4, -5, -10])
+      .fill({ color: 0x265445, alpha: 0.94 });
+    cloakG.moveTo(-11, 1).quadraticCurveTo(0, 5, 11, 1)
+      .stroke({ width: 1.1, color: 0xf7df98, alpha: 0.72 });
+    // Cinnabar waist seal clasp (腰間朱印)
+    cloakG.roundRect(-3.2, -12, 6.4, 6.4, 1.5).fill({ color: 0xd43826 })
+      .stroke({ width: 0.9, color: 0xffe49e });
+
+    // 4. Bamboo Conical Traveler Hat (竹編斗笠) with gold crown finial
+    const hatG = new PIXI.Graphics();
+    hatG.moveTo(-20, -25).quadraticCurveTo(0, -40, 20, -25).quadraticCurveTo(0, -21, -20, -25).closePath()
+      .fill({ color: 0x2c2015, alpha: 0.98 })
+      .stroke({ width: 1.7, color: 0xf7da88, alpha: 0.98 });
+    // Woven bamboo ribs
+    hatG.moveTo(0, -33).lineTo(-11, -24.5)
+      .moveTo(0, -33).lineTo(11, -24.5)
+      .moveTo(0, -33).lineTo(0, -23.5)
+      .stroke({ width: 0.9, color: 0xd9a84e, alpha: 0.52 });
+    hatG.circle(0, -33.5, 2.5).fill({ color: 0xffe9a6 });
+
+    // 5. Curved Bamboo Staff + Articulated Swinging Paper Lantern (一盞孤燈)
+    const staffG = new PIXI.Graphics();
+    staffG.moveTo(6, -15).quadraticCurveTo(18, -28, 22, -23)
+      .stroke({ width: 1.8, color: 0xc99c52, cap: 'round' });
+
+    this.pawnLantern = new PIXI.Container();
+    this.pawnLantern.position.set(22, -23);
+
+    this.lanternHalo = new PIXI.Graphics();
+    this.lanternHalo.circle(0, 11, 22).fill({ color: 0xffc857, alpha: 0.36 });
+    this.lanternHalo.blendMode = 'add';
+
+    const lanG = new PIXI.Graphics();
+    // Cord + wooden cap + warm rice-paper lantern body + crimson tassel
+    lanG.moveTo(0, 0).lineTo(0, 4).stroke({ width: 1.1, color: 0xf2d080 });
+    lanG.roundRect(-3.8, 3.5, 7.6, 2.2, 1).fill({ color: 0x3b2412 });
+    lanG.roundRect(-5.2, 5.5, 10.4, 11.5, 4.5)
+      .fill({ color: 0xffd26b, alpha: 0.98 })
+      .stroke({ width: 1.1, color: 0xfff4cf, alpha: 0.95 });
+    lanG.circle(0, 11.2, 3).fill({ color: 0xfffbe6 });
+    lanG.roundRect(-3.5, 16.5, 7, 2, 1).fill({ color: 0x3b2412 });
+    lanG.moveTo(0, 18.5).lineTo(0, 24).stroke({ width: 1.5, color: 0xd93a26, cap: 'round' });
+
+    this.pawnLantern.addChild(this.lanternHalo, lanG);
+    this.pawnBody.addChild(scrollG, this.pawnRibbon, cloakG, hatG, staffG, this.pawnLantern);
+    this.pawn.addChild(this.pawnShadow, this.pawnAura, this.pawnPedestal, this.pawnBody);
+    this.mapInner.addChild(this.pawn);
+  }
+
+  _isEn() {
+    return this.stage.locale === 'en';
+  }
+
+  _realmCopy(realm) {
+    if (!this._isEn()) return realm;
+    const en = EN_REALMS[realm.id];
+    if (!en) return realm;
+    return { ...realm, shortTitle: en.shortTitle, title: en.title, source: en.source, protagonistArc: en.arc };
+  }
+
+  _nodeCopy(enc) {
+    if (!this._isEn()) return enc;
+    const en = EN_NODES[enc.id];
+    if (!en) return enc;
+    return {
+      ...enc,
+      title: en.title,
+      branchTag: en.branch,
+      sourceRef: en.source,
+      opponentName: en.opp,
+      lore: en.lore,
+      epilogue: en.epilogue,
+      tactic: en.tactic,
+    };
+  }
+
   _bindRealmBar() {
     const bar = document.getElementById('stage-realm-bar');
     if (!bar) return;
-    bar.innerHTML = STAGE_REALMS.map((r, idx) => (
-      `<button type="button" data-realm-idx="${idx}" class="${idx === 0 ? 'is-active' : ''}" title="${r.title} · ${r.source}">`
-      + `<i class="realm-seal" aria-hidden="true">${r.seal}</i>`
-      + `<span>${r.shortTitle}</span>`
-      + `<em class="realm-prog" data-realm-prog="${r.id}">0/${r.nodes.length}</em>`
-      + `</button>`
-    )).join('');
+    bar.innerHTML = STAGE_REALMS.map((r, idx) => {
+      const rc = this._realmCopy(r);
+      return `<button type="button" data-realm-idx="${idx}" class="${idx === 0 ? 'is-active' : ''}" title="${rc.title} · ${rc.source}">`
+        + `<i class="realm-seal" aria-hidden="true">${r.seal}</i>`
+        + `<span data-realm-label="${r.id}">${rc.shortTitle}</span>`
+        + `<em class="realm-prog" data-realm-prog="${r.id}">0/${r.nodes.length}</em>`
+        + `</button>`;
+    }).join('');
 
     bar.querySelectorAll('[data-realm-idx]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -932,9 +1296,18 @@ export class WorldMapScene {
     const bar = document.getElementById('stage-realm-bar');
     if (!bar) return;
     bar.querySelectorAll('[data-realm-idx]').forEach((btn) => {
-      btn.classList.toggle('is-active', Number(btn.dataset.realmIdx) === this.realmIndex);
+      const idx = Number(btn.dataset.realmIdx);
+      btn.classList.toggle('is-active', idx === this.realmIndex);
+      const r = STAGE_REALMS[idx];
+      if (r) {
+        const rc = this._realmCopy(r);
+        btn.title = `${rc.title} · ${rc.source}`;
+      }
     });
     for (const r of STAGE_REALMS) {
+      const rc = this._realmCopy(r);
+      const labelEl = bar.querySelector(`[data-realm-label="${r.id}"]`);
+      if (labelEl) labelEl.textContent = rc.shortTitle;
       const done = r.nodes.filter((n) => this.stage.clearedNodes.has(n.id)).length;
       const el = bar.querySelector(`[data-realm-prog="${r.id}"]`);
       if (el) el.textContent = `${done}/${r.nodes.length}`;
@@ -1222,23 +1595,34 @@ export class WorldMapScene {
       this.encBtnTxt.style.fontSize = locale === 'en' ? 14 : 16;
       this.encBtnTxt.style.letterSpacing = locale === 'en' ? 1.5 : 3;
     }
+    this._syncRealmBar();
+    this._refreshNodes();
     this._paintChrome();
+    this._syncEncounterCard();
   }
 
   _paintChrome() {
     const p = this.stage.palette;
-    const realm = this.currentRealm;
+    const realm = this._realmCopy(this.currentRealm);
     const narrow = Boolean(this.stage.layout.narrow);
+    const en = this._isEn();
     const totalCleared = MAP_ENCOUNTERS.filter((e) => this.stage.clearedNodes.has(e.id)).length;
+    const heroTitle = en ? PROTAGONIST.titleEn : PROTAGONIST.title;
 
     this.headerTitle.text = narrow
-      ? `${realm.title}（${totalCleared}/${MAP_ENCOUNTERS.length}）`
-      : `${realm.title}  ·  ${PROTAGONIST.title}（${totalCleared}/${MAP_ENCOUNTERS.length}）`;
-    this.headerTitle.style.letterSpacing = narrow ? 2 : 4;
+      ? `${realm.title} (${totalCleared}/${MAP_ENCOUNTERS.length})`
+      : `${realm.title}  ·  ${heroTitle} (${totalCleared}/${MAP_ENCOUNTERS.length})`;
+    this.headerTitle.style.letterSpacing = en ? (narrow ? 0.6 : 1.4) : (narrow ? 2 : 4);
     this.headerTitle.style.fill = p.lightMode ? '#3b2412' : p.hudTitleFill;
     this.headerTitle.style.dropShadow.alpha = p.lightMode ? 0.08 : 0.85;
     this.headerSub.text = `${realm.source} — ${realm.protagonistArc}`;
     this.headerSub.style.fill = p.lightMode ? '#5e462d' : p.hudSubFill;
+
+    // Harmonize Chronicler's lantern glow subtly to the active Realm!
+    if (this.pawnAura) {
+      const accent = Number.parseInt(this.currentRealm.accentHex.replace('#', ''), 16) || 0xffd778;
+      this.pawnAura.tint = accent;
+    }
 
     this.encBg.clear();
     this.encBg.roundRect(-306, -66, 612, 132, 18)
@@ -1363,12 +1747,19 @@ export class WorldMapScene {
   _refreshNodes() {
     const clearedSet = this.stage.clearedNodes;
     const realm = this.currentRealm;
+    const en = this._isEn();
     this.nodeDisplays.forEach((nd, idx) => {
+      const nc = this._nodeCopy(nd.enc);
       const cleared = clearedSet.has(nd.enc.id);
       const selected = idx === this.selectedIndex;
       const isFinale = nd.enc.branchTag === '終章';
       const mat = STAGE_PALETTES[nd.enc.matKey];
       const swatchNum = Number.parseInt((mat?.swatch || realm.accentHex || '#e6be6e').replace('#', ''), 16);
+
+      nd.label.text = nc.title;
+      nd.label.style.letterSpacing = en ? 0.3 : 1.2;
+      nd.tag.text = nc.branchTag || realm.seal;
+      nd.tag.style.letterSpacing = en ? 0.3 : 0.8;
 
       nd.ring.clear();
       const baseR = isFinale ? 16 : 14;
@@ -1386,24 +1777,31 @@ export class WorldMapScene {
   }
 
   _syncEncounterCard() {
-    const enc = this.currentEncounters[this.selectedIndex];
-    if (!enc) return;
+    const rawEnc = this.currentEncounters[this.selectedIndex];
+    if (!rawEnc) return;
+    const enc = this._nodeCopy(rawEnc);
+    const en = this._isEn();
     const cleared = this.stage.clearedNodes.has(enc.id);
     const mat = STAGE_PALETTES[enc.matKey];
     const sleeve = CARD_SLEEVES[enc.sleeveKey];
     const ownsMat = this.stage.ownedMats.has(enc.matKey);
+    const matLabel = en ? (EN_MAT_NAMES[enc.matKey] || mat.shortTitle) : mat.shortTitle;
+    const sleeveLabel = en ? (EN_SLEEVE_NAMES[enc.sleeveKey] || sleeve.name) : sleeve.name;
 
-    this.encSetTag.text = `${enc.sourceRef} · ${enc.branchTag}${cleared ? '  ★ 已收錄手記' : ''}`;
+    this.encSetTag.text = `${enc.sourceRef} · ${enc.branchTag}${cleared ? (en ? '  ★ Chronicle Recorded' : '  ★ 已收錄手記') : ''}`;
     this.encTitle.scale.set(1);
     this.encTitle.text = `${enc.title} — ${enc.opponentName}`;
     if (this.encTitle.width > 346) {
       this.encTitle.scale.set(346 / this.encTitle.width);
     }
-    // Once cleared, display the Protagonist Chronicle Epilogue (行者手記); before clear, show arrival scene!
     this.encLore.text = cleared && enc.epilogue ? enc.epilogue : enc.lore;
     this.encReward.text = ownsMat
-      ? `戰術提示：${enc.tactic}（勝賞 ${enc.rewardCoins} 靈錢）`
-      : `★ 首破解鎖「${mat.shortTitle}」弈席 ＋「${sleeve.name}」卡背 ＋ ${enc.rewardCoins} 靈錢`;
+      ? (en
+          ? `Tactic: ${enc.tactic} (+${enc.rewardCoins} Coins)`
+          : `戰術提示：${enc.tactic}（勝賞 ${enc.rewardCoins} 靈錢）`)
+      : (en
+          ? `★ First-Clear Unlock: "${matLabel}" Mat + "${sleeveLabel}" Sleeve + ${enc.rewardCoins} Coins`
+          : `★ 首破解鎖「${matLabel}」弈席 ＋「${sleeveLabel}」卡背 ＋ ${enc.rewardCoins} 靈錢`);
 
     const print = getPrintForCard(enc.bossId, enc.bossPrintId);
     const tex = getPrintTexture(print);
@@ -1505,27 +1903,89 @@ export class WorldMapScene {
   update(dt, time) {
     if (!this.active) return;
 
-    // 1. Parabolic pawn hop animation
+    // 1. Parabolic Chronicler hop + Piying lantern pendulum & crimson ribbon physics!
+    let targetTilt = 0;
+    let movePush = 0;
     if (this.pawnHop) {
       const h = this.pawnHop;
       h.age += dt;
       const t = Math.min(1, h.age / h.duration);
       const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-      this.pawnX = h.x0 + (h.x1 - h.x0) * ease;
+      const dx = h.x1 - h.x0;
+      if (Math.abs(dx) > 4) this.pawnFacing = dx >= 0 ? 1 : -1;
+      targetTilt = this.pawnFacing * Math.sin(t * Math.PI) * 0.22;
+      movePush = -this.pawnFacing * Math.sin(t * Math.PI) * 14;
+
+      this.pawnX = h.x0 + dx * ease;
       this.pawnY = h.y0 + (h.y1 - h.y0) * ease;
-      const arc = Math.sin(t * Math.PI) * 34;
+      const arc = Math.sin(t * Math.PI) * 38;
       this.pawn.position.set(this.pawnX, this.pawnY);
       this.pawnBody.position.y = -arc;
-      this.pawnShadow.scale.set(1 - arc * 0.01);
+      this.pawnPedestal.position.y = -arc * 0.16;
+      this.pawnShadow.scale.set(1 - arc * 0.008);
+
+      // Gentle golden lantern ember sparks trailing behind the leap!
+      if (time - this.lastSparkAt > 0.075 && t < 0.9) {
+        this.lastSparkAt = time;
+        this.stage.vfx.burst(this.pawnX + this.pawnFacing * 14, this.pawnY - arc - 14, {
+          count: 2,
+          colors: [0xffe494, 0xffb347],
+          speedMin: 12,
+          speedMax: 42,
+          sizeMin: 2.5,
+          sizeMax: 5.5,
+          lifeMin: 0.28,
+          lifeMax: 0.52,
+          gravity: -18,
+        });
+      }
+
       if (t >= 1) {
         this.pawnHop = null;
         this.pawnBody.position.y = 0;
+        this.pawnPedestal.position.y = 0;
         this.pawnShadow.scale.set(1);
+        this.lanternVel += -this.pawnFacing * 5.2;
         this.stage.audio.cardSnap();
-        this.stage.vfx.shockwave(this.pawnX, this.pawnY, { color: 0xf7df94, maxRadius: 56, lineWidth: 2, duration: 0.3 });
+        this.stage.vfx.shockwave(this.pawnX, this.pawnY, { color: 0xf7df94, maxRadius: 58, lineWidth: 2, duration: 0.34 });
       }
     } else {
-      this.pawnBody.position.y = -Math.abs(Math.sin(time * 2.4)) * 4;
+      this.pawnBody.position.y = -Math.abs(Math.sin(time * 2.2)) * 3.5;
+      this.pawnPedestal.position.y = 0;
+    }
+
+    // Smooth leaning + damped pendulum swing on the hanging Paper Lantern
+    const k = 1 - Math.exp(-12 * dt);
+    this.pawnTilt += (targetTilt - this.pawnTilt) * k;
+    this.pawnBody.rotation = this.pawnTilt;
+    this.pawnBody.scale.x += (this.pawnFacing - this.pawnBody.scale.x) * (1 - Math.exp(-14 * dt));
+
+    const windTorque = Math.sin(time * 2.7) * 1.4 + movePush;
+    this.lanternVel += (-26 * this.lanternAngle - 4.2 * this.lanternVel + windTorque) * dt;
+    this.lanternAngle = Math.max(-0.75, Math.min(0.75, this.lanternAngle + this.lanternVel * dt));
+    if (this.pawnLantern) {
+      this.pawnLantern.rotation = this.lanternAngle;
+      const pulse = 0.88 + Math.sin(time * 5.2) * 0.14;
+      this.lanternHalo.scale.set(pulse);
+      this.lanternHalo.alpha = 0.34 + Math.sin(time * 5.2) * 0.08;
+    }
+    if (this.pawnAura) {
+      this.pawnAura.alpha = 0.16 + Math.sin(time * 3.1) * 0.05;
+    }
+    // Redraw fluttering vermilion silk hat-sash (Piying wind trail)
+    if (this.pawnRibbon) {
+      const wave1 = Math.sin(time * 5.4) * 3.2;
+      const wave2 = Math.cos(time * 4.6) * 4.4;
+      const drag = this.pawnHop ? -8 : 0;
+      this.pawnRibbon.clear();
+      this.pawnRibbon
+        .moveTo(-6, -24)
+        .bezierCurveTo(-15 + drag * 0.5, -21 + wave1, -22 + drag, -15 + wave2, -26 + drag, -9 + wave1)
+        .stroke({ width: 2.6, color: 0xd93a26, alpha: 0.94, cap: 'round' });
+      this.pawnRibbon
+        .moveTo(-5, -24)
+        .bezierCurveTo(-12 + drag * 0.4, -18 - wave1 * 0.6, -18 + drag * 0.8, -12 + wave2 * 0.7, -21 + drag * 0.8, -5 - wave1 * 0.5)
+        .stroke({ width: 1.6, color: 0xf7b955, alpha: 0.78, cap: 'round' });
     }
 
     // 2. Pulsing node halos

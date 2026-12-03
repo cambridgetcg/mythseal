@@ -505,6 +505,7 @@ class MythsealStage {
     this._updateGongState();
     this._updateSaveMeta();
     if (this.mapScene) this.mapScene.applyLocale?.(this.locale);
+    if (this.packScene) this.packScene.applyLocale?.(this.locale);
     if (this.binderOpen) this._renderMatBinder();
 
     if (announce && this.layout.cx) {
