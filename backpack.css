@@ -168,3 +168,10 @@ body[data-motion=reduce] .bag-group-stack>.card,body[data-page-hidden=true] .bag
 /* Message boxes: 旅程閣's on the website, and 出發前整備's deck warning (app.mjs preparationContent) in both builds. Moved from account.css, which the store build leaves out; this is the stylesheet index.html loads just before account.css, so the website's cascade is unchanged. */
 .account-message{padding:12px 14px;margin:0 0 17px;font-size:11px;line-height:1.85;background:#95b7840d;border:1px solid #95b7843b;color:#cad6b6;border-radius:3px}
 .account-message.is-error{color:#ecc6b6;border-color:#c58f7459;background:#ab553510}
+/* v0.7.0 Card Passport: Temperament pill, Mastery badge & Battle Ribbon chops (proposal#0204f9). */
+.bag-temperament-pill,.bag-mastery-badge{display:inline-flex;align-items:center;padding:1px 7px;border:1px solid #d5b87855;border-radius:2px;background:#d8bd8314;color:#edd9a3;font-size:9px;letter-spacing:.6px;line-height:1.5;vertical-align:middle}
+.bag-mastery-badge{margin-left:6px;border-color:#d4634b70;background:#b5382722;color:#f4c9a8}
+.bag-passport-ribbons dd{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}
+.bag-ribbon-chip{display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border:1px solid #c94c3858;border-radius:2px;background:#9c2c1c20;color:#f0cfa8;font-size:9px;line-height:1.45;white-space:nowrap}
+.bag-ribbon-empty{color:var(--muted);font-size:9px}
+@media(max-width:600px){.bag-passport-ribbons dd{justify-content:flex-start}}
