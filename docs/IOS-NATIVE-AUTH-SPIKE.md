@@ -55,3 +55,18 @@ No account code ships to web/native JS bundles in this PR (`npm run build:native
 - `ios/App/App.xcodeproj/project.pbxproj` — Adds both Swift source files to the `App` target (classic UTF-8 pbxproj format preserved).
 - `capacitor.config.json` — Sets `ios.loggingBehavior: "none"` to prevent `ms1.` envelope leaks in Debug consoles.
 - `tests/native-projects.test.mjs` — Static CI guards for plugin wiring, Keychain/SE attributes, `NSFaceIDUsageDescription`, `CA92.1`, and `ios.loggingBehavior === "none"`.
+
+---
+
+## 5. Phase 6 `--target ios` Build Target Contract (`tools/build.mjs`)
+
+Implemented in `tools/build.mjs` while keeping `--target web` and `--target native` (Android / Steam offline builds per OD16) byte-for-byte unchanged:
+
+- **Commands:**
+  - Production iOS Release (enforces `apiOrigin === "https://mythseal.com"`): `npm run build:ios` (`node tools/build.mjs --target ios --release-guard`)
+  - Staging iOS TestFlight (OD4c): `npm run build:ios:staging` (`node tools/build.mjs --target ios --api-origin https://staging.mythseal.com`)
+- **Generated §7.2 meta CSP:** `generateIosCsp()` reads `hosting/_headers` directly, strips `frame-ancestors`, expands `connect-src 'self'` → `connect-src 'self' <apiOrigin>`, and injects `<meta http-equiv="Content-Security-Policy" content="...">` into every shipped `.html` page (covering both `index.html` and future sibling routes like `/stage.html`).
+- **Generated `dist/build-config.mjs` & `release.json`:** Emits `{ target: "ios", accounts: "native", apiOrigin }` (SHA-256 verified in `release.json`) alongside `accountsMode: "native"` and `cspConnectSrc: apiOrigin` so `app.mjs` and `account-native-transport.mjs` can flip cleanly once Phase 5 `/api/native/v1/*` lands.
+- **Mechanical Store Isolation Firewall (§7.4):** Both `native` and `ios` targets fail closed before writing `dist/` if any `server/`, `contracts/`, wallet, or `viem` symbol appears in any shipped bundle file.
+- **Deferred until Phase 6 cutover (coupled to `orchard` manifest):** Adding the OD4c `Staging` Xcode configuration (`com.mythseal.game.staging`), branching `ios/App/ci_scripts/ci_post_clone.sh` on `CI_WORKFLOW`, and adding `NSPrivacyCollectedDataTypes` to `PrivacyInfo.xcprivacy` happen together with the `/Users/macair/orchard/apps/mythseal.json` update once Phase 5 `/api/native/v1/*` and `account-native-transport.mjs` are ready.
+
