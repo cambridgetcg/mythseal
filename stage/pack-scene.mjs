@@ -15,9 +15,18 @@ import { getMaterialTexture, getChopTexture } from './textures.mjs';
 const SERIF = '"Songti TC", "Noto Serif TC", "STSong", Georgia, serif';
 const SANS = '"PingFang TC", "Noto Sans TC", -apple-system, sans-serif';
 
-const PACK_W = 248;
-const PACK_H = 368;
-const TEAR_Y = -PACK_H / 2 + 54;
+const PACK_W = 250;
+const PACK_H = 396;
+const TEAR_RATIO = 0.205;
+const TEAR_Y = -PACK_H / 2 + Math.round(PACK_H * TEAR_RATIO);
+const MEDALLION_Y = -4;
+
+const PACK_POUCH_URL = new URL('./art/wx01-foil-pack.webp', import.meta.url).href;
+const FIGURINE_URLS = {
+  lantern: new URL('./art/chronicler-lantern.webp', import.meta.url).href,
+  piying: new URL('./art/chronicler-piying.webp', import.meta.url).href,
+  crane: new URL('./art/chronicler-crane.webp', import.meta.url).href,
+};
 
 const MODE_LABELS = {
   ordinary: { title: '西行啟封', en: 'WESTWARD UNSEALED', color: '#f5de9c', glow: 0xf2d17c },
@@ -92,9 +101,50 @@ export class PackOpeningScene {
     this.forceGodNext = false;
     this.basePackScale = 1;
     this.chroniclerForm = stage.chroniclerForm || 'lantern';
+    this.figurineTexCache = new Map();
+    this.pouchLoaded = false;
 
     this._buildPackVisual();
     this._buildControls();
+    this._ensureStudioPackArt();
+  }
+
+  async _ensureStudioPackArt() {
+    try {
+      const [pouchTex, lanternTex, piyingTex, craneTex] = await Promise.all([
+        PIXI.Assets.load(PACK_POUCH_URL),
+        PIXI.Assets.load(FIGURINE_URLS.lantern),
+        PIXI.Assets.load(FIGURINE_URLS.piying),
+        PIXI.Assets.load(FIGURINE_URLS.crane),
+      ]);
+      this.figurineTexCache.set('lantern', lanternTex);
+      this.figurineTexCache.set('piying', piyingTex);
+      this.figurineTexCache.set('crane', craneTex);
+
+      if (pouchTex?.source) {
+        const sw = pouchTex.width;
+        const sh = pouchTex.height;
+        const splitPx = Math.round(sh * TEAR_RATIO);
+        const capTex = new PIXI.Texture({
+          source: pouchTex.source,
+          frame: new PIXI.Rectangle(0, 0, sw, splitPx),
+        });
+        const bodyTex = new PIXI.Texture({
+          source: pouchTex.source,
+          frame: new PIXI.Rectangle(0, splitPx, sw, sh - splitPx),
+        });
+        this.packCapSprite.texture = capTex;
+        this.packCapSprite.visible = true;
+        this.packBodySprite.texture = bodyTex;
+        this.packBodySprite.visible = true;
+        if (this.bodyFallback) this.bodyFallback.visible = false;
+        if (this.capFallback) this.capFallback.visible = false;
+        this.pouchLoaded = true;
+      }
+      this.syncChroniclerForm(this.chroniclerForm);
+    } catch (err) {
+      console.warn('Pack studio art load warning:', err);
+    }
   }
 
   _buildPackVisual() {
@@ -111,10 +161,10 @@ export class PackOpeningScene {
     this.packAura.blendMode = 'add';
     this.packContainer.addChild(this.packAura);
 
-    // Physical shadow
+    // Physical shadow tucked cleanly behind the metallic-foil waist
     this.packShadow = new PIXI.Graphics();
-    this.packShadow.roundRect(-hw + 8, -hh + 14, PACK_W, PACK_H, 16)
-      .fill({ color: 0x000000, alpha: 0.52 });
+    this.packShadow.roundRect(-hw + 12, -hh + 16, PACK_W - 14, PACK_H - 12, 22)
+      .fill({ color: 0x000000, alpha: 0.38 });
     this.packContainer.addChild(this.packShadow);
 
     // Light leak slit glowing right along TEAR_Y as you rip the top open!
@@ -126,230 +176,117 @@ export class PackOpeningScene {
     this.packBody = new PIXI.Container();
     this.packContainer.addChild(this.packBody);
 
-    const bodyG = new PIXI.Graphics();
     const bodyH = hh - TEAR_Y;
-    // Deep lacquer-gold metallic wrapper
-    bodyG.roundRect(-hw, TEAR_Y, PACK_W, bodyH, 12)
+    // Instant lightweight fallback only while 73KB metallic-foil WebP loads
+    this.bodyFallback = new PIXI.Graphics();
+    this.bodyFallback.roundRect(-hw, TEAR_Y, PACK_W, bodyH, 10)
       .fill({ color: 0x17100c })
-      .stroke({ width: 2.2, color: 0xebca78, alpha: 0.94 });
-    // Inner decorative panel
-    bodyG.roundRect(-hw + 12, TEAR_Y + 14, PACK_W - 24, bodyH - 42, 8)
-      .fill({ color: 0x241610, alpha: 0.92 })
-      .stroke({ width: 1.1, color: 0xd9a84e, alpha: 0.62 });
-    // Bottom metallic foil crimp grooves
-    for (let x = -hw + 10; x < hw - 8; x += 8) {
-      bodyG.moveTo(x, hh - 20).lineTo(x, hh - 4).stroke({ width: 1.5, color: 0xc9a04e, alpha: 0.45 });
-    }
-    // Ornate center medallion: Shan-Shui layered mist peaks + Lantern-Bearing Chronicler (執卷掌燈行者)
-    bodyG.circle(0, 10, 72).stroke({ width: 1.1, color: 0xf2cf7e, alpha: 0.34 });
-    bodyG.circle(0, 10, 62).fill({ color: 0x110c09, alpha: 0.94 })
-      .stroke({ width: 2.1, color: 0xf5d68a, alpha: 0.90 });
-    // Cardinal diamond filigree points around medallion
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2;
-      const dx = Math.cos(a) * 67;
-      const dy = 10 + Math.sin(a) * 67;
-      bodyG.poly([dx, dy - 3.5, dx + 3.5, dy, dx, dy + 3.5, dx - 3.5, dy]).fill({ color: 0xf7da8a, alpha: 0.78 });
-    }
-    this.packBody.addChild(bodyG);
+      .stroke({ width: 2, color: 0xebca78, alpha: 0.9 });
+    this.packBody.addChild(this.bodyFallback);
 
-    // Masked inside-medallion paper-cut artcraft scene (shifts softly in parallax with pack tilt!)
+    // ══ TIER A: Physical Painted Crinkled Metallic-Foil & Embossed Gold-Lacquer Pouch Body ══
+    this.packBodySprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
+    this.packBodySprite.position.set(-hw, TEAR_Y);
+    this.packBodySprite.width = PACK_W;
+    this.packBodySprite.height = bodyH;
+    this.packBodySprite.visible = false;
+    this.packBody.addChild(this.packBodySprite);
+
+    // Masked live 2.5D Painted Chronicler Figurine inside the sculpted gold medallion (parallax on tilt!)
     const emblemMask = new PIXI.Graphics();
-    emblemMask.circle(0, 10, 60).fill({ color: 0xffffff });
+    emblemMask.circle(0, MEDALLION_Y, 58).fill({ color: 0xffffff });
     this.packBody.addChild(emblemMask);
 
     this.packEmblem = new PIXI.Container();
-    this.packEmblem.position.set(0, 10);
+    this.packEmblem.position.set(0, MEDALLION_Y);
     this.packEmblem.mask = emblemMask;
     this.packBody.addChild(this.packEmblem);
 
-    const embBg = new PIXI.Graphics();
-    // Crimson-gold moon halo & distant Shan-Shui mountain ridge layers (inspired by shan-shui-inf)
-    embBg.circle(-20, -24, 15).fill({ color: 0xd9432e, alpha: 0.92 });
-    embBg.circle(-20, -24, 21).stroke({ width: 1, color: 0xf7d888, alpha: 0.45 });
-    // Far ink ridge
-    embBg.moveTo(-64, 62).lineTo(-64, 18)
-      .quadraticCurveTo(-34, -8, -10, 12)
-      .quadraticCurveTo(18, -14, 42, 8)
-      .quadraticCurveTo(56, 2, 64, 14)
-      .lineTo(64, 62).closePath()
-      .fill({ color: 0x261d15, alpha: 0.92 });
-    // Near cliff ridge with gold ink contour
-    embBg.moveTo(-64, 62).lineTo(-64, 34)
-      .quadraticCurveTo(-24, 14, 6, 30)
-      .quadraticCurveTo(36, 18, 64, 34)
-      .lineTo(64, 62).closePath()
-      .fill({ color: 0x16110d, alpha: 0.98 });
-    embBg.moveTo(-62, 33).quadraticCurveTo(-24, 14, 6, 30).quadraticCurveTo(36, 18, 62, 33)
-      .stroke({ width: 1.2, color: 0xe6be68, alpha: 0.65 });
-    // Subtle drifting mist ribbon
-    embBg.moveTo(-48, 22).quadraticCurveTo(-8, 16, 44, 24)
-      .stroke({ width: 2.2, color: 0xf5dfaa, alpha: 0.22, cap: 'round' });
-    this.packEmblem.addChild(embBg);
+    // Synced painted 2.5D Studio Figurine sprite inside the medallion!
+    this.packFigurineSprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
+    this.packFigurineSprite.anchor.set(0.5, 0.5);
+    this.packFigurineSprite.position.set(0, 6);
+    this.packFigurineSprite.width = 114;
+    this.packFigurineSprite.height = 114;
+    this.packEmblem.addChild(this.packFigurineSprite);
 
-    // ══ FORM 1 CREST: Embossed 24k Gold-Foil Lantern-Bearing Chronicler ══
-    this.packHeroLantern = new PIXI.Container();
-    const heroG = new PIXI.Graphics();
-    // Diagonal Blank Scroll (萬象無字卷) behind shoulder
-    heroG.moveTo(-22, 16).lineTo(14, -22).stroke({ width: 7, color: 0xf3e4be, cap: 'round' });
-    heroG.circle(-24, 18, 3.6).fill({ color: 0xf8dc82 });
-    heroG.circle(16, -24, 3.6).fill({ color: 0xf8dc82 });
-    heroG.moveTo(-5, 0).lineTo(-1, -4).stroke({ width: 3.5, color: 0xc93524 });
-    // Flowing Piying crimson hat-sash
-    heroG.moveTo(-10, -10).bezierCurveTo(-26, -6, -34, 4, -44, 2)
-      .stroke({ width: 3.2, color: 0xd93a26, alpha: 0.94, cap: 'round' });
-    heroG.moveTo(-8, -9).bezierCurveTo(-22, -2, -30, 8, -38, 11)
-      .stroke({ width: 1.8, color: 0xf5bd5c, alpha: 0.8, cap: 'round' });
-    // Layered ink-lacquer traveler cloak with gold-leaf border
-    heroG.poly([-2, -16, 16, 6, 20, 38, 8, 42, -2, 36, -12, 42, -22, 36, -16, 6])
-      .fill({ color: 0x13211b })
-      .stroke({ width: 2, color: 0xf7dc8e, alpha: 0.96 });
-    heroG.poly([-2, -10, 6, 12, 4, 34, -8, 34, -8, 12])
-      .fill({ color: 0x244f40, alpha: 0.92 });
-    // Cinnabar waist seal clasp
-    heroG.roundRect(-5, 8, 8, 8, 2).fill({ color: 0xd93826 }).stroke({ width: 1, color: 0xffe49e });
-    // Bamboo conical traveler hat (斗笠)
-    heroG.moveTo(-30, -12).quadraticCurveTo(-2, -34, 26, -12).quadraticCurveTo(-2, -6, -30, -12).closePath()
-      .fill({ color: 0x2a1e13 })
-      .stroke({ width: 2.1, color: 0xf9df92 });
-    heroG.moveTo(-2, -23).lineTo(-17, -11.5)
-      .moveTo(-2, -23).lineTo(13, -11.5)
-      .moveTo(-2, -23).lineTo(-2, -10)
-      .stroke({ width: 1, color: 0xd9a84e, alpha: 0.55 });
-    heroG.circle(-2, -23.5, 3).fill({ color: 0xffebb0 });
-    // Curved bamboo lantern staff
-    heroG.moveTo(8, 2).quadraticCurveTo(26, -18, 34, -10)
-      .stroke({ width: 2.2, color: 0xd9ad5c, cap: 'round' });
-    this.packHeroLantern.addChild(heroG);
-
-    // Live breathing Paper Lantern suspended from the Chronicler's staff on the pack!
-    this.packLantern = new PIXI.Container();
-    this.packLantern.position.set(34, -10);
+    // Live breathing golden candlelight glow over the painted Lantern Chronicler's paper lantern!
     this.packLanternGlow = new PIXI.Graphics();
-    this.packLanternGlow.circle(0, 14, 30).fill({ color: 0xffc857, alpha: 0.44 });
+    this.packLanternGlow.circle(0, 0, 22).fill({ color: 0xffc857, alpha: 0.34 });
     this.packLanternGlow.blendMode = 'add';
-    const plG = new PIXI.Graphics();
-    plG.moveTo(0, 0).lineTo(0, 5).stroke({ width: 1.2, color: 0xf5d68a });
-    plG.roundRect(-4.5, 4.5, 9, 2.5, 1).fill({ color: 0x3b2412 });
-    plG.roundRect(-6.5, 7, 13, 14.5, 5.5)
-      .fill({ color: 0xffd56e })
-      .stroke({ width: 1.3, color: 0xfff5d4 });
-    plG.circle(0, 14, 3.8).fill({ color: 0xfffbe8 });
-    plG.roundRect(-4, 21, 8, 2.2, 1).fill({ color: 0x3b2412 });
-    plG.moveTo(0, 23).lineTo(0, 31).stroke({ width: 1.8, color: 0xd93a26, cap: 'round' });
-    this.packLantern.addChild(this.packLanternGlow, plG);
-    this.packHeroLantern.addChild(this.packLantern);
+    this.packLanternGlow.position.set(32, 0);
+    this.packEmblem.addChild(this.packLanternGlow);
 
-    // ══ FORM 2 CREST: Piying Shadow-Puppet Seal Artisan (皮影掌印使) ══
-    this.packHeroPiying = new PIXI.Container();
-    const pyHero = new PIXI.Graphics();
-    pyHero.moveTo(-3, -24).bezierCurveTo(-24, -46, -34, -26, -42, -10)
-      .stroke({ width: 2.4, color: 0xffcb66, alpha: 0.94, cap: 'round' });
-    pyHero.moveTo(3, -24).bezierCurveTo(22, -46, 34, -28, 42, -12)
-      .stroke({ width: 2.4, color: 0xff6b45, alpha: 0.94, cap: 'round' });
-    pyHero.poly([0, -14, 20, 8, 24, 38, 10, 42, 0, 36, -10, 42, -24, 38, -20, 8])
-      .fill({ color: 0xb8301e, alpha: 0.9 })
-      .stroke({ width: 2.2, color: 0xffe28f });
-    pyHero.poly([0, -8, 10, 10, 0, 26, -10, 10])
-      .fill({ color: 0xffb347, alpha: 0.88 })
-      .stroke({ width: 1.2, color: 0x38120a });
-    pyHero.circle(0, -18, 10).fill({ color: 0xf8e3b2 }).stroke({ width: 1.6, color: 0x38150c });
-    pyHero.poly([-11, -24, 0, -36, 11, -24, 6, -20, -6, -20])
-      .fill({ color: 0xd93a26 }).stroke({ width: 1.5, color: 0xffe49e });
-    for (const [jx, jy] of [[-10, 2], [10, 2], [0, 10], [-12, 22], [12, 22]]) {
-      pyHero.circle(jx, jy, 2.5).fill({ color: 0xfff3c4 }).stroke({ width: 0.9, color: 0x3b1b0a });
-    }
-    this.packHeroPiying.addChild(pyHero);
+    // Live orbiting jade & cinnabar seals over the painted Piying Shadow Artisan!
+    this.packPiyingOrbit = new PIXI.Container();
     this.packPiyingSeals = [];
     for (let i = 0; i < 2; i++) {
       const s = new PIXI.Graphics();
-      s.circle(0, 0, 12).fill({ color: i === 0 ? 0xffc857 : 0x6de3b3, alpha: 0.3 });
-      s.roundRect(-5.5, -7, 11, 14, 2.5).fill({ color: i === 0 ? 0xd93826 : 0x1d6b52 })
-        .stroke({ width: 1.2, color: 0xffe8a3 });
-      s.circle(0, 0, 2).fill({ color: 0xfff8dc });
-      this.packHeroPiying.addChild(s);
+      s.circle(0, 0, 11).fill({ color: i === 0 ? 0xffc857 : 0x6de3b3, alpha: 0.28 });
+      s.roundRect(-4.5, -5.5, 9, 11, 2).fill({ color: i === 0 ? 0xd93826 : 0x1d6b52 })
+        .stroke({ width: 1.1, color: 0xffe8a3 });
+      s.circle(0, 0, 1.6).fill({ color: 0xfff8dc });
+      this.packPiyingOrbit.addChild(s);
       this.packPiyingSeals.push(s);
     }
-
-    // ══ FORM 3 CREST: Origami Ink-Crane Messenger (紙鳶墨鶴使) ══
-    this.packHeroCrane = new PIXI.Container();
-    this.packCraneLeft = new PIXI.Graphics();
-    this.packCraneLeft.poly([0, 4, -36, -16, -42, 6, -16, 16])
-      .fill({ color: 0xf5ecd6 }).stroke({ width: 1.8, color: 0xebca78 });
-    this.packCraneLeft.poly([-26, -11, -36, -16, -42, 6, -30, 10])
-      .fill({ color: 0x16241f });
-    this.packCraneRight = new PIXI.Graphics();
-    this.packCraneRight.poly([0, 4, 36, -16, 42, 6, 16, 16])
-      .fill({ color: 0xeee0be }).stroke({ width: 1.8, color: 0xebca78 });
-    this.packCraneRight.poly([26, -11, 36, -16, 42, 6, 30, 10])
-      .fill({ color: 0x16241f });
-    const pcBody = new PIXI.Graphics();
-    pcBody.poly([0, -10, 14, 8, 0, 26, -14, 8])
-      .fill({ color: 0xfbf4e2 }).stroke({ width: 1.8, color: 0xe6be68 });
-    pcBody.poly([3, -7, 14, -28, 28, -22, 13, -18, 9, -2])
-      .fill({ color: 0xfbf4e2 }).stroke({ width: 1.6, color: 0xe6be68 });
-    pcBody.circle(15, -25, 3.2).fill({ color: 0xd93826 });
-    pcBody.poly([-6, 12, -26, 26, -18, 36, -2, 22])
-      .fill({ color: 0x192822 }).stroke({ width: 1.4, color: 0xf2cf7e });
-    pcBody.moveTo(22, -21).quadraticCurveTo(32, -8, 27, 4)
-      .stroke({ width: 2, color: 0xd93a26, cap: 'round' });
-    this.packHeroCrane.addChild(this.packCraneLeft, this.packCraneRight, pcBody);
-
-    this.packEmblem.addChild(this.packHeroLantern, this.packHeroPiying, this.packHeroCrane);
+    this.packEmblem.addChild(this.packPiyingOrbit);
     this.syncChroniclerForm(this.chroniclerForm);
 
     this.packSeries = new PIXI.Text({
       text: 'WX-01 · 執卷秘匣',
-      style: { fontFamily: SERIF, fontSize: 12, letterSpacing: 2.8, fill: '#f2d38a' },
+      style: {
+        fontFamily: SERIF,
+        fontSize: 9.8,
+        fontWeight: '700',
+        letterSpacing: 2.2,
+        fill: '#f5d992',
+        dropShadow: { color: 0x000000, blur: 5, distance: 1, alpha: 0.95 },
+      },
     });
     this.packSeries.anchor.set(0.5);
-    this.packSeries.position.set(0, TEAR_Y + 32);
+    this.packSeries.position.set(0, TEAR_Y + 12);
     this.packBody.addChild(this.packSeries);
 
     this.packTitle = new PIXI.Text({
       text: '西行奇譚',
       style: {
         fontFamily: SERIF,
-        fontSize: 28,
+        fontSize: 27,
         fontWeight: '800',
         letterSpacing: 6,
         fill: '#fff3d4',
-        dropShadow: { color: 0x000000, blur: 8, distance: 2, alpha: 0.9 },
+        dropShadow: { color: 0x000000, blur: 8, distance: 2, alpha: 0.95 },
       },
     });
     this.packTitle.anchor.set(0.5);
-    this.packTitle.position.set(0, 108);
+    this.packTitle.position.set(0, 112);
     this.packBody.addChild(this.packTitle);
 
     this.packCount = new PIXI.Text({
       text: '內含三張戰卡 · 異畫 / 領契 / 天工 / 墨卷',
-      style: { fontFamily: SANS, fontSize: 9.5, fill: '#d6ba82', letterSpacing: 0.6 },
+      style: {
+        fontFamily: SANS,
+        fontSize: 9.0,
+        fill: '#dec38a',
+        letterSpacing: 0.4,
+        dropShadow: { color: 0x000000, blur: 4, distance: 1, alpha: 0.88 },
+      },
     });
     this.packCount.anchor.set(0.5);
-    this.packCount.position.set(0, 134);
+    this.packCount.position.set(0, 138);
     this.packBody.addChild(this.packCount);
 
-    // Moving foil sheen & Sajin gold-flecked lacquer texture masked to pack body
+    // Moving diagonal metallic foil sheen masked cleanly to the lower pouch
     const sheenMask = new PIXI.Graphics();
-    sheenMask.roundRect(-hw + 2, TEAR_Y + 2, PACK_W - 4, bodyH - 4, 10).fill({ color: 0xffffff });
+    sheenMask.roundRect(-hw + 4, TEAR_Y + 1, PACK_W - 8, bodyH - 4, 6).fill({ color: 0xffffff });
     this.packBody.addChild(sheenMask);
-    const packMat = new PIXI.TilingSprite({
-      texture: getMaterialTexture('sajin-lacquer'),
-      width: PACK_W,
-      height: bodyH,
-    });
-    packMat.position.set(-hw, TEAR_Y);
-    packMat.tileScale.set(0.75);
-    packMat.alpha = 0.95;
-    packMat.mask = sheenMask;
-    this.packBody.addChild(packMat);
 
     const packChop = new PIXI.Sprite(getChopTexture('西行', true));
     packChop.anchor.set(0.5);
-    packChop.position.set(hw - 26, 62);
-    packChop.width = 22;
-    packChop.height = 36;
-    packChop.alpha = 0.9;
+    packChop.position.set(hw - 26, 74);
+    packChop.width = 21;
+    packChop.height = 34;
+    packChop.alpha = 0.92;
     this.packBody.addChild(packChop);
 
     this.packSheen = new PIXI.Sprite(getPackSheenTexture());
@@ -357,35 +294,44 @@ export class PackOpeningScene {
     this.packSheen.width = PACK_W * 1.8;
     this.packSheen.height = PACK_H * 1.4;
     this.packSheen.blendMode = 'add';
-    this.packSheen.alpha = 0.28;
+    this.packSheen.alpha = 0.24;
     this.packSheen.mask = sheenMask;
     this.packBody.addChild(this.packSheen);
 
-    // ── Top Removable Tear Cap (above TEAR_Y) ──
+    // ── Top Removable Crinkled-Foil Tear Cap (above TEAR_Y) ──
     this.packCap = new PIXI.Container();
     this.packCap.pivot.set(hw, TEAR_Y);
     this.packCap.position.set(hw, TEAR_Y);
     this.packContainer.addChild(this.packCap);
 
-    const capG = new PIXI.Graphics();
     const capH = TEAR_Y - (-hh);
-    capG.roundRect(-hw, -hh, PACK_W, capH, 10)
+    this.capFallback = new PIXI.Graphics();
+    this.capFallback.roundRect(-hw, -hh, PACK_W, capH, 8)
       .fill({ color: 0x291a10 })
-      .stroke({ width: 2.2, color: 0xf2d282, alpha: 0.95 });
-    // Top metallic crimp ribs
-    for (let x = -hw + 10; x < hw - 8; x += 8) {
-      capG.moveTo(x, -hh + 4).lineTo(x, -hh + 20).stroke({ width: 1.5, color: 0xe6bf65, alpha: 0.5 });
-    }
-    // Red lacquer tear ribbon stripe along the bottom of cap
-    capG.rect(-hw + 3, TEAR_Y - 14, PACK_W - 6, 12).fill({ color: 0xb83022, alpha: 0.92 });
-    this.packCap.addChild(capG);
+      .stroke({ width: 2, color: 0xf2d282, alpha: 0.9 });
+    this.packCap.addChild(this.capFallback);
+
+    this.packCapSprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
+    this.packCapSprite.position.set(-hw, -hh);
+    this.packCapSprite.width = PACK_W;
+    this.packCapSprite.height = capH;
+    this.packCapSprite.visible = false;
+    this.packCap.addChild(this.packCapSprite);
 
     this.tearCue = new PIXI.Text({
       text: '向右劃開 · 啟封 ▸▸',
-      style: { fontFamily: SERIF, fontSize: 11.5, fontWeight: '700', letterSpacing: 2, fill: '#fff1cc' },
+      style: {
+        fontFamily: SERIF,
+        fontSize: 10.5,
+        fontWeight: '800',
+        letterSpacing: 1.8,
+        fill: '#fff5d6',
+        dropShadow: { color: 0x2a0804, blur: 4, distance: 1, alpha: 0.95 },
+      },
     });
     this.tearCue.anchor.set(0.5);
-    this.tearCue.position.set(0, -hh + 30);
+    // Seated right inside the painted woven cinnabar-red silk tear ribbon!
+    this.tearCue.position.set(0, -hh + Math.round(PACK_H * 0.174));
     this.packCap.addChild(this.tearCue);
 
     // Animated miniature Lantern-Tassel Clasp gliding across the vermilion seal ribbon!
@@ -527,14 +473,28 @@ export class PackOpeningScene {
     for (const b of [this.primaryBtn, this.godBtn]) {
       b.bg.clear();
       if (b.secondary) {
+        // Tier B: Carved beveled secondary button
+        b.bg.roundRect(-b.width / 2, -16, b.width, 40, 20)
+          .fill({ color: 0x000000, alpha: 0.36 });
         b.bg.roundRect(-b.width / 2, -20, b.width, 40, 20)
-          .fill({ color: p.hudFill, alpha: 0.92 })
-          .stroke({ width: 1.4, color: p.hudBorder, alpha: 0.65 });
+          .fill({ color: p.hudFill, alpha: 0.95 })
+          .stroke({ width: 1.5, color: p.hudBorder, alpha: 0.72 });
+        b.bg.moveTo(-b.width / 2 + 16, -18.5).lineTo(b.width / 2 - 16, -18.5)
+          .stroke({ width: 1.1, color: 0xfff0c4, alpha: 0.25 });
         b.txt.style.fill = p.hudTitleFill;
       } else {
-        b.bg.roundRect(-b.width / 2, -22, b.width, 44, 22)
-          .fill({ color: p.gongReadyFill, alpha: 0.96 })
-          .stroke({ width: 1.8, color: p.gongReadyBorder, alpha: 0.95 });
+        // Tier B: Extruded Supercell/Hearthstone tactile primary button
+        b.bg.roundRect(-b.width / 2, -16, b.width, 44, 22)
+          .fill({ color: 0x000000, alpha: 0.44 });
+        b.bg.roundRect(-b.width / 2, -18.5, b.width, 44, 22)
+          .fill({ color: 0x3b120a, alpha: 0.96 });
+        b.bg.roundRect(-b.width / 2, -23, b.width, 43, 21)
+          .fill({ color: p.gongReadyFill, alpha: 0.99 })
+          .stroke({ width: 1.9, color: p.gongReadyBorder, alpha: 0.98 });
+        b.bg.roundRect(-b.width / 2 + 12, -20.5, b.width - 24, 9, 5)
+          .fill({ color: 0xfff5d6, alpha: p.lightMode ? 0.24 : 0.16 });
+        b.bg.moveTo(-b.width / 2 + 20, -21.5).lineTo(b.width / 2 - 20, -21.5)
+          .stroke({ width: 1.3, color: 0xfff8de, alpha: 0.62 });
         b.txt.style.fill = p.gongReadyText;
       }
     }
@@ -552,9 +512,21 @@ export class PackOpeningScene {
 
   syncChroniclerForm(formKey) {
     this.chroniclerForm = formKey || 'lantern';
-    if (this.packHeroLantern) this.packHeroLantern.visible = this.chroniclerForm === 'lantern';
-    if (this.packHeroPiying) this.packHeroPiying.visible = this.chroniclerForm === 'piying';
-    if (this.packHeroCrane) this.packHeroCrane.visible = this.chroniclerForm === 'crane';
+    const tex = this.figurineTexCache?.get(this.chroniclerForm);
+    if (this.packFigurineSprite) {
+      if (tex) {
+        this.packFigurineSprite.texture = tex;
+        const sz = this.chroniclerForm === 'crane' ? 104 : 114;
+        this.packFigurineSprite.width = sz;
+        this.packFigurineSprite.height = sz;
+        this.packFigurineSprite.position.set(0, this.chroniclerForm === 'crane' ? 4 : 7);
+        this.packFigurineSprite.visible = true;
+      } else {
+        this.packFigurineSprite.visible = false;
+      }
+    }
+    if (this.packLanternGlow) this.packLanternGlow.visible = this.chroniclerForm === 'lantern';
+    if (this.packPiyingOrbit) this.packPiyingOrbit.visible = this.chroniclerForm === 'piying';
   }
 
   show() {
@@ -1073,27 +1045,27 @@ export class PackOpeningScene {
         this.packAura.scale.set(1 + strain * 0.14);
       }
 
-      // Subtle Chronicler emblem parallax + live Form animations inside the pack medallion!
+      // Subtle painted Chronicler figurine parallax + live candlelight/orbit animations inside the gold medallion!
       if (this.packEmblem) {
         this.packEmblem.x += (this.packTiltX * 4.5 - this.packEmblem.x) * (1 - Math.exp(-8 * dt));
-        this.packEmblem.y += (10 + this.packTiltY * 3.5 - this.packEmblem.y) * (1 - Math.exp(-8 * dt));
+        this.packEmblem.y += (MEDALLION_Y + this.packTiltY * 3.5 - this.packEmblem.y) * (1 - Math.exp(-8 * dt));
       }
-      if (this.packLantern && this.packHeroLantern?.visible) {
-        this.packLantern.rotation = Math.sin(time * 2.5) * 0.08 - this.packTiltX * 0.18 + strain * Math.sin(time * 40) * 0.16;
-        this.packLanternGlow.scale.set(0.92 + Math.sin(time * 4.8) * 0.12 + strain * 0.45);
-        this.packLanternGlow.alpha = 0.42 + Math.sin(time * 4.8) * 0.1 + strain * 0.4;
+      if (this.packFigurineSprite && this.packFigurineSprite.visible) {
+        const hoverBob = Math.sin(time * 2.4) * (this.chroniclerForm === 'crane' ? 3.5 : 1.4);
+        const baseY = this.chroniclerForm === 'crane' ? 4 : 9;
+        this.packFigurineSprite.y = baseY + hoverBob;
+        this.packFigurineSprite.rotation = Math.sin(time * 1.9) * (this.chroniclerForm === 'crane' ? 0.045 : 0.018);
       }
-      if (this.packPiyingSeals && this.packHeroPiying?.visible) {
+      if (this.packLanternGlow && this.packLanternGlow.visible) {
+        this.packLanternGlow.scale.set(0.92 + Math.sin(time * 4.8) * 0.14 + strain * 0.45);
+        this.packLanternGlow.alpha = 0.36 + Math.sin(time * 4.8) * 0.1 + strain * 0.4;
+      }
+      if (this.packPiyingSeals && this.packPiyingOrbit?.visible) {
         this.packPiyingSeals.forEach((s, i) => {
           const a = time * (2.2 + strain * 6) + i * Math.PI;
-          s.position.set(Math.cos(a) * 34, 6 + Math.sin(a) * 14);
-          s.scale.set(0.85 + Math.sin(a) * 0.18);
+          s.position.set(Math.cos(a) * 38, 6 + Math.sin(a) * 14);
+          s.scale.set(0.84 + Math.sin(a) * 0.18);
         });
-      }
-      if (this.packCraneLeft && this.packCraneRight && this.packHeroCrane?.visible) {
-        const f = Math.sin(time * (3.6 + strain * 14)) * (0.14 + strain * 0.25);
-        this.packCraneLeft.rotation = f;
-        this.packCraneRight.rotation = -f;
       }
 
       // Tear guide gliding spark across ribbon
