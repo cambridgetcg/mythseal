@@ -75,7 +75,7 @@
 .battle-table[data-battle-phase="planning"] .battle-edge[data-side="player"] .battle-pill-tray {
   cursor: ew-resize;
   touch-action: none;
-  padding: 2px 3px;
+  padding: 0 3px;
   border-radius: 8px;
   transition: background-color 160ms ease;
 }
