@@ -1,4 +1,5 @@
-/** Real development-project checks. Credentials stay in environment/memory only. */
+/** Real staging-project checks (Phase 0 / PR0.3). Refuses the production ref/origin from wrangler.jsonc.
+ * Credentials stay in environment/memory only. */
 import { randomBytes, randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
@@ -6,11 +7,9 @@ import { createAccountHandler } from '../server/account-api.mjs';
 import { createProfile } from '../progression.mjs';
 import { syncCollection } from '../collection.mjs';
 import { createSnapshot, fingerprintProfile } from '../cloud-save.mjs';
+import { assertNotProductionOrigin, assertNotProductionRef, isValidSupabaseRef } from './supabase-guard.mjs';
 
-const PROJECT_REF = 'puiuevggytoxyyearkcq';
-const PROJECT_URL = `https://${PROJECT_REF}.supabase.co`;
-const GAME_ORIGIN = 'https://mythseal.com';
-const MANAGEMENT_URL = `https://api.supabase.com/v1/projects/${PROJECT_REF}`;
+const DEFAULT_STAGING_ORIGIN = 'https://staging.mythseal.com';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const boundedFetch = (input, init = {}) => fetch(input, { ...init, signal: AbortSignal.timeout(15000) });
 const sdkOptions = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }, global: { fetch: boundedFetch } };
@@ -20,14 +19,23 @@ class CheckFailure extends Error {
 }
 const requireCheck = (condition, check) => { if (!condition) throw new CheckFailure(check); };
 
-/** No emails, existing-user mutations, migration changes or production resources. */
-export async function runLiveAccountCheck({ mode = process.env.MYTHSEAL_ACCOUNT_CHECK_MODE || 'local' } = {}) {
-  const report = { checkedAt: new Date().toISOString(), project: PROJECT_REF, mode, passed: false, checks: {}, cleanup: { verified: false } };
+/** Runs synthetic-user integration checks strictly against a non-production staging project. */
+export async function runLiveAccountCheck({
+  mode = process.env.MYTHSEAL_ACCOUNT_CHECK_MODE || 'local',
+  projectRef = process.env.MYTHSEAL_STAGING_PROJECT_REF || process.env.SUPABASE_STAGING_REF || '',
+  origin = process.env.MYTHSEAL_STAGING_ORIGIN || DEFAULT_STAGING_ORIGIN,
+} = {}) {
+  const cleanRef = String(projectRef || '').trim().toLowerCase();
+  const cleanOrigin = String(origin || '').trim();
+  const report = { checkedAt: new Date().toISOString(), project: cleanRef || null, origin: cleanOrigin || null, mode, passed: false, checks: {}, cleanup: { verified: false } };
   const token = process.env.MYTHSEAL_MANAGEMENT_TOKEN;
   const fixtures = [];
   let admin;
   let phase = 'configuration';
   const record = name => { report.checks[name] = true; };
+  let PROJECT_URL = '';
+  let GAME_ORIGIN = '';
+  let MANAGEMENT_URL = '';
   async function management(path, body) {
     const result = await boundedFetch(`${MANAGEMENT_URL}${path}`, {
       method: body ? 'POST' : 'GET',
@@ -48,6 +56,28 @@ export async function runLiveAccountCheck({ mode = process.env.MYTHSEAL_ACCOUNT_
     throw new CheckFailure('cleanup_list_limit');
   }
   try {
+    requireCheck(isValidSupabaseRef(cleanRef), 'staging_ref_missing');
+    try {
+      assertNotProductionRef(cleanRef, { context: 'live-account-check' });
+    } catch {
+      throw new CheckFailure('production_ref_forbidden');
+    }
+    let parsedOrigin;
+    try {
+      parsedOrigin = new URL(cleanOrigin);
+    } catch {
+      throw new CheckFailure('invalid_staging_origin');
+    }
+    requireCheck(parsedOrigin.protocol === 'https:' && parsedOrigin.origin === cleanOrigin, 'invalid_staging_origin');
+    try {
+      assertNotProductionOrigin(cleanOrigin, { context: 'live-account-check' });
+    } catch {
+      throw new CheckFailure('production_origin_forbidden');
+    }
+    PROJECT_URL = `https://${cleanRef}.supabase.co`;
+    GAME_ORIGIN = parsedOrigin.origin;
+    MANAGEMENT_URL = `https://api.supabase.com/v1/projects/${cleanRef}`;
+
     requireCheck(['local', 'hosted'].includes(mode), 'invalid_mode');
     requireCheck(typeof token === 'string' && token.length > 20 && !/[\r\n]/.test(token), 'management_token_missing');
     phase = 'project_keys';
