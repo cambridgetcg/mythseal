@@ -199,6 +199,17 @@ test('mythseal://app protocol policy enforces zero outbound network and symlink-
   assert.equal(mod?.filePath, path.join(bundle, 'app.mjs'));
   assert.equal(mod?.mimeType, 'text/javascript; charset=utf-8');
 
+  // Sibling /stage.html route and vendored Pixi module resolve inside the same mythseal://app origin.
+  await mkdir(path.join(bundle, 'stage', 'vendor'), { recursive: true });
+  await writeFile(path.join(bundle, 'stage.html'), '<!doctype html>');
+  await writeFile(path.join(bundle, 'stage', 'vendor', 'pixi.min.mjs'), 'export {};');
+  const stageHtml = await resolveBundleAsset(bundle, 'mythseal://app/stage.html');
+  assert.equal(stageHtml?.filePath, path.join(bundle, 'stage.html'));
+  assert.equal(stageHtml?.mimeType, 'text/html; charset=utf-8');
+  const stagePixi = await resolveBundleAsset(bundle, 'mythseal://app/stage/vendor/pixi.min.mjs');
+  assert.equal(stagePixi?.filePath, path.join(bundle, 'stage', 'vendor', 'pixi.min.mjs'));
+  assert.equal(stagePixi?.mimeType, 'text/javascript; charset=utf-8');
+
   for (const denied of [
     'mythseal://other/index.html',
     'https://app/index.html',
