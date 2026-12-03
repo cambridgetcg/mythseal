@@ -2,7 +2,7 @@
  * Deterministic single-command audit mirroring tools/steam-release.mjs doctor:
  *   1. Q1 Release Fence (7a7d03e is ancestor of HEAD)
  *   2. Store Isolation Firewall (hosting/public-assets.json & optional dist/ native build contain zero
- *      server/, contracts/, market-*, stage*, or web-account files)
+ *      server/, contracts/, market-*, or web-account files; /stage.html sibling route approved by proposal#089aab)
  *   3. First-Screen Payload Budget (< 1.50 MiB cap; warns if headroom < 120 KiB)
  *   4. AndroidManifest.xml offline guest hardening (no INTERNET, usesCleartextTraffic=false, portrait, game, MetricsOptOut=true)
  *   5. capacitor.config.json offline hardening (no server.url, CapacitorHttp/Cookies disabled, resolveServiceWorkerRequests=false)
@@ -27,7 +27,6 @@ const FORBIDDEN_STORE_PATTERNS = [
   /^market-core\.mjs$/i,
   /^market-tab-adapter\.mjs$/i,
   /^market-proto\./i,
-  /^stage(\.|\/)/i,
   /^account-web\.mjs$/i,
 ];
 

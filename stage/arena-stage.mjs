@@ -5,6 +5,17 @@
  * ignitable vermilion Fury seal, live on-table clash choreography, hitstop & screenshake.
  */
 import * as PIXI from './vendor/pixi.min.mjs';
+import './vendor/pixi-unsafe-eval.mjs';
+
+// Strict CSP compliance (hosting/_headers & iOS WKWebView §7.2 meta CSP):
+// disable PixiJS Blob WebWorkers so texture loading never touches blob: workers
+// or triggers script-src/worker-src CSP violations across Web, iOS, and Android.
+if (PIXI.loadTextures?.config) {
+  PIXI.loadTextures.config.preferWorkers = false;
+  if (typeof window !== 'undefined' && window.location?.protocol === 'file:') {
+    PIXI.loadTextures.config.preferCreateImageBitmap = false;
+  }
+}
 import {
   RULES, CARDS, FACTIONS, createMatch, chooseAIMove, previewMove, resolveRound,
   hasFactionBonus, getBattleCard, getCard, validateDeck,
@@ -35,6 +46,7 @@ const LOCALE_BADGE = { 'zh-Hant': '繁', en: 'EN', 'zh-Hans': '简' };
 
 registerCatalog({
   'stage.brand': ['萬象契', 'MYTHSEAL', '万象契'],
+  'stage.sanctuaryReturn': ['返回靜室', 'Return to Sanctuary', '返回静室'],
   'stage.mode.map': ['星圖', 'Atlas', '星图'],
   'stage.mode.battle': ['對決', 'Battle', '对决'],
   'stage.mode.pack': ['啟封開包', 'Packs', '启封开包'],
@@ -333,6 +345,8 @@ class MythsealStage {
     this._updateCoinHud();
 
     this.app.renderer.on('resize', () => this._relayout());
+    window.addEventListener('orientationchange', () => setTimeout(() => this._relayout(), 80));
+    window.visualViewport?.addEventListener('resize', () => this._relayout());
     this.applyPalette(this.paletteKey);
     this._relayout();
 
@@ -499,6 +513,13 @@ class MythsealStage {
     this.locale = setActiveLocale(nextLocale, { storage: this._safeStorage(), document, persist });
     const locBtn = document.getElementById('stage-locale');
     if (locBtn) locBtn.textContent = LOCALE_BADGE[this.locale] || '繁';
+
+    const sanctuaryLink = document.getElementById('stage-sanctuary-link');
+    if (sanctuaryLink) {
+      const returnLabel = t('stage.sanctuaryReturn', [], this.locale);
+      sanctuaryLink.title = returnLabel;
+      sanctuaryLink.setAttribute('aria-label', returnLabel);
+    }
 
     document.querySelectorAll('[data-i18n]').forEach((el) => {
       el.textContent = t(el.dataset.i18n, [], this.locale);
@@ -2357,9 +2378,34 @@ class MythsealStage {
     this.finishOverlay.veil.rect(0, 0, w, h).fill({ color: p.veilColor, alpha: p.lightMode ? 0.44 : 0.64 });
   }
 
+  _readSafeAreaInsets() {
+    if (typeof window === 'undefined' || !document?.body) {
+      return { top: 0, bottom: 0, left: 0, right: 0 };
+    }
+    if (!this._safeProbe) {
+      const probe = document.createElement('div');
+      probe.className = 'stage-safe-probe';
+      probe.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(probe);
+      this._safeProbe = probe;
+    }
+    const cs = window.getComputedStyle(this._safeProbe);
+    const px = (val) => {
+      const n = Number.parseFloat(val);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+    return {
+      top: px(cs.paddingTop),
+      bottom: px(cs.paddingBottom),
+      left: px(cs.paddingLeft),
+      right: px(cs.paddingRight),
+    };
+  }
+
   _relayout() {
     const w = this.app.screen.width;
     const h = this.app.screen.height;
+    const safe = this._readSafeAreaInsets();
     const cx = w / 2;
     const cy = h / 2;
     const narrow = w < 860;
@@ -2374,17 +2420,19 @@ class MythsealStage {
     const altarCardScale = narrow ? Math.max(0.54, Math.min(0.68, w / 570)) : 0.98 * s;
     const playerHandScale = narrow ? Math.max(0.5, Math.min(0.64, w / 610)) : 0.88 * s;
     const enemyHandScale = narrow ? Math.max(0.35, Math.min(0.44, w / 820)) : 0.59 * s;
+    const playerHandY = Math.min(narrow ? h * 0.865 : h * 0.835, h - safe.bottom - (narrow ? 76 : 84));
+    const enemyHandY = Math.max(narrow ? h * 0.155 : h * 0.135, safe.top + (narrow ? 88 : 80));
 
     this.layout = {
-      w, h, cx, cy, narrow, s,
+      w, h, cx, cy, narrow, s, safe,
       altarCardScale,
       playerHandScale,
       enemyHandScale,
       playerAltar: { x: cx - altarGap, y: altarY },
       opponentAltar: { x: cx + altarGap, y: altarY },
       gong: { x: cx, y: altarY },
-      playerHandY: narrow ? h * 0.865 : h * 0.835,
-      enemyHandY: narrow ? h * 0.155 : h * 0.135,
+      playerHandY,
+      enemyHandY,
     };
 
     // Position altars, gong, badges, HUD

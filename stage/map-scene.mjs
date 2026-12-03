@@ -2124,12 +2124,12 @@ export class WorldMapScene {
   }
 
   relayout() {
-    const { w, h, cx, narrow } = this.stage.layout;
+    const { w, h, cx, narrow, safe = { top: 0, bottom: 0, left: 0, right: 0 } } = this.stage.layout;
     if (!w) return;
 
-    const topPad = narrow ? h * 0.165 : h * 0.22;
-    const botPad = narrow ? h * 0.245 : h * 0.22;
-    const sidePad = narrow ? 14 : Math.max(48, w * 0.075);
+    const topPad = Math.max(narrow ? h * 0.165 : h * 0.22, safe.top + (narrow ? 96 : 108));
+    const botPad = Math.max(narrow ? h * 0.245 : h * 0.22, safe.bottom + 148);
+    const sidePad = Math.max(narrow ? 14 : Math.max(48, w * 0.075), Math.max(safe.left, safe.right) + 12);
     const mw = Math.max(260, w - sidePad * 2);
     const mh = Math.max(210, h - topPad - botPad);
     const mx = (w - mw) / 2;
@@ -2204,14 +2204,15 @@ export class WorldMapScene {
       this.pawn.position.set(this.pawnX, this.pawnY);
     }
 
-    // Header & Encounter Card layout
-    this.headerTitle.position.set(cx, narrow ? h * 0.132 : h * 0.145);
+    // Header & Encounter Card layout (safe-area aware for iOS Dynamic Island & home indicator)
+    const headerY = Math.max(narrow ? h * 0.132 : h * 0.145, safe.top + (narrow ? 76 : 84));
+    this.headerTitle.position.set(cx, headerY);
     this.headerTitle.style.fontSize = narrow ? 14 : 20;
-    this.headerSub.position.set(cx, narrow ? h * 0.156 : h * 0.184);
+    this.headerSub.position.set(cx, headerY + (narrow ? 20 : 30));
     this.headerSub.visible = !narrow;
 
-    const cardScale = narrow ? Math.min(0.60, (w - 14) / 612) : Math.min(1.02, w / 1220);
-    this.encCard.position.set(cx, h - (narrow ? 86 : 86));
+    const cardScale = narrow ? Math.min(0.60, (w - 14 - safe.left - safe.right) / 612) : Math.min(1.02, w / 1220);
+    this.encCard.position.set(cx, h - safe.bottom - 86);
     this.encCard.scale.set(cardScale);
 
     if (this.formPill) {

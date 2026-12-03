@@ -567,7 +567,7 @@ export class PackOpeningScene {
   }
 
   relayout() {
-    const { w, h, cx, cy, narrow, s } = this.stage.layout;
+    const { w, h, cx, cy, narrow, s, safe = { top: 0, bottom: 0, left: 0, right: 0 } } = this.stage.layout;
     if (!w) return;
     this._paintControls();
 
@@ -576,11 +576,12 @@ export class PackOpeningScene {
     this.packContainer.position.set(cx, cy - (narrow ? 12 : 4));
     this.packContainer.scale.set(pScale);
 
-    this.bannerText.position.set(cx, narrow ? h * 0.14 : h * 0.145);
+    const bannerY = Math.max(narrow ? h * 0.14 : h * 0.145, safe.top + (narrow ? 68 : 74));
+    this.bannerText.position.set(cx, bannerY);
     this.bannerText.style.fontSize = narrow ? 17 : 22;
-    this.pityText.position.set(cx, narrow ? h * 0.182 : h * 0.19);
+    this.pityText.position.set(cx, bannerY + (narrow ? 34 : 36));
 
-    const btnY = narrow ? h * 0.86 : h * 0.865;
+    const btnY = Math.min(narrow ? h * 0.86 : h * 0.865, h - safe.bottom - (narrow ? 56 : 52));
     if (narrow) {
       this.primaryBtn.group.position.set(cx, btnY - 24);
       this.primaryBtn.group.scale.set(0.88);

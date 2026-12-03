@@ -21,7 +21,8 @@ const APP = "import { createAccountController as createAccountClient } from './a
 const INDEX = '<!doctype html>\n<head>\n  <link rel="stylesheet" href="styles.css">\n  <link rel="stylesheet" href="account.css">\n</head>\n<script type="module" src="bootstrap.mjs"></script>\n';
 const OFFLINE = "export function createOfflineAccount() { return {}; }\nexport const createAccountController = () => createOfflineAccount();\nexport const accountMarkup = () => '';\nexport const accountButtonMarkup = () => '';\n";
 const PRIVACY = '<!doctype html>\n<head>\n  <title>Privacy</title>\n</head>\n';
-const fixtureText = { 'app.mjs': APP, 'index.html': INDEX, 'privacy.html': PRIVACY, 'account-offline.mjs': OFFLINE, 'hosting/_headers': HEADERS_FIXTURE };
+const STAGE = '<!doctype html>\n<head>\n  <title>Stage</title>\n</head>\n';
+const fixtureText = { 'app.mjs': APP, 'index.html': INDEX, 'privacy.html': PRIVACY, 'stage.html': STAGE, 'account-offline.mjs': OFFLINE, 'hosting/_headers': HEADERS_FIXTURE };
 
 async function fixture(t, { headers = true, text = {} } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'mythseal-native-'));
@@ -190,9 +191,11 @@ test('iOS build target ships accounts, generated §7.2 meta CSP, build-config.mj
   assert.deepEqual(release.runtimeGatedFeatures, ['email-login', 'private-journey-backup']);
   const html = await readFile(join(root, 'dist/index.html'), 'utf8');
   const privacyHtml = await readFile(join(root, 'dist/privacy.html'), 'utf8');
+  const stageHtml = await readFile(join(root, 'dist/stage.html'), 'utf8');
   const expectedCsp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://staging.mythseal.com; object-src 'none'; base-uri 'none'; form-action 'none'";
   assert.ok(html.includes(`<meta http-equiv="Content-Security-Policy" content="${expectedCsp}">`), 'exact §7.2 meta CSP injected in index.html');
   assert.ok(privacyHtml.includes(`<meta http-equiv="Content-Security-Policy" content="${expectedCsp}">`), 'exact §7.2 meta CSP injected in sibling HTML pages');
+  assert.ok(stageHtml.includes(`<meta http-equiv="Content-Security-Policy" content="${expectedCsp}">`), 'exact §7.2 meta CSP injected in stage.html');
   assert.doesNotMatch(html, /frame-ancestors/, 'frame-ancestors stripped from meta CSP');
   assert.match(html, /account\.css/, 'iOS build keeps account stylesheet');
   const cfg = await readFile(join(root, 'dist/build-config.mjs'), 'utf8');
