@@ -1,0 +1,57 @@
+/* Mythseal Cultural Artifact UI */
+:root{--ae:#e2c68630;--am:#e2c6864d;--ah:#f2d69478;--ag:inset 0 1px 0 #fff2ca33;--as:0 16px 40px #020a078c;--af:linear-gradient(90deg,transparent,#e2c6865c 20%,#f6e0a27a 50%,#e2c6865c 80%,transparent);--ar:linear-gradient(140deg,#c94530,#9b2719 52%,#68160e);--al:linear-gradient(180deg,#183226d6,#0b1c15ed);--c:10px;--ao:polygon(var(--c) 0,calc(100% - var(--c)) 0,100% var(--c),100% calc(100% - var(--c)),calc(100% - var(--c)) 100%,var(--c) 100%,0 calc(100% - var(--c)),0 var(--c))}
+.game-shell .game-header{position:relative;border-bottom:0}.game-shell .game-header::after{content:"";position:absolute;inset:auto 0 0;height:1px;background:var(--af);pointer-events:none}.game-shell .game-header-resources{border-right:0}
+@media(min-width:761px) and (min-height:501px){.game-shell .game-header-resources>span{padding:5px 12px 5px 10px;border-radius:99px;background:var(--al);border:1px solid var(--ae);box-shadow:var(--ag)}}
+.game-shell .game-dock{border-radius:99px;border:1px solid var(--am);background:radial-gradient(ellipse at 50% 0,#f2d6941c,transparent 65%),var(--al);box-shadow:var(--as),var(--ag)}
+.game-shell :is(.game-destination,.game-dock-rail,.scene-resume-strip,.pin-name,.wx01-dry-track i,.pill-capsule){border-radius:99px}
+.game-shell :is(.game-dock-rail,.game-destination.is-current){color:#f9e3a8;background:radial-gradient(ellipse at 50% 22%,#f2d69438,transparent 72%);box-shadow:none}
+.game-shell .game-dock:has(.game-dock-rail) .game-destination.is-current{background:none}
+.game-shell :is(.game-dock-rail,.game-destination.is-current)::before{width:26px;height:3px;border-radius:99px;background:var(--af);box-shadow:0 0 14px #f2d694d9}
+.game-shell .game-destination.is-current::before{left:calc(50% - 13px)}
+.primary,.game-shell .lobby-continue{border:0;border-radius:0;clip-path:var(--ao);background:linear-gradient(135deg,#f5e2b3,#dec07d 52%,#b99352);color:#132118;box-shadow:var(--ag),inset 0 -2px 0 #5e401473;filter:drop-shadow(0 8px 18px #020a0785)}
+.secondary{--c:8px;border:0;border-radius:0;clip-path:var(--ao);background:linear-gradient(180deg,#264636e6,#12261df2);color:#e6d7ae;box-shadow:var(--ag),inset 0 -1px 0 var(--ae);filter:drop-shadow(0 6px 14px #020a0770)}
+:is(.primary,.secondary,.game-shell .lobby-continue):hover:not(:disabled){filter:brightness(1.08) drop-shadow(0 10px 22px #020a0799)}
+.battle-table :is(.move-panel,.battle-reveal-actions) .primary{background:var(--ar);color:#fcf1d6;text-shadow:0 1px 4px #220603a6;box-shadow:inset 0 1px 0 #ffd6b27a,inset 0 -2px 0 #3e0a06a6}
+:is(.game-shell .account-trigger,.game-shell .saves-trigger,.game-shell .game-utilities .game-menu-button,.battle-table .battle-coach-skip,.battle-reveal .battle-coach-done,.small-button,.bag-small-button,.filter,.collection-action,.bag-group-count,.bag-print-chip,.bag-layout-switch,.bag-layout-switch>button,.viewport-pagination>button,.map-travel-caption>button,.pack-selector>button,.wx01-redeem-tabs button,.toast){border-radius:99px;border-color:var(--am);background:var(--al);box-shadow:var(--ag)}
+.pack-selector{border:0}.pack-selector button+button{border-left:1px solid var(--am)}.pack-selector button.active::before{display:none}
+:is(.filter.active,.pack-selector>button.active,.collection-action.in-deck,.bag-layout-switch>button[aria-pressed="true"]){border-color:var(--ah);background:linear-gradient(180deg,#4e4a2a9e,#1c2e22e6);color:#f7e2a8}
+:is(.save-notice-close,.modal-close,.battle-table .pill-control button){border-radius:50%}
+:is(.viewport-module-tabs,.cards-hub-tabs,.quest-tabs,.bag-tabs,.filters,.battle-table .battle-status){border-bottom:0;background:var(--af) bottom/100% 1px no-repeat}
+.viewport-pagination{border-top:0;background:var(--af) top/100% 1px no-repeat}
+.viewport-module-tabs>button{position:relative;border:0;border-radius:14px 14px 4px 4px;background:linear-gradient(180deg,#18322699,#0b1c152e);color:#a6b9a6;box-shadow:var(--ag)}
+.viewport-module-tabs>button:hover{background:var(--al);color:#e6ead8}
+.viewport-module-tabs>button[aria-selected="true"]{background:linear-gradient(180deg,#4c5431b8,#1a2e2370);color:#fae6ae}
+.viewport-module-tabs>button[aria-selected="true"]::after{content:"";position:absolute;left:50%;bottom:4px;width:6px;height:6px;transform:translateX(-50%) rotate(45deg);background:linear-gradient(135deg,#ffefc2,#d45238);box-shadow:0 0 8px #f2d694d9;pointer-events:none}
+:is(.cards-hub-tabs>button:is(.active,[aria-current="page"],[aria-selected="true"]),.quest-tabs>button[aria-selected="true"],.bag-tabs>button.active)::after{height:2px;border-radius:99px;background:var(--af);box-shadow:0 0 10px #f2d694a6}
+.modal-backdrop{background:#020705c8 radial-gradient(circle at 50% 42%,#09181270,#020705a8)}.modal-backdrop:has(>.battle-reveal){animation:none!important}
+.modal{border-radius:22px;border:1px solid var(--am);background:radial-gradient(ellipse at 50% 0,#3a604a57,transparent 56%),var(--al);box-shadow:0 34px 96px #010705d6,var(--ag),inset 0 -2px 0 #c49e563d}
+.modal::before,.modal.viewport-dialog::after{content:"";position:absolute;inset:0 28px auto;height:3px;border-radius:0 0 6px 6px;background:linear-gradient(90deg,transparent,#8c6734 10%,#f5dfa4 50%,#8c6734 90%,transparent);pointer-events:none}
+.modal.viewport-dialog::after{inset:auto 28px 0;border-radius:6px 6px 0 0}
+.modal-close{display:grid;place-items:center;border:1px solid var(--am);background:var(--al);color:#ebd397;box-shadow:var(--ag)}
+.modal-close:hover{border-color:var(--ah);color:#fff3d2}
+:is(.game-shell,.modal) :is(.lobby-realm,.destination-panel,.scene-volume-module,.scene-wx01-offer,.pack-shop,.scene-box-module,.scene-seals-module,.arena-lobby,.arena-practice,.arena-future,.daily-gift,.training-panel,.daily-arena-chest,.encounter-prep,.wx01-market){border-radius:22px;border-color:var(--ae);box-shadow:var(--as),var(--ag)}
+.game-shell .lobby-realm::after{border-radius:16px;border-color:#e2c6861f}
+.game-shell .lobby-trail{border-top:0;background:var(--af) top/100% 1px no-repeat,linear-gradient(180deg,#0819149e,#06130fe0)}
+.destination-panel::before{left:50%;transform:translateX(-50%);width:72px;height:2px;border-radius:99px;background:var(--af)}
+:is(.lobby-route-seal,.story-dispatch-seal,.story-volume-seal,.weekly-seal,.wx01-seal-mark,.daily-gift .large-seal,.mist-reveal-seal>span,.activity-seal){border:1px solid #f8d0aa8c;outline:0;border-radius:7px 5px 8px 6px;background:var(--ar);color:#fcf1d8;box-shadow:inset 0 0 0 1.5px #fcf1d857,0 6px 14px #0a030280}
+:is(.game-shell,.modal) :is(.scene-deck-button,.lobby-leader,.world-map,.story-stage-list>button,.map-travel-caption,.story-dispatch,.story-roleplay-panel,.wx01-pack-progress,.surplus-row,.wx01-box-buy,.arena-paths>button,.task-row,.mist-arrival,.rules-hero,.rule,.mist-result-note,.story-result,.resolution,.battle-resources.compact,.bag-controls,.bag-deck-slot,.bag-draft,.account-panel,.resume-banner,.prep-return,.collection-bar,.battle-slot){border-radius:16px;border-color:var(--ae);box-shadow:var(--ag),0 10px 26px #020a0757}
+.scene-world .story-world{border-radius:16px 16px 10px 10px;border-color:var(--am);background:var(--al);box-shadow:var(--ag)}
+.scene-world .story-world::after{inset:auto 16px 0;width:auto;height:2px;border-radius:99px;background:var(--af)}
+:is(.scene-world .story-world,.story-oath-btn).is-selected{border-color:var(--ah);background:linear-gradient(160deg,#4c502ea6,#162e23eb);box-shadow:var(--ag)}
+.story-oath-btn{border-radius:14px;border-color:var(--ae);background:var(--al)}
+.story-guardian-reply{border-radius:0 14px 14px 0;border-left-color:var(--ah);background:linear-gradient(90deg,#10241cb8,#09161161)}
+:is(.bag-controls input,.bag-controls select,.training-choice select,.experience-field select,.move-panel .fury-toggle,.move-panel .attack-preview){border-radius:12px;border-color:var(--ae);background-color:#091711a6}
+.battle-table .battle-slot:is([data-state="announced"],[data-state="played"],[data-state="selected"]){border-color:var(--ah);box-shadow:var(--ag),0 0 22px #e8c47229}
+.battle-table .battle-slot[data-state="awaiting"]{border-style:dashed;background:#0917128f;box-shadow:none}
+.battle-table .battle-versus{border-color:var(--ah);background:radial-gradient(circle at 38% 30%,#a43424d9,#14261ef5 72%);color:#fae6b2;box-shadow:0 0 0 3px var(--ae),0 4px 14px #020a07a3}
+.game-shell .battle-table :is(.move-panel,.battle-reveal-actions){border-radius:20px;border-color:var(--am);background:radial-gradient(ellipse at 50% 0,#f2d69417,transparent 64%),var(--al);box-shadow:var(--ag),0 12px 30px #020a0785}
+.game-shell .battle-table .move-panel .fury-toggle[aria-pressed="true"]{border-color:#eea872ad;background:linear-gradient(135deg,#8436226b,#1c1410b8)}
+.battle-table .pill-control button{border-color:var(--am);background:var(--al);box-shadow:var(--ag)}
+.battle-table .battle-edge .life-orb{box-shadow:0 4px 14px #020a07a8,0 0 0 1px var(--am),inset 0 0 0 3px #10271d}
+.battle-table .battle-edge .pill-capsule.is-fury{border-radius:4px}
+.battle-oath-whisper{border-radius:0 99px 99px 0;background:linear-gradient(90deg,#10261dc7,#0a18126b)}
+.clash-damage{--c:8px;border:0;border-radius:0;clip-path:var(--ao);background:var(--ar);filter:drop-shadow(0 6px 14px #020a07b8)}
+@media(max-width:600px){.game-shell .game-dock{border-radius:22px 22px 0 0;border-inline:0;border-bottom:0;box-shadow:0 -10px 30px #020a07a3,var(--ag)}.modal{border-radius:18px}.game-shell :is(.lobby-realm,.destination-panel,.scene-wx01-offer,.arena-lobby,.move-panel){border-radius:16px}.primary,.game-shell .lobby-continue{--c:8px}}
+@media(max-height:500px){.shell.game-shell .game-dock{border-radius:99px}.modal.viewport-dialog{border-radius:14px}}
+@media(prefers-reduced-motion:reduce){.game-shell .game-destination{transition:none!important}}
+body[data-motion="reduce"] .game-shell .game-destination{transition:none!important}

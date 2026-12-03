@@ -131,5 +131,6 @@
   "story-journey.mjs",
   "map-stage.mjs",
   "map-stage.css",
-  "i18n.mjs"
+  "i18n.mjs",
+  "mythseal-artifact.css"
 ]
