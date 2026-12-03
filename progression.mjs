@@ -684,8 +684,10 @@ export function finishBattle(profile, { encounterId, winner, playedCardIds = [],
   if (expanded) for (const field of ['coins', 'dust', 'xp']) assertWX01Counters(next, [field], reward[field]);
   addReward(next, reward);
   const amount = encounter.kind === 'expedition' ? (win ? 20 : 12) : ['arena', 'activity'].includes(encounter.kind) ? (win ? 12 : 8) : 0;
+  const clutch = Boolean(win && encounter.kind !== 'practice' && finalResources && Number.isSafeInteger(finalResources.hp) && finalResources.hp >= 1 && finalResources.hp <= 3);
+  const ribbons = reward.activity?.complete ? ['fire-mountain-victor'] : [];
   if (playedUIDs.length) {
-    const awarded = awardInstanceXP(next, playedUIDs, amount, { win });
+    const awarded = awardInstanceXP(next, playedUIDs, amount, { win, clutch, ribbons });
     next = awarded.profile;
     reward.cardXP = awarded.changes;
   }

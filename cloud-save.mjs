@@ -1,5 +1,6 @@
 /** Account-private backups of editable offline play; never a trusted card ledger. */
 import { hydrateProfile, refreshDaily } from './progression.mjs';
+import { CARD_RIBBON_IDS, MAX_CARD_XP } from './collection.mjs';
 import { LEGACY_CARD_IDS } from './engine.mjs';
 import { getPrintForCard } from './printing-catalogue.mjs';
 import { validateWX01State } from './wx01-state.mjs';
@@ -22,6 +23,8 @@ const profileKeys = [
   'arena', 'pending', 'serial',
 ];
 const instanceKeys = ['uid', 'cardId', 'level', 'xp', 'locked', 'battles', 'wins', 'acquiredAt', 'origin'];
+const optionalInstancePassportKeys = ['lifetimeXp', 'clutchWins', 'ribbons'];
+const ribbonSet = new Set(CARD_RIBBON_IDS);
 const fail = (message = '旅程備份格式不完整，未有更改本機進度。') => { throw new Error(message); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const campaignIds = new Set(CAMPAIGN_NODES.map(node => node.id));
@@ -123,11 +126,25 @@ function validateProfile(profile, version) {
   }
   const uids = new Set();
   const instance = item => {
-    exactKeys(item, legacy ? instanceKeys : [...instanceKeys, 'printId']);
+    const passportKeys = expanded && isRecord(item)
+      ? optionalInstancePassportKeys.filter(key => Object.hasOwn(item, key))
+      : [];
+    exactKeys(item, legacy ? instanceKeys : [...instanceKeys, 'printId', ...passportKeys]);
     if (legacy ? !LEGACY_CARD_IDS.includes(item.cardId) : typeof item.printId !== 'string') fail();
     if (!legacy) getPrintForCard(item.cardId, item.printId);
     if (typeof item.uid !== 'string' || !/^card-\d{6,}$/.test(item.uid)) fail('旅程備份有無效卡牌編號。');
     if (uids.has(item.uid)) fail('旅程備份有重複卡牌編號，未有更改本機進度。');
+    if (Object.hasOwn(item, 'lifetimeXp')) {
+      if (item.xp !== MAX_CARD_XP || !Number.isSafeInteger(item.lifetimeXp) || item.lifetimeXp <= MAX_CARD_XP || item.lifetimeXp > 1_000_000_000) fail();
+    }
+    if (Object.hasOwn(item, 'clutchWins')) {
+      if (!Number.isSafeInteger(item.wins) || !Number.isSafeInteger(item.clutchWins) || item.clutchWins < 1 || item.clutchWins > item.wins) fail();
+    }
+    if (Object.hasOwn(item, 'ribbons')) {
+      if (!Array.isArray(item.ribbons) || !item.ribbons.length || item.ribbons.some(id => typeof id !== 'string' || !ribbonSet.has(id))) fail();
+      const canonicalRibbons = CARD_RIBBON_IDS.filter(id => item.ribbons.includes(id));
+      if (canonicalRibbons.length !== item.ribbons.length || canonicalRibbons.some((id, idx) => id !== item.ribbons[idx])) fail();
+    }
     uids.add(item.uid);
   };
   profile.instances.forEach(instance);

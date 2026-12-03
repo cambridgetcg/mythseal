@@ -6,6 +6,7 @@
  *  - 72h Reciprocal Wash-Trade SQL detection & non-wash percentile_cont(0.5) reference medians
  *  - Deadlock-free canonical lock ordering: listing -> barter/code/want -> card_assets(id) -> accounts(uuid).
  * Server-only module (excluded from dist/ web and native store bundles). */
+import { randomBytes } from 'node:crypto';
 import { CARDS, FACTIONS, getCard } from '../engine.mjs';
 import { getInstanceLevel, MAX_CARD_XP } from '../collection.mjs';
 import { CARD_RARITIES } from '../progression.mjs';
@@ -32,8 +33,12 @@ import {
   MIN_LISTING_PRICE,
   PLATFORMS,
   TRADED_XP_MULTIPLIER,
+  UGC_REPORT_REASONS,
 } from '../market-core.mjs';
 import { sha256Canonical } from './collectible-protocol.mjs';
+import { GAME_LEDGER_ADVISORY_SEED } from './ledger-postgres.mjs';
+
+const PUBLIC_ID_RE = /^ms-trd-[0-9a-f]{12}$/;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -105,8 +110,9 @@ export class PostgresMarketEngine {
     }
     const requestHash = sha256Canonical(payload);
     return this._withTx(async client => {
+      // Unified LG5 advisory-lock namespace shared with PostgresAuthoritativeLedger.
       await client.query(
-        'SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 20261202))',
+        `SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, ${GAME_LEDGER_ADVISORY_SEED}))`,
         [`${actor}:${idempotencyKey}`],
       );
       const existing = await client.query(
@@ -257,10 +263,13 @@ export class PostgresMarketEngine {
     );
     const byId = new Map(assetsRes.rows.map(r => [r.asset_id, r]));
     const acctRes = await client.query(
-      'SELECT active_deck_asset_ids FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE',
+      'SELECT active_deck_asset_ids, status FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE',
       [actorId],
     );
     if (!acctRes.rows.length) throw new MarketError('UNKNOWN_ACCOUNT', `Account not initialized: ${actorId}`, 404);
+    if (acctRes.rows[0].status === 'deleted') {
+      throw new MarketError('ACCOUNT_DELETED', 'Deleted accounts cannot create market orders.', 403);
+    }
     const deck = new Set(acctRes.rows[0].active_deck_asset_ids);
 
     const ordered = [];
@@ -1574,19 +1583,28 @@ export class PostgresMarketEngine {
     });
   }
 
-  async listOpenWants({ limit = 50 } = {}) {
+  async listOpenWants({ limit = 50, viewerId = null } = {}) {
+    const viewer = viewerId ? assertUuid(viewerId, 'viewerId') : null;
     return this._withTx(async client => {
       const res = await client.query(
-        `SELECT want_order_id, seeker_id, seeker_platform, template_id, printing_id, treatment, min_level, offer_coins, fee_coins, note, created_at, expires_at
-         FROM game_ledger.want_orders
-         WHERE status = 'open'
-         ORDER BY offer_coins DESC, created_at DESC
+        `SELECT w.want_order_id, acct.public_id AS seeker_public_id, acct.handle AS seeker_handle,
+                w.seeker_platform, w.template_id, w.printing_id, w.treatment, w.min_level,
+                w.offer_coins, w.fee_coins, w.note, w.created_at, w.expires_at
+         FROM game_ledger.want_orders w
+         JOIN game_ledger.accounts acct ON acct.user_id = w.seeker_id
+         WHERE w.status = 'open'
+           AND ($2::uuid IS NULL OR NOT EXISTS (
+             SELECT 1 FROM game_ledger.blocked_traders bt
+             WHERE bt.blocker_id = $2::uuid AND bt.blocked_user_id = w.seeker_id
+           ))
+         ORDER BY w.offer_coins DESC, w.created_at DESC
          LIMIT $1`,
-        [Math.max(1, Math.min(100, Number(limit) || 50))],
+        [Math.max(1, Math.min(100, Number(limit) || 50)), viewer],
       );
       return res.rows.map(w => ({
         wantOrderId: w.want_order_id,
-        seekerId: w.seeker_id,
+        seekerPublicId: w.seeker_public_id,
+        seekerHandle: w.seeker_handle || w.seeker_public_id,
         seekerPlatform: w.seeker_platform,
         templateId: w.template_id,
         printingId: w.printing_id,
@@ -1798,17 +1816,24 @@ export class PostgresMarketEngine {
     });
   }
 
-  async browseListings({ faction = 'all', treatment = 'all', minLevel = 1, limit = 50 } = {}) {
+  async browseListings({ faction = 'all', treatment = 'all', minLevel = 1, limit = 50, viewerId = null } = {}) {
+    const viewer = viewerId ? assertUuid(viewerId, 'viewerId') : null;
     return this._withTx(async client => {
       const res = await client.query(
-        `SELECT l.listing_id, l.asset_id, l.seller_id, l.seller_platform, l.price_coins, l.fee_coins, l.seller_net_coins, l.note, l.created_at, l.expires_at,
+        `SELECT l.listing_id, l.asset_id, acct.public_id AS seller_public_id, acct.handle AS seller_handle,
+                l.seller_platform, l.price_coins, l.fee_coins, l.seller_net_coins, l.note, l.created_at, l.expires_at,
                 a.template_id, a.printing_id, a.xp, a.level, a.appearances, a.wins, a.provenance
          FROM game_ledger.trade_listings l
          JOIN game_ledger.card_assets a ON a.asset_id = l.asset_id
+         JOIN game_ledger.accounts acct ON acct.user_id = l.seller_id
          WHERE l.status = 'open' AND a.level >= $1
+           AND ($3::uuid IS NULL OR NOT EXISTS (
+             SELECT 1 FROM game_ledger.blocked_traders bt
+             WHERE bt.blocker_id = $3::uuid AND bt.blocked_user_id = l.seller_id
+           ))
          ORDER BY l.created_at DESC
          LIMIT $2`,
-        [Number(minLevel) || 1, Math.max(1, Math.min(100, Number(limit) || 50))],
+        [Number(minLevel) || 1, Math.max(1, Math.min(100, Number(limit) || 50)), viewer],
       );
       return res.rows
         .map(r => {
@@ -1817,7 +1842,8 @@ export class PostgresMarketEngine {
           return {
             listingId: r.listing_id,
             assetId: r.asset_id,
-            sellerId: r.seller_id,
+            sellerPublicId: r.seller_public_id,
+            sellerHandle: r.seller_handle || r.seller_public_id,
             sellerPlatform: r.seller_platform,
             priceCoins: Number(r.price_coins),
             feeCoins: Number(r.fee_coins),
@@ -2055,9 +2081,11 @@ export class PostgresMarketEngine {
                 ca.xp, ca.lifetime_xp, ca.level, ca.appearances, ca.wins, ca.clutch_wins,
                 ca.ribbons, ca.epithet, ca.trade_count, ca.owner_history, ca.bond, ca.locked,
                 ca.for_trade, ca.archived, ca.trade_lock_until, ca.state_digest, ca.provenance, ca.created_at,
-                a.handle AS owner_handle, a.platform AS owner_platform
+                a.public_id AS owner_public_id, a.handle AS owner_handle, a.platform AS owner_platform,
+                ot.public_id AS original_owner_public_id
          FROM game_ledger.card_assets ca
          JOIN game_ledger.accounts a ON a.user_id = ca.owner_id
+         LEFT JOIN game_ledger.accounts ot ON ot.user_id = ca.original_owner_id
          WHERE ca.asset_id = $1`,
         [assetId],
       );
@@ -2090,6 +2118,7 @@ export class PostgresMarketEngine {
         treatment: print.treatment,
         birthDna: {
           originalOwnerId: r.original_owner_id,
+          originalOwnerPublicId: r.original_owner_public_id || null,
           originalOwnerHandle: r.original_owner_handle,
           birthPlatform: r.birth_platform,
           origin: r.origin,
@@ -2111,7 +2140,8 @@ export class PostgresMarketEngine {
         },
         holderState: {
           ownerId: r.owner_id,
-          ownerHandle: r.owner_handle || r.owner_id.slice(0, 8),
+          ownerPublicId: r.owner_public_id,
+          ownerHandle: r.owner_handle || r.owner_public_id,
           ownerPlatform: r.owner_platform,
           custody: r.custody,
           bond: r.bond,
@@ -2438,18 +2468,23 @@ export class PostgresMarketEngine {
     });
   }
 
-  async getPublicProfile(targetAccountId, { viewerId = null } = {}) {
-    const targetId = assertUuid(targetAccountId, 'targetAccountId');
+  async getPublicProfile(targetRef, { viewerId = null } = {}) {
+    const isPublicLookup = typeof targetRef === 'string' && PUBLIC_ID_RE.test(targetRef);
+    const lookupValue = isPublicLookup ? targetRef : assertUuid(targetRef, 'targetAccountId');
     const viewer = viewerId ? assertUuid(viewerId, 'viewerId') : null;
     return this._withTx(async client => {
       const nowIso = this.nowFn().toISOString();
       const acctRes = await client.query(
-        `SELECT user_id, handle, platform, bio, arena_points, leader_asset_id, showcase_asset_ids, playmat_id, sleeve_id
-         FROM game_ledger.accounts WHERE user_id = $1`,
-        [targetId],
+        isPublicLookup
+          ? `SELECT user_id, public_id, handle, platform, bio, arena_points, leader_asset_id, showcase_asset_ids, playmat_id, sleeve_id
+             FROM game_ledger.accounts WHERE public_id = $1`
+          : `SELECT user_id, public_id, handle, platform, bio, arena_points, leader_asset_id, showcase_asset_ids, playmat_id, sleeve_id
+             FROM game_ledger.accounts WHERE user_id = $1`,
+        [lookupValue],
       );
-      if (!acctRes.rows.length) throw new MarketError('UNKNOWN_ACCOUNT', `Unknown account: ${targetId}`, 404);
+      if (!acctRes.rows.length) throw new MarketError('UNKNOWN_ACCOUNT', `Unknown account: ${targetRef}`, 404);
       const acct = acctRes.rows[0];
+      const targetId = acct.user_id;
 
       const ownedRes = await client.query(
         `SELECT asset_id, template_id, printing_id, custody, locked, for_trade, archived, xp, level, appearances, wins, trade_lock_until
@@ -2549,8 +2584,8 @@ export class PostgresMarketEngine {
       }
 
       return {
-        accountId: targetId,
-        handle: acct.handle || targetId.slice(0, 8),
+        publicId: acct.public_id,
+        handle: acct.handle || acct.public_id,
         platform: acct.platform,
         bio: acct.bio,
         playmatId: acct.playmat_id,
@@ -2570,7 +2605,89 @@ export class PostgresMarketEngine {
     });
   }
 
-  /** Live SQL conservation audit across accounts, open escrows, and burned market fees. */
+  /** Apple 1.2 UGC Moderation (LG11): append-only trader/listing report queue + per-viewer trader blocks. */
+  async reportUgc({ actorId, targetPublicId, listingId = null, reason = 'spam' }) {
+    const actor = assertUuid(actorId, 'actorId');
+    if (typeof targetPublicId !== 'string' || !PUBLIC_ID_RE.test(targetPublicId)) {
+      throw new MarketError('INVALID_TARGET', 'Provide a valid public trader id (ms-trd-...).', 400);
+    }
+    if (!UGC_REPORT_REASONS.includes(reason)) {
+      throw new MarketError('INVALID_REASON', `Reason must be one of: ${UGC_REPORT_REASONS.join(', ')}.`, 400);
+    }
+    const reportId = `ms-rep-${randomBytes(12).toString('hex')}`;
+    return this._withTx(async client => {
+      const targetRes = await client.query('SELECT user_id FROM game_ledger.accounts WHERE public_id = $1', [targetPublicId]);
+      if (!targetRes.rows.length) throw new MarketError('UNKNOWN_ACCOUNT', 'Unknown trader public id.', 404);
+      const res = await client.query(
+        `INSERT INTO game_ledger.ugc_reports (report_id, reporter_id, target_public_id, listing_id, reason)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING report_id, target_public_id, listing_id, reason, created_at`,
+        [reportId, actor, targetPublicId, listingId ? String(listingId) : null, reason],
+      );
+      const r = res.rows[0];
+      return {
+        reportId: r.report_id,
+        targetPublicId: r.target_public_id,
+        listingId: r.listing_id,
+        reason: r.reason,
+        createdAt: r.created_at,
+      };
+    });
+  }
+
+  async blockTrader({ actorId, targetPublicId }) {
+    const actor = assertUuid(actorId, 'actorId');
+    if (typeof targetPublicId !== 'string' || !PUBLIC_ID_RE.test(targetPublicId)) {
+      throw new MarketError('INVALID_TARGET', 'Provide a valid public trader id (ms-trd-...).', 400);
+    }
+    return this._withTx(async client => {
+      const targetRes = await client.query('SELECT user_id FROM game_ledger.accounts WHERE public_id = $1', [targetPublicId]);
+      if (!targetRes.rows.length) throw new MarketError('UNKNOWN_ACCOUNT', 'Unknown trader public id.', 404);
+      const blockedUserId = targetRes.rows[0].user_id;
+      if (blockedUserId === actor) throw new MarketError('SELF_BLOCK_FORBIDDEN', 'Cannot block yourself.', 400);
+      await client.query(
+        `INSERT INTO game_ledger.blocked_traders (blocker_id, blocked_user_id)
+         VALUES ($1, $2)
+         ON CONFLICT (blocker_id, blocked_user_id) DO NOTHING`,
+        [actor, blockedUserId],
+      );
+      return { blocked: true, targetPublicId };
+    });
+  }
+
+  async unblockTrader({ actorId, targetPublicId }) {
+    const actor = assertUuid(actorId, 'actorId');
+    if (typeof targetPublicId !== 'string' || !PUBLIC_ID_RE.test(targetPublicId)) {
+      throw new MarketError('INVALID_TARGET', 'Provide a valid public trader id (ms-trd-...).', 400);
+    }
+    return this._withTx(async client => {
+      const targetRes = await client.query('SELECT user_id FROM game_ledger.accounts WHERE public_id = $1', [targetPublicId]);
+      if (targetRes.rows.length) {
+        await client.query(
+          'DELETE FROM game_ledger.blocked_traders WHERE blocker_id = $1 AND blocked_user_id = $2',
+          [actor, targetRes.rows[0].user_id],
+        );
+      }
+      return { blocked: false, targetPublicId };
+    });
+  }
+
+  async listBlockedTraders(actorId) {
+    const actor = assertUuid(actorId, 'actorId');
+    return this._withTx(async client => {
+      const res = await client.query(
+        `SELECT acct.public_id
+         FROM game_ledger.blocked_traders bt
+         JOIN game_ledger.accounts acct ON acct.user_id = bt.blocked_user_id
+         WHERE bt.blocker_id = $1
+         ORDER BY bt.created_at DESC`,
+        [actor],
+      );
+      return res.rows.map(r => r.public_id);
+    });
+  }
+
+  /** Live SQL coin + card conservation audit (LG6) across accounts, open listings/escrows, and burned market fees. */
   async getEconomyAudit() {
     return this._withTx(async client => {
       const acctRes = await client.query('SELECT COALESCE(SUM(coins), 0)::bigint AS s FROM game_ledger.accounts');
@@ -2584,16 +2701,56 @@ export class PostgresMarketEngine {
         `SELECT COUNT(*)::int AS total, COALESCE(SUM(fee_burned), 0)::bigint AS burned, COUNT(*) FILTER (WHERE wash_flag)::int AS washes FROM game_ledger.market_trade_history`,
       );
       const ledgerRes = await client.query('SELECT COALESCE(SUM(delta), 0)::bigint AS net_entries FROM game_ledger.currency_entries');
+      const cardAuditRes = await client.query(
+        `WITH open_escrows AS (
+           SELECT unnest(offered_asset_ids) AS asset_id FROM game_ledger.barter_offers WHERE status = 'open'
+           UNION ALL
+           SELECT unnest(offered_asset_ids) AS asset_id FROM game_ledger.friend_trade_codes WHERE status = 'open'
+         ),
+         open_all_locks AS (
+           SELECT asset_id FROM game_ledger.trade_listings WHERE status = 'open'
+           UNION ALL
+           SELECT asset_id FROM open_escrows
+         ),
+         dup_locks AS (
+           SELECT asset_id FROM open_all_locks GROUP BY asset_id HAVING COUNT(*) > 1
+         )
+         SELECT
+           (SELECT COUNT(*)::int FROM game_ledger.card_assets) AS total_cards,
+           (SELECT COUNT(*)::int FROM game_ledger.card_assets WHERE custody = 'listed') AS listed_cards,
+           (SELECT COUNT(*)::int FROM game_ledger.trade_listings WHERE status = 'open') AS open_listing_cards,
+           (SELECT COUNT(*)::int FROM game_ledger.card_assets WHERE custody = 'escrowed') AS escrowed_cards,
+           (SELECT COUNT(DISTINCT asset_id)::int FROM open_escrows) AS open_escrow_cards,
+           (SELECT COUNT(*)::int FROM dup_locks) AS duplicate_escrow_cards`,
+      );
       const accountCoinsSum = Number(acctRes.rows[0].s);
       const escrowedCoinsTotal = Number(barterEscrow.rows[0].s) + Number(wantEscrow.rows[0].s);
       const burnedCoinsTotal = Number(histRes.rows[0].burned);
       const netCurrencyEntries = Number(ledgerRes.rows[0].net_entries);
+      const ca = cardAuditRes.rows[0];
+      const totalCardAssets = ca.total_cards;
+      const listedCardAssets = ca.listed_cards;
+      const openListingAssets = ca.open_listing_cards;
+      const escrowedCardAssets = ca.escrowed_cards;
+      const openEscrowAssets = ca.open_escrow_cards;
+      const duplicateEscrowAssets = ca.duplicate_escrow_cards;
+      const cardsConserved =
+        listedCardAssets === openListingAssets &&
+        escrowedCardAssets === openEscrowAssets &&
+        duplicateEscrowAssets === 0;
       return {
         accountCoinsSum,
         escrowedCoinsTotal,
         burnedCoinsTotal,
         netCurrencyEntries,
         ledgerBalanced: accountCoinsSum === netCurrencyEntries,
+        totalCardAssets,
+        listedCardAssets,
+        openListingAssets,
+        escrowedCardAssets,
+        openEscrowAssets,
+        duplicateEscrowAssets,
+        cardsConserved,
         completedTrades: histRes.rows[0].total,
         washExcludedTrades: histRes.rows[0].washes,
       };

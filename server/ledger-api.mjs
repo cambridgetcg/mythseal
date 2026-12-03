@@ -2,9 +2,45 @@
  * Opt-in behind env.LEDGER_ENABLED === 'true'; strictly excluded from dist/ store bundles.
  * Actor identity ALWAYS comes from the verified session authenticator, never request body fields. */
 import { assertNotUntrustedClientSave, LedgerError } from './authoritative-ledger.mjs';
-import { MarketError } from '../market-core.mjs';
+import {
+  assertPresetProfileBio,
+  assertPresetTradeNote,
+  assertPresetTraderHandle,
+  MarketError,
+  PLATFORMS,
+} from '../market-core.mjs';
 
 const MAX_BODY_BYTES = 16 * 1024;
+const INTERNAL_ID_KEYS = new Set([
+  'sellerId',
+  'buyerId',
+  'seekerId',
+  'proposerId',
+  'creatorId',
+  'accountId',
+  'ownerId',
+  'originalOwnerId',
+  'actorId',
+  'recipientId',
+  'userId',
+]);
+
+/** Strips raw internal auth.users UUID fields from public market projections (Phase T Gate LG2). */
+function stripInternalIds(value) {
+  if (Array.isArray(value)) return value.map(stripInternalIds);
+  if (!value || typeof value !== 'object') return value;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (INTERNAL_ID_KEYS.has(k)) continue;
+    out[k] = stripInternalIds(v);
+  }
+  return out;
+}
+
+/** Derives platform strictly from the authenticated door/session, never from request body (Phase T Gate LG3). */
+function deriveSessionPlatform(user) {
+  return typeof user?.platform === 'string' && PLATFORMS.includes(user.platform) ? user.platform : 'web';
+}
 
 function jsonReply(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -101,14 +137,14 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
       const path = url.pathname;
       const method = request.method.toUpperCase();
 
-      // Public read-only open listings projection for signed-in or browsing Web players.
+      // Public read-only open listings projection (LG2: zero auth UUIDs exposed).
       if (method === 'GET' && path === '/api/v1/ledger/listings') {
         const limit = Number(url.searchParams.get('limit') ?? 50);
         const listings =
           typeof ledger.listOpenListings === 'function'
             ? await ledger.listOpenListings({ limit })
             : [...ledger.listings.values()].filter(l => l.status === 'open').slice(0, limit);
-        return jsonReply({ listings }, 200);
+        return jsonReply({ listings: stripInternalIds(listings) }, 200);
       }
 
       const user = await authenticate(request, env);
@@ -116,6 +152,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         throw new LedgerError('UNAUTHORIZED', 'Verified session sign-in is required.', 401);
       }
       const actorId = user.id;
+      const sessionPlatform = deriveSessionPlatform(user);
 
       if (method === 'GET' && path === '/api/v1/ledger/account') {
         const snapshot = await ledger.getAccountSnapshot(actorId);
@@ -169,40 +206,8 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         return jsonReply(res, 200);
       }
 
-      if (method === 'POST' && path === '/api/v1/ledger/listings') {
-        const idempotencyKey = requireIdempotencyKey(request);
-        const body = await readJsonObject(request);
-        const res = await ledger.createTradeListing({
-          actorId,
-          assetId: body.assetId,
-          priceCoins: body.priceCoins,
-          idempotencyKey,
-        });
-        return jsonReply(res, 201);
-      }
-
-      const cancelMatch = path.match(/^\/api\/v1\/ledger\/listings\/(ms-trade-[0-9]{6,})$/);
-      if (method === 'DELETE' && cancelMatch) {
-        const idempotencyKey = requireIdempotencyKey(request);
-        const res = await ledger.cancelTradeListing({
-          actorId,
-          listingId: cancelMatch[1],
-          idempotencyKey,
-        });
-        return jsonReply(res, 200);
-      }
-
-      const fillMatch = path.match(/^\/api\/v1\/ledger\/listings\/(ms-trade-[0-9]{6,})\/fill$/);
-      if (method === 'POST' && fillMatch) {
-        const idempotencyKey = requireIdempotencyKey(request);
-        await readJsonObject(request);
-        const res = await ledger.fillTradeListing({
-          actorId,
-          listingId: fillMatch[1],
-          idempotencyKey,
-        });
-        return jsonReply(res, 200);
-      }
+      // Legacy zero-fee /api/v1/ledger/listings POST/DELETE/fill routes removed per Phase T Gate LG4.
+      // All P2P listings & fills execute exclusively through /api/v1/ledger/market/listings (5% burned sink).
 
       if (method === 'POST' && path === '/api/v1/ledger/wallet/challenge') {
         const body = await readJsonObject(request);
@@ -252,14 +257,23 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
               minLevel: Number(url.searchParams.get('minLevel') ?? 1),
               query: url.searchParams.get('q') ?? '',
               sort: url.searchParams.get('sort') ?? 'newest',
+              viewerId: actorId,
             }),
             typeof market.listOpenWants === 'function'
-              ? market.listOpenWants()
+              ? market.listOpenWants({ viewerId: actorId })
               : Promise.resolve(market.wants ? [...market.wants.values()].filter(w => w.status === 'open') : []),
             market.getEconomyAudit(),
           ]);
           const history = Array.isArray(market.tradeHistory) ? market.tradeHistory.slice(-40).reverse() : [];
-          return jsonReply({ listings, wants, audit, history }, 200);
+          return jsonReply(
+            {
+              listings: stripInternalIds(listings),
+              wants: stripInternalIds(wants),
+              audit,
+              history: stripInternalIds(history),
+            },
+            200,
+          );
         }
 
         const refMatch = path.match(/^\/api\/v1\/ledger\/market\/reference\/([a-z0-9_-]{1,64})$/);
@@ -272,29 +286,32 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         if (method === 'POST' && path === '/api/v1/ledger/market/listings') {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
+          const note = assertPresetTradeNote(body.note ?? '');
           const res = await market.createListing({
             actorId,
             assetId: body.assetId,
             priceCoins: body.priceCoins,
-            platform: body.platform ?? 'web',
+            platform: sessionPlatform,
             durationHours: body.durationHours ?? 72,
-            note: body.note ?? '',
+            note,
             idempotencyKey,
           });
-          return jsonReply(res, 201);
+          return jsonReply(stripInternalIds(res), 201);
         }
 
         const buyMarketListing = path.match(/^\/api\/v1\/ledger\/market\/listings\/(ms-trade-[0-9]{6,})\/buy$/);
         if (method === 'POST' && buyMarketListing) {
           const idempotencyKey = requireIdempotencyKey(request);
-          const body = await readJsonObject(request);
+          await readJsonObject(request);
           return jsonReply(
-            await market.buyListing({
-              actorId,
-              listingId: buyMarketListing[1],
-              buyerPlatform: body.platform ?? 'web',
-              idempotencyKey,
-            }),
+            stripInternalIds(
+              await market.buyListing({
+                actorId,
+                listingId: buyMarketListing[1],
+                buyerPlatform: sessionPlatform,
+                idempotencyKey,
+              }),
+            ),
             200,
           );
         }
@@ -303,7 +320,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         if (method === 'DELETE' && cancelMarketListing) {
           const idempotencyKey = requireIdempotencyKey(request);
           return jsonReply(
-            await market.cancelListing({ actorId, listingId: cancelMarketListing[1], idempotencyKey }),
+            stripInternalIds(await market.cancelListing({ actorId, listingId: cancelMarketListing[1], idempotencyKey })),
             200,
           );
         }
@@ -311,41 +328,43 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         if (method === 'POST' && path === '/api/v1/ledger/barters') {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
+          const note = assertPresetTradeNote(body.note ?? '');
           const res = await market.proposeBarterOnListing({
             actorId,
             listingId: body.listingId,
             offeredAssetIds: body.offeredAssetIds,
             offeredCoins: body.offeredCoins ?? 0,
-            platform: body.platform ?? 'web',
-            note: body.note ?? '',
+            platform: sessionPlatform,
+            note,
             idempotencyKey,
           });
-          return jsonReply(res, 201);
+          return jsonReply(stripInternalIds(res), 201);
         }
 
         const acceptBarter = path.match(/^\/api\/v1\/ledger\/barters\/(ms-barter-[0-9]{6,})\/accept$/);
         if (method === 'POST' && acceptBarter) {
           const idempotencyKey = requireIdempotencyKey(request);
           await readJsonObject(request);
-          return jsonReply(await market.acceptBarter({ actorId, barterId: acceptBarter[1], idempotencyKey }), 200);
+          return jsonReply(stripInternalIds(await market.acceptBarter({ actorId, barterId: acceptBarter[1], idempotencyKey })), 200);
         }
 
         const declineBarter = path.match(/^\/api\/v1\/ledger\/barters\/(ms-barter-[0-9]{6,})\/decline$/);
         if (method === 'POST' && declineBarter) {
           const idempotencyKey = requireIdempotencyKey(request);
           await readJsonObject(request);
-          return jsonReply(await market.declineBarter({ actorId, barterId: declineBarter[1], idempotencyKey }), 200);
+          return jsonReply(stripInternalIds(await market.declineBarter({ actorId, barterId: declineBarter[1], idempotencyKey })), 200);
         }
 
         const withdrawBarter = path.match(/^\/api\/v1\/ledger\/barters\/(ms-barter-[0-9]{6,})$/);
         if (method === 'DELETE' && withdrawBarter) {
           const idempotencyKey = requireIdempotencyKey(request);
-          return jsonReply(await market.withdrawBarter({ actorId, barterId: withdrawBarter[1], idempotencyKey }), 200);
+          return jsonReply(stripInternalIds(await market.withdrawBarter({ actorId, barterId: withdrawBarter[1], idempotencyKey })), 200);
         }
 
         if (method === 'POST' && path === '/api/v1/ledger/wants') {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
+          const note = assertPresetTradeNote(body.note ?? '');
           const res = await market.postWantOrder({
             actorId,
             templateId: body.templateId,
@@ -353,11 +372,11 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
             treatment: body.treatment ?? null,
             minLevel: body.minLevel ?? 1,
             offerCoins: body.offerCoins,
-            platform: body.platform ?? 'web',
-            note: body.note ?? '',
+            platform: sessionPlatform,
+            note,
             idempotencyKey,
           });
-          return jsonReply(res, 201);
+          return jsonReply(stripInternalIds(res), 201);
         }
 
         const fulfillWant = path.match(/^\/api\/v1\/ledger\/wants\/(ms-want-[0-9]{6,})\/fulfill$/);
@@ -365,13 +384,15 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
           return jsonReply(
-            await market.fulfillWantOrder({
-              actorId,
-              wantOrderId: fulfillWant[1],
-              assetId: body.assetId,
-              sellerPlatform: body.platform ?? 'web',
-              idempotencyKey,
-            }),
+            stripInternalIds(
+              await market.fulfillWantOrder({
+                actorId,
+                wantOrderId: fulfillWant[1],
+                assetId: body.assetId,
+                sellerPlatform: sessionPlatform,
+                idempotencyKey,
+              }),
+            ),
             200,
           );
         }
@@ -379,22 +400,23 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         const cancelWant = path.match(/^\/api\/v1\/ledger\/wants\/(ms-want-[0-9]{6,})$/);
         if (method === 'DELETE' && cancelWant) {
           const idempotencyKey = requireIdempotencyKey(request);
-          return jsonReply(await market.cancelWantOrder({ actorId, wantOrderId: cancelWant[1], idempotencyKey }), 200);
+          return jsonReply(stripInternalIds(await market.cancelWantOrder({ actorId, wantOrderId: cancelWant[1], idempotencyKey })), 200);
         }
 
         if (method === 'POST' && path === '/api/v1/ledger/friend-codes') {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
+          const note = assertPresetTradeNote(body.note ?? '');
           const res = await market.createFriendTradeCode({
             actorId,
             offeredAssetIds: body.offeredAssetIds,
             wantTemplateId: body.wantTemplateId ?? null,
             wantMinLevel: body.wantMinLevel ?? 1,
-            platform: body.platform ?? 'web',
-            note: body.note ?? '',
+            platform: sessionPlatform,
+            note,
             idempotencyKey,
           });
-          return jsonReply(res, 201);
+          return jsonReply(stripInternalIds(res), 201);
         }
 
         const redeemCode = path.match(/^\/api\/v1\/ledger\/friend-codes\/(MS-[A-Z0-9]{4}-[A-Z0-9]{4})\/redeem$/);
@@ -402,13 +424,15 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
           return jsonReply(
-            await market.redeemFriendTradeCode({
-              actorId,
-              code: redeemCode[1],
-              counterAssetIds: body.counterAssetIds,
-              platform: body.platform ?? 'web',
-              idempotencyKey,
-            }),
+            stripInternalIds(
+              await market.redeemFriendTradeCode({
+                actorId,
+                code: redeemCode[1],
+                counterAssetIds: body.counterAssetIds,
+                platform: sessionPlatform,
+                idempotencyKey,
+              }),
+            ),
             200,
           );
         }
@@ -480,25 +504,11 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         if (method === 'GET' && passportMatch) {
           const chapters = Number(url.searchParams.get('chapters') ?? 5);
           const passport = await market.getCardPassport(passportMatch[1], { viewerClearedChapters: chapters });
-          return jsonReply(passport, 200);
+          return jsonReply(stripInternalIds(passport), 200);
         }
 
-        const cardBattleMatch = path.match(/^\/api\/v1\/ledger\/market\/assets\/(ms-asset-[0-9]{6,})\/battle$/);
-        if (method === 'POST' && cardBattleMatch) {
-          const idempotencyKey = requireIdempotencyKey(request);
-          const body = await readJsonObject(request);
-          const res = await market.recordCardBattle({
-            actorId,
-            assetId: cardBattleMatch[1],
-            mode: body.mode ?? 'expedition',
-            won: body.won ?? true,
-            roundsWonByCard: body.roundsWonByCard ?? 1,
-            clutchWin: body.clutchWin ?? false,
-            fireMountainClear: body.fireMountainClear ?? false,
-            idempotencyKey,
-          });
-          return jsonReply(res, 200);
-        }
+        // Client-reported POST /api/v1/ledger/market/assets/:id/battle removed per Phase T Gate LG4.
+        // Card XP & ribbons advance strictly via server-settled matches (/api/v1/ledger/matches/*).
 
         if (method === 'GET' && path === '/api/v1/ledger/market/wishlist') {
           const items = await market.getWishlist(actorId);
@@ -530,21 +540,52 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         const profMatch = path.match(/^\/api\/v1\/ledger\/market\/profile\/([a-zA-Z0-9_-]{1,64})$/);
         if (method === 'GET' && profMatch) {
           const profile = await market.getPublicProfile(profMatch[1], { viewerId: actorId });
-          return jsonReply(profile, 200);
+          return jsonReply(stripInternalIds(profile), 200);
         }
 
         if (method === 'POST' && path === '/api/v1/ledger/market/profile') {
           const body = await readJsonObject(request);
+          const handle = body.handle !== undefined ? assertPresetTraderHandle(body.handle) : undefined;
+          const bio = body.bio !== undefined ? assertPresetProfileBio(body.bio) : undefined;
           const res = await market.setProfileShowcase({
             actorId,
-            handle: body.handle,
-            platform: body.platform,
+            handle,
+            platform: sessionPlatform,
             leaderAssetId: body.leaderAssetId,
             showcaseAssetIds: body.showcaseAssetIds,
             playmatId: body.playmatId,
             sleeveId: body.sleeveId,
-            bio: body.bio,
+            bio,
           });
+          return jsonReply(stripInternalIds(res), 200);
+        }
+
+        // Apple 1.2 UGC Moderation: Report listing/trader + Block/Unblock trader (Phase T Gate LG11).
+        if (method === 'POST' && path === '/api/v1/ledger/market/reports') {
+          const body = await readJsonObject(request);
+          const report = await market.reportUgc({
+            actorId,
+            targetPublicId: body.targetPublicId,
+            listingId: body.listingId ?? null,
+            reason: body.reason ?? 'spam',
+          });
+          return jsonReply(report, 201);
+        }
+
+        if (method === 'GET' && path === '/api/v1/ledger/market/blocks') {
+          const blockedPublicIds = await market.listBlockedTraders(actorId);
+          return jsonReply({ blockedPublicIds }, 200);
+        }
+
+        if (method === 'POST' && path === '/api/v1/ledger/market/blocks') {
+          const body = await readJsonObject(request);
+          const res = await market.blockTrader({ actorId, targetPublicId: body.targetPublicId });
+          return jsonReply(res, 200);
+        }
+
+        const unblockMatch = path.match(/^\/api\/v1\/ledger\/market\/blocks\/(ms-trd-[0-9a-f]{12})$/);
+        if (method === 'DELETE' && unblockMatch) {
+          const res = await market.unblockTrader({ actorId, targetPublicId: unblockMatch[1] });
           return jsonReply(res, 200);
         }
 
@@ -553,7 +594,9 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
             market.getEconomyAudit(),
             market.browseListings({}),
           ]);
-          const balanced = audit.ledgerBalanced ?? Boolean(audit.coinsConserved && audit.cardsConserved);
+          const coinsOk = audit.ledgerBalanced ?? Boolean(audit.coinsConserved);
+          const cardsOk = audit.cardsConserved !== undefined ? Boolean(audit.cardsConserved) : true;
+          const balanced = Boolean(coinsOk && cardsOk);
           return jsonReply(
             {
               ok: balanced,

@@ -30,6 +30,11 @@ uniform vec3 uTint;
 uniform sampler2D uMaterialTex;
 uniform float uMaterialMix;
 uniform vec2 uMaterialTile;
+uniform vec3 uBaseColor;
+uniform vec3 uMidColor;
+uniform vec3 uGoldColor;
+uniform vec3 uMistColor;
+uniform vec3 uLanternColor;
 
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -69,26 +74,24 @@ void main() {
   vec2 par = (uPointer - 0.5) * 0.035;
   vec2 sp = p + par;
 
-  // Base dark jade slate table with subtle carved stone grain.
-  float grain = noise(sp * 95.0) * 0.035 + noise(sp * 24.0) * 0.04;
-  vec3 deepJade = vec3(0.032, 0.072, 0.062);
-  vec3 midSlate = vec3(0.068, 0.132, 0.112);
+  // Base stone/lacquer table tinted dynamically by the equipped cultural Playmat palette.
+  float grain = noise(sp * 95.0) * 0.032 + noise(sp * 24.0) * 0.038;
   float centerPool = smoothstep(0.95, 0.08, length(sp * vec2(0.78, 1.08)));
-  vec3 col = mix(deepJade, midSlate, centerPool * 0.85) + grain * vec3(0.45, 0.62, 0.54);
+  vec3 col = mix(uBaseColor, uMidColor, centerPool * 0.88) + grain * (uMidColor * 2.2 + vec3(0.22, 0.22, 0.20));
 
-  // Optional procedural cultural Playmat texture inlaid beneath lantern light & ink mist.
+  // Procedural East Asian cultural Playmat texture inlaid beneath lantern light & ink mist.
   if (uMaterialMix > 0.001) {
     vec2 muv = fract(sp * uMaterialTile + 0.5);
     vec3 matCol = texture(uMaterialTex, muv).rgb;
-    col = mix(col, col * 0.44 + matCol * 0.72, uMaterialMix * (0.55 + 0.45 * centerPool));
+    col = mix(col, col * 0.30 + matCol * 0.86, uMaterialMix * (0.64 + 0.36 * centerPool));
   }
 
   // Subtle carved concentric duel stone ring in the table center.
   float ringDist = length(sp * vec2(0.92, 1.0));
   float outerRing = exp(-pow((ringDist - 0.34) * 58.0, 2.0)) * 0.16;
   float innerRing = exp(-pow((ringDist - 0.19) * 65.0, 2.0)) * 0.11;
-  vec3 goldEngrave = mix(vec3(0.78, 0.64, 0.36), vec3(0.96, 0.45, 0.24), uFury);
-  goldEngrave = mix(goldEngrave, uTint, uAura * 0.85);
+  vec3 goldEngrave = mix(uGoldColor, vec3(0.96, 0.45, 0.24), uFury);
+  goldEngrave = mix(goldEngrave, uTint, uAura * 0.72);
   col += goldEngrave * (outerRing + innerRing) * (1.0 + uAura * 1.4);
 
   // Rarity / ritual sanctuary aura radiating smoothly from the stone center.
@@ -103,14 +106,14 @@ void main() {
   float mistA = fbm(sp * 2.4 + vec2(t, -t * 0.35));
   float mistB = fbm(sp * 4.2 + vec2(-t * 0.7, t * 0.45) + mistA * 0.8);
   float mistMask = smoothstep(0.28, 0.82, mistB) * (0.45 + 0.55 * (1.0 - centerPool * 0.5));
-  vec3 mistTint = mix(vec3(0.16, 0.28, 0.25), vec3(0.32, 0.16, 0.12), uFury * 0.65);
-  col = mix(col, col + mistTint * 0.38, mistMask);
+  vec3 mistTint = mix(uMistColor, vec3(0.32, 0.16, 0.12), uFury * 0.65);
+  col = mix(col, col + mistTint * 0.36, mistMask);
 
   // Breathing warm ferry-lantern light from upper-right ridge.
   vec2 lanternPos = vec2(0.46 * aspect, 0.36) - par * 1.4;
   float breath = 0.90 + 0.10 * sin(uTime * 1.35) + 0.04 * sin(uTime * 3.1);
   float lanternGlow = exp(-length(p - lanternPos) * 2.05) * breath;
-  vec3 lanternCol = mix(vec3(0.92, 0.62, 0.28), vec3(1.0, 0.38, 0.16), uFury * 0.7);
+  vec3 lanternCol = mix(uLanternColor, vec3(1.0, 0.38, 0.16), uFury * 0.7);
   col += lanternCol * lanternGlow * (0.28 + 0.20 * uFury);
 
   // Subtle Fury ember glow rising from the lower offering stone.
@@ -174,6 +177,16 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
     targetAura: 0,
     tint: [0.90, 0.72, 0.36],
     targetTint: [0.90, 0.72, 0.36],
+    baseColor: [0.032, 0.072, 0.062],
+    targetBaseColor: [0.032, 0.072, 0.062],
+    midColor: [0.068, 0.132, 0.112],
+    targetMidColor: [0.068, 0.132, 0.112],
+    goldColor: [0.78, 0.64, 0.36],
+    targetGoldColor: [0.78, 0.64, 0.36],
+    mistColor: [0.16, 0.28, 0.25],
+    targetMistColor: [0.16, 0.28, 0.25],
+    lanternColor: [0.92, 0.62, 0.28],
+    targetLanternColor: [0.92, 0.62, 0.28],
     materialMix: 0,
     targetMaterialMix: 0,
     materialTile: [1.6, 1.6],
@@ -220,6 +233,11 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
         materialTex: gl.getUniformLocation(program, 'uMaterialTex'),
         materialMix: gl.getUniformLocation(program, 'uMaterialMix'),
         materialTile: gl.getUniformLocation(program, 'uMaterialTile'),
+        baseColor: gl.getUniformLocation(program, 'uBaseColor'),
+        midColor: gl.getUniformLocation(program, 'uMidColor'),
+        goldColor: gl.getUniformLocation(program, 'uGoldColor'),
+        mistColor: gl.getUniformLocation(program, 'uMistColor'),
+        lanternColor: gl.getUniformLocation(program, 'uLanternColor'),
       };
       materialTex = gl.createTexture();
       gl.activeTexture(gl.TEXTURE0);
@@ -257,7 +275,7 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
   function render(dt) {
     const calm = reducedMotion();
     if (!calm) state.time += Math.min(dt, 0.05);
-    const lerp = 1 - Math.exp(-dt * 6);
+    const lerp = calm ? 1 : 1 - Math.exp(-dt * 6);
     state.pointerX += (state.targetPointerX - state.pointerX) * lerp;
     state.pointerY += (state.targetPointerY - state.pointerY) * lerp;
     state.fury += (state.targetFury - state.fury) * lerp;
@@ -266,6 +284,11 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
     state.materialMix += (state.targetMaterialMix - state.materialMix) * lerp;
     for (let i = 0; i < 3; i += 1) {
       state.tint[i] += (state.targetTint[i] - state.tint[i]) * lerp;
+      state.baseColor[i] += (state.targetBaseColor[i] - state.baseColor[i]) * lerp;
+      state.midColor[i] += (state.targetMidColor[i] - state.midColor[i]) * lerp;
+      state.goldColor[i] += (state.targetGoldColor[i] - state.goldColor[i]) * lerp;
+      state.mistColor[i] += (state.targetMistColor[i] - state.mistColor[i]) * lerp;
+      state.lanternColor[i] += (state.targetLanternColor[i] - state.lanternColor[i]) * lerp;
     }
     state.flash = Math.max(0, state.flash - dt * 2.8);
 
@@ -280,6 +303,11 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
       gl.uniform3f(uniforms.tint, state.tint[0], state.tint[1], state.tint[2]);
       gl.uniform1f(uniforms.materialMix, state.materialMix);
       gl.uniform2f(uniforms.materialTile, state.materialTile[0], state.materialTile[1]);
+      gl.uniform3f(uniforms.baseColor, state.baseColor[0], state.baseColor[1], state.baseColor[2]);
+      gl.uniform3f(uniforms.midColor, state.midColor[0], state.midColor[1], state.midColor[2]);
+      gl.uniform3f(uniforms.goldColor, state.goldColor[0], state.goldColor[1], state.goldColor[2]);
+      gl.uniform3f(uniforms.mistColor, state.mistColor[0], state.mistColor[1], state.mistColor[2]);
+      gl.uniform3f(uniforms.lanternColor, state.lanternColor[0], state.lanternColor[1], state.lanternColor[2]);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       return;
     }
@@ -287,14 +315,15 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
     if (ctx2d) {
       const cw = canvas.width;
       const ch = canvas.height;
+      const toRgb = v => `rgb(${Math.round(v[0] * 255)}, ${Math.round(v[1] * 255)}, ${Math.round(v[2] * 255)})`;
       const grad = ctx2d.createRadialGradient(cw * 0.5, ch * 0.46, ch * 0.05, cw * 0.5, ch * 0.5, Math.max(cw, ch) * 0.72);
-      grad.addColorStop(0, state.fury > 0.4 ? '#251a14' : '#132822');
-      grad.addColorStop(1, '#07100e');
+      grad.addColorStop(0, state.fury > 0.4 ? '#251a14' : toRgb(state.midColor));
+      grad.addColorStop(1, toRgb(state.baseColor));
       ctx2d.fillStyle = grad;
       ctx2d.fillRect(0, 0, cw, ch);
       if (playmatPattern && state.materialMix > 0.01) {
         ctx2d.save();
-        ctx2d.globalAlpha = Math.min(0.45, state.materialMix);
+        ctx2d.globalAlpha = Math.min(0.62, state.materialMix);
         ctx2d.fillStyle = playmatPattern;
         ctx2d.fillRect(0, 0, cw, ch);
         ctx2d.restore();
@@ -351,6 +380,20 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
     },
     setPlaymatMix(mix = 0) {
       state.targetMaterialMix = Math.max(0, Math.min(0.85, Number.isFinite(mix) ? mix : 0));
+      if (reducedMotion()) state.materialMix = state.targetMaterialMix;
+    },
+    setPlaymatPalette({ baseColor, midColor, goldColor, mistColor, lanternColor, instant = false } = {}) {
+      const applyVec = (key, targetKey, vec) => {
+        if (!Array.isArray(vec) || vec.length !== 3) return;
+        const copy = [Number(vec[0]) || 0, Number(vec[1]) || 0, Number(vec[2]) || 0];
+        state[targetKey] = copy;
+        if (instant || reducedMotion()) state[key] = [...copy];
+      };
+      applyVec('baseColor', 'targetBaseColor', baseColor);
+      applyVec('midColor', 'targetMidColor', midColor);
+      applyVec('goldColor', 'targetGoldColor', goldColor);
+      applyVec('mistColor', 'targetMistColor', mistColor);
+      applyVec('lanternColor', 'targetLanternColor', lanternColor);
     },
     clearPlaymatTexture() {
       state.targetMaterialMix = 0;

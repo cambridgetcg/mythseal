@@ -89,6 +89,33 @@ test('the app privacy manifest is in the bundle and declares the file-timestamp 
   // @capacitor/filesystem 8.1.5 and ion-ios-filesystem 2.0.1 ship no manifest of their own; the
   // plugin's README asks the app to declare this (its stat reads creation and modification dates).
   assert.match(manifest, /<string>NSPrivacyAccessedAPICategoryFileTimestamp<\/string>\s*<key>NSPrivacyAccessedAPITypeReasons<\/key>\s*<array>\s*<string>C617\.1<\/string>\s*<\/array>/);
+  // MythsealSessionPlugin uses UserDefaults.standard for its reinstall-wipe install marker.
+  assert.match(manifest, /<string>NSPrivacyAccessedAPICategoryUserDefaults<\/string>\s*<key>NSPrivacyAccessedAPITypeReasons<\/key>\s*<array>\s*<string>CA92\.1<\/string>\s*<\/array>/);
+});
+
+test('MythsealSession in-target iOS plugin is wired into SceneDelegate, Xcode Sources, Info.plist, and silenced in Capacitor bridge logs', () => {
+  const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
+  const sources = pbx.match(/\/\* Sources \*\/ = \{\s*isa = PBXSourcesBuildPhase;[\s\S]*?files = \(([\s\S]*?)\);/)[1];
+  for (const swiftFile of ['MythsealSessionPlugin.swift', 'MythsealBridgeViewController.swift']) {
+    const ref = pbx.match(new RegExp(`([0-9A-F]{24}) /\\* ${swiftFile.replace('.', '\\.')} \\*/ = \\{isa = PBXFileReference; lastKnownFileType = sourcecode\\.swift; path = ${swiftFile.replace('.', '\\.')}; sourceTree = "<group>"; \\};`));
+    assert.ok(ref, `${swiftFile} PBXFileReference exists`);
+    const build = pbx.match(new RegExp(`([0-9A-F]{24}) /\\* ${swiftFile.replace('.', '\\.')} in Sources \\*/ = \\{isa = PBXBuildFile; fileRef = ${ref[1]} `));
+    assert.ok(build, `${swiftFile} PBXBuildFile exists`);
+    assert.ok(sources.includes(`${build[1]} /* ${swiftFile} in Sources */`), `${swiftFile} is in App Sources phase`);
+  }
+  const sceneDelegate = read('ios/App/App/SceneDelegate.swift');
+  assert.match(sceneDelegate, /MythsealBridgeViewController\(\)/, 'SceneDelegate instantiates MythsealBridgeViewController');
+  const bridgeVc = read('ios/App/App/MythsealBridgeViewController.swift');
+  assert.match(bridgeVc, /bridge\?\.registerPluginInstance\(MythsealSessionPlugin\(\)\)/, 'registers MythsealSessionPlugin in capacitorDidLoad');
+  const plugin = read('ios/App/App/MythsealSessionPlugin.swift');
+  assert.match(plugin, /kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly/, 'Keychain envelope uses AfterFirstUnlockThisDeviceOnly');
+  assert.match(plugin, /kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly/, 'dk presence key uses WhenPasscodeSetThisDeviceOnly');
+  assert.match(plugin, /kSecAttrTokenIDSecureEnclave/, 'hardware P-256 keys live in Secure Enclave');
+  assert.match(plugin, /#if targetEnvironment\(simulator\)/, 'simulator software test key fallback is compiled out of device builds');
+  const plist = read('ios/App/App/Info.plist');
+  assert.match(plist, /<key>NSFaceIDUsageDescription<\/key>\s*<string>[^<]+<\/string>/, 'Face ID usage string present for dk presence prompts');
+  const cap = JSON.parse(read('capacitor.config.json'));
+  assert.equal(cap.ios?.loggingBehavior, 'none', 'prevents Capacitor native-bridge.js from printing ms1. envelopes in Debug console');
 });
 
 test('the Swift package pins the same Capacitor as package.json and includes the two plugins', () => {

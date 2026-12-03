@@ -138,3 +138,33 @@
   border-left-color: #f4d27d;
   color: #f6e3ad;
 }
+
+/* Procedural Yin-Ni vermilion scholar's chop (朱砂條章) stamped beside the roomy confrontation heading */
+.battle-yinni-chop {
+  display: none;
+  pointer-events: none;
+  user-select: none;
+}
+
+@media (min-width: 960px) and (min-height: 540px) {
+  .battle-yinni-chop {
+    display: block;
+    position: absolute;
+    left: 136px;
+    top: 50%;
+    width: 30px;
+    height: 48px;
+    transform: translateY(-50%) rotate(-5deg);
+    opacity: 0.82;
+    filter: drop-shadow(0 3px 8px rgba(10, 2, 2, 0.56));
+    z-index: 1;
+  }
+}
+
+.battle-table[data-sleeve] .battle-slot[data-state="awaiting"] {
+  border-color: color-mix(in srgb, var(--battle-sleeve-border, #e2c686) 44%, transparent);
+}
+
+.battle-table[data-playmat] .battle-versus {
+  border-color: var(--battle-mat-gold, #f2d694);
+}

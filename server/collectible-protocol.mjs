@@ -207,7 +207,7 @@ export function buildCanonicalCardMetadata({
   };
 }
 
-/** Builds an EIP-4361 (SIWE) message strictly for wallet linking (never transfer approval). */
+/** Builds an EIP-4361 (SIWE) message strictly for wallet linking (never embeds auth UUIDs or transfer approvals). */
 export function formatSiweLinkMessage({
   domain,
   address,
@@ -216,14 +216,13 @@ export function formatSiweLinkMessage({
   nonce,
   issuedAt,
   expirationTime,
-  accountId,
 }) {
   const checksum = getAddress(address);
   return [
     `${domain} wants you to sign in with your Ethereum account:`,
     checksum,
     '',
-    `Link wallet to Mythseal account ${accountId}. Linking proves wallet control only and grants no token transfer permission.`,
+    'Link wallet to your Mythseal account. Linking proves wallet control only and grants no token transfer permission.',
     '',
     `URI: ${uri}`,
     'Version: 1',

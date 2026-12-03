@@ -33,6 +33,77 @@ export const CULTURAL_MATERIAL_IDS = Object.freeze([
   'song-celadon',
 ]);
 
+// Apple 1.2 UGC Preset Catalogues (LG11): store builds show zero arbitrary other-player free text.
+export const PRESET_TRADE_NOTES = Object.freeze({
+  '': Object.freeze({ zh: '', en: '' }),
+  'fair-swap': Object.freeze({ zh: '誠意平換', en: 'Open to fair swap' }),
+  'looking-for-aa': Object.freeze({ zh: '徵求異畫版', en: 'Looking for Alt-Art' }),
+  'trained-veteran': Object.freeze({ zh: '實戰歷練卡', en: 'Battle-trained copy' }),
+  'friend-gift': Object.freeze({ zh: '親友結契交換', en: 'Friend oath swap' }),
+  'open-to-barter': Object.freeze({ zh: '歡迎以卡易卡', en: 'Open to card barter' }),
+  'quick-sale': Object.freeze({ zh: '快速出讓', en: 'Quick sale' }),
+  'collector-print': Object.freeze({ zh: '典藏工藝印本', en: 'Collector craft print' }),
+});
+
+export const PRESET_PROFILE_BIOS = Object.freeze({
+  '': Object.freeze({ zh: '', en: '' }),
+  'craft-collector': Object.freeze({ zh: '工藝異畫藏家', en: 'Craft & Alt-Art Collector' }),
+  'expedition-veteran': Object.freeze({ zh: '西行遠征老將', en: 'Expedition Veteran' }),
+  'casual-trader': Object.freeze({ zh: '隨緣以卡會友', en: 'Casual Card Trader' }),
+  'deck-tactician': Object.freeze({ zh: '四回籌策棋手', en: 'Four-Round Tactician' }),
+});
+
+export const PRESET_TRADER_HANDLES = Object.freeze([
+  '雲闕藏家',
+  '青燈弈客',
+  '霧隱行者',
+  '靈犀旅人',
+  '金陵書生',
+  '敦煌畫師',
+  '姑蘇織客',
+  '龍泉窯匠',
+  '白玉京客',
+  '西行遊俠',
+]);
+
+export const UGC_REPORT_REASONS = Object.freeze(['spam', 'scam', 'abusive', 'other']);
+
+export function assertPresetTradeNote(note) {
+  const clean = note == null ? '' : String(note).trim();
+  if (!Object.hasOwn(PRESET_TRADE_NOTES, clean)) {
+    throw new MarketError(
+      'INVALID_PRESET_NOTE',
+      'Trade notes must be empty or one of the structured preset note codes (Apple 1.2 UGC policy).',
+      400,
+    );
+  }
+  return clean;
+}
+
+export function assertPresetProfileBio(bio) {
+  const clean = bio == null ? '' : String(bio).trim();
+  if (!Object.hasOwn(PRESET_PROFILE_BIOS, clean)) {
+    throw new MarketError(
+      'FREE_TEXT_DISABLED',
+      'Profile bios must use structured preset codes in store builds (Apple 1.2 UGC policy).',
+      400,
+    );
+  }
+  return clean;
+}
+
+export function assertPresetTraderHandle(handle) {
+  const clean = String(handle ?? '').trim();
+  if (!PRESET_TRADER_HANDLES.includes(clean)) {
+    throw new MarketError(
+      'INVALID_TRADER_HANDLE',
+      'Trader display name must come from the curated preset title list in store builds (Apple 1.2 UGC policy).',
+      400,
+    );
+  }
+  return clean;
+}
+
 // Pokémon-inspired per-copy progression constants (0 P2W: combat power strictly caps at Lv.5 / 700 XP).
 export const CARD_TEMPERAMENTS = Object.freeze(['剛猛', '沉靜', '靈巧', '玄妙', '仁厚', '孤傲']);
 export const TRADED_XP_MULTIPLIER = 1.5;
@@ -266,6 +337,8 @@ export class CrossPlatformMarket {
     this.alerts = new Map(); // alertId -> price alert record
     this.wishlists = new Map(); // wishlistId -> wishlist item record
     this.betaAllowlist = new Map(); // accountId -> Ring 2 closed-beta allowlist entry
+    this.ugcReports = []; // append-only Apple 1.2 moderation queue
+    this.blockedTraders = new Map(); // blockerId -> Set<blockedAccountId>
     this.events = []; // append-only notification events
     this.subscribers = new Set(); // live push listeners (SSE / UI)
     this.sealedCollectibles = new Map(); // assetId -> Base Sepolia seal preview receipt
@@ -533,6 +606,7 @@ export class CrossPlatformMarket {
     }
     const acct = {
       accountId,
+      publicId: `ms-trd-${sha256Utf8Hex(`mythseal-pub:${accountId}`).slice(0, 12)}`,
       handle: handle || accountId,
       platform,
       coins: startingCoins,
@@ -802,14 +876,15 @@ export class CrossPlatformMarket {
   }
 
   /** 1. Fixed-Price Stall: post a specific trained copy for earned coins. */
-  createListing({ actorId, assetId, priceCoins, durationHours = 72, note = '', idempotencyKey }) {
+  createListing({ actorId, assetId, priceCoins, platform = null, durationHours = 72, note = '', idempotencyKey }) {
     return this._idempotent(
       actorId,
       idempotencyKey,
-      { op: 'createListing', assetId, priceCoins, durationHours, note },
+      { op: 'createListing', assetId, priceCoins, platform, durationHours, note },
       () => {
         const seller = this._requireAccount(actorId);
         this._assertCanTradeAccount(seller);
+        const effectivePlatform = platform && PLATFORMS.includes(platform) ? platform : seller.platform;
         if (!Number.isInteger(priceCoins) || priceCoins < MIN_LISTING_PRICE || priceCoins > MAX_LISTING_PRICE) {
           throw new MarketError(
             'INVALID_PRICE',
@@ -833,7 +908,7 @@ export class CrossPlatformMarket {
           assetId,
           sellerId: actorId,
           sellerHandle: seller.handle,
-          sellerPlatform: seller.platform,
+          sellerPlatform: effectivePlatform,
           buyerId: null,
           buyerPlatform: null,
           priceCoins,
@@ -1814,8 +1889,14 @@ export class CrossPlatformMarket {
     return structuredClone(asset);
   }
 
-  setProfileShowcase({ actorId, leaderAssetId, showcaseAssetIds, bio, playmatId, sleeveId }) {
+  setProfileShowcase({ actorId, handle, platform, leaderAssetId, showcaseAssetIds, bio, playmatId, sleeveId }) {
     const acct = this._requireAccount(actorId);
+    if (handle !== undefined && String(handle).trim()) {
+      acct.handle = String(handle).trim().slice(0, 32);
+    }
+    if (platform !== undefined && PLATFORMS.includes(platform)) {
+      acct.platform = platform;
+    }
     if (leaderAssetId !== undefined) {
       if (leaderAssetId !== null) {
         const a = this.assets.get(leaderAssetId);
@@ -1857,6 +1938,9 @@ export class CrossPlatformMarket {
     }
     return {
       accountId: acct.accountId,
+      publicId: acct.publicId,
+      handle: acct.handle,
+      platform: acct.platform,
       leaderAssetId: acct.leaderAssetId,
       showcaseAssetIds: [...acct.showcaseAssetIds],
       playmatId: acct.playmatId,
@@ -2045,7 +2129,12 @@ export class CrossPlatformMarket {
 
   /** Public Collector & Trader Profile (執令者名帖) + live Mutual Wishlist Matchmaking (雙向心願配對). */
   getPublicProfile(targetAccountId, { viewerId = null } = {}) {
-    const target = this._requireAccount(targetAccountId);
+    const resolved =
+      typeof targetAccountId === 'string' && /^ms-trd-[0-9a-f]{12}$/.test(targetAccountId)
+        ? [...this.accounts.values()].find(a => a.publicId === targetAccountId)?.accountId
+        : targetAccountId;
+    const target = this._requireAccount(resolved);
+    targetAccountId = target.accountId;
     const now = this._nowMs();
     const owned = [...this.assets.values()].filter(a => a.ownerId === targetAccountId);
     const uniqueTemplates = new Set(owned.map(a => a.templateId));
@@ -2126,6 +2215,7 @@ export class CrossPlatformMarket {
 
     return {
       accountId: target.accountId,
+      publicId: target.publicId,
       handle: target.handle,
       platform: target.platform,
       bio: target.bio,
@@ -2177,14 +2267,67 @@ export class CrossPlatformMarket {
     return { count: samples.length, min: samples[0], median, max: samples.at(-1) };
   }
 
-  browseListings({ faction = 'all', rarity = 'all', treatment = 'all', minLevel = 1, query = '', sort = 'newest' } = {}) {
+  reportUgc({ actorId, targetPublicId, listingId = null, reason = 'spam' }) {
+    this._requireAccount(actorId);
+    if (typeof targetPublicId !== 'string' || !/^ms-trd-[0-9a-f]{12}$/.test(targetPublicId)) {
+      throw new MarketError('INVALID_TARGET', 'Provide a valid public trader id (ms-trd-...).', 400);
+    }
+    if (!UGC_REPORT_REASONS.includes(reason)) {
+      throw new MarketError('INVALID_REASON', `Reason must be one of: ${UGC_REPORT_REASONS.join(', ')}.`, 400);
+    }
+    const report = {
+      reportId: `ms-rep-${sha256Utf8Hex(`${actorId}:${targetPublicId}:${this.ugcReports.length}:${this._nowIso()}`).slice(0, 24)}`,
+      targetPublicId,
+      listingId: listingId ? String(listingId) : null,
+      reason,
+      createdAt: this._nowIso(),
+    };
+    this.ugcReports.push(report);
+    return structuredClone(report);
+  }
+
+  blockTrader({ actorId, targetPublicId }) {
+    const actor = this._requireAccount(actorId);
+    const target = [...this.accounts.values()].find(a => a.publicId === targetPublicId);
+    if (!target) throw new MarketError('UNKNOWN_ACCOUNT', 'Unknown trader public id.', 404);
+    if (target.accountId === actor.accountId) throw new MarketError('SELF_BLOCK_FORBIDDEN', 'Cannot block yourself.', 400);
+    let set = this.blockedTraders.get(actorId);
+    if (!set) {
+      set = new Set();
+      this.blockedTraders.set(actorId, set);
+    }
+    set.add(target.accountId);
+    return { blocked: true, targetPublicId };
+  }
+
+  unblockTrader({ actorId, targetPublicId }) {
+    this._requireAccount(actorId);
+    const target = [...this.accounts.values()].find(a => a.publicId === targetPublicId);
+    if (!target) return { blocked: false, targetPublicId };
+    this.blockedTraders.get(actorId)?.delete(target.accountId);
+    return { blocked: false, targetPublicId };
+  }
+
+  listBlockedTraders(actorId) {
+    this._requireAccount(actorId);
+    const ids = this.blockedTraders.get(actorId);
+    if (!ids) return [];
+    return [...ids]
+      .map(id => this.accounts.get(id)?.publicId)
+      .filter(Boolean);
+  }
+
+  browseListings({ faction = 'all', rarity = 'all', treatment = 'all', minLevel = 1, query = '', sort = 'newest', viewerId = null } = {}) {
     this.sweepExpired();
+    const blocked = viewerId ? this.blockedTraders.get(viewerId) : null;
     const q = String(query ?? '').trim().toLowerCase();
     const results = [];
     for (const listing of this.listings.values()) {
       if (listing.status !== 'open') continue;
+      if (blocked && blocked.has(listing.sellerId)) continue;
       const asset = this.assets.get(listing.assetId);
       if (!asset) continue;
+      const sellerAcct = this.accounts.get(listing.sellerId);
       const card = getCard(asset.templateId);
       if (faction !== 'all' && card.faction !== faction) continue;
       if (rarity !== 'all' && asset.rarity !== rarity) continue;
@@ -2199,6 +2342,7 @@ export class CrossPlatformMarket {
       ).length;
       results.push({
         ...structuredClone(listing),
+        sellerPublicId: sellerAcct?.publicId ?? null,
         card: structuredClone(asset),
         cardMeta: {
           name: card.name,

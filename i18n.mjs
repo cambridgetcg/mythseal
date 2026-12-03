@@ -97,6 +97,29 @@ export const SHELL_STRINGS = Object.freeze({
   'settings.closeBattle': ['返回對局', 'Return to Match', '返回对局'],
   'settings.closeJourney': ['返回旅途', 'Return to Journey'],
   'settings.localeAnnounce': [l => `已切換介面語言為 ${l}。`, l => `Language switched to ${l}.`, l => `已切换界面语言为 ${l}。`],
+  'settings.playmat': ['弈席材質', 'Playmat Craft', '弈席材质'],
+  'settings.sleeve': ['卡牌卡背', 'Card Sleeve'],
+  'settings.lockedSuffix': ['（試煉解鎖）', ' (Trial Unlock)', '（试炼解锁）'],
+  'settings.playmatAnnounce': [n => `已切換弈席為 ${n}。`, n => `Playmat switched to ${n}.`, n => `已切换弈席为 ${n}。`],
+  'settings.sleeveAnnounce': [n => `已切換卡背為 ${n}。`, n => `Card sleeve switched to ${n}.`, n => `已切换卡背为 ${n}。`],
+  'passport.temperament': ['靈韻', 'Temperament', '灵韵'],
+  'passport.mastery': [r => `圓滿·${r}重`, r => `Mastery Tier ${r}`, r => `圆满·${r}重`],
+  'passport.ribbons': ['同行戰印', 'Battle Ribbons', '同行战印'],
+  'passport.ribbonsEmpty': ['初出茅廬', 'Unmarked yet', '初出茅庐'],
+  'temp.剛猛': ['剛猛', 'Fierce', '刚猛'],
+  'temp.沉靜': ['沉靜', 'Serene', '沉静'],
+  'temp.靈巧': ['靈巧', 'Nimble', '灵巧'],
+  'temp.玄妙': ['玄妙', 'Arcane'],
+  'temp.仁厚': ['仁厚', 'Benevolent'],
+  'temp.孤傲': ['孤傲', 'Aloof'],
+  'ribbon.orig-master': ['原主親育', 'Original Master', '原主亲育'],
+  'ribbon.lv5-perfected': ['百煉圓滿', 'Lv.5 Perfected', '百炼圆满'],
+  'ribbon.veteran-10': ['十勝老將', '10-Win Veteran', '十胜老将'],
+  'ribbon.legend-50': ['百戰傳奇', '50-Win Legend', '百战传奇'],
+  'ribbon.clutch-hero': ['絕境逆轉', 'Clutch Hero', '绝境逆转'],
+  'ribbon.fire-mountain-victor': ['火獄凱旋', 'Fire Mountain Victor', '火狱凯旋'],
+  'ribbon.oathbound-traveler': ['結契旅伴', 'Oathbound Traveler', '结契旅伴'],
+  'ribbon.cross-realm-voyager': ['跨界行者', 'Cross-Realm Voyager'],
   'title.heard-all-voices': ['聽見萬聲', 'Listener of Myriad Voices', '听见万声'],
   'title.borrowed-east-wind': ['借得東風', 'Bearer of the East Wind', '借得东风'],
 });
@@ -199,6 +222,14 @@ export const compareText = (a, b, locale = activeLocale) => String(a ?? '').loca
 export const localizeTitle = (rawTitle, locale = activeLocale) => {
   const key = FROZEN_TITLE_IDS[rawTitle];
   return key ? t(key, [], locale) : String(rawTitle ?? '');
+};
+export const localizeTemperament = (raw, locale = activeLocale) => {
+  const key = `temp.${raw}`;
+  return SHELL_STRINGS[key] ? t(key, [], locale) : String(raw ?? '');
+};
+export const localizeRibbon = (id, locale = activeLocale) => {
+  const key = `ribbon.${id}`;
+  return SHELL_STRINGS[key] ? t(key, [], locale) : String(id ?? '');
 };
 
 export function initLocale({ window: win = globalThis.window, document: doc = globalThis.document, storage = null } = {}) {

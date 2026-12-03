@@ -298,7 +298,9 @@ export function createMarketBetaGateway({
 
   async function handleBetaHealth(request, env) {
     const [audit, listings] = await Promise.all([market.getEconomyAudit(), market.browseListings({})]);
-    const balanced = audit.ledgerBalanced ?? Boolean(audit.coinsConserved && audit.cardsConserved);
+    const coinsOk = audit.ledgerBalanced ?? Boolean(audit.coinsConserved);
+    const cardsOk = audit.cardsConserved !== undefined ? Boolean(audit.cardsConserved) : true;
+    const balanced = Boolean(coinsOk && cardsOk);
     return withSecurityHeaders(
       new Response(
         JSON.stringify({
