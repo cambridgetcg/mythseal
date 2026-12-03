@@ -150,5 +150,33 @@
     { "input": "2001:db8:85a3:1:aaaa:bbbb:cccc:dddd", "expected": "2001:0db8:85a3:0001::/64" },
     { "input": "2001:0DB8:85a3:0001::1", "expected": "2001:0db8:85a3:0001::/64" },
     { "input": "::1", "expected": "0000:0000:0000:0000::/64" }
-  ]
+  ],
+  "nativeEnvelope": {
+    "keys": {
+      "stg-1": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      "stg-2": "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100"
+    },
+    "kid": "stg-1",
+    "now": 1796320000,
+    "envelope": "ms1.stg-1.AQIDBAUGBwgJCgsM.AVBzgtImiWOL2oHjBIp-dhbsjYdWiIosTfba3CVQB2RnrGGG4w3Z9XPSQ_x_aEdRExvx72CfCu8pzOYNNvFn0Rqsm59nIrIz9GGnCiKZS4RcTA7AIUVHWNSmTHE0U3pfuP_OUXZT2l9I7v9gzwIObPdPhtAiRXfa2xoUR2PitoMJ9azNMFBrXEbPnpHoGEou5_CD8H5r6mFWZeVF-mw86zLBUi5y9ZRxOb-tg51G3X02_Ru9LwwkQKebu7yvLtddP9_4BpDqgBDMBsyCFZuUOu7UbzujkIWQ13eAtKUEyU4j8e6g8Dqw8ImViR_Ppb5rrx8kg3u0laatf78lNxfUAUD3lw",
+    "expectedUid": "de73b050-00b6-4f47-966c-abcd00000011",
+    "expectedPlatform": "ios",
+    "dkPublicKeyRawB64Url": "BJE4Pr8qx0nCitzqm8d4tf8DPaIciG1PjT8etEIbqEudpk_3jUZmZLMQNDonuofOhgvbptqiSUxB3bpHvLFivLI"
+  },
+  "deviceSignatures": {
+    "publicKeyRawB64Url": "BJE4Pr8qx0nCitzqm8d4tf8DPaIciG1PjT8etEIbqEudpk_3jUZmZLMQNDonuofOhgvbptqiSUxB3bpHvLFivLI",
+    "now": 1796320000,
+    "presence": {
+      "method": "POST",
+      "pathAndQuery": "/api/native/v1/account/delete",
+      "body": "{\"d\":\"AbCdEfGhIjKlMnOpQrStUv\",\"confirm\":\"delete-account\"}",
+      "header": "v1.1796320000.XkIlCj1y47AA_sttmKA8JyUKKgLVwr-PZFf3OZW95lDp7Ik68Ezt-QJCGNgfPAoJYU8-8ObVggKA481rPztRWw"
+    },
+    "binding": {
+      "method": "PUT",
+      "pathAndQuery": "/api/native/v1/journey?format=3",
+      "body": "",
+      "header": "v1.1796320000.BCSaKhqCkxWImGxpJXr8EQzVvV79tEUGfrP2ad8q9Mfee49zwIUonOx6FFWx545FGMefutJ_5burbLxaM-Wprg"
+    }
+  }
 }

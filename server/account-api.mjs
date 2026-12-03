@@ -8,6 +8,7 @@ import {
   hmacSha256Hex,
   isConfiguredReviewEmail,
   isValidRequestId,
+  isValidUuid,
   matchesReviewCredentials,
   mintRpcDeletionProof,
   mintStepUpProof,
@@ -23,6 +24,23 @@ import {
   createAuthGuardClient,
   createMythsealOps,
 } from './auth-guard.mjs';
+import {
+  isWriteUpgradeRequired,
+  resolveMinClientPolicy,
+  sanitizeDeviceCode,
+} from './capabilities.mjs';
+import {
+  applyNativeCorsHeaders,
+  checkNativeOrigin,
+  extractNativeEnvelope,
+  handleNativePreflight,
+  isValidP256PublicKeyEncoding,
+  parseNativeSessionKeys,
+  platformFromNativeRequest,
+  sealNativeEnvelope,
+  unsealNativeEnvelope,
+  verifyDeviceSignature,
+} from './native-carrier.mjs';
 
 export { AuthGuard, createMythsealOps };
 
@@ -37,20 +55,58 @@ const ERASURE_LIST_TTL_SECONDS = 10 * 24 * 60 * 60;
 const REFRESH_MARGIN_SECONDS = 5 * 60;
 const TEXT_ENCODER = new TextEncoder();
 
-const ROUTES = new Map([
-  ['/api/v1/health', ['GET']],
-  ['/api/v1/account', ['GET']],
-  ['/api/v1/auth/otp', ['POST']],
-  ['/api/v1/auth/verify', ['POST']],
-  ['/api/v1/auth/logout', ['POST']],
-  ['/api/v1/account/step-up/otp', ['POST']],
-  ['/api/v1/account/step-up/verify', ['POST']],
-  ['/api/v1/account/delete', ['POST']],
-  ['/api/v1/account/delete/status', ['GET']],
-  ['/api/v1/journey', ['GET', 'PUT', 'DELETE']],
-  ['/api/v2/journey', ['GET', 'PUT', 'DELETE']],
-  ['/api/v3/journey', ['GET', 'PUT', 'DELETE']],
+const WEB_ROUTES = new Map([
+  ['/api/v1/health', { action: 'health', methods: ['GET'] }],
+  ['/api/v1/account', { action: 'account', methods: ['GET'] }],
+  ['/api/v1/auth/otp', { action: 'auth-otp', methods: ['POST'] }],
+  ['/api/v1/auth/verify', { action: 'auth-verify', methods: ['POST'] }],
+  ['/api/v1/auth/logout', { action: 'auth-logout', methods: ['POST'] }],
+  ['/api/v1/account/step-up/otp', { action: 'step-up-otp', methods: ['POST'] }],
+  ['/api/v1/account/step-up/verify', { action: 'step-up-verify', methods: ['POST'] }],
+  ['/api/v1/account/delete', { action: 'account-delete', methods: ['POST'] }],
+  ['/api/v1/account/delete/status', { action: 'account-delete-status', methods: ['GET'] }],
+  ['/api/v1/account/sessions', { action: 'sessions-list', methods: ['GET'] }],
+  ['/api/v1/account/sessions/revoke', { action: 'sessions-revoke', methods: ['POST'] }],
+  ['/api/v1/account/export', { action: 'account-export', methods: ['GET'] }],
+  ['/api/v3/shelf', { action: 'shelf-collection', methods: ['GET', 'POST'] }],
+  ['/api/v1/journey', { action: 'journey', methods: ['GET', 'PUT', 'DELETE'], journeyVersion: 1 }],
+  ['/api/v2/journey', { action: 'journey', methods: ['GET', 'PUT', 'DELETE'], journeyVersion: 2 }],
+  ['/api/v3/journey', { action: 'journey', methods: ['GET', 'PUT', 'DELETE'], journeyVersion: 3 }],
 ]);
+
+const NATIVE_ROUTES = new Map([
+  ['/api/native/v1/account', { action: 'account', methods: ['GET'] }],
+  ['/api/native/v1/auth/otp', { action: 'auth-otp', methods: ['POST'] }],
+  ['/api/native/v1/auth/verify', { action: 'auth-verify', methods: ['POST'] }],
+  ['/api/native/v1/auth/logout', { action: 'auth-logout', methods: ['POST'] }],
+  ['/api/native/v1/account/step-up/otp', { action: 'step-up-otp', methods: ['POST'] }],
+  ['/api/native/v1/account/step-up/verify', { action: 'step-up-verify', methods: ['POST'] }],
+  ['/api/native/v1/account/delete', { action: 'account-delete', methods: ['POST'] }],
+  ['/api/native/v1/account/delete/status', { action: 'account-delete-status', methods: ['GET'] }],
+  ['/api/native/v1/account/sessions', { action: 'sessions-list', methods: ['GET'] }],
+  ['/api/native/v1/account/sessions/revoke', { action: 'sessions-revoke', methods: ['POST'] }],
+  ['/api/native/v1/account/export', { action: 'account-export', methods: ['GET'] }],
+  ['/api/native/v1/shelf', { action: 'shelf-collection', methods: ['GET', 'POST'] }],
+  ['/api/native/v1/journey', { action: 'journey', methods: ['GET', 'PUT', 'DELETE'] }],
+]);
+
+const WEB_SHELF_ITEM_RE = /^\/api\/v3\/shelf\/([1-9]\d{0,17})$/;
+const NATIVE_SHELF_ITEM_RE = /^\/api\/native\/v1\/shelf\/([1-9]\d{0,17})$/;
+
+function resolveRoute(path, isNative) {
+  if (isNative) {
+    const direct = NATIVE_ROUTES.get(path);
+    if (direct) return direct;
+    const shelfMatch = NATIVE_SHELF_ITEM_RE.exec(path);
+    if (shelfMatch) return { action: 'shelf-item', methods: ['GET', 'DELETE'], shelfId: Number(shelfMatch[1]) };
+    return null;
+  }
+  const direct = WEB_ROUTES.get(path);
+  if (direct) return direct;
+  const shelfMatch = WEB_SHELF_ITEM_RE.exec(path);
+  if (shelfMatch) return { action: 'shelf-item', methods: ['GET', 'DELETE'], shelfId: Number(shelfMatch[1]) };
+  return null;
+}
 
 class ApiError extends Error {
   constructor(status, code, message) { super(message); Object.assign(this, { status, code }); }
@@ -77,13 +133,27 @@ function configuration(request, env) {
   return { origin: origin.origin, local, prefix: local ? 'mythseal-local-' : '__Host-mythseal-' };
 }
 
-function response(body, status, cookies, { cacheControl = 'no-store, private' } = {}) {
+function buildResponse(body, status, cookies, {
+  cacheControl = 'no-store, private',
+  extraHeaders = {},
+  nativeCorsOrigin = null,
+  nativeSessionHeader = null,
+} = {}) {
   const headers = new Headers({
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': cacheControl,
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
   });
+  for (const [key, value] of Object.entries(extraHeaders)) {
+    if (value !== null && value !== undefined) headers.set(key, value);
+  }
+  if (nativeSessionHeader !== null) {
+    headers.set('X-Mythseal-Session', nativeSessionHeader);
+  }
+  if (nativeCorsOrigin) {
+    applyNativeCorsHeaders(headers, nativeCorsOrigin, { isPreflight: false });
+  }
   for (const cookie of cookies) headers.append('Set-Cookie', cookie);
   return new Response(JSON.stringify(body), { status, headers });
 }
@@ -115,11 +185,17 @@ function deviceCookie(config, token) {
   return makeCookie(config, 'device', token, DEVICE_COOKIE_SECONDS);
 }
 
-async function jsonBody(request, maximum, config) {
-  if (request.headers.get('origin') !== config.origin) failure(403, 'origin_rejected', 'The request origin was rejected.');
-  if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') failure(415, 'json_required', 'Send a JSON request.');
+async function readJsonRequest(request, maximum, config, { isNative = false } = {}) {
+  if (!isNative && request.headers.get('origin') !== config.origin) {
+    failure(403, 'origin_rejected', 'The request origin was rejected.');
+  }
+  if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+    failure(415, 'json_required', 'Send a JSON request.');
+  }
   const length = request.headers.get('content-length');
-  if (length && (!/^\d+$/.test(length) || Number(length) > maximum)) failure(413, 'request_too_large', 'The request is too large.');
+  if (length && (!/^\d+$/.test(length) || Number(length) > maximum)) {
+    failure(413, 'request_too_large', 'The request is too large.');
+  }
   const reader = request.body?.getReader();
   if (!reader) failure(400, 'invalid_request', 'A JSON object is required.');
   const chunks = [];
@@ -133,15 +209,17 @@ async function jsonBody(request, maximum, config) {
       chunks.push(value);
     }
   } finally { reader.releaseLock(); }
+  const rawBytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { rawBytes.set(chunk, offset); offset += chunk.byteLength; }
   let body;
   try {
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-    body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(rawBytes));
   } catch { failure(400, 'invalid_request', 'A valid JSON object is required.'); }
-  if (!body || typeof body !== 'object' || Array.isArray(body)) failure(400, 'invalid_request', 'A JSON object is required.');
-  return body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    failure(400, 'invalid_request', 'A JSON object is required.');
+  }
+  return { body, rawBytes };
 }
 
 async function rateLimit(binding, key) {
@@ -170,7 +248,9 @@ function jwtSessionId(token) {
 }
 
 function safeUser(user) {
-  if (!user || typeof user.id !== 'string' || !validEmail(user.email)) failure(502, 'account_unavailable', 'The account could not be verified.');
+  if (!user || typeof user.id !== 'string' || !validEmail(user.email)) {
+    failure(502, 'account_unavailable', 'The account could not be verified.');
+  }
   return { id: user.id, email: user.email };
 }
 
@@ -209,6 +289,21 @@ async function deliverStepUpMail(env, { to, purpose, code }) {
   failure(503, 'email_unavailable', 'Verification email service is temporarily unavailable.');
 }
 
+async function touchSessionRegistry(supabase, { platform, deviceCode }) {
+  try {
+    const res = await supabase.rpc('mythseal_session_touch', {
+      p_platform: platform,
+      p_device_code: deviceCode,
+    });
+    if (res?.data && res.data.revoked === true) {
+      return { revoked: true };
+    }
+  } catch {
+    // Non-fatal if session registry migration is not active on this environment.
+  }
+  return { revoked: false };
+}
+
 export function createAccountHandler({
   createClient = createSupabaseClient,
   validateSnapshot = validateJourneySnapshot,
@@ -220,26 +315,83 @@ export function createAccountHandler({
     let sessionContext = null;
     let unsubscribe = () => {};
     let responseCacheControl = 'no-store, private';
-    const reply = (body, status) => {
+    let extraHeaders = {};
+    let nativeCorsOrigin = null;
+    let nativeSessionHeader = null;
+
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const pathAndQuery = `${url.pathname}${url.search}`;
+    const isNative = path.startsWith('/api/native/');
+
+    const finalizeAndReply = async (body, status) => {
       const context = sessionContext;
       sessionContext = null;
-      if (context?.verified && context.latest && (context.latest.access_token !== context.access || context.latest.refresh_token !== context.refresh)) {
-        cookies = [...sessionCookies(context.config, context.latest), ...cookies];
+      if (context?.verified && context.latest) {
+        const rotated = context.latest.access_token !== context.access || context.latest.refresh_token !== context.refresh;
+        if (context.isNative) {
+          const needsReseal = rotated || (context.currentKid && context.currentKid !== context.kid);
+          if (needsReseal && context.nativeKeys && context.currentKid) {
+            const { envelope } = await sealNativeEnvelope(context.nativeKeys, context.currentKid, {
+              a: context.latest.access_token,
+              r: context.latest.refresh_token,
+              u: context.userId,
+              p: context.platform,
+              dk: context.dk,
+              bk: context.bk,
+            }, { nowSeconds: context.nowSeconds });
+            nativeSessionHeader = envelope;
+          }
+        } else if (rotated) {
+          cookies = [...sessionCookies(context.config, context.latest), ...cookies];
+        }
       }
-      return response(body, status, cookies, { cacheControl: responseCacheControl });
+      return buildResponse(body, status, isNative ? [] : cookies, {
+        cacheControl: responseCacheControl,
+        extraHeaders,
+        nativeCorsOrigin,
+        nativeSessionHeader: isNative ? nativeSessionHeader : null,
+      });
     };
+
     try {
-      const url = new URL(request.url);
-      const path = url.pathname;
-      const methods = ROUTES.get(path);
-      if (!methods) failure(404, 'not_found', 'This account endpoint does not exist.');
-      if (!methods.includes(request.method)) failure(405, 'method_not_allowed', 'This request method is not supported.');
       const config = configuration(request, env);
+
+      // Phase 5: Handle OPTIONS preflight BEFORE route lookup (§4.3).
+      if (isNative && request.method === 'OPTIONS') {
+        return handleNativePreflight(request, env);
+      }
+
+      if (isNative) {
+        const originCheck = checkNativeOrigin(request, env);
+        if (!originCheck.allowed) {
+          failure(403, 'origin_rejected', 'The request origin was rejected.');
+        }
+        nativeCorsOrigin = originCheck.origin;
+        if (env.NATIVE_ENABLED !== 'true') {
+          failure(503, 'native_unavailable', 'Native account service is temporarily unavailable. Offline play continues.');
+        }
+      }
+
+      const route = resolveRoute(path, isNative);
+      if (!route) failure(404, 'not_found', 'This account endpoint does not exist.');
+      if (!route.methods.includes(request.method)) failure(405, 'method_not_allowed', 'This request method is not supported.');
+
       const nowMs = now();
       const nowSeconds = Math.floor(nowMs / 1000);
       const clientVersionHeader = request.headers.get('mythseal-client');
+      const displayPlatform = isNative
+        ? platformFromNativeRequest(nativeCorsOrigin, clientVersionHeader)
+        : 'web';
+      const deviceCodeFallback = isNative
+        ? (displayPlatform === 'ios' ? 'iphone' : displayPlatform === 'android' ? 'android-device' : 'desktop-app')
+        : 'web-browser';
+      const controlsActive = isNative || Boolean(clientVersionHeader) || env.ACCOUNT_CONTROLS_ENABLED === 'true';
+
       const guard = createAuthGuardClient(env, { timeoutMs: authGuardTimeoutMs });
       const guardBindingPresent = Boolean(env.AUTH_GUARD);
+      const nativeKeys = isNative ? parseNativeSessionKeys(env.NATIVE_SESSION_KEYS) : null;
+      const currentNativeKid = isNative ? (env.NATIVE_SESSION_KID || null) : null;
 
       const client = () => {
         if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) failure(503, 'account_unavailable', 'Account service is not configured.');
@@ -250,20 +402,20 @@ export function createAccountHandler({
       };
 
       // ---- Phase 2: Public health probe (§5.3, §5.4a, §5.5) ----
-      if (path === '/api/v1/health') {
+      if (route.action === 'health') {
         const ipBucket = clientIpBucket(request, config);
         await rateLimit(env.PUBLIC_IP, `public:${ipBucket}`);
         const supabase = client();
         const result = await supabase.rpc('mythseal_health');
         if (!result.error && result.data?.ok === true) {
           responseCacheControl = 'public, max-age=30';
-          return reply({ ok: true }, 200);
+          return await finalizeAndReply({ ok: true }, 200);
         }
-        return reply({ ok: false }, 503);
+        return await finalizeAndReply({ ok: false }, 503);
       }
 
       // ---- Phase 3: Sessionless deletion status check (§4.7, §5.4a) ----
-      if (path === '/api/v1/account/delete/status') {
+      if (route.action === 'account-delete-status') {
         const ipBucket = clientIpBucket(request, config);
         await rateLimit(env.PUBLIC_IP, `public:${ipBucket}`);
         const requestId = url.searchParams.get('d');
@@ -275,19 +427,16 @@ export function createAccountHandler({
         const result = await supabase.rpc('mythseal_deletion_status', { p_request_hash: reqHash });
         if (result.error) failure(503, 'account_unavailable', 'Deletion status could not be checked right now.');
         if (result.data?.completed === true && typeof result.data?.receipt === 'string') {
-          return reply({ state: 'completed', receipt: result.data.receipt }, 200);
+          return await finalizeAndReply({ state: 'completed', receipt: result.data.receipt }, 200);
         }
         if (guardBindingPresent) {
           const intent = await guard.getDeletionIntent(reqHash);
-          if (intent?.open) return reply({ state: 'pending' }, 200);
+          if (intent?.open) return await finalizeAndReply({ state: 'pending' }, 200);
         }
-        return reply({ state: 'unknown' }, 200);
+        return await finalizeAndReply({ state: 'unknown' }, 200);
       }
 
-      const journeyVersion = path === '/api/v3/journey' ? 3 : path === '/api/v2/journey' ? 2 : 1;
       const journeyVersions = [1, ...(env.JOURNEY_V2_ENABLED === 'true' ? [2] : []), ...(env.JOURNEY_V3_ENABLED === 'true' ? [3] : [])];
-      if (journeyVersion > 1 && !journeyVersions.includes(journeyVersion)) failure(426, 'journey_version_unsupported', 'This journey version is not available for cloud backup yet.');
-
       const otpLimiter = env.AUTH_OTP_IP ?? env.AUTH_RATE_LIMIT;
       const verifyLimiter = env.AUTH_VERIFY_IP ?? env.AUTH_RATE_LIMIT;
       const emailEnabled = env.OTP_ENABLED === 'true'
@@ -295,29 +444,105 @@ export function createAccountHandler({
         && typeof verifyLimiter?.limit === 'function'
         && Boolean(env.SUPABASE_URL && env.SUPABASE_PUBLISHABLE_KEY);
 
-      const authenticate = async ({ optional = false, refreshAhead = false } = {}) => {
-        const access = cookieValue(request, `${config.prefix}access`);
-        const refresh = cookieValue(request, `${config.prefix}refresh`);
-        const absent = () => {
+      // ---- Unified two-carrier authenticate() (§4.1, §4.3, §4.5) ----
+      const authenticate = async ({ optional = false, refreshAhead = false, rawBodyBytes = new Uint8Array(0) } = {}) => {
+        let access = null;
+        let refresh = null;
+        let nativeMeta = null;
+
+        const clearCarrierAndExit = ({ emitClear = true } = {}) => {
           sessionContext = null;
-          cookies = sessionCookies(config);
+          if (isNative) {
+            if (emitClear) nativeSessionHeader = 'cleared';
+          } else {
+            cookies = sessionCookies(config);
+          }
           if (optional) return null;
           failure(401, 'sign_in_required', 'Please sign in to access your cloud journey.');
         };
-        if (!access || !refresh) {
-          if (!access && !refresh && optional) return null;
-          return absent();
+
+        if (isNative) {
+          // Native routes NEVER inspect Cookie header (§4.1).
+          const rawEnvelope = extractNativeEnvelope(request);
+          if (!rawEnvelope) {
+            if (optional) return null;
+            failure(401, 'sign_in_required', 'Please sign in to access your cloud journey.');
+          }
+          const unsealed = await unsealNativeEnvelope(nativeKeys, rawEnvelope, { nowSeconds });
+          if (!unsealed.valid) {
+            return clearCarrierAndExit({ emitClear: true });
+          }
+          access = unsealed.payload.a;
+          refresh = unsealed.payload.r;
+          nativeMeta = {
+            rawEnvelope,
+            kid: unsealed.kid,
+            userId: unsealed.payload.u,
+            platform: unsealed.payload.p,
+            dk: unsealed.payload.dk ?? null,
+            bk: unsealed.payload.bk ?? null,
+          };
+
+          // Refresh binding (§4.3): when access JWT is expired (or refreshing ahead) and bk is bound,
+          // require a valid X-Mythseal-Binding signature within 60s before touching refresh token.
+          const payload = decodeJwtPayload(access);
+          const willRefresh = Boolean(payload?.exp && payload.exp <= nowSeconds)
+            || (refreshAhead && jwtExpiringWithin(access, REFRESH_MARGIN_SECONDS, nowSeconds));
+          if (willRefresh && nativeMeta.bk) {
+            const bindingCheck = await verifyDeviceSignature(
+              nativeMeta.bk,
+              request.headers.get('x-mythseal-binding'),
+              {
+                kind: 'binding',
+                method: request.method,
+                pathAndQuery,
+                bodyBytes: rawBodyBytes,
+                envelope: rawEnvelope,
+                nowSeconds,
+              },
+            );
+            if (!bindingCheck.valid) {
+              failure(401, 'sign_in_required', 'Device binding signature is required to refresh this session.');
+            }
+          }
+        } else {
+          // Web routes NEVER inspect Authorization header (§4.1).
+          access = cookieValue(request, `${config.prefix}access`);
+          refresh = cookieValue(request, `${config.prefix}refresh`);
+          if (!access || !refresh) {
+            if (!access && !refresh && optional) return null;
+            return clearCarrierAndExit();
+          }
         }
+
         const supabase = client();
-        const context = sessionContext = { config, access, refresh, latest: null, verified: false };
+        const context = sessionContext = {
+          isNative,
+          config,
+          access,
+          refresh,
+          latest: null,
+          verified: false,
+          nowSeconds,
+          ...(isNative ? {
+            nativeKeys,
+            currentKid: currentNativeKid,
+            kid: nativeMeta.kid,
+            userId: nativeMeta.userId,
+            platform: nativeMeta.platform,
+            dk: nativeMeta.dk,
+            bk: nativeMeta.bk,
+          } : {}),
+        };
         const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
           // Capture only. Calling SDK methods from this callback can deadlock.
           if (session) context.latest = session;
         });
         unsubscribe = () => listener.subscription.unsubscribe();
+
         const restored = await supabase.auth.setSession({ access_token: access, refresh_token: refresh });
         if (restored.error) {
-          if (invalidSession(restored.error)) return absent();
+          if (invalidSession(restored.error)) return clearCarrierAndExit({ emitClear: true });
           failure(503, 'account_unavailable', 'Your account could not be checked. Please retry.');
         }
         if (
@@ -328,7 +553,7 @@ export function createAccountHandler({
         ) {
           const refreshed = await supabase.auth.refreshSession({ refresh_token: refresh });
           if (refreshed.error) {
-            if (invalidSession(refreshed.error)) return absent();
+            if (invalidSession(refreshed.error)) return clearCarrierAndExit({ emitClear: true });
             failure(503, 'account_unavailable', 'Your account session could not be refreshed. Please retry.');
           }
           if (refreshed.data?.session) {
@@ -337,73 +562,171 @@ export function createAccountHandler({
         }
         const verified = await supabase.auth.getUser();
         if (verified.error) {
-          if (invalidSession(verified.error)) return absent();
+          if (invalidSession(verified.error)) return clearCarrierAndExit({ emitClear: true });
           failure(503, 'account_unavailable', 'Your account could not be checked. Please retry.');
         }
         const rawUser = verified.data?.user;
         const user = safeUser(rawUser);
-        if (!restored.data?.session && !context.latest) failure(503, 'account_unavailable', 'Your account session could not be refreshed.');
+        if (isNative && nativeMeta.userId !== user.id) {
+          return clearCarrierAndExit({ emitClear: true });
+        }
+        if (!restored.data?.session && !context.latest) {
+          failure(503, 'account_unavailable', 'Your account session could not be refreshed.');
+        }
         context.latest ??= restored.data.session;
         context.verified = true;
+
+        // On token rotation, touch session registry (if active) and honor §4.6 fallback revocation.
+        const rotated = context.latest.access_token !== access || context.latest.refresh_token !== refresh;
+        if (rotated && controlsActive && env.SESSION_REGISTRY_ENABLED === 'true') {
+          const touch = await touchSessionRegistry(supabase, {
+            platform: isNative ? nativeMeta.platform : 'web',
+            deviceCode: deviceCodeFallback,
+          });
+          if (touch.revoked) {
+            await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+            return clearCarrierAndExit({ emitClear: true });
+          }
+        }
+
         return {
           supabase,
           user,
+          rawUser,
           createdAt: typeof rawUser?.created_at === 'string' ? rawUser.created_at : null,
+          lastSignInAt: typeof rawUser?.last_sign_in_at === 'string' ? rawUser.last_sign_in_at : null,
           sessionId: jwtSessionId(context.latest?.access_token ?? access),
+          platform: isNative ? nativeMeta.platform : 'web',
+          dk: isNative ? nativeMeta.dk : null,
+          bk: isNative ? nativeMeta.bk : null,
+          rawEnvelope: isNative ? nativeMeta.rawEnvelope : null,
         };
       };
 
-      if (path === '/api/v1/account') {
-        const account = await authenticate({ optional: true, refreshAhead: Boolean(clientVersionHeader) });
-        return reply({ authenticated: Boolean(account), user: account?.user ?? null, emailEnabled, journeyVersions }, 200);
+      // ---- GET account ----
+      if (route.action === 'account') {
+        const account = await authenticate({ optional: true, refreshAhead: isNative || Boolean(clientVersionHeader) });
+        const payload = {
+          authenticated: Boolean(account),
+          user: account?.user ?? null,
+          emailEnabled,
+          journeyVersions,
+          ...(isNative || Boolean(clientVersionHeader) ? { minClient: resolveMinClientPolicy(env) } : {}),
+        };
+        return await finalizeAndReply(payload, 200);
       }
 
-      if (path === '/api/v1/auth/logout') {
-        await jsonBody(request, AUTH_BODY_LIMIT, config);
-        const hadStepUp = Boolean(cookieValue(request, `${config.prefix}stepup`));
-        const clearCookies = () => [
+      // ---- POST auth/logout (Phase 4 scoped sign-out: this | others | all) ----
+      if (route.action === 'auth-logout') {
+        const { body, rawBytes } = await readJsonRequest(request, AUTH_BODY_LIMIT, config, { isNative });
+        const requestedScope = body.scope === undefined ? 'this' : body.scope;
+        if (!['this', 'others', 'all'].includes(requestedScope)) {
+          failure(400, 'invalid_request', 'Invalid sign-out scope.');
+        }
+        const supabaseScope = requestedScope === 'all' ? 'global' : requestedScope === 'others' ? 'others' : 'local';
+
+        if (requestedScope === 'others') {
+          const account = await authenticate({ optional: false, rawBodyBytes: rawBytes });
+          const result = await account.supabase.auth.signOut({ scope: 'others' });
+          if (result.error && !invalidSession(result.error)) {
+            failure(503, 'sign_out_incomplete', 'Other sessions could not be signed out right now.');
+          }
+          return await finalizeAndReply({ signedOut: 'others' }, 200);
+        }
+
+        const hadStepUp = !isNative && Boolean(cookieValue(request, `${config.prefix}stepup`));
+        const clearWebCookies = () => [
           ...sessionCookies(config),
           ...(hadStepUp ? [stepUpCookie(config, null)] : []),
         ];
         try {
-          const account = await authenticate({ optional: true });
+          const account = await authenticate({ optional: true, rawBodyBytes: rawBytes });
           if (account) {
-            const result = await account.supabase.auth.signOut({ scope: 'local' });
-            if (result.error && !invalidSession(result.error)) failure(503, 'sign_out_incomplete', 'This browser was signed out; remote session revocation could not be confirmed.');
+            const result = await account.supabase.auth.signOut({ scope: supabaseScope });
+            if (result.error && !invalidSession(result.error)) {
+              failure(503, 'sign_out_incomplete', 'This device was signed out; remote session revocation could not be confirmed.');
+            }
           }
         } catch (error) {
           sessionContext = null;
-          cookies = clearCookies();
-          if (error instanceof ApiError && error.status === 401) return reply({ authenticated: false }, 200);
-          return reply({ error: { code: 'sign_out_incomplete', message: 'This browser was signed out; remote session revocation could not be confirmed.' } }, 503);
+          if (isNative) nativeSessionHeader = 'cleared';
+          else cookies = clearWebCookies();
+          if (error instanceof ApiError && error.status === 401) return await finalizeAndReply({ authenticated: false }, 200);
+          return await finalizeAndReply({ error: { code: 'sign_out_incomplete', message: 'This device was signed out; remote session revocation could not be confirmed.' } }, 503);
         }
         sessionContext = null;
-        cookies = clearCookies();
-        return reply({ authenticated: false }, 200);
+        if (isNative) nativeSessionHeader = 'cleared';
+        else cookies = clearWebCookies();
+        return await finalizeAndReply({ authenticated: false }, 200);
       }
 
-      if (path === '/api/v1/auth/otp' || path === '/api/v1/auth/verify') {
-        const body = await jsonBody(request, AUTH_BODY_LIMIT, config);
+      // ---- POST auth/otp & auth/verify (Web + Native + AuthGuard + OD9(b)) ----
+      if (route.action === 'auth-otp' || route.action === 'auth-verify') {
+        const { body, rawBytes } = await readJsonRequest(request, AUTH_BODY_LIMIT, config, { isNative });
         if (!emailEnabled) failure(503, 'email_unavailable', 'Email sign-in is being prepared. Your local journey is still available.');
         const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : body.email;
         if (!validEmail(email)) failure(400, 'invalid_email', 'Enter a valid email address.');
         const ipBucket = clientIpBucket(request, config);
-        const isOtp = path.endsWith('/otp');
+        const isOtp = route.action === 'auth-otp';
         await rateLimit(isOtp ? otpLimiter : verifyLimiter, `auth:${ipBucket}`);
 
-        // OD9(b) fixed App Review sign-in path: restricted strictly to REVIEW_EMAIL
-        // with constant-time HMAC verification and Worker secrets only.
-        if (isConfiguredReviewEmail(env, email)) {
-          if (isOtp) {
-            return reply({ sent: true }, 200);
+        const finishVerifiedSession = async ({ user, session, verifiedBk = null, dk = null, deviceCode = deviceCodeFallback }) => {
+          if (controlsActive && env.SESSION_REGISTRY_ENABLED === 'true') {
+            const supabase = client();
+            await supabase.auth.setSession({ access_token: session.access_token, refresh_token: session.refresh_token }).catch(() => {});
+            await touchSessionRegistry(supabase, { platform: displayPlatform, deviceCode });
           }
+
+          let stepUpObj = null;
+          if (env.STEPUP_KEY) {
+            const { proof, claim } = await mintStepUpProof(env.STEPUP_KEY, {
+              uid: user.id,
+              sid: jwtSessionId(session.access_token),
+              purpose: 'recent-sign-in',
+              method: 'recent_sign_in',
+              platform: displayPlatform,
+              nowSeconds,
+            });
+            stepUpObj = { purpose: 'recent-sign-in', exp: claim.exp, proof };
+          }
+
+          if (isNative) {
+            if (!currentNativeKid || !nativeKeys?.has(currentNativeKid)) {
+              failure(503, 'native_unavailable', 'Native session sealing is not configured.');
+            }
+            const { envelope } = await sealNativeEnvelope(nativeKeys, currentNativeKid, {
+              a: session.access_token,
+              r: session.refresh_token,
+              u: user.id,
+              p: displayPlatform,
+              dk,
+              bk: verifiedBk,
+            }, { nowSeconds });
+            nativeSessionHeader = envelope;
+            return await finalizeAndReply({
+              authenticated: true,
+              user,
+              emailEnabled,
+              journeyVersions,
+              minClient: resolveMinClientPolicy(env),
+              ...(stepUpObj ? { stepUp: stepUpObj } : {}),
+            }, 200);
+          }
+
+          const outCookies = [...sessionCookies(config, session)];
+          if (stepUpObj) outCookies.push(stepUpCookie(config, stepUpObj.proof));
+          cookies = outCookies;
+          return await finalizeAndReply({ authenticated: true, user, emailEnabled, journeyVersions }, 200);
+        };
+
+        // OD9(b) fixed App Review sign-in path: restricted strictly to REVIEW_EMAIL.
+        if (isConfiguredReviewEmail(env, email)) {
+          if (isOtp) return await finalizeAndReply({ sent: true }, 200);
           if (typeof body.token !== 'string' || !/^\d{6}$/.test(body.token)) {
             failure(400, 'invalid_code', 'Enter the six-digit email code.');
           }
           const matched = await matchesReviewCredentials(env, email, body.token);
-          if (!matched) {
-            failure(400, 'invalid_code', 'That code is invalid or expired. Request another code.');
-          }
+          if (!matched) failure(400, 'invalid_code', 'That code is invalid or expired. Request another code.');
           const supabase = client();
           const result = await supabase.auth.signInWithPassword({ email, password: env.REVIEW_PASSWORD });
           if (result.error) {
@@ -412,30 +735,45 @@ export function createAccountHandler({
           }
           const user = safeUser(result.data?.user);
           if (!result.data?.session) failure(502, 'account_unavailable', 'The sign-in session could not be created.');
-          if (guard.isConfigured()) {
-            await guard.recordAlert('review_sign_in').catch(() => {});
-          }
-          const outCookies = [...sessionCookies(config, result.data.session)];
-          if (env.STEPUP_KEY) {
-            const { proof } = await mintStepUpProof(env.STEPUP_KEY, {
-              uid: user.id,
-              sid: jwtSessionId(result.data.session.access_token),
-              purpose: 'recent-sign-in',
-              method: 'recent_sign_in',
-              platform: 'web',
-              nowSeconds,
-            });
-            outCookies.push(stepUpCookie(config, proof));
-          }
-          cookies = outCookies;
-          return reply({ authenticated: true, user, emailEnabled, journeyVersions }, 200);
+          if (guard.isConfigured()) await guard.recordAlert('review_sign_in').catch(() => {});
+          const dk = isNative && isValidP256PublicKeyEncoding(body.dk) ? body.dk : null;
+          const bk = isNative && isValidP256PublicKeyEncoding(body.bk) ? body.bk : null;
+          return await finishVerifiedSession({
+            user,
+            session: result.data.session,
+            verifiedBk: bk,
+            dk,
+            deviceCode: sanitizeDeviceCode(body.deviceCode, deviceCodeFallback),
+          });
         }
 
-        const existingDeviceToken = cookieValue(request, `${config.prefix}device`);
+        // Derive known-device bucket key: web uses HttpOnly device cookie; native requires
+        // a valid ECDSA P-256 X-Mythseal-Binding signature against body.bk (never bare key!).
+        const existingWebDeviceToken = !isNative ? cookieValue(request, `${config.prefix}device`) : null;
         let deviceKey = null;
+        let verifiedNativeBk = null;
+        if (isNative && typeof body.bk === 'string' && isValidP256PublicKeyEncoding(body.bk)) {
+          const sigHeader = request.headers.get('x-mythseal-binding');
+          if (sigHeader) {
+            const sigCheck = await verifyDeviceSignature(body.bk, sigHeader, {
+              kind: 'binding',
+              method: request.method,
+              pathAndQuery,
+              bodyBytes: rawBytes,
+              envelope: null,
+              nowSeconds,
+            });
+            if (sigCheck.valid) verifiedNativeBk = body.bk;
+          }
+        }
+
         if (guardBindingPresent) {
           if (!env.EMAIL_HMAC_KEY) throw new AuthGuardUnavailableError();
-          deviceKey = existingDeviceToken ? await hmacSha256Hex(env.EMAIL_HMAC_KEY, existingDeviceToken) : null;
+          if (isNative) {
+            deviceKey = verifiedNativeBk ? await hmacSha256Hex(env.EMAIL_HMAC_KEY, verifiedNativeBk) : null;
+          } else {
+            deviceKey = existingWebDeviceToken ? await hmacSha256Hex(env.EMAIL_HMAC_KEY, existingWebDeviceToken) : null;
+          }
         }
 
         const supabase = client();
@@ -455,10 +793,12 @@ export function createAccountHandler({
             if (result.error.status === 429) failure(429, 'rate_limited', 'Please wait before requesting another code.');
             failure(503, 'email_unavailable', 'The sign-in email could not be requested. Please retry later.');
           }
-          return reply({ sent: true }, 200);
+          return await finalizeAndReply({ sent: true }, 200);
         }
 
-        if (typeof body.token !== 'string' || !/^\d{6}$/.test(body.token)) failure(400, 'invalid_code', 'Enter the six-digit email code.');
+        if (typeof body.token !== 'string' || !/^\d{6}$/.test(body.token)) {
+          failure(400, 'invalid_code', 'Enter the six-digit email code.');
+        }
         if (guardBindingPresent) {
           const check = await guard.checkAddressVerify(email, deviceKey);
           if (!check.allowed) {
@@ -483,35 +823,43 @@ export function createAccountHandler({
         const user = safeUser(result.data?.user);
         if (!result.data?.session) failure(502, 'account_unavailable', 'The sign-in session could not be created.');
 
-        const outCookies = [...sessionCookies(config, result.data.session)];
-        if (env.STEPUP_KEY) {
-          const { proof } = await mintStepUpProof(env.STEPUP_KEY, {
-            uid: user.id,
-            sid: jwtSessionId(result.data.session.access_token),
-            purpose: 'recent-sign-in',
-            method: 'recent_sign_in',
-            platform: 'web',
-            nowSeconds,
-          });
-          outCookies.push(stepUpCookie(config, proof));
-        }
+        const dk = isNative && isValidP256PublicKeyEncoding(body.dk) ? body.dk : null;
+        // On verify, native client submits dk & bk to seal into the new envelope;
+        // record bk as known device in AuthGuard only if it proved possession or after verify.
+        const envelopeBk = isNative && isValidP256PublicKeyEncoding(body.bk) ? body.bk : null;
+        let newWebDeviceCookie = null;
         if (guardBindingPresent) {
-          const finalDeviceToken = existingDeviceToken || randomBase64Url(24);
-          const finalDeviceKey = existingDeviceToken ? deviceKey : await hmacSha256Hex(env.EMAIL_HMAC_KEY, finalDeviceToken);
-          await guard.recordAddressVerifySuccess(email, finalDeviceKey);
-          outCookies.push(deviceCookie(config, finalDeviceToken));
+          if (isNative) {
+            const nativeDeviceKey = envelopeBk ? await hmacSha256Hex(env.EMAIL_HMAC_KEY, envelopeBk) : null;
+            await guard.recordAddressVerifySuccess(email, nativeDeviceKey);
+          } else {
+            const finalDeviceToken = existingWebDeviceToken || randomBase64Url(24);
+            const finalDeviceKey = existingWebDeviceToken ? deviceKey : await hmacSha256Hex(env.EMAIL_HMAC_KEY, finalDeviceToken);
+            await guard.recordAddressVerifySuccess(email, finalDeviceKey);
+            newWebDeviceCookie = deviceCookie(config, finalDeviceToken);
+          }
         }
-        cookies = outCookies;
-        return reply({ authenticated: true, user, emailEnabled, journeyVersions }, 200);
+
+        const replyResponse = await finishVerifiedSession({
+          user,
+          session: result.data.session,
+          verifiedBk: envelopeBk,
+          dk,
+          deviceCode: sanitizeDeviceCode(body.deviceCode, deviceCodeFallback),
+        });
+        if (newWebDeviceCookie) {
+          replyResponse.headers.append('Set-Cookie', newWebDeviceCookie);
+        }
+        return replyResponse;
       }
 
       // ---- Phase 3: Worker-issued step-up codes & verification (§4.7, §5.4a) ----
-      if (path === '/api/v1/account/step-up/otp') {
-        const body = await jsonBody(request, AUTH_BODY_LIMIT, config);
+      if (route.action === 'step-up-otp') {
+        const { body, rawBytes } = await readJsonRequest(request, AUTH_BODY_LIMIT, config, { isNative });
         if (!REQUESTABLE_STEP_UP_PURPOSES.includes(body.purpose)) {
           failure(400, 'invalid_request', 'A valid step-up purpose is required.');
         }
-        const account = await authenticate();
+        const account = await authenticate({ rawBodyBytes: rawBytes });
         await rateLimit(env.ACCOUNT_SENSITIVE, `sensitive:${account.user.id}`);
         if (!guard.isConfigured()) throw new AuthGuardUnavailableError();
         if (!env.STEPUP_KEY || !env.MAILER) failure(503, 'email_unavailable', 'Verification email service is temporarily unavailable.');
@@ -528,18 +876,18 @@ export function createAccountHandler({
           failure(503, 'email_unavailable', 'Confirmation emails are temporarily unavailable. Please retry later.');
         }
         await deliverStepUpMail(env, { to: account.user.email, purpose: body.purpose, code });
-        return reply({ sent: true, retryAfter: issued.retryAfter ?? 60 }, 200);
+        return await finalizeAndReply({ sent: true, retryAfter: issued.retryAfter ?? 60 }, 200);
       }
 
-      if (path === '/api/v1/account/step-up/verify') {
-        const body = await jsonBody(request, AUTH_BODY_LIMIT, config);
+      if (route.action === 'step-up-verify') {
+        const { body, rawBytes } = await readJsonRequest(request, AUTH_BODY_LIMIT, config, { isNative });
         if (!REQUESTABLE_STEP_UP_PURPOSES.includes(body.purpose)) {
           failure(400, 'invalid_request', 'A valid step-up purpose is required.');
         }
         if (typeof body.code !== 'string' || !/^\d{6}$/.test(body.code)) {
           failure(400, 'invalid_code', 'Enter the six-digit confirmation code.');
         }
-        const account = await authenticate();
+        const account = await authenticate({ rawBodyBytes: rawBytes });
         await rateLimit(env.ACCOUNT_SENSITIVE, `sensitive:${account.user.id}`);
         if (!guard.isConfigured()) throw new AuthGuardUnavailableError();
         if (!env.STEPUP_KEY) failure(503, 'account_unavailable', 'Account confirmation is temporarily unavailable.');
@@ -554,43 +902,73 @@ export function createAccountHandler({
           sid: account.sessionId,
           purpose: body.purpose,
           method: 'email_code',
-          platform: 'web',
+          platform: account.platform,
           nowSeconds,
         });
+        if (isNative) {
+          return await finalizeAndReply({ stepUp: { purpose: body.purpose, exp: claim.exp }, proof }, 200);
+        }
         cookies = [...cookies, stepUpCookie(config, proof)];
-        return reply({ stepUp: { purpose: body.purpose, exp: claim.exp } }, 200);
+        return await finalizeAndReply({ stepUp: { purpose: body.purpose, exp: claim.exp } }, 200);
       }
 
-      // ---- Phase 3: Proof-verified account deletion (§4.7, §5.3, §5.4a, §5.5a) ----
-      if (path === '/api/v1/account/delete') {
-        const body = await jsonBody(request, AUTH_BODY_LIMIT, config);
+      // ---- Phase 3 & 5: Proof-verified account deletion (Web step-up + Native presence/step-up) ----
+      if (route.action === 'account-delete') {
+        const { body, rawBytes } = await readJsonRequest(request, AUTH_BODY_LIMIT, config, { isNative });
         if (body.confirm !== 'delete-account' || !isValidRequestId(body.d)) {
           failure(400, 'invalid_request', 'A valid deletion confirmation and request identifier are required.');
         }
-        const account = await authenticate();
+        const account = await authenticate({ rawBodyBytes: rawBytes });
         await rateLimit(env.ACCOUNT_SENSITIVE, `sensitive:${account.user.id}`);
         if (!guard.isConfigured()) throw new AuthGuardUnavailableError();
-        if (!env.STEPUP_KEY || !env.RPC_PROOF_KEY) {
+        if (!env.RPC_PROOF_KEY) {
           failure(503, 'deletion_unavailable', 'Account deletion is temporarily unavailable. Please retry later.');
         }
 
-        const rawStepUp = cookieValue(request, `${config.prefix}stepup`);
-        const checkedStepUp = await verifyStepUpProof(env.STEPUP_KEY, rawStepUp, {
-          uid: account.user.id,
-          sid: account.sessionId,
-          requiredPurpose: 'delete',
-          nowSeconds,
-        });
-        if (!checkedStepUp.valid) {
-          failure(403, 'step_up_required', 'Please confirm your identity before deleting your account.');
+        // Verify either native Secure Enclave presence (dk) OR step-up proof (cookie on web, header on native).
+        let verifiedMethod = null;
+        if (isNative && account.dk && request.headers.get('x-mythseal-presence')) {
+          const presence = await verifyDeviceSignature(
+            account.dk,
+            request.headers.get('x-mythseal-presence'),
+            {
+              kind: 'presence',
+              method: request.method,
+              pathAndQuery,
+              bodyBytes: rawBytes,
+              envelope: account.rawEnvelope,
+              nowSeconds,
+            },
+          );
+          if (presence.valid) {
+            verifiedMethod = 'device_presence';
+          }
+        }
+        if (!verifiedMethod) {
+          if (!env.STEPUP_KEY) {
+            failure(503, 'deletion_unavailable', 'Account deletion is temporarily unavailable. Please retry later.');
+          }
+          const rawStepUp = isNative
+            ? request.headers.get('x-mythseal-step-up')
+            : cookieValue(request, `${config.prefix}stepup`);
+          const checkedStepUp = await verifyStepUpProof(env.STEPUP_KEY, rawStepUp, {
+            uid: account.user.id,
+            sid: account.sessionId,
+            requiredPurpose: 'delete',
+            nowSeconds,
+          });
+          if (!checkedStepUp.valid) {
+            failure(403, 'step_up_required', 'Please confirm your identity before deleting your account.');
+          }
+          verifiedMethod = checkedStepUp.claim.method;
         }
 
         const reqHash = await sha256Hex(body.d);
         const intent = await guard.openDeletionIntent({
           uid: account.user.id,
           reqHash,
-          platform: 'web',
-          method: checkedStepUp.claim.method,
+          platform: account.platform,
+          method: verifiedMethod,
         });
         if (!intent.ok) {
           failure(intent.status || 409, intent.code || 'deletion_pending', 'Account deletion is already in progress.');
@@ -599,8 +977,8 @@ export function createAccountHandler({
         const { proof: rpcProof } = await mintRpcDeletionProof(env.RPC_PROOF_KEY, {
           uid: account.user.id,
           reqHash,
-          method: checkedStepUp.claim.method,
-          platform: 'web',
+          method: verifiedMethod,
+          platform: account.platform,
           nowSeconds,
         });
 
@@ -616,7 +994,7 @@ export function createAccountHandler({
           failure(503, 'deletion_unavailable', 'Account deletion could not be completed. Please retry with the same request.');
         }
 
-        // Write sha256(uid) to ERASURE_LIST KV (10-day TTL) BEFORE closing the intent (§5.5a).
+        // Write sha256(uid) to ERASURE_LIST KV (10-day TTL) BEFORE closing intent (§5.5a).
         let erasureRecorded = true;
         if (typeof env.ERASURE_LIST?.put === 'function') {
           try {
@@ -632,30 +1010,212 @@ export function createAccountHandler({
         }
 
         sessionContext = null;
-        cookies = [...sessionCookies(config), stepUpCookie(config, null)];
-        return reply({ deleted: true, receipt: result.data.receipt }, 200);
+        if (isNative) nativeSessionHeader = 'cleared';
+        else cookies = [...sessionCookies(config), stepUpCookie(config, null)];
+        return await finalizeAndReply({ deleted: true, receipt: result.data.receipt }, 200);
       }
 
-      // ---- Cloud Journey Backup / Restore / Tombstone ----
+      // ---- Phase 4: Sessions list & revoke (§5.4a) ----
+      if (route.action === 'sessions-list') {
+        const account = await authenticate();
+        const res = await account.supabase.rpc('mythseal_session_list');
+        if (res.error) {
+          if (res.error.code === '42501') failure(401, 'sign_in_required', 'Please sign in again.');
+          failure(503, 'account_unavailable', 'Sessions could not be loaded right now.');
+        }
+        const sessions = Array.isArray(res.data?.sessions) ? res.data.sessions : [];
+        return await finalizeAndReply({ sessions }, 200);
+      }
+
+      if (route.action === 'sessions-revoke') {
+        const { body, rawBytes } = await readJsonRequest(request, AUTH_BODY_LIMIT, config, { isNative });
+        if (!isValidUuid(body.sessionId)) {
+          failure(400, 'invalid_request', 'A valid session identifier is required.');
+        }
+        const account = await authenticate({ rawBodyBytes: rawBytes });
+        await rateLimit(env.ACCOUNT_SENSITIVE, `sensitive:${account.user.id}`);
+        const res = await account.supabase.rpc('mythseal_session_revoke', { p_session_id: body.sessionId });
+        if (res.error) {
+          if (res.error.code === 'PT404') failure(404, 'not_found', 'Session not found.');
+          if (res.error.code === '42501') failure(401, 'sign_in_required', 'Please sign in again.');
+          failure(503, 'account_unavailable', 'The session could not be revoked right now.');
+        }
+        return await finalizeAndReply({
+          revoked: Boolean(res.data?.revoked),
+          pending: Boolean(res.data?.pending),
+        }, 200);
+      }
+
+      // ---- Phase 4: Account data export (§5.3, §5.4a) ----
+      if (route.action === 'account-export') {
+        const account = await authenticate();
+        await rateLimit(env.ACCOUNT_SENSITIVE, `sensitive:${account.user.id}`);
+        const [v1Res, v3Res, shelfRes, sessionsRes] = await Promise.all([
+          account.supabase.rpc('mythseal_backup_read', {}),
+          journeyVersions.includes(3) ? account.supabase.rpc('mythseal_backup_v3_read', {}) : Promise.resolve({ data: null, error: null }),
+          account.supabase.rpc('mythseal_shelf_list', {}),
+          account.supabase.rpc('mythseal_session_list', {}),
+        ]);
+        if (v1Res.error || v3Res.error || shelfRes.error || sessionsRes.error) {
+          failure(503, 'account_unavailable', 'Your account export could not be assembled right now.');
+        }
+        const exportedAt = new Date(nowMs).toISOString();
+        const ymd = exportedAt.slice(0, 10).replace(/-/g, '');
+        extraHeaders = {
+          'Content-Disposition': `attachment; filename="mythseal-account-${ymd}.json"`,
+        };
+        return await finalizeAndReply({
+          format: 'mythseal.account-export',
+          version: 1,
+          exportedAt,
+          account: {
+            id: account.user.id,
+            email: account.user.email,
+            createdAt: account.createdAt,
+            lastSignInAt: account.lastSignInAt,
+          },
+          journeys: {
+            1: v1Res.data ?? null,
+            3: v3Res.data ?? null,
+          },
+          shelf: Array.isArray(shelfRes.data?.items) ? shelfRes.data.items : [],
+          sessions: Array.isArray(sessionsRes.data?.sessions) ? sessionsRes.data.sessions : [],
+        }, 200);
+      }
+
+      // ---- Phase 4: Journey Shelf (v3/shelf on web, shelf on native) ----
+      if (route.action === 'shelf-collection') {
+        if (request.method === 'GET') {
+          const account = await authenticate();
+          const res = await account.supabase.rpc('mythseal_shelf_list');
+          if (res.error) failure(503, 'cloud_unavailable', 'Your journey shelf is temporarily unavailable.');
+          return await finalizeAndReply({
+            items: Array.isArray(res.data?.items) ? res.data.items : [],
+            used: Number(res.data?.used ?? 0),
+            max: Number(res.data?.max ?? 8388608),
+          }, 200);
+        }
+        // POST shelf
+        if (isWriteUpgradeRequired(clientVersionHeader, env, displayPlatform)) {
+          failure(426, 'client_upgrade_required', 'Please update the game to back up or shelve journeys.');
+        }
+        const { body, rawBytes } = await readJsonRequest(request, BACKUP_CURRENT_BODY_LIMIT, config, { isNative });
+        if (env.CAP_OFF_BACKUP_WRITES === 'true' || env.CAP_OFF_SHELF_WRITES === 'true') {
+          failure(503, 'cloud_unavailable', 'Cloud shelf writes are temporarily paused.');
+        }
+        if (![1, 3].includes(body.format) || !isValidUuid(body.clientKey) || !['chooser', 'first_sign_in'].includes(body.reason)) {
+          failure(400, 'invalid_request', 'A valid shelf format, clientKey, and reason are required.');
+        }
+        const account = await authenticate({ rawBodyBytes: rawBytes });
+        await rateLimit(env.BACKUP_RATE_LIMIT, `backup:${account.user.id}`);
+        let validated;
+        try { validated = validateSnapshot(body.snapshot, { version: body.format }); }
+        catch { failure(400, 'invalid_snapshot', 'The journey snapshot is invalid or too large.'); }
+
+        const res = await account.supabase.rpc('mythseal_shelf_put', {
+          p_format: body.format,
+          p_snapshot: validated,
+          p_client_key: body.clientKey,
+          p_reason: body.reason,
+        });
+        if (res.error) {
+          if (res.error.code === 'MS409') failure(409, 'shelf_full', 'Your journey shelf is full. Restore or discard a shelved copy first.');
+          if (res.error.code === '22023') failure(400, 'invalid_snapshot', 'The journey snapshot is invalid or too large.');
+          if (res.error.code === '42501') failure(401, 'sign_in_required', 'Please sign in again.');
+          failure(503, 'cloud_unavailable', 'Your journey shelf is temporarily unavailable.');
+        }
+        return await finalizeAndReply({ id: res.data.id, expiresAt: res.data.expiresAt }, 200);
+      }
+
+      if (route.action === 'shelf-item') {
+        if (request.method === 'GET') {
+          const account = await authenticate();
+          const res = await account.supabase.rpc('mythseal_shelf_get', { p_id: route.shelfId });
+          if (res.error) {
+            if (res.error.code === 'PT404') failure(404, 'not_found', 'Shelved journey not found.');
+            failure(503, 'cloud_unavailable', 'Your journey shelf is temporarily unavailable.');
+          }
+          return await finalizeAndReply(res.data, 200);
+        }
+        // DELETE shelf/:id
+        if (isWriteUpgradeRequired(clientVersionHeader, env, displayPlatform)) {
+          failure(426, 'client_upgrade_required', 'Please update the game to modify shelved journeys.');
+        }
+        const { rawBytes } = request.headers.get('content-type')
+          ? await readJsonRequest(request, AUTH_BODY_LIMIT, config, { isNative })
+          : { rawBytes: new Uint8Array(0) };
+        if (!isNative && request.headers.get('origin') !== config.origin) {
+          failure(403, 'origin_rejected', 'The request origin was rejected.');
+        }
+        if (env.CAP_OFF_BACKUP_WRITES === 'true' || env.CAP_OFF_SHELF_WRITES === 'true') {
+          failure(503, 'cloud_unavailable', 'Cloud shelf writes are temporarily paused.');
+        }
+        const account = await authenticate({ rawBodyBytes: rawBytes });
+        await rateLimit(env.BACKUP_RATE_LIMIT, `backup:${account.user.id}`);
+        const res = await account.supabase.rpc('mythseal_shelf_delete', { p_id: route.shelfId });
+        if (res.error) {
+          if (res.error.code === 'PT404') failure(404, 'not_found', 'Shelved journey not found.');
+          failure(503, 'cloud_unavailable', 'Your journey shelf is temporarily unavailable.');
+        }
+        return await finalizeAndReply({ deleted: true }, 200);
+      }
+
+      // ---- Cloud Journey Backup / Restore / Tombstone (Web v1/v2/v3 + Native ?format=1|3) ----
+      let journeyVersion = route.journeyVersion;
+      if (isNative) {
+        const formatParam = url.searchParams.get('format');
+        if (formatParam === '1') journeyVersion = 1;
+        else if (formatParam === '3') journeyVersion = 3;
+        else failure(400, 'invalid_request', 'Specify format=1 or format=3.');
+        if (request.method !== 'GET' && journeyVersion !== 3) {
+          failure(400, 'invalid_request', 'Native journey writes require format=3.');
+        }
+      }
+      if (journeyVersion > 1 && !journeyVersions.includes(journeyVersion)) {
+        failure(426, 'journey_version_unsupported', 'This journey version is not available for cloud backup yet.');
+      }
+
       let body;
+      let rawBytes = new Uint8Array(0);
       if (request.method !== 'GET') {
-        body = await jsonBody(request, request.method === 'PUT' ? (journeyVersion > 1 ? BACKUP_CURRENT_BODY_LIMIT : BACKUP_BODY_LIMIT) : AUTH_BODY_LIMIT, config);
-        if (!Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0 || body.expectedRevision >= Number.MAX_SAFE_INTEGER) failure(400, 'invalid_revision', 'A valid cloud revision is required.');
+        if (isWriteUpgradeRequired(clientVersionHeader, env, displayPlatform)) {
+          failure(426, 'client_upgrade_required', 'Please update the game to back up your journey. Reads and restores remain available.');
+        }
+        const parsed = await readJsonRequest(
+          request,
+          request.method === 'PUT' ? (journeyVersion > 1 ? BACKUP_CURRENT_BODY_LIMIT : BACKUP_BODY_LIMIT) : AUTH_BODY_LIMIT,
+          config,
+          { isNative },
+        );
+        body = parsed.body;
+        rawBytes = parsed.rawBytes;
+        if (!Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0 || body.expectedRevision >= Number.MAX_SAFE_INTEGER) {
+          failure(400, 'invalid_revision', 'A valid cloud revision is required.');
+        }
         if (env.CAP_OFF_BACKUP_WRITES === 'true') {
           failure(503, 'cloud_unavailable', 'Cloud backup writes are temporarily paused. Your local journey and restores are unaffected.');
         }
-        // Refresh margin (§4.5): for clients announcing Mythseal-Client, ask for a
-        // fresh access token before mutating so a slow upload cannot lose a rotated pair.
+        // Refresh margin (§4.5): for clients announcing Mythseal-Client (both web and native),
+        // request a refresh before writing so a slow upload cannot lose a rotated token pair.
         if (clientVersionHeader) {
-          const accessCookie = cookieValue(request, `${config.prefix}access`);
-          if (accessCookie && jwtExpiringWithin(accessCookie, REFRESH_MARGIN_SECONDS, nowSeconds)) {
+          let accessForMargin = null;
+          if (isNative) {
+            const rawEnv = extractNativeEnvelope(request);
+            if (rawEnv) {
+              const peek = await unsealNativeEnvelope(nativeKeys, rawEnv, { nowSeconds });
+              if (peek.valid) accessForMargin = peek.payload.a;
+            }
+          } else {
+            accessForMargin = cookieValue(request, `${config.prefix}access`);
+          }
+          if (accessForMargin && jwtExpiringWithin(accessForMargin, REFRESH_MARGIN_SECONDS, nowSeconds)) {
             failure(401, 'session_refresh_required', 'Refresh the session before retrying this backup write.');
           }
         }
       }
-      const account = await authenticate();
-      // This is a stale-tab guard, never an ownership selector. The verified
-      // Supabase session remains the sole source of the database identity.
+
+      const account = await authenticate({ rawBodyBytes: rawBytes });
+      // Stale-tab / stale-session guard, never an ownership selector.
       if (request.headers.get('x-mythseal-account') !== account.user.id) {
         failure(401, 'account_changed', 'The account changed in another tab. Sign in again before changing your journey.');
       }
@@ -669,12 +1229,31 @@ export function createAccountHandler({
             }
           }
         }
-        try { body.snapshot = validateSnapshot(body.snapshot, { version: journeyVersion }); } catch { failure(400, 'invalid_snapshot', 'The journey snapshot is invalid or too large.'); }
+        try { body.snapshot = validateSnapshot(body.snapshot, { version: journeyVersion }); }
+        catch { failure(400, 'invalid_snapshot', 'The journey snapshot is invalid or too large.'); }
       }
+
       const operation = { GET: 'read', PUT: 'write', DELETE: 'delete' }[request.method];
-      const parameters = request.method === 'PUT' ? { p_expected_revision: body.expectedRevision, p_snapshot: body.snapshot } : request.method === 'DELETE' ? { p_expected_revision: body.expectedRevision } : {};
-      const result = await account.supabase.rpc(`mythseal_backup_${journeyVersion > 1 ? `v${journeyVersion}_` : ''}${operation}`, parameters);
+      const useWriterReplace = request.method === 'PUT' && journeyVersion === 3 && controlsActive;
+      const rpcName = useWriterReplace
+        ? 'mythseal_backup_v3_replace'
+        : `mythseal_backup_${journeyVersion > 1 ? `v${journeyVersion}_` : ''}${operation}`;
+      const parameters = useWriterReplace
+        ? {
+            p_expected_revision: body.expectedRevision,
+            p_snapshot: body.snapshot,
+            p_writer_platform: account.platform,
+            p_writer_code: sanitizeDeviceCode(body.deviceCode, deviceCodeFallback),
+          }
+        : request.method === 'PUT'
+          ? { p_expected_revision: body.expectedRevision, p_snapshot: body.snapshot }
+          : request.method === 'DELETE'
+            ? { p_expected_revision: body.expectedRevision }
+            : {};
+
+      const result = await account.supabase.rpc(rpcName, parameters);
       if (result.error) {
+        if (result.error.code === 'MS409') failure(409, 'shelf_full', 'Your journey shelf is full. Restore or discard a shelved copy first.');
         if (result.error.code === 'PT409' || result.error.code === '40001') failure(409, 'revision_conflict', 'Your cloud journey changed. Load its current version before saving again.');
         if (result.error.code === '22023') failure(400, 'invalid_snapshot', 'The journey snapshot is invalid or too large.');
         if (result.error.code === '42501') failure(401, 'sign_in_required', 'Please sign in again.');
@@ -682,20 +1261,39 @@ export function createAccountHandler({
       }
       const backup = result.data;
       if (backup !== null) {
-        if (!backup || !Number.isSafeInteger(backup.revision) || backup.revision < 1 || typeof backup.updatedAt !== 'string') failure(502, 'cloud_unavailable', 'The cloud journey response was invalid.');
-        if (backup.snapshot !== null) {
-          try { validateSnapshot(backup.snapshot, { version: journeyVersion }); } catch { failure(502, 'cloud_unavailable', 'The cloud journey response was invalid.'); }
+        if (!backup || !Number.isSafeInteger(backup.revision) || backup.revision < 1 || typeof backup.updatedAt !== 'string') {
+          failure(502, 'cloud_unavailable', 'The cloud journey response was invalid.');
         }
-      } else if (request.method !== 'GET') failure(502, 'cloud_unavailable', 'The cloud change could not be confirmed.');
+        if (backup.snapshot !== null) {
+          try { validateSnapshot(backup.snapshot, { version: journeyVersion }); }
+          catch { failure(502, 'cloud_unavailable', 'The cloud journey response was invalid.'); }
+        }
+      } else if (request.method !== 'GET') {
+        failure(502, 'cloud_unavailable', 'The cloud change could not be confirmed.');
+      }
       if (request.method === 'PUT' && backup.snapshot === null) failure(502, 'cloud_unavailable', 'The cloud save could not be confirmed.');
       if (request.method === 'DELETE' && backup.snapshot !== null) failure(502, 'cloud_unavailable', 'The cloud deletion could not be confirmed.');
-      return reply({ backup: backup?.snapshot === null ? null : backup, revision: backup?.revision ?? 0 }, 200);
+
+      // Phase 4 format-skew check (§5.4): include formatsWithData on GET journey for Phase 4+ / native clients.
+      let formatsWithData = undefined;
+      if (request.method === 'GET' && controlsActive) {
+        const fmtRes = await account.supabase.rpc('mythseal_backup_formats', {});
+        if (!fmtRes.error && Array.isArray(fmtRes.data)) {
+          formatsWithData = fmtRes.data;
+        }
+      }
+
+      return await finalizeAndReply({
+        backup: backup?.snapshot === null ? null : backup,
+        revision: backup?.revision ?? 0,
+        ...(formatsWithData !== undefined ? { formatsWithData } : {}),
+      }, 200);
     } catch (error) {
       if (error instanceof AuthGuardUnavailableError) {
-        return reply({ error: { code: 'guard_unavailable', message: 'The request could not be processed right now. Please retry later.' } }, 503);
+        return await finalizeAndReply({ error: { code: 'guard_unavailable', message: 'The request could not be processed right now. Please retry later.' } }, 503);
       }
       const problem = error instanceof ApiError ? error : new ApiError(503, 'account_unavailable', 'The account service is temporarily unavailable.');
-      return reply({ error: { code: problem.code, message: problem.message } }, problem.status);
+      return await finalizeAndReply({ error: { code: problem.code, message: problem.message } }, problem.status);
     } finally {
       unsubscribe();
     }
