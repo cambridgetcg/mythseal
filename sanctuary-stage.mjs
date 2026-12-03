@@ -296,9 +296,27 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
       clearPlaymat();
       return false;
     }
+    // Seamlessly upgrade raw transparent cultural-materials overlay canvases (e.g. from app.mjs)
+    // to opaque full-palette composed tiles + WebGL2 palette uniforms so every craft renders richly.
+    const activeMatKey = doc.documentElement?.dataset?.playmat;
+    let uploadSource = source;
+    let effectiveTile = tile;
+    if (activeMatKey && PLAYMAT_CATALOG[activeMatKey]) {
+      const mat = PLAYMAT_CATALOG[activeMatKey];
+      const rawOverlay = renderMaterialCanvas(mat.material, { size: source.width || 384, document: doc });
+      if (rawOverlay && source === rawOverlay) {
+        backdrop.setPlaymatPalette?.({
+          ...resolvePlaymatShaderPalette(mat.key),
+          instant: reducedMotion(),
+        });
+        uploadSource = composePlaymatTile(mat.key, { size: source.width || 384, document: doc }) || source;
+        effectiveTile = 1.55;
+        mix = null;
+      }
+    }
     playmatMixOverride = Number.isFinite(mix) ? clamp(mix, 0, 0.85) : null;
     const effectiveMix = playmatMixOverride ?? resolvePlaymatBlend({ screen: lastScreen, fury: lastFury });
-    const ok = Boolean(backdrop.setPlaymatTexture?.(source, { mix: effectiveMix, tile }));
+    const ok = Boolean(backdrop.setPlaymatTexture?.(uploadSource, { mix: effectiveMix, tile: effectiveTile }));
     hasPlaymat = ok;
     if (reducedMotion()) backdrop.render(0.016);
     else ensureLoop();
@@ -339,6 +357,27 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
   }
 
   function selectCosmetic(patch) {
+    // When app.mjs native #experience-playmat/#experience-sleeve selects exist, drive them as single source of truth.
+    const matSel = patch.playmat ? doc.getElementById?.('experience-playmat') : null;
+    if (matSel) {
+      const opt = [...matSel.options].find(o => o.value === patch.playmat);
+      if (opt && !opt.disabled) {
+        matSel.value = patch.playmat;
+        matSel.dispatchEvent(new win.Event('change', { bubbles: true }));
+        return loadCosmeticLoadout(win.localStorage ?? null);
+      }
+      return loadCosmeticLoadout(win.localStorage ?? null);
+    }
+    const slSel = patch.sleeve ? doc.getElementById?.('experience-sleeve') : null;
+    if (slSel) {
+      const opt = [...slSel.options].find(o => o.value === patch.sleeve);
+      if (opt && !opt.disabled) {
+        slSel.value = patch.sleeve;
+        slSel.dispatchEvent(new win.Event('change', { bubbles: true }));
+        return loadCosmeticLoadout(win.localStorage ?? null);
+      }
+      return loadCosmeticLoadout(win.localStorage ?? null);
+    }
     const store = win.localStorage ?? null;
     const current = loadCosmeticLoadout(store);
     const next = saveCosmeticLoadout({ ...current, ...patch }, store);
@@ -416,6 +455,10 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     activeNote.className = 'craft-picker-meta';
     head.append(title, activeNote);
 
+    const matSel = settingsModal.querySelector('#experience-playmat');
+    const slSel = settingsModal.querySelector('#experience-sleeve');
+    const isOptLocked = (sel, val) => Boolean(sel && [...sel.options].find(o => o.value === val)?.disabled);
+
     const matLabel = doc.createElement('div');
     matLabel.className = 'craft-section-label';
     matLabel.textContent = '弈席古法（即時切換桌面材質與朱砂印章）';
@@ -425,13 +468,15 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     matRow.setAttribute('aria-label', '切換弈席古法');
     for (const key of PLAYMAT_ORDER) {
       const mat = PLAYMAT_CATALOG[key];
+      const locked = isOptLocked(matSel, mat.key);
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = 'craft-swatch-btn';
       btn.dataset.craftPlaymat = mat.key;
+      btn.disabled = locked;
       btn.setAttribute('aria-pressed', String(mat.key === loadout.playmat));
-      btn.title = mat.fullName;
-      btn.innerHTML = `<i class="craft-swatch-dot" style="--sw:${mat.css.swatch};--sw2:${mat.css.swatchSecondary}"></i><span class="craft-swatch-copy"><b>${mat.name}</b><small>${mat.craftLabel}</small></span><em class="craft-chop-tag" aria-hidden="true">${mat.chopGlyph}</em>`;
+      btn.title = locked ? `${mat.fullName}（未解鎖）` : mat.fullName;
+      btn.innerHTML = `<i class="craft-swatch-dot" style="--sw:${mat.css.swatch};--sw2:${mat.css.swatchSecondary}"></i><span class="craft-swatch-copy"><b>${mat.name}</b><small>${locked ? '試煉／後章解鎖' : mat.craftLabel}</small></span><em class="craft-chop-tag" aria-hidden="true">${mat.chopGlyph}</em>`;
       btn.addEventListener('click', () => selectCosmetic({ playmat: mat.key }));
       matRow.append(btn);
     }
@@ -445,13 +490,15 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     sleeveRow.setAttribute('aria-label', '切換卡背紋飾');
     for (const key of CARD_SLEEVE_ORDER) {
       const sl = CARD_SLEEVE_CATALOG[key];
+      const locked = isOptLocked(slSel, sl.key);
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = 'craft-swatch-btn is-sleeve';
       btn.dataset.craftSleeve = sl.key;
+      btn.disabled = locked;
       btn.setAttribute('aria-pressed', String(sl.key === loadout.sleeve));
-      btn.title = sl.fullName;
-      btn.innerHTML = `<i class="craft-swatch-dot" style="--sw:${sl.borderColor};--sw2:${sl.baseColor}"></i><span>${sl.name}</span>`;
+      btn.title = locked ? `${sl.fullName}（未解鎖）` : sl.fullName;
+      btn.innerHTML = `<i class="craft-swatch-dot" style="--sw:${sl.borderColor};--sw2:${sl.baseColor}"></i><span>${sl.name}${locked ? ' · 鎖' : ''}</span>`;
       btn.addEventListener('click', () => selectCosmetic({ sleeve: sl.key }));
       sleeveRow.append(btn);
     }
