@@ -225,6 +225,10 @@ async function run() {
     assert.equal(wantWins[0].value.feeBurned, 10);
     assert.equal(wantWins[0].value.sellerNetCoins, 190);
 
+    // Advance virtual clock beyond the 72h symmetric wash window so Section 3's random winner
+    // (uAndroid vs uSteam filling uIos's Want Order) never contaminates Section 4's uIos -> uAndroid opening leg.
+    clockMs += 73 * 3600 * 1000;
+
     // -------------------------------------------------------------------------
     // 4. 24h RE-LIST COOLDOWN + SYMMETRIC 72h RECIPROCAL WASH-TRADE SQL EXCLUSION
     // -------------------------------------------------------------------------
