@@ -11,6 +11,9 @@
       "enabled": false
     }
   },
+  "ios": {
+    "loggingBehavior": "none"
+  },
   "android": {
     "resolveServiceWorkerRequests": false
   }
