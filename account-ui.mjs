@@ -6,6 +6,28 @@ const disabled = condition => condition ? ' disabled' : '';
 const seal = '<svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M24 3 43 14v20L24 45 5 34V14Z" fill="currentColor" fill-opacity=".1"/><path d="m24 9.5 12.5 7.2v14.6L24 38.5 11.5 31.3V16.7Z" stroke-opacity=".55"/><path d="M17.5 19.5h13M17.5 28.5h13M24 15.5v17"/><path d="M24 20.5 27.5 24 24 27.5 20.5 24Z" fill="currentColor" fill-opacity=".28"/></svg>';
 const authSteps = step => `<div class="account-auth-steps" aria-hidden="true"><span class="${step === 1 ? 'is-active' : 'is-done'}"><b>1</b> 輸入電郵</span><i></i><span class="${step === 2 ? 'is-active' : ''}"><b>2</b> 六位驗證碼</span></div>`;
 
+const DEVICE_LABELS = {
+  iphone: 'iPhone',
+  ipad: 'iPad',
+  'safari-mac': 'Mac · Safari',
+  'chrome-mac': 'Mac · Chrome',
+  'web-browser': '網頁瀏覽器',
+  'android-device': 'Android 裝置',
+  'desktop-app': '桌面版',
+};
+const PLATFORM_LABELS = { web: '網頁', ios: 'iOS', android: 'Android', desktop: '桌面' };
+const SHELF_REASON_LABELS = { replaced: '跨裝置取代保留', chooser: '選擇時保留', first_sign_in: '首次登入保留' };
+
+function deviceLabel(code, platform) {
+  return DEVICE_LABELS[code] || PLATFORM_LABELS[platform] || '舊版裝置';
+}
+
+function bytesLabel(bytes) {
+  if (!Number.isFinite(bytes)) return '—';
+  if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MiB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
+}
+
 function localSummary(profile) {
   return { cards: profile?.instances?.length || 0, coins: profile?.coins || 0, dust: profile?.dust || 0, xp: profile?.xp || 0, decks: profile?.deckSlots?.length || 0, played: profile?.stats?.played || 0, won: profile?.stats?.won || 0 };
 }
@@ -18,10 +40,37 @@ function updatedLabel(value) {
   return new Intl.DateTimeFormat('zh-Hant', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
 }
 
+function deleteAccountConfirmationMarkup(state) {
+  const stepUpForm = state.stepUpRequired
+    ? `<div class="account-stepup"><p>請先以電郵確認碼驗證是你本人。</p>${state.stepUpCodeSent
+      ? `<form data-account-form="step-up"><label for="account-stepup-code">六位確認碼</label><input id="account-stepup-code" name="stepUpCode" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" placeholder="六位數字" value="${safe(state.stepUpDraft)}" required${disabled(state.busy)}><button type="submit" class="account-action gold"${disabled(state.busy)}>${state.busy === 'step-up-verify' ? '驗證中…' : '驗證確認碼'}</button></form>`
+      : ''}<button type="button" class="account-text-button" data-action="account-stepup-otp"${disabled(state.busy)}>${state.busy === 'step-up-otp' ? '寄送中…' : state.stepUpCodeSent ? '重新寄送確認碼' : '寄送電郵確認碼'}</button></div>`
+    : '';
+  return `<section class="account-confirmation" role="alertdialog" aria-labelledby="account-confirm-heading" aria-describedby="account-confirm-copy"><h3 id="account-confirm-heading">永久刪除萬象契帳戶？</h3><p id="account-confirm-copy">此操作會立即刪除你的帳戶、所有雲端備份及 30 日暫存架紀錄。雲端服務商的加密備份將於 7 日內自然過期。此裝置上的旅程不會受影響；建議先下載帳戶資料留底。</p><label class="account-checkbox"><input type="checkbox" data-action="account-toggle-erase-local"${state.eraseLocalOnDelete ? ' checked' : ''}${disabled(state.busy)}> 同時清除此裝置上的本機旅程（預設不勾選）</label>${stepUpForm}<div class="account-actions"><button type="button" class="account-action" data-action="account-export"${disabled(state.busy)}>先下載帳戶資料</button><button type="button" class="account-action danger" data-action="account-delete-account"${disabled(state.busy)}>${state.busy === 'delete-account' ? '刪除中…' : '確認永久刪除帳戶'}</button><button type="button" class="account-action" data-action="account-cancel-confirmation"${disabled(state.busy)}>保留帳戶</button></div>${state.pendingDeletionId ? `<button type="button" class="account-text-button" data-action="account-poll-deletion"${disabled(state.busy)}>查詢刪除狀態</button>` : ''}</section>`;
+}
+
 function confirmationMarkup(state) {
   if (!state.confirmation) return '';
+  if (state.confirmation.action === 'delete-account') return deleteAccountConfirmationMarkup(state);
   const restore = state.confirmation.action === 'restore';
   return `<section class="account-confirmation" role="alertdialog" aria-labelledby="account-confirm-heading" aria-describedby="account-confirm-copy"><h3 id="account-confirm-heading">${restore ? '將此裝置恢復至雲端旅程？' : '刪除這份雲端備份？'}</h3><p id="account-confirm-copy">${restore ? '此裝置目前的進度會被取代。恢復前會先保留一份回復副本，請確認上方兩份旅程的內容。' : '雲端的這份旅程將被刪除。此裝置的卡牌與進度會保留，之後仍可重新備份。'}</p><div class="account-actions"><button type="button" class="account-action ${restore ? 'gold' : 'danger'}" data-action="account-${restore ? 'restore' : 'delete'}"${disabled(state.busy)}>${state.busy ? '處理中…' : restore ? '確認恢復旅程' : '確認刪除備份'}</button><button type="button" class="account-action" data-action="account-cancel-confirmation"${disabled(state.busy)}>保留現狀</button></div></section>`;
+}
+
+function sessionsMarkup(state) {
+  if (!Array.isArray(state.sessions)) return '';
+  if (state.sessions.length === 0) return '<p class="account-fine-print">目前沒有其他裝置登入紀錄。</p>';
+  return `<div class="account-subpanel"><h3>已登入裝置</h3><ul class="account-list">${state.sessions.map(s => `<li><span><strong>${safe(deviceLabel(s.device, s.platform))}</strong>${s.current ? '（此裝置）' : ''} · 最後使用 ${safe(updatedLabel(s.lastSeenAt))}</span>${s.current ? '' : `<button type="button" class="account-text-button danger" data-action="account-revoke-session" data-id="${safe(s.id)}"${disabled(state.busy)}>登出此裝置</button>`}</li>`).join('')}</ul></div>`;
+}
+
+function shelfMarkup(state, pending) {
+  if (!Array.isArray(state.shelf)) return '';
+  const meter = `<p class="account-fine-print">30 日暫存架容量：${bytesLabel(state.shelfUsed)} / ${bytesLabel(state.shelfMax)}</p>`;
+  if (state.shelf.length === 0) return `<div class="account-subpanel"><h3>30 日暫存架</h3>${meter}<p class="account-fine-print">暫存架目前為空。跨裝置取代備份時，舊副本會自動保留 30 日。</p></div>`;
+  return `<div class="account-subpanel"><h3>30 日暫存架</h3>${meter}<ul class="account-list">${state.shelf.map(item => `<li><span><strong>v${safe(item.format)} · ${safe(SHELF_REASON_LABELS[item.reason] || '暫存副本')}</strong>（${bytesLabel(item.bytes)} · 保留至 ${safe(updatedLabel(item.expiresAt))}）</span><span><button type="button" class="account-text-button" data-action="account-shelf-restore" data-id="${safe(item.id)}"${disabled(state.busy || pending || state.newerFormat)}>恢復</button> <button type="button" class="account-text-button danger" data-action="account-shelf-delete" data-id="${safe(item.id)}"${disabled(state.busy || state.upgradeRequired)}>丟棄</button></span></li>`).join('')}</ul></div>`;
+}
+
+function controlsMarkup(state, pending) {
+  return `<div class="account-controls"><div class="account-actions"><button type="button" class="account-text-button" data-action="account-load-sessions"${disabled(state.busy)}>裝置與登入紀錄</button><button type="button" class="account-text-button" data-action="account-load-shelf"${disabled(state.busy)}>30 日暫存架</button><button type="button" class="account-text-button" data-action="account-export"${disabled(state.busy)}>下載帳戶資料</button><button type="button" class="account-text-button" data-action="account-logout-others"${disabled(state.busy)}>登出其他裝置</button><button type="button" class="account-text-button danger" data-action="account-confirm-delete-account"${disabled(state.busy)}>刪除帳戶</button></div>${sessionsMarkup(state)}${shelfMarkup(state, pending)}</div>`;
 }
 
 function authMarkup(state) {
@@ -30,16 +79,31 @@ function authMarkup(state) {
   }
   if (!state.emailEnabled) return '<div class="account-welcome"><span class="account-cloud-symbol" aria-hidden="true">◇</span><h2>登入暫未開放</h2><p>旅程閣準備好後，你便可在這裡備份收藏與修為。現在仍可自在遊歷。</p></div>';
   if (state.codeSent) return `<div class="account-auth"><div class="eyebrow">A LETTER TO YOUR JOURNEY</div>${authSteps(2)}<h2>以一封信，續上旅程。</h2><p>六位數字驗證碼已寄往<br><strong>${safe(state.emailDraft)}</strong></p><form data-account-form="verify"><label for="account-token">電郵驗證碼</label><input id="account-token" name="token" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" placeholder="六位數字" value="${safe(state.tokenDraft)}" required${disabled(state.busy)}><button type="submit" class="primary"${disabled(state.busy)}>${state.busy === 'verify-code' ? '驗證中…' : '登入旅程閣'}</button></form><button type="button" class="account-text-button" data-action="account-change-email"${disabled(state.busy)}>更換電郵或重新取得驗證碼</button></div>`;
-  return `<div class="account-auth"><div class="eyebrow">KEEP YOUR JOURNEY CLOSE</div>${authSteps(1)}<h2>收藏相逢，留住修為。</h2><p>用電郵登入，將這段旅程留一份雲端備份。<br>毋須設定密碼。</p><form data-account-form="email"><label for="account-email">電郵地址</label><input id="account-email" name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" placeholder="you@example.com" value="${safe(state.emailDraft)}" required${disabled(state.busy)}><button type="submit" class="primary"${disabled(state.busy)}>${state.busy === 'request-code' ? '寄送中…' : '取得登入驗證碼'}</button></form><p class="account-fine-print">登入不會自動上傳、合併或取代任何旅程。</p></div>`;
+  const receiptNote = state.deletedReceipt ? `<p class="account-message">帳戶已永久刪除（收據編號：${safe(state.deletedReceipt)}）。你仍可繼續以訪客身分遊玩。</p>` : '';
+  const pendingPoll = state.pendingDeletionId ? `<p class="account-message">尚有待確認的帳戶刪除要求。<button type="button" class="account-text-button" data-action="account-poll-deletion"${disabled(state.busy)}>查詢刪除狀態</button></p>` : '';
+  return `<div class="account-auth">${receiptNote}${pendingPoll}<div class="eyebrow">KEEP YOUR JOURNEY CLOSE</div>${authSteps(1)}<h2>收藏相逢，留住修為。</h2><p>用電郵登入，將這段旅程留一份雲端備份。<br>毋須設定密碼。</p><form data-account-form="email"><label for="account-email">電郵地址</label><input id="account-email" name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" placeholder="you@example.com" value="${safe(state.emailDraft)}" required${disabled(state.busy)}><button type="submit" class="primary"${disabled(state.busy)}>${state.busy === 'request-code' ? '寄送中…' : '取得登入驗證碼'}</button></form><p class="account-fine-print">登入不會自動上傳、合併或取代任何旅程。</p></div>`;
 }
 
 function cloudMarkup(state, profile) {
   if (!state.account) return authMarkup(state);
   const pending = Boolean(profile?.pending || profile?.expansion?.fireMountain?.run);
   const cloudDisabled = Boolean(state.busy || !state.cloudLoaded || state.conflict);
-  const writable = state.journeyVersion === SNAPSHOT_VERSION, legacy = state.backup && state.backup.snapshot.version !== SNAPSHOT_VERSION;
-  const compatibility = !writable ? '<p class="account-message">新版旅程的雲端備份尚未開放。此裝置照常保存；請使用「匯出旅程備份」保留副本。舊版雲端旅程仍可讀取及恢復。</p>' : legacy ? '<p class="account-message">這是保留的舊版旅程。你可以恢復它；備份此裝置會另存新版旅程，保留舊版副本。</p>' : '';
-  return `<div class="account-card-heading"><div><span class="account-kicker">雲端旅程</span><h2>封存在此的相逢</h2></div><span class="account-pill">${state.backup ? '已有備份' : state.cloudLoaded ? '尚未備份' : '待讀取'}</span></div>${compatibility}${state.backup ? `${statsMarkup(snapshotSummary(state.backup.snapshot))}<p class="account-save-time">備份於 <time datetime="${safe(state.backup.updatedAt)}">${safe(updatedLabel(state.backup.updatedAt))}</time></p>` : `<div class="account-empty"><span aria-hidden="true">◇</span><h3>${state.cloudLoaded ? writable ? '第一頁，等你寫下。' : '尚無舊版雲端旅程。' : '正在尋找你的旅程。'}</h3><p>${state.cloudLoaded ? writable ? '選擇「備份此裝置」，便可保存目前的卡牌、牌組與修為。' : '請先匯出此裝置的旅程備份，保留目前的卡牌與修為。' : '重新讀取後，再選擇要保留的旅程。'}</p></div>`}<div class="account-actions"><button type="button" class="account-action gold" data-action="account-upload"${disabled(cloudDisabled || pending || !writable)}>${state.busy === 'upload' ? '備份中…' : '備份此裝置'}</button><button type="button" class="account-action" data-action="account-confirm-restore"${disabled(cloudDisabled || pending || !state.backup)}>恢復雲端旅程</button><button type="button" class="account-text-button" data-action="account-refresh"${disabled(state.busy)}>重新讀取</button></div>${state.backup ? `<p class="account-fine-print">${legacy ? '舊版副本會繼續保留。' : '再次備份會取代這裡的雲端旅程。'}${state.localChanged ? '此裝置與雲端的內容有所不同。' : '兩份旅程目前一致。'}</p><button type="button" class="account-text-button danger" data-action="account-confirm-delete"${disabled(cloudDisabled || !writable || legacy)}>刪除雲端備份</button>` : ''}${confirmationMarkup(state)}`;
+  const writable = state.journeyVersion === SNAPSHOT_VERSION && !state.newerFormat && !state.upgradeRequired;
+  const restorable = !state.newerFormat;
+  const legacy = state.backup && state.backup.snapshot.version !== SNAPSHOT_VERSION;
+  const compatibility = state.newerFormat
+    ? '<p class="account-message is-conflict">雲端有較新版本的旅程備份，請先更新遊戲。目前版本已暫停備份與恢復。</p>'
+    : state.upgradeRequired
+      ? '<p class="account-message is-conflict">請更新遊戲至最新版本才可備份。你仍可讀取及恢復雲端旅程。</p>'
+      : !writable
+        ? '<p class="account-message">新版旅程的雲端備份尚未開放。此裝置照常保存；請使用「匯出旅程備份」保留副本。舊版雲端旅程仍可讀取及恢復。</p>'
+        : legacy
+          ? '<p class="account-message">這是保留的舊版旅程。你可以恢復它；備份此裝置會另存新版旅程，保留舊版副本。</p>'
+          : '';
+  const writerNote = state.backup?.writerCode || state.backup?.writerPlatform
+    ? ` · 來源：${safe(deviceLabel(state.backup.writerCode, state.backup.writerPlatform))}`
+    : '';
+  return `<div class="account-card-heading"><div><span class="account-kicker">雲端旅程</span><h2>封存在此的相逢</h2></div><span class="account-pill">${state.backup ? '已有備份' : state.cloudLoaded ? '尚未備份' : '待讀取'}</span></div>${compatibility}${state.backup ? `${statsMarkup(snapshotSummary(state.backup.snapshot))}<p class="account-save-time">備份於 <time datetime="${safe(state.backup.updatedAt)}">${safe(updatedLabel(state.backup.updatedAt))}</time>${writerNote}</p>` : `<div class="account-empty"><span aria-hidden="true">◇</span><h3>${state.cloudLoaded ? writable ? '第一頁，等你寫下。' : '尚無舊版雲端旅程。' : '正在尋找你的旅程。'}</h3><p>${state.cloudLoaded ? writable ? '選擇「備份此裝置」，便可保存目前的卡牌、牌組與修為。' : '請先匯出此裝置的旅程備份，保留目前的卡牌與修為。' : '重新讀取後，再選擇要保留的旅程。'}</p></div>`}<div class="account-actions"><button type="button" class="account-action gold" data-action="account-upload"${disabled(cloudDisabled || pending || !writable)}>${state.busy === 'upload' ? '備份中…' : '備份此裝置'}</button><button type="button" class="account-action" data-action="account-confirm-restore"${disabled(cloudDisabled || pending || !state.backup || !restorable)}>恢復雲端旅程</button><button type="button" class="account-text-button" data-action="account-refresh"${disabled(state.busy)}>重新讀取</button></div>${state.backup ? `<p class="account-fine-print">${legacy ? '舊版副本會繼續保留。' : '再次備份會取代這裡的雲端旅程。'}${state.localChanged ? '此裝置與雲端的內容有所不同。' : '兩份旅程目前一致。'}</p><button type="button" class="account-text-button danger" data-action="account-confirm-delete"${disabled(cloudDisabled || !writable || legacy)}>刪除雲端備份</button>` : ''}${confirmationMarkup(state)}${controlsMarkup(state, pending)}`;
 }
 
 export function accountButtonMarkup(state) {

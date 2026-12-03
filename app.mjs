@@ -229,6 +229,7 @@ const createAccountController = options => NATIVE_SHELL ? createOfflineAccount()
 const account = createAccountController({
   getLocalProfile: loadProfile,
   restoreLocalProfile: restoreCloudJourney,
+  eraseLocalProfile: eraseLocalJourney,
   onChange: () => {
     if (screen === 'account') render();
     else {
@@ -352,6 +353,28 @@ function recoveryMarkup() {
   const saved = read(RECOVERY_KEY, null);
   if (!saved?.snapshot) return '';
   return `<aside class="account-recovery"><p>上次恢復前的本機旅程已保留。你可以下載副本，或復原到當時進度。</p><button class="text-button" data-action="export-recovery">下載本機回復備份 ↗</button><button class="text-button" data-action="restore-recovery">復原上次本機旅程 →</button></aside>`;
+}
+function eraseLocalJourney() {
+  const apply = () => {
+    for (const key of [PROFILE_KEY, BATTLE_KEY, RECOVERY_KEY, 'shanhai.profile.v4', 'shanhai.profile.v3', 'shanhai.profile.v2', 'shanhai.battle.v4', 'shanhai.battle.v3', 'shanhai.battle.v2', 'shanhai.deck.v1', 'shanhai.stats.v1']) {
+      localStorage.removeItem(key);
+    }
+    invalidateProfileViews();
+    packStage?.destroy(); packStage = null;
+    packOpening?.destroy(); packOpening = null;
+    const fresh = loadProfile();
+    profileStore.save(fresh);
+    profile = fresh; passportQuote = null;
+    match = null; encounter = null; selected = null; busy = false; recorded = false; revealPending = false; lastReward = null; lastRoundPresentation = null; battleEntering = false;
+    deckDraftReady = false; selectedNode = profile.location || NODES[0].id;
+    preparation = null; preparationReturn = null; screenScroll.clear(); worldSelections.clear(); worldScrollPositions.clear(); worldPieces.clear(); questTab = 'daily';
+    trainingId = getActiveDeck(profile)?.instanceIds[0] || null;
+    bagView = { tab: 'cards', layout: 'groups', expandedCardId: null, printId: 'all', query: '', filter: 'all', faction: 'all', sort: 'recent', editingSlotId: profile.activeDeckId, draftInstanceIds: [], deckName: '' }; bagGroupReturn = null;
+    if (screen !== 'account') render();
+    return fresh;
+  };
+  const lock = profileLock();
+  return lock ? lock(apply) : Promise.resolve(apply());
 }
 // Save safety (docs/LOCAL-COMMANDS.md §11): export, file import through restoreLocalProfile,
 // and the lobby's restore offer and once-only backup prompts.
@@ -1702,11 +1725,26 @@ document.addEventListener('click', event=>{
     'account-upload': () => account.upload().then(saved => { if (saved) backupMade(); }),
     'account-confirm-restore': () => account.setConfirmation('restore'),
     'account-confirm-delete': () => account.setConfirmation('delete'),
+    'account-confirm-delete-account': () => account.setConfirmation('delete-account'),
     'account-cancel-confirmation': () => {account.cancelConfirmation();viewport.selectModule({key:viewKey(),moduleId:'cloud'});},
     'account-restore': () => account.restore(),
     'account-delete': () => account.deleteBackup().then(deleted => { if (deleted) backupDeleted(); }),
+    'account-delete-account': async () => { await account.deleteAccount(); accountChannel?.postMessage({type:'session-changed'}); },
+    'account-poll-deletion': async () => { await account.pollDeletionStatus(); },
+    'account-stepup-otp': () => account.requestStepUpCode('delete'),
+    'account-toggle-erase-local': () => account.setEraseLocalOnDelete(Boolean(button.checked)),
+    'account-load-sessions': () => account.loadSessions(),
+    'account-revoke-session': () => account.revokeSession(id),
+    'account-load-shelf': () => account.loadShelf(),
+    'account-shelf-restore': () => account.restoreFromShelf(id),
+    'account-shelf-delete': () => account.deleteShelfItem(id),
+    'account-export': async () => {
+      const exported = await account.exportAccount();
+      if (exported) await saveFile({ name: exported.filename, text: exported.text });
+    },
     'account-change-email': () => account.changeEmail(),
     'account-logout': async () => { await account.logout(); accountChannel?.postMessage({type:'session-changed'}); },
+    'account-logout-others': () => account.logout({ scope: 'others' }),
   };
   if(accountActions[action]) { Promise.resolve(accountActions[action]()).catch(error=>toast(error.message)); return; }
   if(action==='export-recovery'){
@@ -2025,7 +2063,7 @@ document.addEventListener('submit',event=>{
   const kind=event.target.dataset.accountForm;if(!kind)return;
   event.preventDefault();
   const fields=new FormData(event.target);
-  const action=kind==='email'?account.requestCode(String(fields.get('email')||'')):account.verifyCode(String(fields.get('token')||''));
+  const action=kind==='email'?account.requestCode(String(fields.get('email')||'')):kind==='step-up'?account.verifyStepUpCode(String(fields.get('stepUpCode')||''),'delete'):account.verifyCode(String(fields.get('token')||''));
   Promise.resolve(action).then(()=>{if(kind==='verify'&&account.getState().account)accountChannel?.postMessage({type:'session-changed'});}).catch(error=>toast(error.message));
 });
 overlay.addEventListener('click',event=>{if(event.target.classList.contains('modal-backdrop')&&event.target.dataset.dismissible==='true')dismissModal();});
