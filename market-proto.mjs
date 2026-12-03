@@ -1505,6 +1505,7 @@ function renderModal() {
     const card = getCard(asset.templateId);
     const treat = PRINT_TREATMENTS[asset.treatment];
     const xpInfo = getXPProgress(asset.xp);
+    const passport = ctx.market.getCardPassport(asset.assetId);
     const refBand = ctx.market.getReferenceBand(asset.templateId, asset.treatment);
     const isOwner = asset.ownerId === state.activeActor;
     const ownerAcct = ctx.market.accounts.get(state.activeActor);
@@ -1521,8 +1522,37 @@ function renderModal() {
           <button type="button" class="modal-close" data-action="close-modal" aria-label="關閉">×</button>
           <div class="eyebrow">CARD PASSPORT & VALUATION · 同行記與歷戰履歷</div>
           <h2>${esc(card.name)} · ${esc(treat.name)} (${treat.code})</h2>
-          <p class="stat-line">伺服器編號：${esc(asset.assetId)} · ${xpInfo.maxed ? 'Lv.5 歷練圓滿' : `Lv.${asset.level}`}（${asset.xp} / 700 XP）· 勝 ${asset.wins} / 戰 ${asset.appearances} ${asset.wins >= 5 ? '· 歷戰老將' : ''}</p>
+          <p class="stat-line">伺服器編號：${esc(asset.assetId)} · ${xpInfo.maxed ? `Lv.5 歷練圓滿${passport.livingHistory.masteryRank > 1 ? `（第 ${passport.livingHistory.masteryRank} 重）` : ''}` : `Lv.${asset.level}`}（${asset.xp} / 700 XP · 生涯總歷練 ${passport.livingHistory.lifetimeXp}）· 勝 ${asset.wins} / 戰 ${asset.appearances} ${passport.holderState.isTradedCard ? '· ✨ 異主同行 1.5× XP' : ''}</p>
           <div class="passport-xp-bar" aria-hidden="true"><span style="width:${Math.round(xpInfo.progress * 100)}%"></span></div>
+
+          <div class="passport-dna-grid">
+            <div class="passport-dna-cell">
+              <span class="dna-label">原主印 (OT · 不可變)</span>
+              <strong>${esc(passport.birthDna.originalOwnerHandle)} · ${esc(passport.birthDna.birthPlatform.toUpperCase())}</strong>
+            </div>
+            <div class="passport-dna-cell">
+              <span class="dna-label">靈韻氣質 · 來源</span>
+              <strong>${esc(passport.birthDna.temperament)} · ${esc(passport.birthDna.origin)}</strong>
+            </div>
+            <div class="passport-dna-cell">
+              <span class="dna-label">現主默契 (${passport.holderState.bond}/100)</span>
+              <div class="passport-bond-track" aria-hidden="true"><span style="width:${passport.holderState.bond}%"></span></div>
+            </div>
+            <div class="passport-dna-cell">
+              <span class="dna-label">歷練倍數 · 流轉次數</span>
+              <strong>${passport.holderState.isTradedCard ? '1.5× 異主同行' : '1.0× 原主親育'} · 流轉 ${passport.livingHistory.tradeCount} 次</strong>
+            </div>
+          </div>
+
+          <div class="passport-ribbon-list" aria-label="戰印勳章">
+            ${
+              passport.livingHistory.ribbons.length
+                ? passport.livingHistory.ribbons
+                    .map(r => `<span class="ribbon-pill" title="${esc(r.desc)}">${esc(r.icon)} ${esc(r.name)}</span>`)
+                    .join('')
+                : '<span class="stat-line">尚無戰印勳章（累積 10 勝、Lv.5 圓滿、好友暗號結契或跨平台流轉即可銘刻永久戰印）</span>'
+            }
+          </div>
 
           <div class="passport-val-box">
             <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center">
@@ -1532,6 +1562,7 @@ function renderModal() {
             ${
               isOwner && asset.custody === 'owned'
                 ? `<div class="stall-actions">
+                     <button type="button" class="btn-sm gold" data-action="sim-card-battle" data-asset-id="${esc(asset.assetId)}">⚔️ 模擬出戰 (${passport.holderState.isTradedCard ? '1.5× XP' : '1.0× XP'})</button>
                      <button type="button" class="btn-sm" data-action="toggle-lock" data-asset-id="${esc(asset.assetId)}">${asset.locked ? '解鎖此卡' : '🔒 鎖定珍藏'}</button>
                      <button type="button" class="btn-sm" data-action="toggle-for-trade" data-asset-id="${esc(asset.assetId)}" ${inDeck || asset.locked ? 'disabled' : ''}>${asset.forTrade ? '移出待交換架' : '🏷️ 放入待交換架'}</button>
                      <button type="button" class="btn-sm" data-action="toggle-showcase" data-asset-id="${esc(asset.assetId)}">${inShowcase ? '移出珍藏展架' : '★ 置入珍藏展架'}</button>
@@ -1564,6 +1595,7 @@ function renderModal() {
               )
               .join('')}
           </ul>
+          <div class="passport-digest">狀態防偽指紋 SHA-256：<code>${esc(passport.stateDigest.slice(0, 20))}…</code>（${passport.digestValid ? '✓ 完整無竄改' : '異常'}）</div>
           <div class="modal-actions">
             <button type="button" class="btn-sm gold" data-action="close-modal">關閉</button>
           </div>
@@ -1988,6 +2020,20 @@ document.addEventListener('click', event => {
       ctx.market.setProfileShowcase({ actorId: state.activeActor, showcaseAssetIds: next });
       playStampFoley('pulse');
       showToast(next.includes(id) ? '★ 已置入名帖珍藏展架！' : '已移出名帖珍藏展架。');
+    });
+  } else if (action === 'sim-card-battle') {
+    handleAction(() => {
+      const res = ctx.market.recordCardBattle({
+        actorId: state.activeActor,
+        assetId: target.dataset.assetId,
+        mode: 'expedition',
+        won: true,
+        roundsWonByCard: 2,
+        clutchWin: true,
+      });
+      playStampFoley(res.leveledUp ? 'settle' : 'pulse');
+      const bonusNote = res.isTradedCard ? '（含異主同行 1.5× 加成！）' : '';
+      showToast(`⚔️ 出戰獲勝 +${res.xpBreakdown.gainedXp} XP${bonusNote}${res.leveledUp ? ` · 晉升 Lv.${res.newLevel}！` : ''}`);
     });
   } else if (action === 'set-leader-card') {
     handleAction(() => {
