@@ -118,6 +118,87 @@ body[data-mode="map"] #stage-rematch {
   display: none;
 }
 
+/* ── 5-Realm Classical Literature PvE Atlas Switcher ───────────────────── */
+.stage-realm-bar {
+  display: none;
+  position: fixed;
+  top: max(54px, calc(env(safe-area-inset-top) + 42px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--stage-ink);
+  border: 1px solid var(--stage-gold-border);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  max-width: calc(100vw - 24px);
+}
+
+body[data-mode="map"] .stage-realm-bar {
+  display: inline-flex;
+}
+
+.stage-realm-bar button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--stage-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px 0 7px;
+  border-radius: 999px;
+  font-family: var(--stage-serif);
+  font-size: 12px;
+  letter-spacing: 1px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: color 0.18s, background 0.18s, box-shadow 0.18s;
+}
+
+.stage-realm-bar button:hover {
+  color: var(--stage-text);
+}
+
+.stage-realm-bar button.is-active {
+  background: linear-gradient(180deg, rgba(240, 206, 132, 0.26), rgba(186, 146, 74, 0.16));
+  color: var(--stage-gold);
+  box-shadow: inset 0 0 0 1px var(--stage-gold-border);
+}
+
+body[data-light="true"] .stage-realm-bar button.is-active {
+  background: rgba(122, 86, 46, 0.18);
+  color: #2c1d0f;
+  box-shadow: inset 0 0 0 1px rgba(108, 74, 38, 0.5);
+}
+
+.stage-realm-bar .realm-seal {
+  font-style: normal;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(168, 42, 30, 0.88);
+  color: #fdf1dc;
+  box-shadow: inset 0 0 0 1px rgba(255, 224, 178, 0.45);
+}
+
+.stage-realm-bar .realm-prog {
+  font-style: normal;
+  font-family: var(--stage-sans);
+  font-size: 9.5px;
+  opacity: 0.72;
+  letter-spacing: 0.2px;
+}
+
 .stage-coin-pill {
   display: inline-flex;
   align-items: center;
@@ -718,6 +799,24 @@ body[data-light="true"] .mat-card {
   .stage-pill-btn,
   .stage-mat-btn { height: 26px; padding: 0 7px; font-size: 9px; letter-spacing: 0.2px; }
   .stage-rules-btn { white-space: nowrap; padding: 0 8px; }
+  .stage-realm-bar {
+    top: max(40px, calc(env(safe-area-inset-top) + 32px));
+    gap: 2px;
+    padding: 2px;
+    max-width: calc(100vw - 12px);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .stage-realm-bar::-webkit-scrollbar { display: none; }
+  .stage-realm-bar button {
+    height: 24px;
+    padding: 0 6px 0 4px;
+    gap: 3px;
+    font-size: 9.5px;
+    letter-spacing: 0.2px;
+  }
+  .stage-realm-bar .realm-seal { width: 15px; height: 15px; font-size: 8.5px; }
+  .stage-realm-bar .realm-prog { display: none; }
   .stage-coin-pill { display: none; }
   .stage-mat-btn { gap: 5px; }
   .mat-swatch-dot { width: 10px; height: 10px; }

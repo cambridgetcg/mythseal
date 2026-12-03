@@ -738,12 +738,15 @@ class MythsealStage {
     this.inspectOverlay.lore.style.fill = p.plaqueLoreFill;
 
     this.finishOverlay.plate.clear();
-    this.finishOverlay.plate.roundRect(-220, -132, 440, 264, 22)
+    this.finishOverlay.plate.roundRect(-248, -148, 496, 296, 22)
       .fill({ color: p.plaqueFill, alpha: 0.95 })
       .stroke({ width: 2, color: p.plaqueBorder, alpha: 0.78 });
-    this.finishOverlay.plate.roundRect(-212, -124, 424, 248, 17)
+    this.finishOverlay.plate.roundRect(-240, -140, 480, 280, 17)
       .stroke({ width: 1, color: p.plaqueBorder, alpha: 0.3 });
     this.finishOverlay.score.style.fill = p.hudSubFill;
+    if (this.finishOverlay.epilogue) {
+      this.finishOverlay.epilogue.style.fill = p.lightMode ? '#4a3622' : '#e8dfc9';
+    }
     this.finishOverlay.unlockNote.style.fill = p.lightMode ? '#9e4516' : p.pillTextFill;
     this.finishOverlay.btnBg.clear();
     this.finishOverlay.btnBg.roundRect(-78, -22, 156, 44, 22)
@@ -1391,35 +1394,42 @@ class MythsealStage {
     const crest = new PIXI.Container();
 
     const plate = new PIXI.Graphics();
-    plate.roundRect(-220, -132, 440, 264, 22)
+    plate.roundRect(-248, -148, 496, 296, 22)
       .fill({ color: 0x071510, alpha: 0.92 })
       .stroke({ width: 2, color: 0xe7cf96, alpha: 0.72 });
-    plate.roundRect(-212, -124, 424, 248, 17)
+    plate.roundRect(-240, -140, 480, 280, 17)
       .stroke({ width: 1, color: 0xe7cf96, alpha: 0.28 });
 
     const title = new PIXI.Text({
       text: '大勝',
-      style: { fontFamily: SERIF, fontSize: 56, fontWeight: '800', letterSpacing: 12, fill: '#f9e5a8', dropShadow: { color: 0x000000, blur: 12, distance: 3, alpha: 0.9 } },
+      style: { fontFamily: SERIF, fontSize: 54, fontWeight: '800', letterSpacing: 12, fill: '#f9e5a8', dropShadow: { color: 0x000000, blur: 12, distance: 3, alpha: 0.9 } },
     });
     title.anchor.set(0.5);
-    title.position.set(0, -64);
+    title.position.set(0, -82);
 
     const score = new PIXI.Text({
       text: '',
-      style: { fontFamily: SERIF, fontSize: 16, letterSpacing: 2, fill: '#d6ccb4' },
+      style: { fontFamily: SERIF, fontSize: 15.5, letterSpacing: 2, fill: '#d6ccb4' },
     });
     score.anchor.set(0.5);
-    score.position.set(0, -4);
+    score.position.set(0, -28);
+
+    const epilogue = new PIXI.Text({
+      text: '',
+      style: { fontFamily: SERIF, fontSize: 12.5, fill: '#e8dfc9', align: 'center', wordWrap: true, breakWords: true, wordWrapWidth: 424, lineHeight: 18 },
+    });
+    epilogue.anchor.set(0.5);
+    epilogue.position.set(0, 12);
 
     const unlockNote = new PIXI.Text({
       text: '',
-      style: { fontFamily: SANS, fontSize: 12, fontWeight: '600', fill: '#ffd778', letterSpacing: 0.6 },
+      style: { fontFamily: SANS, fontSize: 11.5, fontWeight: '600', fill: '#ffd778', letterSpacing: 0.6 },
     });
     unlockNote.anchor.set(0.5);
-    unlockNote.position.set(0, 28);
+    unlockNote.position.set(0, 50);
 
     const btn = new PIXI.Container();
-    btn.position.set(-88, 82);
+    btn.position.set(-88, 96);
     btn.eventMode = 'static';
     btn.cursor = 'pointer';
     const btnBg = new PIXI.Graphics();
@@ -1440,7 +1450,7 @@ class MythsealStage {
     });
 
     const mapBtn = new PIXI.Container();
-    mapBtn.position.set(88, 82);
+    mapBtn.position.set(88, 96);
     mapBtn.eventMode = 'static';
     mapBtn.cursor = 'pointer';
     const mapBtnBg = new PIXI.Graphics();
@@ -1460,9 +1470,9 @@ class MythsealStage {
       this.setMode('map');
     });
 
-    crest.addChild(plate, title, score, unlockNote, btn, mapBtn);
+    crest.addChild(plate, title, score, epilogue, unlockNote, btn, mapBtn);
     group.addChild(veil, crest);
-    return { group, veil, crest, plate, title, score, unlockNote, btnBg, btnTxt, mapBtnBg, mapBtnTxt };
+    return { group, veil, crest, plate, title, score, epilogue, unlockNote, btnBg, btnTxt, mapBtnBg, mapBtnTxt };
   }
 
   _bindDomControls() {
@@ -2792,6 +2802,9 @@ class MythsealStage {
     } else {
       rewardLine = this.activeEncounter ? `「${this.activeEncounter.title}」尚未破關，可調整仙丹分配再戰` : '';
     }
+    this.finishOverlay.epilogue.text = state.winner === 'player' && this.activeEncounter?.epilogue
+      ? this.activeEncounter.epilogue
+      : (this.activeEncounter ? `${this.activeEncounter.sourceRef} · ${this.activeEncounter.title}` : '');
     this.finishOverlay.unlockNote.text = rewardLine;
     this.finishOverlay.group.visible = true;
     this.finishOverlay.crest.scale.set(0.6);
