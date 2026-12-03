@@ -1,5 +1,6 @@
--- TEST ONLY. This models just the Auth surface needed by the backup migration on
--- an isolated vanilla PostgreSQL database. Never apply to hosted Supabase.
+-- TEST ONLY. This models just the Auth, pgcrypto and Vault surface needed by
+-- backup and account-deletion migrations on an isolated vanilla PostgreSQL
+-- database. Never apply to hosted Supabase.
 do $$ begin
   if current_database() <> 'mythseal_test' then
     raise exception 'Test bootstrap requires database mythseal_test';
@@ -10,6 +11,15 @@ do $$ begin
   if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon; end if;
   if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
 end $$;
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+create schema if not exists vault;
+revoke all on schema vault from public, anon, authenticated;
+create table vault.decrypted_secrets (
+  name text primary key,
+  decrypted_secret text not null
+);
+revoke all on table vault.decrypted_secrets from public, anon, authenticated;
 create schema auth;
 create table auth.users (
   id uuid primary key,

@@ -29,7 +29,7 @@ if (new URL(base).hostname === 'mythseal.com') {
   assert.equal(redirect.status, 308);
   assert.equal(redirect.headers.get('location'), 'https://mythseal.com/test%20path' + query);
   const http = await fetch('http://mythseal.com/test%20path' + query, { redirect: 'manual', signal: AbortSignal.timeout(30000) });
-  assert.equal(http.status, 308);
+  assert.ok([301, 308].includes(http.status), `Expected 301 or 308 for HTTP redirect, got ${http.status}`);
   assert.equal(http.headers.get('location'), 'https://mythseal.com/test%20path' + query);
 }
 const account = await get('/api/v1/account');

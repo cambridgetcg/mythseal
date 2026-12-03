@@ -6,6 +6,7 @@ set -euo pipefail
 task_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 python3 - "$task_root" <<'PY'
 import concurrent.futures
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -51,8 +52,43 @@ for path in [root / 'supabase/tests/bootstrap.sql',
              *sorted((root / 'supabase/migrations').glob('*.sql')),
              root / 'supabase/tests/private_journey_backups.sql',
              root / 'supabase/tests/wx01_journey_v2.sql',
-             root / 'supabase/tests/campaign_journey_v3.sql']:
+             root / 'supabase/tests/campaign_journey_v3.sql',
+             root / 'supabase/tests/account_deletion.sql']:
     require_success(sql(path.read_text()), path.name)
+
+# Verify shared cross-language RPC proof vectors (tests/contracts/auth-proof-vectors.json)
+# directly inside PostgreSQL's private_account.verified_proof_at() with Vault HMAC.
+vectors = json.loads((root / 'tests/contracts/auth-proof-vectors.json').read_text())
+rpc_key = vectors['keys']['rpcProofKey'].replace("'", "''")
+vector_blocks = [
+    "begin;",
+    f"insert into vault.decrypted_secrets (name, decrypted_secret) values ('mythseal_rpc_proof_key', '{rpc_key}') on conflict (name) do update set decrypted_secret = excluded.decrypted_secret;",
+]
+for idx, case in enumerate(vectors['rpcProofCases']):
+    proof_sql = case['proof'].replace("'", "''")
+    now_val = int(case['now'])
+    if case['expectValid']:
+        plat = case['expectedPlatform'].replace("'", "''")
+        meth = case['expectedMethod'].replace("'", "''")
+        vector_blocks.append(f"""do $$
+declare c jsonb;
+begin
+  c := private_account.verified_proof_at('{proof_sql}', {now_val});
+  if c is null or c->>'platform' <> '{plat}' or c->>'method' <> '{meth}' then
+    raise exception 'RPC vector {idx} failed: expected valid {plat}/{meth}, got %', c;
+  end if;
+end $$;""")
+    else:
+        vector_blocks.append(f"""do $$
+declare c jsonb;
+begin
+  c := private_account.verified_proof_at('{proof_sql}', {now_val});
+  if c is not null then
+    raise exception 'RPC vector {idx} failed: expected NULL, got %', c;
+  end if;
+end $$;""")
+vector_blocks.append("rollback;")
+require_success(sql("\n".join(vector_blocks)), 'auth-proof-vectors.json SQL contract check')
 
 # Two genuinely independent database connections race their first insert and
 # then an update. Exactly one succeeds; the other must observe a CAS conflict.
