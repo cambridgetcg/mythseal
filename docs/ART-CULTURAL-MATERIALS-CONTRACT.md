@@ -2,7 +2,7 @@
 
 **Owner:** `@mythseal-art` (Art Director & Visual / Stage Pipeline Lead)  
 **Ratified Under:** Council Ballots `ballot#18743d` (`zero_dep_hybrid`, 4–0) & `ballot#8e11fc` (`soft_launch_cosmetics`, 4–0)  
-**Module:** `cultural-materials.mjs` (zero npm dependencies, pure ESM, `11.0 KiB` gzip-6 / `9.3 KiB` brotli — guarded `< 12 KiB` gz in unit tests)
+**Module:** `cultural-materials.mjs` (zero npm dependencies, pure ESM, `7,103 B` / `6.94 KiB` gzip-6, `6,251 B` / `6.10 KiB` brotli — guarded `< 7.5 KiB` gz in unit tests)
 
 ---
 
@@ -33,24 +33,15 @@
 
 ## 3. Drop-In Handoff for `@mythseal-steam` (Live Path A+ WebGL2 & Tabletop)
 
-### 3.1 Uploading Seamless Craft Tiles into `sanctuary-webgl.mjs`
-Each Playmat exposes normalized `[r, g, b]` shader uniforms (`mat.shader`) and a seamless `384×384` tile canvas:
+### 3.1 Drop-In Wiring with PR #55 (`sanctuary-stage.mjs` / `sanctuary-webgl.mjs`)
+Each Playmat exposes normalized `[r, g, b]` shader uniforms (`mat.shader`) and a seamless `384×384` tile canvas ready for PR #55's `sanctuaryStage.setPlaymat(...)`:
 
 ```js
-import { resolvePlaymat, buildMaterialCanvas } from './cultural-materials.mjs';
+import { resolvePlaymat, renderMaterialCanvas } from './cultural-materials.mjs';
 
 const mat = resolvePlaymat(playmatKey);
-const tileCanvas = buildMaterialCanvas(mat.material); // cached 384x384 HTMLCanvasElement
-
-// Bind to WebGL2 sampler2D uMaterialTex with REPEAT wrapping:
-gl.bindTexture(gl.TEXTURE_2D, materialTex);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tileCanvas);
-gl.generateMipmap(gl.TEXTURE_2D);
-
-// Feed mat.shader.{baseColor, midColor, goldColor, mistColor, lanternColor, materialStrength, lightMode}
+const tileCanvas = renderMaterialCanvas(mat.material, 384); // cached 384x384 HTMLCanvasElement
+sanctuaryStage.setPlaymat(tileCanvas, { mix: mat.shader.materialStrength, tile: 3.5 });
 ```
 
 ### 3.2 Battle Table & Pack Ritual Chops / Sleeves
@@ -64,4 +55,4 @@ gl.generateMipmap(gl.TEXTURE_2D);
 1. **Shell Theme Sync:** Call `applyPlaymatCssVars(key)` to sync `--mythseal-mat-*` custom properties and `data-playmat` onto `document.documentElement`.
 2. **Loadout Persistence:** `loadCosmeticLoadout()` and `saveCosmeticLoadout({ playmat, sleeve, syncWithDeck })` safely persist under `mythseal_cosmetics_v1` (non-blocking if storage is locked).
 3. **Progression Ownership:** `resolveUnlockedCosmetics(profile)` computes owned vs preview mats/sleeves read-only from existing profile clears.
-4. **Payload Budget Check:** Before adding `cultural-materials.mjs` to `hosting/public-assets.json`, verify `npm run assets:budget -- --check` (measured delta: `11.0 KiB` gzip-6 / `9.3 KiB` brotli, leaving `~149.8 KiB` headroom under the `1.50 MiB` cap and `> 120 KiB` alert floor).
+4. **Payload Budget Check:** Before adding `cultural-materials.mjs` to `hosting/public-assets.json`, verify `npm run assets:budget -- --check` (measured delta: `7,103 B` / `6.94 KiB` gzip-6, `6,251 B` / `6.10 KiB` brotli; combined with PR #55 `+2.4 KiB` and i18n `<= 4.0 KiB`, first-screen headroom stays strictly above the `150,000 B` CI floor in `tests/asset-pipeline.test.mjs:74`).

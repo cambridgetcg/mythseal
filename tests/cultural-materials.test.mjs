@@ -10,9 +10,11 @@ import {
   MATERIAL_KEYS,
   PLAYMAT_CATALOG,
   PLAYMAT_ORDER,
+  MATERIALS,
   CARD_SLEEVE_CATALOG,
   CARD_SLEEVE_ORDER,
   buildMaterialCanvas,
+  renderMaterialCanvas,
   buildCinnabarChopCanvas,
   getMaterialDataUrl,
   clearMaterialCache,
@@ -141,6 +143,11 @@ test('all 6 East Asian material synthesizers execute cleanly and ge-celadon popu
 
   const dataUrl = getMaterialDataUrl('xuan-paper', { size: 64, createCanvas: factory });
   assert.match(dataUrl, /^data:image\/png;base64,/);
+
+  // Verify mythseal-steam drop-in aliases
+  assert.equal(MATERIALS, PLAYMAT_CATALOG);
+  const aliased = renderMaterialCanvas('scroll', { size: 64, createCanvas: factory });
+  assert.ok(aliased && aliased.width === 64);
 });
 
 test('organic Yin-Ni scholar chops render 2-char vertical oblong (72x116) and 1-char square (96x96)', () => {
@@ -222,8 +229,8 @@ test('loadout persistence & CSS custom-property sync handle invalid keys and sto
   assert.equal(props.get('--mythseal-mat-gold'), '#3a2717');
 });
 
-test('zero-dep cultural-materials.mjs stays strictly within Art Pillar payload budget (< 12 KiB gzipped)', () => {
+test('zero-dep cultural-materials.mjs stays strictly within Art Pillar payload budget (< 7.5 KiB gzipped)', () => {
   const src = readFileSync(new URL('../cultural-materials.mjs', import.meta.url));
   const gzBytes = gzipSync(src, { level: 6 }).length;
-  assert.ok(gzBytes < 12288, `cultural-materials.mjs gzip size ${gzBytes} B exceeds 12288 B budget`);
+  assert.ok(gzBytes < 7680, `cultural-materials.mjs gzip size ${gzBytes} B exceeds 7680 B budget`);
 });
