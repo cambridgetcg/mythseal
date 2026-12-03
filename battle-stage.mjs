@@ -8,6 +8,30 @@
  * so coach marks, accessibility labels, and all battle rules stay 100% intact. */
 import { clamp, dragVelocityTilt } from './motion-springs.mjs';
 import { loadSavedOath, resolveBattleWhisper } from './story-journey.mjs';
+import {
+  COSMETIC_STORAGE_KEY,
+  buildCinnabarChopCanvas,
+  loadCosmeticLoadout,
+  resolveCardSleeve,
+  resolvePlaymat,
+} from './cultural-materials.mjs';
+
+const COSMETIC_CHANGED_EVENT = 'mythseal:cosmetics-changed';
+
+/** Pure resolver mapping saved cosmetic loadout to Battle Table craft attributes & Yin-Ni chop glyph. */
+export function resolveBattleCraftAttrs(loadout = null) {
+  const mat = resolvePlaymat(loadout?.playmat);
+  const sleeve = resolveCardSleeve(loadout?.sleeve);
+  return {
+    playmat: mat.key,
+    sleeve: sleeve.key,
+    chopGlyph: mat.chopGlyph,
+    chopInverted: Boolean(mat.lightMode),
+    sleeveBorder: sleeve.borderColor,
+    sleeveAccent: sleeve.accentColor,
+    matGold: mat.lightMode ? '#d8ad5e' : mat.css.gold,
+  };
+}
 
 /** Compute 0..maxPills target from horizontal pointer position across the 12-pill tray. */
 export function pillCountFromTrayRatio(ratio, maxPills, totalSlots = 12) {
@@ -279,15 +303,57 @@ export function createBattleStage({
     }
   };
 
+  const onCosmeticsChanged = () => syncBattleCraft();
+  const onCosmeticStorage = event => {
+    if (event?.key === COSMETIC_STORAGE_KEY) syncBattleCraft();
+  };
+
   doc.addEventListener('pointermove', onPointerMove, { passive: true });
   doc.addEventListener('pointerout', onPointerOut, { passive: true });
   doc.addEventListener('pointerdown', onPointerDown);
   win.addEventListener('pointerup', endPointer);
   win.addEventListener('pointercancel', endPointer);
   win.addEventListener('gamepadconnected', onGamepadConnected);
+  win.addEventListener?.(COSMETIC_CHANGED_EVENT, onCosmeticsChanged);
+  win.addEventListener?.('storage', onCosmeticStorage);
   doc.addEventListener('visibilitychange', onVisibility);
 
   startGamepadIfConnected();
+
+  function syncBattleCraft() {
+    if (destroyed || !isBattleScreen()) return;
+    const table = appRoot.querySelector?.('.battle-table');
+    if (!table) return;
+    const craft = resolveBattleCraftAttrs(loadCosmeticLoadout(win.localStorage ?? null));
+    if (table.dataset) {
+      table.dataset.playmat = craft.playmat;
+      table.dataset.sleeve = craft.sleeve;
+    }
+    if (table.style?.setProperty) {
+      table.style.setProperty('--battle-sleeve-border', craft.sleeveBorder);
+      table.style.setProperty('--battle-sleeve-accent', craft.sleeveAccent);
+      table.style.setProperty('--battle-mat-gold', craft.matGold);
+    }
+    if (typeof doc.createElement !== 'function') return;
+    const zone = table.querySelector?.('.battle-confrontation');
+    if (!zone) return;
+    const chopKey = `${craft.chopGlyph}:${craft.chopInverted ? 1 : 0}`;
+    let chop = zone.querySelector?.('.battle-yinni-chop');
+    if (chop && chop.dataset?.chopKey === chopKey) return;
+    const canvas = buildCinnabarChopCanvas(craft.chopGlyph, { inverted: craft.chopInverted, document: doc });
+    const dataUrl = canvas?.toDataURL?.('image/png');
+    if (!dataUrl) return;
+    if (!chop) {
+      chop = doc.createElement('img');
+      chop.className = 'battle-yinni-chop';
+      chop.alt = '';
+      chop.decoding = 'async';
+      chop.setAttribute('aria-hidden', 'true');
+      zone.append(chop);
+    }
+    if (chop.dataset) chop.dataset.chopKey = chopKey;
+    chop.src = dataUrl;
+  }
 
   function syncBattleWhisper() {
     if (destroyed || !isBattleScreen() || typeof doc.createElement !== 'function') return;
@@ -317,6 +383,7 @@ export function createBattleStage({
     sync() {
       startGamepadIfConnected();
       syncBattleWhisper();
+      syncBattleCraft();
     },
     destroy() {
       if (destroyed) return;
@@ -329,6 +396,8 @@ export function createBattleStage({
       win.removeEventListener('pointerup', endPointer);
       win.removeEventListener('pointercancel', endPointer);
       win.removeEventListener('gamepadconnected', onGamepadConnected);
+      win.removeEventListener?.(COSMETIC_CHANGED_EVENT, onCosmeticsChanged);
+      win.removeEventListener?.('storage', onCosmeticStorage);
       doc.removeEventListener('visibilitychange', onVisibility);
     },
   };

@@ -4,6 +4,7 @@ import {
   computePackTilt,
   computeTearRatio,
   resolveActivePackMode,
+  resolvePackCraftStyle,
   shouldHoldSealed,
   createPackStage,
 } from '../pack-stage.mjs';
@@ -57,4 +58,22 @@ test('createPackStage stays safely inert under synthetic Node DOM harnesses', ()
   const stage = createPackStage({ root: null, receipt: { kind: 'pack', mode: 'aa' }, document: {}, window: {} });
   assert.doesNotThrow(() => stage.sync());
   assert.doesNotThrow(() => stage.destroy());
+});
+
+test('resolvePackCraftStyle maps equipped Playmat and Card Sleeve to pack ritual visual tokens', () => {
+  const def = resolvePackCraftStyle();
+  assert.equal(def.playmat, 'obsidian');
+  assert.equal(def.sleeve, 'ming-gold');
+  assert.equal(def.chopGlyph, '萬象');
+  assert.equal(def.sleeveLight, false);
+
+  const lapis = resolvePackCraftStyle({ playmat: 'indigo', sleeve: 'liaozhai-moon' });
+  assert.equal(lapis.chopGlyph, '蘭若');
+  assert.equal(lapis.sleeveMaterial, 'dunhuang-lapis');
+  assert.equal(lapis.sleeveBorder, '#8ec4ff');
+
+  const scroll = resolvePackCraftStyle({ playmat: 'scroll', sleeve: 'westward-scroll' });
+  assert.equal(scroll.chopGlyph, '西行');
+  assert.equal(scroll.chopInverted, true);
+  assert.equal(scroll.sleeveLight, true);
 });

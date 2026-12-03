@@ -15,12 +15,17 @@ import {
   stepSpring,
 } from '../motion-springs.mjs';
 import {
+  COSMETIC_CHANGED_EVENT,
   PACK_MOODS,
   REALM_MOODS,
+  clearComposedPlaymatCache,
+  composePlaymatTile,
   createSanctuaryStage,
   resolvePlaymatBlend,
+  resolvePlaymatShaderPalette,
   resolveStageMood,
 } from '../sanctuary-stage.mjs';
+import { PLAYMAT_ORDER } from '../cultural-materials.mjs';
 
 test('motion-springs converges smoothly, respects reduced-motion snap, and clamps huge dt', () => {
   const spring = createSpring(0);
@@ -167,4 +172,60 @@ test('createSanctuaryStage stays inert without DOM and tears down cleanly when m
   assert.equal(prepended[0].removed, true);
   assert.equal(appended[0].removed, true);
   assert.equal(listeners.size, 0, 'destroy must remove every registered listener');
+});
+
+test('Phase 2 cultural Playmat shader palettes & composed tiles cover all 6 crafts safely', () => {
+  assert.equal(COSMETIC_CHANGED_EVENT, 'mythseal:cosmetics-changed');
+  clearComposedPlaymatCache();
+
+  for (const key of PLAYMAT_ORDER) {
+    const pal = resolvePlaymatShaderPalette(key);
+    assert.equal(pal.key, key);
+    for (const field of ['baseColor', 'midColor', 'goldColor', 'mistColor', 'lanternColor']) {
+      assert.equal(pal[field].length, 3);
+      for (const ch of pal[field]) assert.ok(ch >= 0 && ch <= 1, `${key}.${field} in [0,1]`);
+    }
+    if (key === 'scroll') {
+      assert.equal(pal.lightMode, true);
+      // Candlelit antique scroll stays safely under 0.35 luminance so dark-shell ivory typography remains crisp
+      assert.ok(pal.midColor[0] <= 0.35 && pal.baseColor[0] <= 0.25);
+    }
+  }
+
+  let drawCalls = 0;
+  const mockFactory = (w, h) => {
+    const ctx = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      globalAlpha: 1,
+      save() {},
+      restore() {},
+      translate() {},
+      rotate() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      arc() {},
+      rect() {},
+      roundRect() {},
+      quadraticCurveTo() {},
+      bezierCurveTo() {},
+      fill() {},
+      stroke() {},
+      fillRect() {},
+      drawImage() { drawCalls += 1; },
+      createRadialGradient() { return { addColorStop() {} }; },
+      createImageData(iw, ih) { return { width: iw, height: ih, data: new Uint8ClampedArray(iw * ih * 4) }; },
+      putImageData() {},
+    };
+    return { width: w, height: h, getContext: () => ctx };
+  };
+
+  for (const key of PLAYMAT_ORDER) {
+    const tile = composePlaymatTile(key, { size: 64, createCanvas: mockFactory });
+    assert.ok(tile && tile.width === 64 && tile.height === 64, `${key} composes opaque Playmat tile`);
+  }
+  assert.ok(drawCalls >= PLAYMAT_ORDER.length, 'composed tiles layer procedural cultural material canvases');
 });
