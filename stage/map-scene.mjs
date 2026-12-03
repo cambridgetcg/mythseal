@@ -23,6 +23,13 @@ const MAP_URLS = {
   whiteSnake: new URL('../assets/derived/display/maps/white-snake.webp', import.meta.url).href,
 };
 
+const NORMAL_URLS = {
+  [MAP_URLS.shanhai]: new URL('./art/normals/shanhai-normal.webp', import.meta.url).href,
+  [MAP_URLS.westward]: new URL('./art/normals/westward-normal.webp', import.meta.url).href,
+  [MAP_URLS.investiture]: new URL('./art/normals/investiture-normal.webp', import.meta.url).href,
+  [MAP_URLS.whiteSnake]: new URL('./art/normals/white-snake-normal.webp', import.meta.url).href,
+};
+
 const FIGURINE_URLS = {
   lantern: new URL('./art/chronicler-lantern.webp', import.meta.url).href,
   piying: new URL('./art/chronicler-piying.webp', import.meta.url).href,
@@ -1086,6 +1093,111 @@ export const CHRONICLER_FORMS = Object.freeze([
 const POKE_EMOTES_ZH = ['燈', '卷', '印', '緣', '行'];
 const POKE_EMOTES_EN = ['LIGHT', 'SCROLL', 'SEAL', 'FATE', 'WALK'];
 
+const LANTERN_RELIEF_VERT = `
+in vec2 aPosition;
+out vec2 vTextureCoord;
+out vec2 vFilterUv;
+
+uniform vec4 uInputSize;
+uniform vec4 uOutputFrame;
+uniform vec4 uOutputTexture;
+uniform mat3 uFilterMatrix;
+
+vec4 filterVertexPosition(void) {
+  vec2 position = aPosition * uOutputFrame.zw + uOutputFrame.xy;
+  position.x = position.x * (2.0 / uOutputTexture.x) - 1.0;
+  position.y = position.y * (2.0 * uOutputTexture.z / uOutputTexture.y) - uOutputTexture.z;
+  return vec4(position, 0.0, 1.0);
+}
+
+vec2 filterTextureCoord(void) {
+  return aPosition * (uOutputFrame.zw * uInputSize.zw);
+}
+
+void main(void) {
+  gl_Position = filterVertexPosition();
+  vTextureCoord = filterTextureCoord();
+  vFilterUv = (uFilterMatrix * vec3(vTextureCoord, 1.0)).xy;
+}
+`;
+
+const LANTERN_RELIEF_FRAG = `
+in vec2 vTextureCoord;
+in vec2 vFilterUv;
+out vec4 finalColor;
+
+uniform sampler2D uTexture;
+uniform sampler2D uNormalTexture;
+uniform vec2 uLightUv;
+uniform vec3 uLightColor;
+uniform vec4 uLightParams;
+
+void main(void) {
+  vec4 base = texture(uTexture, vTextureCoord);
+  vec2 uv = clamp(vFilterUv, 0.002, 0.998);
+  vec3 n = texture(uNormalTexture, uv).rgb * 2.0 - 1.0;
+  n = normalize(vec3(n.x, n.y, max(0.28, n.z)));
+
+  vec2 d = uLightUv - uv;
+  d.x *= uLightParams.w;
+  float dist = length(d);
+  vec3 L = normalize(vec3(d.x, d.y, uLightParams.z));
+
+  float radius = max(0.06, uLightParams.x);
+  float atten = pow(clamp(1.0 - dist / radius, 0.0, 1.0), 1.65);
+
+  float ndotl = clamp(dot(n, L), 0.0, 1.0);
+  vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+  float spec = pow(clamp(dot(n, H), 0.0, 1.0), 18.0) * 0.34;
+
+  float intensity = uLightParams.y;
+  float relief = (ndotl * 1.55 - 0.24) * atten * intensity;
+
+  vec3 lit = base.rgb * (0.85 + 0.16 * atten)
+           + base.rgb * uLightColor * max(0.0, relief) * 1.18
+           + uLightColor * spec * atten * intensity
+           - base.rgb * max(0.0, -relief) * 0.52;
+
+  finalColor = vec4(clamp(lit, 0.0, 1.0), base.a);
+}
+`;
+
+class LanternReliefFilter extends PIXI.Filter {
+  constructor(normalSprite) {
+    const uniforms = new PIXI.UniformGroup({
+      uFilterMatrix: { value: new PIXI.Matrix(), type: 'mat3x3<f32>' },
+      uLightUv: { value: new Float32Array([0.5, 0.5]), type: 'vec2<f32>' },
+      uLightColor: { value: new Float32Array([1.0, 0.84, 0.48]), type: 'vec3<f32>' },
+      uLightParams: { value: new Float32Array([0.44, 1.0, 0.16, 1.5]), type: 'vec4<f32>' },
+    });
+    const glProgram = PIXI.GlProgram.from({
+      vertex: LANTERN_RELIEF_VERT,
+      fragment: LANTERN_RELIEF_FRAG,
+      name: 'mythseal-lantern-relief',
+    });
+    const src = normalSprite.texture.source;
+    super({
+      glProgram,
+      resources: {
+        lanternUniforms: uniforms,
+        uNormalTexture: src,
+        uNormalSampler: src.style,
+      },
+    });
+    this._normalSprite = normalSprite;
+    this._normalSprite.renderable = false;
+  }
+
+  apply(filterManager, input, output, clearMode) {
+    const u = this.resources.lanternUniforms.uniforms;
+    filterManager.calculateSpriteMatrix(u.uFilterMatrix, this._normalSprite);
+    const src = this._normalSprite.texture.source;
+    this.resources.uNormalTexture = src;
+    this.resources.uNormalSampler = src.style;
+    filterManager.applyFilter(this, input, output, clearMode);
+  }
+}
+
 export class WorldMapScene {
   constructor(stage) {
     this.stage = stage;
@@ -1100,6 +1212,7 @@ export class WorldMapScene {
     this.selectedIndex = 0;
 
     this.mapTexCache = new Map();
+    this.normalTexCache = new Map();
     this.figurineTexCache = new Map();
     this.loadedRealms = new Set();
 
@@ -1155,6 +1268,18 @@ export class WorldMapScene {
     this.mapSprite.anchor.set(0.5);
     this.mapSprite.alpha = 0;
     this.mapInner.addChild(this.mapSprite);
+
+    // Hidden companion sprite carrying Depth-Anything-V2 tangent-space normals for real-time 2.5D lantern relief!
+    this.normalSprite = new PIXI.Sprite(PIXI.Texture.WHITE);
+    this.normalSprite.anchor.set(0.5);
+    this.normalSprite.renderable = false;
+    this.mapInner.addChild(this.normalSprite);
+    this.lanternReliefFilter = null;
+    try {
+      this.lanternReliefFilter = new LanternReliefFilter(this.normalSprite);
+    } catch (err) {
+      console.warn('Lantern relief shader unavailable, falling back cleanly:', err);
+    }
 
     this.mapShade = new PIXI.Sprite(makeVignetteTexture());
     this.mapShade.anchor.set(0.5);
@@ -1776,7 +1901,25 @@ export class WorldMapScene {
     if (mapTex && this.currentRealm.id === realm.id) {
       this.mapSprite.texture = mapTex;
       this.mapSprite.tint = realm.mapTint ?? 0xffffff;
-      this.mapSprite.alpha = 0.92;
+      this.mapSprite.alpha = 0.94;
+    }
+
+    // Load companion Depth-Anything-V2 2D surface normal map for real-time lantern relief lighting!
+    const normalUrl = NORMAL_URLS[realm.mapUrl];
+    if (normalUrl && !this.normalTexCache.has(normalUrl)) {
+      try {
+        const nTex = await PIXI.Assets.load(normalUrl);
+        this.normalTexCache.set(normalUrl, nTex);
+      } catch (err) {
+        console.warn('World map normal load warning:', err);
+      }
+    }
+    const normalTex = normalUrl ? this.normalTexCache.get(normalUrl) : null;
+    if (normalTex && this.currentRealm.id === realm.id && this.lanternReliefFilter) {
+      this.normalSprite.texture = normalTex;
+      this.mapSprite.filters = [this.lanternReliefFilter];
+    } else if (this.currentRealm.id === realm.id) {
+      this.mapSprite.filters = [];
     }
 
     if (!this.loadedRealms.has(realm.id)) {
@@ -2006,6 +2149,11 @@ export class WorldMapScene {
       this.mapSprite.scale.set(scale);
     }
     this.mapSprite.position.set(mx + mw / 2, my + mh / 2);
+    if (this.normalSprite) {
+      this.normalSprite.position.set(mx + mw / 2, my + mh / 2);
+      this.normalSprite.width = this.mapSprite.width;
+      this.normalSprite.height = this.mapSprite.height;
+    }
     this.mapShade.position.set(mx + mw / 2, my + mh / 2);
     this.mapShade.width = mw + 24;
     this.mapShade.height = mh + 24;
@@ -2427,14 +2575,30 @@ export class WorldMapScene {
       this.pawnAura.alpha = 0.15 + Math.sin(time * 3.1) * 0.05;
     }
 
-    // 1b. Real-time warm radial lantern illumination tracking the painted figurine's lantern!
+    // 1b. Real-time warm radial lantern illumination + 2.5D Depth-Normal Relief Shader uniforms!
+    const lanternWorldX = this.pawnX + this.pawnFacing * (this.chroniclerForm === 'lantern' ? 24 : 0) - Math.sin(this.lanternAngle) * 12;
+    const lanternWorldY = this.pawnY - hopArc - 34;
+    const flicker = 0.94 + Math.sin(time * 5.6) * 0.06 + Math.sin(time * 13.3) * 0.025;
     if (this.lanternLight) {
-      const lx = this.pawnX + this.pawnFacing * (this.chroniclerForm === 'lantern' ? 24 : 0) - Math.sin(this.lanternAngle) * 12;
-      const ly = this.pawnY - hopArc - 34;
-      this.lanternLight.position.set(lx, ly);
-      const flicker = 0.94 + Math.sin(time * 5.6) * 0.06 + Math.sin(time * 13.3) * 0.025;
+      this.lanternLight.position.set(lanternWorldX, lanternWorldY);
       this.lanternLight.scale.set(flicker);
-      this.lanternLight.alpha = this.stage.palette.lightMode ? 0.36 : 0.78;
+      this.lanternLight.alpha = this.stage.palette.lightMode ? 0.24 : 0.46;
+    }
+    if (this.lanternReliefFilter && this.mapSprite.filters?.length && this.mapSprite.width > 1 && this.mapSprite.height > 1) {
+      const u = this.lanternReliefFilter.resources.lanternUniforms.uniforms;
+      const ux = (lanternWorldX - this.mapSprite.x) / this.mapSprite.width + 0.5;
+      const uy = (lanternWorldY - this.mapSprite.y) / this.mapSprite.height + 0.5;
+      u.uLightUv[0] = ux;
+      u.uLightUv[1] = uy;
+      const meta = CHRONICLER_FORMS.find((c) => c.key === this.chroniclerForm) || CHRONICLER_FORMS[0];
+      const hex = meta.lightColor || 0xffd26e;
+      u.uLightColor[0] = ((hex >> 16) & 255) / 255;
+      u.uLightColor[1] = ((hex >> 8) & 255) / 255;
+      u.uLightColor[2] = (hex & 255) / 255;
+      u.uLightParams[0] = 0.46 * (0.96 + (flicker - 0.94) * 0.5);
+      u.uLightParams[1] = (this.stage.palette.lightMode ? 0.52 : 1.08) * flicker;
+      u.uLightParams[2] = 0.16 + Math.min(0.14, hopArc * 0.003);
+      u.uLightParams[3] = this.mapSprite.width / Math.max(1, this.mapSprite.height);
     }
 
     // 1c. Orbiting golden fireflies in the Chronicler's light halo
