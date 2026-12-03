@@ -251,6 +251,10 @@ test('Android native shell aligns with East Asian Cultural Artifact theme, Andro
   assert.match(styles, /postSplashScreenTheme/);
   assert.match(styles, /@color\/mythseal_ground/);
   assert.match(styles, /name="android:background">@null</);
+  assert.match(styles, /name="android:windowLightStatusBar">false</);
+
+  const capConfig = JSON.parse(read('capacitor.config.json'));
+  assert.equal(capConfig.plugins?.SystemBars?.style, 'DARK');
 
   const mainActivity = read('android/app/src/main/java/com/mythseal/game/MainActivity.java');
   assert.match(mainActivity, /SplashScreen\.installSplashScreen\(this\)/);

@@ -9,6 +9,9 @@
     },
     "CapacitorCookies": {
       "enabled": false
+    },
+    "SystemBars": {
+      "style": "DARK"
     }
   },
   "android": {
