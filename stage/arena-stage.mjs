@@ -338,7 +338,14 @@ class MythsealStage {
 
     this.app.ticker.add((ticker) => this._tick(Math.min(0.05, ticker.deltaMS / 1000)));
 
-    await this.startMatch(this.presetKey);
+    const urlMode = new URLSearchParams(window.location.search).get('mode');
+    if (urlMode === 'map' || urlMode === 'pack') {
+      await this.startMatch(this.presetKey);
+      this.vfx.clearStamps();
+      this.setMode(urlMode);
+    } else {
+      await this.startMatch(this.presetKey);
+    }
 
     window.__mythsealStage = this;
   }
@@ -737,12 +744,14 @@ class MythsealStage {
 
     this.battleLayer.visible = target === 'battle';
     if (target === 'pack') {
+      this.vfx.clearStamps();
       this.mapScene.hide();
       this.finishOverlay.group.visible = false;
       this.packScene.show();
       this.vfx.unrollSweep(this.palette.matBorderColor || 0xf0c975, this.palette.lightMode);
       this._announce('已切換至 WX-01 西行奇譚啟封開包。');
     } else if (target === 'map') {
+      this.vfx.clearStamps();
       this.packScene.hide();
       this.finishOverlay.group.visible = false;
       this.mapScene.show();

@@ -70,6 +70,24 @@ function getPackSheenTexture() {
   return packSheenTex;
 }
 
+let packAuraTex = null;
+function getPackAuraTexture() {
+  if (packAuraTex) return packAuraTex;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 384;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(128, 192, 18, 128, 192, 165);
+  g.addColorStop(0.0, 'rgba(255,232,160,0.92)');
+  g.addColorStop(0.42, 'rgba(245,190,85,0.42)');
+  g.addColorStop(0.76, 'rgba(235,148,52,0.12)');
+  g.addColorStop(1.0, 'rgba(235,148,52,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 384);
+  packAuraTex = PIXI.Texture.from(c);
+  return packAuraTex;
+}
+
 export class PackOpeningScene {
   constructor(stage) {
     this.stage = stage;
@@ -154,10 +172,12 @@ export class PackOpeningScene {
     const hw = PACK_W / 2;
     const hh = PACK_H / 2;
 
-    // Soft glowing aura behind booster pack
-    this.packAura = new PIXI.Graphics();
-    this.packAura.roundRect(-hw - 16, -hh - 16, PACK_W + 32, PACK_H + 32, 26)
-      .fill({ color: 0xf2c86b, alpha: 0.16 });
+    // Soft volumetric radial aura behind booster pack (zero hard rectangular edge!)
+    this.packAura = new PIXI.Sprite(getPackAuraTexture());
+    this.packAura.anchor.set(0.5);
+    this.packAura.width = PACK_W * 1.65;
+    this.packAura.height = PACK_H * 1.48;
+    this.packAura.alpha = 0.24;
     this.packAura.blendMode = 'add';
     this.packContainer.addChild(this.packAura);
 
@@ -166,11 +186,6 @@ export class PackOpeningScene {
     this.packShadow.roundRect(-hw + 12, -hh + 16, PACK_W - 14, PACK_H - 12, 22)
       .fill({ color: 0x000000, alpha: 0.38 });
     this.packContainer.addChild(this.packShadow);
-
-    // Light leak slit glowing right along TEAR_Y as you rip the top open!
-    this.tearGlow = new PIXI.Graphics();
-    this.tearGlow.blendMode = 'add';
-    this.packContainer.addChild(this.tearGlow);
 
     // ── Lower Pack Pouch Body (below TEAR_Y) ──
     this.packBody = new PIXI.Container();
@@ -297,6 +312,11 @@ export class PackOpeningScene {
     this.packSheen.alpha = 0.24;
     this.packSheen.mask = sheenMask;
     this.packBody.addChild(this.packSheen);
+
+    // Light leak slit glowing right along the open torn seam (in front of packBody!)
+    this.tearGlow = new PIXI.Graphics();
+    this.tearGlow.blendMode = 'add';
+    this.packContainer.addChild(this.tearGlow);
 
     // ── Top Removable Crinkled-Foil Tear Cap (above TEAR_Y) ──
     this.packCap = new PIXI.Container();
@@ -1038,11 +1058,13 @@ export class PackOpeningScene {
         Math.sin(time * 0.8) * 40,
       );
 
-      // Escalating aura heat as tear builds!
+      // Escalating volumetric aura heat as tear builds!
       if (this.packAura) {
         this.packAura.tint = this.forceGodNext ? 0xff6b3d : 0xf2c86b;
-        this.packAura.alpha = 0.16 + Math.sin(time * 3.2) * 0.04 + strain * 0.45;
-        this.packAura.scale.set(1 + strain * 0.14);
+        this.packAura.alpha = 0.24 + Math.sin(time * 3.2) * 0.06 + strain * 0.52;
+        const glowBoost = 1 + strain * 0.18;
+        this.packAura.width = PACK_W * 1.65 * glowBoost;
+        this.packAura.height = PACK_H * 1.48 * glowBoost;
       }
 
       // Subtle painted Chronicler figurine parallax + live candlelight/orbit animations inside the gold medallion!
@@ -1075,16 +1097,16 @@ export class PackOpeningScene {
         this.tearGuide.alpha = Math.sin(u * Math.PI) * 0.95;
       }
 
-      // Tear progress peels top cap up & leaks bright golden light!
+      // Tear progress peels the left side of the crinkled-foil cap UPWARD & pours bright golden light out of the seam!
       if (this.phase === 'tearing') {
-        this.packCap.rotation = -this.tearProgress * 0.34;
-        this.packCap.y = TEAR_Y - this.tearProgress * 18;
+        this.packCap.rotation = this.tearProgress * 0.28;
+        this.packCap.y = TEAR_Y - this.tearProgress * 10;
         this.tearGlow.clear();
-        const slitW = PACK_W * this.tearProgress;
-        this.tearGlow.roundRect(-PACK_W / 2 + 4, TEAR_Y - 5, slitW, 12, 6)
-          .fill({ color: 0xffe694, alpha: 0.35 + this.tearProgress * 0.6 });
-        this.tearGlow.roundRect(-PACK_W / 2 + 4, TEAR_Y - 2, slitW, 5, 3)
-          .fill({ color: 0xffffff, alpha: 0.75 });
+        const slitW = PACK_W * Math.min(0.96, this.tearProgress + 0.08);
+        this.tearGlow.roundRect(-PACK_W / 2 + 6, TEAR_Y - 7, slitW, 14, 7)
+          .fill({ color: 0xffd86b, alpha: 0.42 + this.tearProgress * 0.52 });
+        this.tearGlow.roundRect(-PACK_W / 2 + 8, TEAR_Y - 3, slitW - 4, 6, 3)
+          .fill({ color: 0xffffff, alpha: 0.85 });
       }
 
       // Cap flies off & pouch fades out cleanly after burst!
