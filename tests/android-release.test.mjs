@@ -3,6 +3,7 @@ import test from 'node:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { checkBundleEntries, checkJarsignerResult, checkMergedManifestXml, MAX_DEX_BYTES, parseZipListing } from '../tools/android-aab-guard.mjs';
 import { androidReleaseMeta, runReadOnlyPlayPreflight, unsignedSummaryMarkdown } from '../tools/android-play-preflight.mjs';
+import { verifyAndroidSplash } from '../tools/render-android-splash.mjs';
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -233,4 +234,36 @@ test('android-play-preflight computes metadata, summary markdown, and performs r
     /HTTP 404/,
   );
   assert.equal(deleted, true, 'temporary edit cleaned up on failure');
+});
+
+test('Android native shell aligns with East Asian Cultural Artifact theme, Android 12+ splash, zero-white-flash WebView, and EN/ZH locales', () => {
+  const colors = read('android/app/src/main/res/values/colors.xml');
+  assert.match(colors, /#0D211A/i);
+  assert.match(colors, /#E2C686/i);
+
+  const iconBg = read('android/app/src/main/res/values/ic_launcher_background.xml');
+  assert.match(iconBg, /#0D211A/i);
+  assert.doesNotMatch(iconBg, /#FFFFFF/i);
+
+  const styles = read('android/app/src/main/res/values/styles.xml');
+  assert.match(styles, /windowSplashScreenBackground/);
+  assert.match(styles, /windowSplashScreenAnimatedIcon/);
+  assert.match(styles, /postSplashScreenTheme/);
+  assert.match(styles, /@color\/mythseal_ground/);
+  assert.match(styles, /name="android:background">@null</);
+
+  const mainActivity = read('android/app/src/main/java/com/mythseal/game/MainActivity.java');
+  assert.match(mainActivity, /SplashScreen\.installSplashScreen\(this\)/);
+  assert.match(mainActivity, /#0D211A/i);
+  assert.match(mainActivity, /setBackgroundColor/);
+  assert.match(mainActivity, /setAppearanceLightStatusBars\(false\)/);
+
+  assert.match(read('android/app/src/main/res/values/strings.xml'), />Mythseal</);
+  assert.match(read('android/app/src/main/res/values-zh-rTW/strings.xml'), />萬象契</);
+  assert.match(read('android/app/src/main/res/values-zh-rHK/strings.xml'), />萬象契</);
+  assert.match(read('android/app/src/main/res/values-zh-rCN/strings.xml'), />万象契</);
+
+  const splash = verifyAndroidSplash();
+  assert.equal(splash.ok, true, splash.findings.join('; '));
+  assert.equal(splash.count, 26);
 });
