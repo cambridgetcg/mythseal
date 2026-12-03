@@ -7,20 +7,31 @@
  *  - Deadlock-free canonical lock ordering: listing -> barter/code/want -> card_assets(id) -> accounts(uuid).
  * Server-only module (excluded from dist/ web and native store bundles). */
 import { CARDS, FACTIONS, getCard } from '../engine.mjs';
+import { getInstanceLevel, MAX_CARD_XP } from '../collection.mjs';
 import { CARD_RARITIES } from '../progression.mjs';
 import { getPrintForCard } from '../printing-catalogue.mjs';
 import {
   calculateMarketFee,
+  CARD_RIBBONS,
+  computeCardBattleXp,
+  computeCardStateDigest,
+  computeEffectiveExpeditionLevel,
   COSMETIC_ID_RE,
   DEFAULT_TRADE_COOLDOWN_MS,
+  FRIEND_TRADE_BOND,
+  getMasteryRank,
+  INITIAL_OWNER_BOND,
+  MARKET_TRADE_BOND,
   MarketError,
   MAX_BARTER_CARDS,
+  MAX_CARD_BOND,
   MAX_FEATURED_WISHLIST,
   MAX_LISTING_PRICE,
   MAX_SHOWCASE_CARDS,
   MAX_WISHLIST_ITEMS,
   MIN_LISTING_PRICE,
   PLATFORMS,
+  TRADED_XP_MULTIPLIER,
 } from '../market-core.mjs';
 import { sha256Canonical } from './collectible-protocol.mjs';
 
@@ -489,6 +500,9 @@ export class PostgresMarketEngine {
           level: asset.level,
           previousOwnerId: listing.seller_id,
           newOwnerId: buyerId,
+          tradeKind: 'stall',
+          fromPlatform: listing.seller_platform,
+          toPlatform: buyerPlatform,
           nowIso,
         });
         await client.query(
@@ -769,6 +783,9 @@ export class PostgresMarketEngine {
           level: target.level,
           previousOwnerId: sellerId,
           newOwnerId: offer.proposer_id,
+          tradeKind: 'barter',
+          fromPlatform: listing.seller_platform,
+          toPlatform: offer.proposer_platform,
           nowIso,
         });
 
@@ -794,6 +811,9 @@ export class PostgresMarketEngine {
             level: oa.level,
             previousOwnerId: offer.proposer_id,
             newOwnerId: sellerId,
+            tradeKind: 'barter',
+            fromPlatform: offer.proposer_platform,
+            toPlatform: listing.seller_platform,
             nowIso,
           });
         }
@@ -991,6 +1011,9 @@ export class PostgresMarketEngine {
             level: oa.level,
             previousOwnerId: fc.creator_id,
             newOwnerId: redeemerId,
+            tradeKind: 'friend-code',
+            fromPlatform: fc.creator_platform,
+            toPlatform: platform,
             nowIso,
           });
         }
@@ -1015,6 +1038,9 @@ export class PostgresMarketEngine {
             level: ca.level,
             previousOwnerId: redeemerId,
             newOwnerId: fc.creator_id,
+            tradeKind: 'friend-code',
+            fromPlatform: platform,
+            toPlatform: fc.creator_platform,
             nowIso,
           });
         }
@@ -1219,6 +1245,9 @@ export class PostgresMarketEngine {
           level: asset.level,
           previousOwnerId: sellerId,
           newOwnerId: want.seeker_id,
+          tradeKind: 'want',
+          fromPlatform: sellerPlatform,
+          toPlatform: want.seeker_platform,
           nowIso,
         });
         await client.query(
@@ -1820,8 +1849,71 @@ export class PostgresMarketEngine {
     });
   }
 
-  /** Resets previous owner's showcase/leader pointers and auto-fulfills matching auto_remove wishlists on transfer. */
-  async _postTransferCleanupAndWishlist(client, { assetId, templateId, treatment, level, previousOwnerId, newOwnerId, nowIso }) {
+  /** Preserves Birth DNA + Living History, stamps journey ribbons/ownerHistory, resets Bond, cleans showcase, and auto-fulfills wishlists. */
+  async _postTransferCleanupAndWishlist(
+    client,
+    { assetId, templateId, treatment, level, previousOwnerId, newOwnerId, tradeKind = 'stall', fromPlatform = null, toPlatform = null, nowIso },
+  ) {
+    const prevRes = await client.query('SELECT handle, platform FROM game_ledger.accounts WHERE user_id = $1', [previousOwnerId]);
+    const prevHandle = prevRes.rows[0]?.handle || previousOwnerId.slice(0, 8);
+    const srcPlat = fromPlatform || prevRes.rows[0]?.platform || 'web';
+    const dstPlat = toPlatform || 'web';
+
+    const curRes = await client.query(
+      `SELECT asset_id, template_id, printing_id, origin, original_owner_id, original_owner_handle,
+              birth_platform, temperament, xp, lifetime_xp, level, appearances, wins, clutch_wins,
+              ribbons, epithet, trade_count, owner_history
+       FROM game_ledger.card_assets WHERE asset_id = $1 FOR UPDATE`,
+      [assetId],
+    );
+    if (curRes.rows.length) {
+      const cur = curRes.rows[0];
+      const nextTradeCount = Number(cur.trade_count || 0) + 1;
+      const nextHistory = [
+        ...(Array.isArray(cur.owner_history) ? cur.owner_history : []),
+        {
+          ownerId: previousOwnerId,
+          handle: prevHandle,
+          platform: srcPlat,
+          tradeKind,
+          levelAtTransfer: cur.level,
+          xpAtTransfer: cur.xp,
+          lifetimeXpAtTransfer: cur.lifetime_xp,
+          winsAtTransfer: cur.wins,
+          at: nowIso,
+        },
+      ];
+      const extraRibbons = [];
+      if (tradeKind === 'friend-code') extraRibbons.push('oathbound-traveler');
+      if (srcPlat && dstPlat && srcPlat !== dstPlat) extraRibbons.push('cross-realm-voyager');
+      const nextRibbons = [...new Set([...(Array.isArray(cur.ribbons) ? cur.ribbons : []), ...extraRibbons])];
+      const nextBond = tradeKind === 'friend-code' ? FRIEND_TRADE_BOND : MARKET_TRADE_BOND;
+      const digest = computeCardStateDigest({
+        assetId: cur.asset_id,
+        templateId: cur.template_id,
+        printingId: cur.printing_id,
+        origin: cur.origin,
+        originalOwnerId: cur.original_owner_id,
+        birthPlatform: cur.birth_platform,
+        temperament: cur.temperament,
+        xp: cur.xp,
+        lifetimeXp: cur.lifetime_xp,
+        level: cur.level,
+        appearances: cur.appearances,
+        wins: cur.wins,
+        clutchWins: cur.clutch_wins,
+        ribbons: nextRibbons,
+        epithet: cur.epithet,
+        tradeCount: nextTradeCount,
+      });
+      await client.query(
+        `UPDATE game_ledger.card_assets
+         SET trade_count = $2, owner_history = $3::jsonb, ribbons = $4, bond = $5, state_digest = $6, updated_at = pg_catalog.now()
+         WHERE asset_id = $1`,
+        [assetId, nextTradeCount, JSON.stringify(nextHistory), nextRibbons, nextBond, digest],
+      );
+    }
+
     await client.query(
       `UPDATE game_ledger.accounts
        SET leader_asset_id = CASE WHEN leader_asset_id = $2 THEN NULL ELSE leader_asset_id END,
@@ -1850,6 +1942,192 @@ export class PostgresMarketEngine {
       );
     }
     return fulfilledRes.rowCount;
+  }
+
+  /** Settles authoritative per-card battle XP (Pokémon 1.5x Traded Boost, monotonic lifetimeXp/ribbons, holder Bond) in Postgres 17. */
+  async recordCardBattle({
+    actorId,
+    assetId,
+    mode = 'expedition',
+    won = true,
+    roundsWonByCard = 1,
+    clutchWin = false,
+    fireMountainClear = false,
+    idempotencyKey,
+  }) {
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'recordCardBattle', assetId, mode, won: Boolean(won), roundsWonByCard, clutchWin: Boolean(clutchWin), fireMountainClear: Boolean(fireMountainClear) },
+      async (client, actor) => {
+        const res = await client.query(
+          `SELECT asset_id, template_id, printing_id, owner_id, custody, origin,
+                  original_owner_id, original_owner_handle, birth_platform, temperament,
+                  xp, lifetime_xp, level, appearances, wins, clutch_wins, ribbons, epithet,
+                  trade_count, owner_history, bond
+           FROM game_ledger.card_assets WHERE asset_id = $1 FOR UPDATE`,
+          [assetId],
+        );
+        if (!res.rows.length || res.rows[0].owner_id !== actor) {
+          throw new MarketError('ASSET_NOT_OWNED', `Account ${actor} does not own ${assetId}.`, 403);
+        }
+        const cur = res.rows[0];
+        if (cur.custody !== 'owned') {
+          throw new MarketError('ASSET_UNAVAILABLE', `Cannot record battle while card is ${cur.custody}.`, 409);
+        }
+
+        const isTradedCard = cur.owner_id !== cur.original_owner_id;
+        const xpBreakdown = computeCardBattleXp({ mode, won: Boolean(won), roundsWonByCard, clutchWin: Boolean(clutchWin), isTradedCard });
+        const previousLevel = cur.level;
+        const nextAppearances = cur.appearances + 1;
+        const nextWins = cur.wins + (won ? 1 : 0);
+        const nextClutchWins = cur.clutch_wins + (won && clutchWin ? 1 : 0);
+        const nextLifetimeXp = Math.max(cur.lifetime_xp, cur.xp) + xpBreakdown.gainedXp;
+        const nextXp = Math.min(MAX_CARD_XP, cur.xp + xpBreakdown.gainedXp);
+        const nextLevel = getInstanceLevel(nextXp);
+        const nextBond = Math.min(MAX_CARD_BOND, cur.bond + (won ? 6 : 3));
+
+        const prevSet = new Set(cur.ribbons || []);
+        const earned = [];
+        if (nextLevel >= 5) {
+          earned.push('lv5-perfected');
+          if (!isTradedCard) earned.push('orig-master');
+        }
+        if (nextWins >= 10) earned.push('veteran-10');
+        if (nextWins >= 50) earned.push('legend-50');
+        if (won && clutchWin) earned.push('clutch-hero');
+        if (won && fireMountainClear) earned.push('fire-mountain-victor');
+        const nextRibbons = [...new Set([...(cur.ribbons || []), ...earned])];
+        const newRibbons = nextRibbons.filter(r => !prevSet.has(r));
+
+        const digest = computeCardStateDigest({
+          assetId: cur.asset_id,
+          templateId: cur.template_id,
+          printingId: cur.printing_id,
+          origin: cur.origin,
+          originalOwnerId: cur.original_owner_id,
+          birthPlatform: cur.birth_platform,
+          temperament: cur.temperament,
+          xp: nextXp,
+          lifetimeXp: nextLifetimeXp,
+          level: nextLevel,
+          appearances: nextAppearances,
+          wins: nextWins,
+          clutchWins: nextClutchWins,
+          ribbons: nextRibbons,
+          epithet: cur.epithet,
+          tradeCount: cur.trade_count,
+        });
+
+        await client.query(
+          `UPDATE game_ledger.card_assets
+           SET xp = $2, lifetime_xp = $3, level = $4, appearances = $5, wins = $6, clutch_wins = $7,
+               ribbons = $8, bond = $9, state_digest = $10, revision = revision + 1, updated_at = pg_catalog.now()
+           WHERE asset_id = $1`,
+          [assetId, nextXp, nextLifetimeXp, nextLevel, nextAppearances, nextWins, nextClutchWins, nextRibbons, nextBond, digest],
+        );
+
+        return {
+          assetId,
+          xp: nextXp,
+          lifetimeXp: nextLifetimeXp,
+          previousLevel,
+          newLevel: nextLevel,
+          leveledUp: nextLevel > previousLevel,
+          masteryRank: getMasteryRank(nextLifetimeXp),
+          bond: nextBond,
+          isTradedCard,
+          xpBreakdown,
+          ribbons: nextRibbons,
+          newRibbons,
+          stateDigest: digest,
+        };
+      },
+    );
+  }
+
+  /** Reads the full PostgreSQL Card Passport (Birth DNA, Living History, Holder State, Realm Cap & verified digest). */
+  async getCardPassport(assetId, { viewerClearedChapters = 5 } = {}) {
+    return this._withTx(async client => {
+      const res = await client.query(
+        `SELECT ca.asset_id, ca.template_id, ca.printing_id, ca.owner_id, ca.custody, ca.origin,
+                ca.original_owner_id, ca.original_owner_handle, ca.birth_platform, ca.temperament,
+                ca.xp, ca.lifetime_xp, ca.level, ca.appearances, ca.wins, ca.clutch_wins,
+                ca.ribbons, ca.epithet, ca.trade_count, ca.owner_history, ca.bond, ca.locked,
+                ca.for_trade, ca.archived, ca.trade_lock_until, ca.state_digest, ca.provenance, ca.created_at,
+                a.handle AS owner_handle, a.platform AS owner_platform
+         FROM game_ledger.card_assets ca
+         JOIN game_ledger.accounts a ON a.user_id = ca.owner_id
+         WHERE ca.asset_id = $1`,
+        [assetId],
+      );
+      if (!res.rows.length) throw new MarketError('UNKNOWN_ASSET', `Unknown card asset: ${assetId}`, 404);
+      const r = res.rows[0];
+      const print = getPrintForCard(r.template_id, r.printing_id);
+      const isTradedCard = r.owner_id !== r.original_owner_id;
+      const digest = computeCardStateDigest({
+        assetId: r.asset_id,
+        templateId: r.template_id,
+        printingId: r.printing_id,
+        origin: r.origin,
+        originalOwnerId: r.original_owner_id,
+        birthPlatform: r.birth_platform,
+        temperament: r.temperament,
+        xp: r.xp,
+        lifetimeXp: r.lifetime_xp,
+        level: r.level,
+        appearances: r.appearances,
+        wins: r.wins,
+        clutchWins: r.clutch_wins,
+        ribbons: r.ribbons,
+        epithet: r.epithet,
+        tradeCount: r.trade_count,
+      });
+      return {
+        assetId: r.asset_id,
+        templateId: r.template_id,
+        printingId: r.printing_id,
+        treatment: print.treatment,
+        birthDna: {
+          originalOwnerId: r.original_owner_id,
+          originalOwnerHandle: r.original_owner_handle,
+          birthPlatform: r.birth_platform,
+          origin: r.origin,
+          temperament: r.temperament,
+          createdAt: r.created_at,
+        },
+        livingHistory: {
+          xp: r.xp,
+          lifetimeXp: r.lifetime_xp,
+          level: r.level,
+          masteryRank: getMasteryRank(r.lifetime_xp),
+          appearances: r.appearances,
+          wins: r.wins,
+          clutchWins: r.clutch_wins,
+          ribbons: (r.ribbons || []).map(id => CARD_RIBBONS[id] || { id, name: id, icon: '✦', desc: '' }),
+          epithet: r.epithet || '',
+          tradeCount: r.trade_count,
+          ownerHistory: r.owner_history || [],
+        },
+        holderState: {
+          ownerId: r.owner_id,
+          ownerHandle: r.owner_handle || r.owner_id.slice(0, 8),
+          ownerPlatform: r.owner_platform,
+          custody: r.custody,
+          bond: r.bond,
+          isTradedCard,
+          xpMultiplier: isTradedCard ? TRADED_XP_MULTIPLIER : 1.0,
+          effectiveExpeditionLevel: computeEffectiveExpeditionLevel(r.level, viewerClearedChapters),
+          locked: r.locked,
+          forTrade: r.for_trade,
+          archived: r.archived,
+          tradeLockUntil: r.trade_lock_until,
+        },
+        stateDigest: digest,
+        digestValid: !r.state_digest || r.state_digest === digest,
+        provenance: r.provenance || [],
+      };
+    });
   }
 
   /** 5. Storage Hygiene (Lock / Trade Binder / Archive), Public Wishlist, Collector Showcase & Mutual Matchmaking. */
