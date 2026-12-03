@@ -49,6 +49,7 @@ import { attackFormula, costVariants, furyNote, planningHint, revealTip, coachSt
 import { createGuideMemory, guideHints, guideScreenKey, hintMarkup, rulesStartRoute, questGoRoute, GUIDE_DIALOG_KINDS } from './first-visit.mjs';
 import { glossaryMarkup, GLOSSARY_IDS } from './glossary.mjs';
 import { initLocale, setActiveLocale, getActiveLocale, LOCALE_OPTIONS, localeLabel, t } from './i18n.mjs';
+import { PLAYMAT_ORDER, CARD_SLEEVE_ORDER, resolvePlaymat, resolveCardSleeve, resolveUnlockedCosmetics, loadCosmeticLoadout, saveCosmeticLoadout, applyPlaymatCssVars, renderMaterialCanvas } from './cultural-materials.mjs';
 
 const app = document.querySelector('#app');
 const overlay = document.querySelector('#overlay-root');
@@ -112,6 +113,36 @@ document.body.dataset.input=platformInfo.input;
 initLocale({window,document});
 experience=createExperienceController({storage:{getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)},document,window,onPreferencesChange:applyExperiencePreferences});
 sanctuaryStage=createSanctuaryStage({document,window,reducedMotion:()=>experience.reducedMotion(),getPreferences:()=>experience.getPreferences()});
+let cosmeticLoadout=loadCosmeticLoadout(localStorage);
+function cosmeticName(item,locale=getActiveLocale()) {
+  const en=locale==='en'||locale==='pseudo';
+  if(item.craftLabel)return en?`${item.nameEn} · ${item.craftLabelEn}`:`${item.name} · ${item.craftLabel}`;
+  return en?item.nameEn:item.name;
+}
+function applyCosmeticLoadout(next=cosmeticLoadout) {
+  const unlocked=resolveUnlockedCosmetics(profile);
+  const safeLoadout={
+    playmat:unlocked.playmats[next?.playmat]?next.playmat:cosmeticLoadout.playmat,
+    sleeve:unlocked.sleeves[next?.sleeve]?next.sleeve:cosmeticLoadout.sleeve,
+    syncWithDeck:Boolean(next?.syncWithDeck),
+  };
+  cosmeticLoadout=safeLoadout;
+  const mat=applyPlaymatCssVars(safeLoadout.playmat,document.documentElement);
+  const sleeve=resolveCardSleeve(safeLoadout.sleeve);
+  const rootEl=document.documentElement;
+  if(rootEl?.dataset)rootEl.dataset.sleeve=sleeve.key;
+  if(rootEl?.style?.setProperty){
+    rootEl.style.setProperty('--mythseal-sleeve-bg',sleeve.cssBg);
+    rootEl.style.setProperty('--mythseal-sleeve-border',sleeve.borderColor);
+    rootEl.style.setProperty('--mythseal-sleeve-accent',sleeve.accentColor);
+  }
+  try {
+    const tile=renderMaterialCanvas(mat.material,384);
+    if(tile)sanctuaryStage?.setPlaymat?.(tile,{mix:mat.shader.materialStrength*0.45,tile:3.5});
+  } catch {}
+  return safeLoadout;
+}
+applyCosmeticLoadout();
 const battleStage=createBattleStage({document,window,appRoot:app,overlayRoot:overlay,isBattleScreen:()=>screen==='battle',reducedMotion:()=>experience.reducedMotion(),onSpark:pt=>sanctuaryStage?.onSpark({...pt,fury})});
 applyExperiencePreferences(experience.getPreferences());
 let recoveryDraft=null;
@@ -958,7 +989,9 @@ function captureModalReturn() {
 }
 function experienceSettingsModal(preserveReturn=false) {
   if(!preserveReturn)experienceReturn=captureModalReturn();
-  const p=experience.getPreferences(),curLocale=getActiveLocale();
+  const p=experience.getPreferences(),curLocale=getActiveLocale(),unlocked=resolveUnlockedCosmetics(profile),lockedTag=t('settings.lockedSuffix');
+  const playmatOptions=PLAYMAT_ORDER.map(key=>{const m=resolvePlaymat(key),ok=unlocked.playmats[key];return `<option value="${safe(key)}" ${cosmeticLoadout.playmat===key?'selected':''} ${ok?'':'disabled'}>${safe(cosmeticName(m,curLocale))}${ok?'':safe(lockedTag)}</option>`;}).join('');
+  const sleeveOptions=CARD_SLEEVE_ORDER.map(key=>{const s=resolveCardSleeve(key),ok=unlocked.sleeves[key];return `<option value="${safe(key)}" ${cosmeticLoadout.sleeve===key?'selected':''} ${ok?'':'disabled'}>${safe(cosmeticName(s,curLocale))}${ok?'':safe(lockedTag)}</option>`;}).join('');
   modal(`<div class="eyebrow">${safe(t('settings.eyebrow'))}</div><h2>${safe(t('settings.title'))}</h2><p>${safe(t('settings.intro'))}</p>
     <label class="experience-field"><span>${safe(t('settings.sound'))}<small>${safe(t('settings.soundHint'))}</small></span><input id="experience-sound" type="checkbox" ${p.sound?'checked':''}></label>
     <label class="experience-field"><span>${safe(t('settings.ambience'))} <output id="experience-ambience-value">${Math.round(p.ambience*100)}%</output></span><input id="experience-ambience" aria-label="${safe(t('settings.ambienceAria'))}" type="range" min="0" max="1" step="0.05" value="${p.ambience}"></label>
@@ -966,6 +999,8 @@ function experienceSettingsModal(preserveReturn=false) {
     <label class="experience-field"><span>${safe(t('settings.motion'))}</span><select id="experience-motion"><option value="system" ${p.motion==='system'?'selected':''}>${safe(t('settings.motionSystem'))}</option><option value="reduce" ${p.motion==='reduce'?'selected':''}>${safe(t('settings.motionReduce'))}</option></select></label>
     <label class="experience-field"><span>${safe(t('settings.pace'))}</span><select id="experience-pace"><option value="normal" ${p.pace==='normal'?'selected':''}>${safe(t('settings.paceNormal'))}</option><option value="fast" ${p.pace==='fast'?'selected':''}>${safe(t('settings.paceFast'))}</option></select></label>
     <label class="experience-field"><span>${safe(t('settings.locale'))}</span><select id="experience-locale">${LOCALE_OPTIONS.map(o=>`<option value="${o.id}" ${curLocale===o.id?'selected':''}>${safe(o.label)}</option>`).join('')}</select></label>
+    <label class="experience-field"><span>${safe(t('settings.playmat'))}</span><select id="experience-playmat">${playmatOptions}</select></label>
+    <label class="experience-field"><span>${safe(t('settings.sleeve'))}</span><select id="experience-sleeve">${sleeveOptions}</select></label>
     ${screen==='battle'?'':`<label class="experience-field"><span>${safe(t('settings.hints'))}<small>${safe(t('settings.hintsHint'))}</small></span><input id="guide-hints" type="checkbox" ${guide.enabled()?'checked':''}></label>`}
     <p class="panel-footnote">${safe(t('settings.footnote'))}${platformInfo.input==='pointer'?safe(t('settings.shortcuts')):''}</p><div class="modal-actions"><button class="primary" data-action="close-modal">${safe(screen==='battle'?t('settings.closeBattle'):t('settings.closeJourney'))} →</button></div>`,'experience-settings',true,'experience-settings');
 }
@@ -1927,6 +1962,19 @@ document.addEventListener('change',event=>{
     experienceSettingsModal(true);
     overlay.querySelector('#experience-locale')?.focus({preventScroll:true});
     announce(t('settings.localeAnnounce',[localeLabel(next)]));
+    return;
+  }
+  if(event.target.id==='experience-playmat'||event.target.id==='experience-sleeve'){
+    const isMat=event.target.id==='experience-playmat';
+    const unlocked=resolveUnlockedCosmetics(profile);
+    const val=event.target.value;
+    if(isMat&&!unlocked.playmats[val])return;
+    if(!isMat&&!unlocked.sleeves[val])return;
+    const saved=saveCosmeticLoadout({...cosmeticLoadout,[isMat?'playmat':'sleeve']:val},localStorage);
+    applyCosmeticLoadout(saved);
+    if(typeof CustomEvent==='function')window.dispatchEvent(new CustomEvent('mythseal:cosmetics-changed',{detail:saved}));
+    const label=cosmeticName(isMat?resolvePlaymat(saved.playmat):resolveCardSleeve(saved.sleeve));
+    announce(t(isMat?'settings.playmatAnnounce':'settings.sleeveAnnounce',[label]));
     return;
   }
   const bagField={'bag-sort':'sort','bag-filter':'filter','bag-faction':'faction'}[event.target.id];

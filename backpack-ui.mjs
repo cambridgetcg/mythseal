@@ -4,6 +4,52 @@ import { getUpgradeCost, getInstanceSale } from './progression.mjs';
 import { cardPresentation, cardArtStyle, printLabel, PRINT_TREATMENTS } from './card-presentation.mjs';
 import { getInheritanceTargetReason } from './inheritance.mjs';
 import { getFilteredInstances, getCardGroups } from './collection-display.mjs';
+import { t, localizeTemperament, localizeRibbon } from './i18n.mjs';
+
+export const CARD_TEMPERAMENTS = Object.freeze(['剛猛', '沉靜', '靈巧', '玄妙', '仁厚', '孤傲']);
+export const CARD_RIBBON_ICONS = Object.freeze({
+  'orig-master': '👑',
+  'lv5-perfected': '✦',
+  'veteran-10': '⚔️',
+  'legend-50': '🏮',
+  'clutch-hero': '🔥',
+  'fire-mountain-victor': '⛰️',
+  'oathbound-traveler': '🤝',
+  'cross-realm-voyager': '🌐',
+});
+const RIBBON_ORDER = Object.freeze(Object.keys(CARD_RIBBON_ICONS));
+
+/** Canonical FNV-1a temperament hash matching market-core.mjs (zero P2W, deterministic per copy). */
+export function deterministicTemperament(uid, cardId) {
+  const input = `${uid || ''}:${cardId || ''}`;
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return CARD_TEMPERAMENTS[h % CARD_TEMPERAMENTS.length];
+}
+
+export function getMasteryRank(lifetimeXp) {
+  const xp = Math.max(0, Number(lifetimeXp) || 0);
+  return xp < 700 ? 0 : 1 + Math.floor((xp - 700) / 500);
+}
+
+export function deriveCardRibbons(instance) {
+  const xp = Math.max(Number(instance?.lifetimeXp) || 0, Number(instance?.xp) || 0);
+  const wins = Number(instance?.wins) || 0;
+  const clutchWins = Number(instance?.clutchWins) || 0;
+  const traded = Number(instance?.tradeCount) > 0;
+  const found = new Set(Array.isArray(instance?.ribbons) ? instance.ribbons.filter(id => Boolean(CARD_RIBBON_ICONS[id])) : []);
+  if (xp >= 700) {
+    if (!traded) found.add('orig-master');
+    found.add('lv5-perfected');
+  }
+  if (wins >= 10) found.add('veteran-10');
+  if (wins >= 50) found.add('legend-50');
+  if (clutchWins > 0) found.add('clutch-hero');
+  return RIBBON_ORDER.filter(id => found.has(id));
+}
 
 const safe = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 const number = value => Number(value || 0).toLocaleString('zh-Hant');
@@ -109,5 +155,13 @@ export function instanceMarkup(profile, uid, cardMarkup, {readOnly=false} = {}) 
   const inheritanceEntry = readOnly ? '' : `<section class="bag-inheritance-entry"><span class="bag-inheritance-seal" aria-hidden="true">承</span><div><h3>同名傳承</h3><p>以同名本畫，承接另一段歷練。<br>每張素材提供 80 ＋ 原有 EXP。</p></div><button type="button" class="secondary" data-action="instance-inherit" data-id="${safe(uid)}"${inheritanceReason ? ' disabled aria-describedby="inheritance-entry-reason"' : ''}>選擇傳承素材</button>${inheritanceReason ? `<p class="bag-action-note" id="inheritance-entry-reason">${safe(inheritanceReason)}</p>` : ''}</section>`;
   const leaderAction = printing.treatment === 'leader' && !readOnly ? `<section class="bag-leader-choice"><span class="wx01-seal-mark" aria-hidden="true">契</span><div><h3>${profile.wx01?.leaderInstanceId === uid ? '目前領契' : '以此領契，伴你西行。'}</h3><p>在洞府顯示這幅肖像；不改變任何對弈能力。</p></div><button type="button" class="secondary" data-action="set-leader" data-id="${profile.wx01?.leaderInstanceId === uid ? '' : safe(uid)}">${profile.wx01?.leaderInstanceId === uid ? '收起領契肖像' : '設為領契肖像'}</button></section>` : '';
   const battleBlocked = profile.pending?.instanceIds?.includes(uid), upgradeReason = battleBlocked ? '此卡正在未完對局中。' : cost.maxed ? '這張卡已達最高等級。' : cost.blockedReason || (!affordable ? '金幣或靈砂不足，可透過遊歷與每日功課補足。' : '');
-  return `<div class="bag-passport-heading"><div class="eyebrow">A CARD, A JOURNEY</div><h2>${safe(card.name)} <span>同行記</span></h2><p>這張卡的歷練會隨卡保留。</p></div><div class="bag-passport"><div class="bag-passport-art">${cardMarkup(card, { printId: instance.printId })}<p>${FACTIONS[card.faction].icon} ${FACTIONS[card.faction].name} · ${card.stars} 星</p></div><div class="bag-passport-body"><div class="bag-passport-level">${xpMarkup(instance)}<p>累積歷練 <b>${number(instance.xp)}</b></p><p>遊歷能力 <b>力量 ${travel.power} · 傷害 ${travel.damage}</b></p></div><dl class="bag-passport-facts"><div class="bag-passport-id"><dt>卡牌編號</dt><dd>${safe(uid)}</dd></div><div><dt>畫作版本</dt><dd>${safe(printing.label)}</dd></div><div><dt>入藏日期</dt><dd>${dateLabel(instance.acquiredAt)}</dd></div><div><dt>相逢緣由</dt><dd>${originName(instance.origin)}</dd></div><div><dt>對弈記錄</dt><dd>${number(instance.battles)} 場 · ${number(instance.wins)} 勝</dd></div><div><dt>珍藏狀態</dt><dd>${instance.locked ? '已鎖定' : '未鎖定'}</dd></div><div class="bag-passport-membership"><dt>所屬牌組</dt><dd>${memberships.length ? memberships.map(slot => `<span>${safe(slot.name)}${slot.id === profile.activeDeckId ? ' · 出戰' : ''}</span>`).join('') : '尚未編入牌組'}</dd></div></dl><div class="bag-passport-lore">${safe(card.lore)}</div></div></div>${leaderAction}${inheritanceEntry}${readOnly?'':`<div class="bag-passport-upgrade"><div><h3>${cost.maxed ? '山海登峰' : `修練至 Lv.${cost.nextLevel}`}</h3><p>${cost.maxed ? '每一次同行，都已化成力量。' : `${number(cost.coins)} 金幣 · ${number(cost.dust)} 靈砂<br>升級後力量 ${nextTravel.power} · 傷害 ${nextTravel.damage}`}</p></div><button type="button" class="primary" data-action="instance-upgrade" data-id="${safe(uid)}"${cost.maxed || battleBlocked || cost.blockedReason || !affordable ? ' disabled' : ''}>${cost.maxed ? '已達上限' : '修練升級 ↗'}</button></div>${upgradeReason ? `<p class="bag-action-note">${safe(upgradeReason)}</p>` : ''}`}<p class="bag-pve-note">卡面顯示基礎能力；等級加成只在遊歷生效。<br>出戰累積 EXP 亦可升級：遊歷勝／和敗 +20／12；擂台 +12／8。自由切磋只記出戰，不得 EXP。</p>${readOnly?'':`<div class="bag-passport-actions">${lockButton(instance, 'bag-passport-lock ')}<button type="button" class="bag-sell-button" data-action="instance-sell" data-id="${safe(uid)}"${protection || sale.reason ? ' disabled' : ''}>交予商旅 · ${number(sale.sellPrice)} 金幣</button></div><p class="bag-action-note">${safe(protection || sale.reason || '出售前會再確認這張卡的編號與歷練。')}</p>`}`;
+  const temperament = CARD_TEMPERAMENTS.includes(instance.temperament) ? instance.temperament : deterministicTemperament(instance.uid, instance.cardId);
+  const lifetimeXp = Math.max(Number(instance.lifetimeXp) || 0, Number(instance.xp) || 0);
+  const masteryRank = getMasteryRank(lifetimeXp);
+  const ribbons = deriveCardRibbons(instance);
+  const masteryBadge = masteryRank ? ` <span class="bag-mastery-badge" data-mastery-rank="${masteryRank}">${safe(t('passport.mastery', [masteryRank]))}</span>` : '';
+  const ribbonsHtml = ribbons.length
+    ? ribbons.map(id => `<span class="bag-ribbon-chip" data-ribbon-id="${safe(id)}"><span aria-hidden="true">${CARD_RIBBON_ICONS[id]}</span>${safe(localizeRibbon(id))}</span>`).join('')
+    : `<span class="bag-ribbon-empty">${safe(t('passport.ribbonsEmpty'))}</span>`;
+  return `<div class="bag-passport-heading"><div class="eyebrow">A CARD, A JOURNEY</div><h2>${safe(card.name)} <span>同行記</span></h2><p>這張卡的歷練會隨卡保留。</p></div><div class="bag-passport"><div class="bag-passport-art">${cardMarkup(card, { printId: instance.printId })}<p>${FACTIONS[card.faction].icon} ${FACTIONS[card.faction].name} · ${card.stars} 星</p></div><div class="bag-passport-body"><div class="bag-passport-level">${xpMarkup(instance)}<p>累積歷練 <b>${number(lifetimeXp)}</b>${masteryBadge}</p><p>遊歷能力 <b>力量 ${travel.power} · 傷害 ${travel.damage}</b></p></div><dl class="bag-passport-facts"><div class="bag-passport-id"><dt>卡牌編號</dt><dd>${safe(uid)}</dd></div><div><dt>畫作版本</dt><dd>${safe(printing.label)}</dd></div><div class="bag-passport-temperament"><dt>${safe(t('passport.temperament'))}</dt><dd><span class="bag-temperament-pill" data-temperament="${safe(temperament)}">${safe(localizeTemperament(temperament))}</span></dd></div><div><dt>入藏日期</dt><dd>${dateLabel(instance.acquiredAt)}</dd></div><div><dt>相逢緣由</dt><dd>${originName(instance.origin)}</dd></div><div><dt>對弈記錄</dt><dd>${number(instance.battles)} 場 · ${number(instance.wins)} 勝</dd></div><div class="bag-passport-ribbons"><dt>${safe(t('passport.ribbons'))}</dt><dd>${ribbonsHtml}</dd></div><div><dt>珍藏狀態</dt><dd>${instance.locked ? '已鎖定' : '未鎖定'}</dd></div><div class="bag-passport-membership"><dt>所屬牌組</dt><dd>${memberships.length ? memberships.map(slot => `<span>${safe(slot.name)}${slot.id === profile.activeDeckId ? ' · 出戰' : ''}</span>`).join('') : '尚未編入牌組'}</dd></div></dl><div class="bag-passport-lore">${safe(card.lore)}</div></div></div>${leaderAction}${inheritanceEntry}${readOnly?'':`<div class="bag-passport-upgrade"><div><h3>${cost.maxed ? '山海登峰' : `修練至 Lv.${cost.nextLevel}`}</h3><p>${cost.maxed ? '每一次同行，都已化成力量。' : `${number(cost.coins)} 金幣 · ${number(cost.dust)} 靈砂<br>升級後力量 ${nextTravel.power} · 傷害 ${nextTravel.damage}`}</p></div><button type="button" class="primary" data-action="instance-upgrade" data-id="${safe(uid)}"${cost.maxed || battleBlocked || cost.blockedReason || !affordable ? ' disabled' : ''}>${cost.maxed ? '已達上限' : '修練升級 ↗'}</button></div>${upgradeReason ? `<p class="bag-action-note">${safe(upgradeReason)}</p>` : ''}`}<p class="bag-pve-note">卡面顯示基礎能力；等級加成只在遊歷生效。<br>出戰累積 EXP 亦可升級：遊歷勝／和敗 +20／12；擂台 +12／8。自由切磋只記出戰，不得 EXP。</p>${readOnly?'':`<div class="bag-passport-actions">${lockButton(instance, 'bag-passport-lock ')}<button type="button" class="bag-sell-button" data-action="instance-sell" data-id="${safe(uid)}"${protection || sale.reason ? ' disabled' : ''}>交予商旅 · ${number(sale.sellPrice)} 金幣</button></div><p class="bag-action-note">${safe(protection || sale.reason || '出售前會再確認這張卡的編號與歷練。')}</p>`}`;
 }
