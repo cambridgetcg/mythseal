@@ -113,8 +113,8 @@ test('ledger HTTP API executes starter -> T0 P2P trade -> SIWE wallet link -> on
     idempotencyKey: 'wk-earned',
   });
 
-  // Seller lists, public GET /listings returns it, buyer fills atomically.
-  const listRes = await handle(
+  // LG4: Legacy zero-fee POST /api/v1/ledger/listings & /fill routes are removed (must return 404).
+  const legacyListRes = await handle(
     req('/api/v1/ledger/listings', {
       method: 'POST',
       actor: 'acct-a',
@@ -123,21 +123,21 @@ test('ledger HTTP API executes starter -> T0 P2P trade -> SIWE wallet link -> on
     }),
     ENV_ON,
   );
-  assert.equal(listRes.status, 201);
-  const { listingId } = await listRes.json();
+  assert.equal(legacyListRes.status, 404);
 
   const openRes = await handle(req('/api/v1/ledger/listings', { actor: null }), ENV_ON);
   assert.equal(openRes.status, 200);
-  assert.equal((await openRes.json()).listings.length, 1);
+  assert.equal((await openRes.json()).listings.length, 0);
 
-  const fillRes = await handle(
-    req(`/api/v1/ledger/listings/${listingId}/fill`, { method: 'POST', actor: 'acct-b', key: 'fill-wk', body: {} }),
-    ENV_ON,
-  );
-  assert.equal(fillRes.status, 200);
-  assert.equal((await fillRes.json()).buyerId, 'acct-b');
+  // Grant earned copy directly to acct-b for SIWE wallet link + one-way seal test.
+  const wkB = ledger.grantEarnedAsset({
+    actorId: 'acct-b',
+    templateId: 'wukong',
+    origin: 'campaign-clear',
+    idempotencyKey: 'wk-earned-b',
+  });
 
-  // Buyer links wallet via SIWE endpoints and seals the bought copy one-way.
+  // Buyer links wallet via SIWE endpoints and seals the copy one-way (LG2: SIWE text embeds zero auth UUID).
   const chRes = await handle(
     req('/api/v1/ledger/wallet/challenge', {
       method: 'POST',
@@ -148,6 +148,7 @@ test('ledger HTTP API executes starter -> T0 P2P trade -> SIWE wallet link -> on
   );
   assert.equal(chRes.status, 200);
   const { nonce, message } = await chRes.json();
+  assert.equal(message.includes('acct-b'), false, 'LG2: SIWE link message must never embed account/auth IDs');
   const signature = await walletA.signMessage({ message });
 
   const linkRes = await handle(
@@ -167,7 +168,7 @@ test('ledger HTTP API executes starter -> T0 P2P trade -> SIWE wallet link -> on
       actor: 'acct-b',
       key: 'seal-wk',
       body: {
-        assetId: wk.assetId,
+        assetId: wkB.assetId,
         editionId: 'pilot-sepolia-wukong-v1',
         recipientWallet: walletA.address,
         initialMetadataUri: 'ipfs://bafybeisealapi001/metadata.json',
