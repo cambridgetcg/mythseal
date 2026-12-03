@@ -40,7 +40,7 @@ function matchingFocus(container, token) {
     : token.action && node.dataset.action === token.action && (node.dataset.id || null) === token.value) || null;
 }
 
-export function createViewportController({ document, window, announce = () => {} }) {
+export function createViewportController({ document, window, announce = () => {}, onModuleChange = () => {} }) {
   const contexts = new Map(), states = new Map();
   let dead = false, frame = null, serial = 0;
   const request = callback => window.requestAnimationFrame(callback);
@@ -76,7 +76,7 @@ export function createViewportController({ document, window, announce = () => {}
       for (const [attribute, value] of [['id', original.id], ['role', original.role], ['aria-labelledby', original.labelledby], ['data-viewport-id', original.viewportId]]) {
         if (value === null) node.removeAttribute(attribute); else node.setAttribute(attribute, value);
       }
-      for (const name of ['viewportReady', 'viewportOverflow', 'page', 'pageCount', 'visibleCount']) delete node.dataset[name];
+      for (const name of ['viewportReady', 'viewportOverflow', 'page', 'pageCount', 'visibleCount', 'moduleEnter']) delete node.dataset[name];
     }
     for (const { frame, list } of context.lists) { if (frame.parentNode) frame.replaceWith(list); }
     for (const surface of context.surfaces) surface.tabs.remove();
@@ -133,12 +133,20 @@ export function createViewportController({ document, window, announce = () => {}
   }
   function chooseModule(context, surface, index, focus = false) {
     const module = surface.modules[index]; if (!module) return;
+    const previousIndex = surface.modules.findIndex(item => !item.hidden);
     stateFor(context.key).modules.set(surface.key, module.dataset.viewportModule);
     surface.modules.forEach((item, position) => {
       const selected = position === index, tab = surface.buttons[position];
+      delete item.dataset.moduleEnter;
       setHidden(context, item, !selected); tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1;
     });
     renderContext(context);
+    if (focus && previousIndex >= 0 && previousIndex !== index) {
+      const direction = index > previousIndex ? 'forward' : 'back';
+      module.dataset.moduleEnter = direction;
+      module.addEventListener?.('animationend', () => { delete module.dataset.moduleEnter; }, { once: true });
+      try { onModuleChange({ direction, moduleId: module.dataset.viewportModule, surfaceKey: surface.key }); } catch {}
+    }
     if (focus) surface.buttons[index].focus({ preventScroll: true });
     if (focus) announce(module.dataset.viewportLabel || module.dataset.viewportModule);
   }

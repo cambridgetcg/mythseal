@@ -1,0 +1,282 @@
+/* Path A+ Live Sanctuary Map & Original-Story Roleplay Styles (PR D).
+ * Strictly additive over stories.css, map-piece.css, and scene-dialogs.css. */
+
+/* Interactive ambient lantern illumination & calligraphic roads on .world-map */
+.world-map.map-stage-enhanced {
+  background-position: var(--map-bg-x, 50%) var(--map-bg-y, 50%);
+  transition: background-position 260ms ease-out;
+}
+
+.map-stage-atmosphere {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(circle 220px at var(--map-lx, 50%) var(--map-ly, 46%), rgba(246, 218, 146, 0.16), transparent 72%);
+  mix-blend-mode: screen;
+}
+
+.map-cleared-route {
+  stroke: #f0cf82;
+  stroke-width: 0.42;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.9;
+  filter: drop-shadow(0 0 2px rgba(242, 206, 120, 0.72));
+}
+
+@keyframes map-frontier-dash {
+  to { stroke-dashoffset: -4.8; }
+}
+
+.map-frontier-route {
+  stroke: #ffe5a3;
+  stroke-width: 0.4;
+  stroke-linecap: round;
+  stroke-dasharray: 1.2 1.2;
+  opacity: 0.92;
+  filter: drop-shadow(0 0 2.5px rgba(255, 224, 142, 0.85));
+  animation: map-frontier-dash 2.2s linear infinite;
+}
+
+/* Pulsing lantern beacon on the active frontier chapter pin */
+@keyframes map-lantern-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(246, 214, 134, 0.45), 0 0 14px rgba(246, 202, 108, 0.45); }
+  50% { box-shadow: 0 0 0 6px rgba(246, 214, 134, 0.16), 0 0 24px rgba(255, 216, 128, 0.78); }
+}
+
+.scene-chess-map .map-pin.is-frontier .pin-disc {
+  border-color: #f6dc99;
+  animation: map-lantern-pulse 2.2s ease-in-out infinite;
+}
+
+/* Seal-Bearer Mission Dispatch strip inside World chapter panel */
+.story-dispatch {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 10px 12px;
+  margin: 10px 0 4px;
+  border: 1px solid rgba(216, 189, 131, 0.32);
+  border-radius: 3px;
+  background: linear-gradient(105deg, rgba(26, 52, 40, 0.72), rgba(14, 31, 24, 0.65));
+}
+
+.story-dispatch-seal {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(232, 202, 134, 0.56);
+  border-radius: 2px;
+  background: rgba(120, 42, 28, 0.52);
+  font: 15px/1 var(--serif);
+  color: #f4dfb0;
+}
+
+.story-dispatch-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.story-dispatch-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 10px;
+  color: #d6c38f;
+}
+
+.story-dispatch-tags b {
+  font: 600 11px var(--serif);
+  letter-spacing: 1px;
+  color: #f1e2b8;
+}
+
+.story-oath-chip {
+  padding: 1px 6px;
+  border: 1px solid rgba(216, 189, 131, 0.36);
+  border-radius: 999px;
+  background: rgba(216, 189, 131, 0.1);
+  color: #ebd49c;
+  font-size: 9px;
+}
+
+.story-dispatch-objective {
+  margin: 5px 0 0;
+  font-size: 11px;
+  line-height: 1.65;
+  color: #b4c4ad;
+}
+
+/* Interactive Protagonist Stance / Oath panel inside Expedition Preparation modal */
+.story-roleplay-panel {
+  margin: 10px 0 4px;
+  padding: 12px 14px;
+  border: 1px solid rgba(212, 184, 122, 0.34);
+  border-radius: 3px;
+  background: linear-gradient(120deg, rgba(22, 46, 36, 0.78), rgba(13, 28, 22, 0.72));
+}
+
+.story-roleplay-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-bottom: 9px;
+}
+
+.story-roleplay-relic {
+  font: 11px var(--serif);
+  letter-spacing: 1px;
+  color: #e8d29c;
+}
+
+.story-roleplay-head small {
+  font-size: 9px;
+  color: #8fa38d;
+}
+
+.story-oath-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.story-oath-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 7px 9px;
+  border: 1px solid rgba(196, 174, 118, 0.32);
+  border-radius: 3px;
+  background: rgba(15, 34, 26, 0.85);
+  color: #c9d2bd;
+  text-align: left;
+  transition: border-color 160ms ease, background-color 160ms ease, transform 140ms ease;
+}
+
+.story-oath-btn:hover {
+  border-color: rgba(235, 206, 138, 0.75);
+  background: rgba(34, 62, 48, 0.82);
+}
+
+.story-oath-btn.is-selected {
+  border-color: #ebd08c;
+  background: linear-gradient(135deg, rgba(84, 68, 36, 0.42), rgba(24, 52, 39, 0.88));
+  box-shadow: inset 0 0 0 1px rgba(245, 218, 150, 0.22);
+}
+
+.story-oath-btn i {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid rgba(226, 196, 128, 0.55);
+  background: rgba(140, 48, 32, 0.42);
+  font: normal 12px/1 var(--serif);
+  color: #f6e3b6;
+}
+
+.story-oath-btn.is-selected i {
+  background: linear-gradient(155deg, #a63424, #6e1f16);
+  border-color: #fae1a2;
+}
+
+.story-oath-btn span {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.story-oath-btn b {
+  font: 12px/1.2 var(--serif);
+  letter-spacing: 1px;
+  color: #ece2c6;
+}
+
+.story-oath-btn small {
+  font-size: 9px;
+  line-height: 1.35;
+  color: #9cb09a;
+}
+
+.story-guardian-reply {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-left: 2px solid rgba(224, 194, 126, 0.62);
+  background: rgba(9, 21, 16, 0.55);
+}
+
+.story-reply-speaker {
+  display: block;
+  font-size: 9px;
+  letter-spacing: 1.5px;
+  color: #d6bf86;
+  margin-bottom: 3px;
+}
+
+.story-guardian-reply p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.7;
+  color: #cfd8c4;
+}
+
+/* Enhanced Chronicle Epilogue metadata & Next Chapter whisper */
+.story-epilogue-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 6px;
+  font-size: 10px;
+  color: #d5c18d;
+}
+
+.story-next-lead {
+  display: block;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(184, 172, 119, 0.22);
+  font-size: 10px;
+  color: #cbd5b6;
+  letter-spacing: 0.4px;
+}
+
+@media (max-width: 600px) {
+  .story-oath-choices {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .story-oath-btn {
+    min-height: 42px;
+    padding: 6px 8px;
+  }
+  .story-dispatch {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+}
+
+body[data-motion="reduce"] .map-frontier-route,
+body[data-motion="reduce"] .scene-chess-map .map-pin.is-frontier .pin-disc,
+body[data-motion="reduce"] .world-map.map-stage-enhanced {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-frontier-route,
+  .scene-chess-map .map-pin.is-frontier .pin-disc,
+  .world-map.map-stage-enhanced {
+    animation: none !important;
+    transition: none !important;
+  }
+}

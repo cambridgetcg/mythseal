@@ -11,10 +11,12 @@ import { codexMarkup } from './codex-ui.mjs';
 import { getInheritanceMaterials, previewInheritance, inheritInstances } from './inheritance.mjs';
 import { inheritanceMarkup, inheritanceConfirmMarkup, inheritanceResultMarkup } from './inheritance-ui.mjs';
 import { worldMarkup, dailyMarkup, marketMarkup, arenaMarkup, rewardText } from './adventure-ui.mjs';
-import { gameHeaderMarkup, gameDockMarkup, lobbyMarkup } from './navigation-ui.mjs';
+import { gameHeaderMarkup, gameDockMarkup, lobbyMarkup, resolveNavigationMotion } from './navigation-ui.mjs';
 import { mistGateArrivalMarkup, mistGateBattleMarkup, mistGateResonanceMarkup, mistGateResultMarkup, mistGateRevealMarkup, mistGateRuleMarkup } from './mist-gate-ui.mjs';
 import { guardianStyle, styleById, aiOptions } from './guardian-style.mjs';
 import { createExperienceController, detectPlatform } from './experience.mjs';
+import { createSanctuaryStage } from './sanctuary-stage.mjs';
+import { createBattleStage } from './battle-stage.mjs';
 import { battleResourcesMarkup, battleClashMarkup, battleTableMarkup, battleConfrontationMarkup, battleLineupMarkup, revealPairMarkup, battleStatusMarkup, battleHintMarkup, battleCoachMarkup, COACH_SKIP_MARKUP, revealTipMarkup } from './battle-ui.mjs';
 import { createRoundPresentation, paintRoundResources, permittedAnnouncement, createPlanningView, createRevealView } from './battle-presentation.mjs';
 import { createAccountController as createAccountClient } from './account-client.mjs';
@@ -34,7 +36,10 @@ import { cardPresentation, printFrameMarkup, printLabel } from './card-presentat
 import { WX01_PRINTINGS } from './printing-catalogue.mjs';
 import { wx01OddsMarkup, wx01RedeemMarkup, packReceiptMarkup } from './pack-ui.mjs';
 import { createPackOpeningController } from './pack-opening.mjs';
+import { createPackStage, shouldHoldSealed, resolveActivePackMode } from './pack-stage.mjs';
 import { createMapTravel } from './map-piece.mjs';
+import { createMapStage } from './map-stage.mjs';
+import { loadSavedOath, saveOath, resolveChapterRoleplay, storyOathRoleplayMarkup, storyEpilogueMarkup } from './story-journey.mjs';
 import { createViewportController } from './viewport.mjs';
 import { prepareScene, preparePack, placeGuideHints, visibleGuideHints } from './scene-adapters.mjs';
 import { prepareDialog } from './scene-dialogs.mjs';
@@ -43,11 +48,12 @@ import { BACK, createNavHistory, navLayers, navSignature, backDecision } from '.
 import { attackFormula, costVariants, furyNote, planningHint, revealTip, coachStart, advanceCoach, coachCopy, createCoachMemory } from './battle-teaching.mjs';
 import { createGuideMemory, guideHints, guideScreenKey, hintMarkup, rulesStartRoute, questGoRoute, GUIDE_DIALOG_KINDS } from './first-visit.mjs';
 import { glossaryMarkup, GLOSSARY_IDS } from './glossary.mjs';
+import { initLocale, setActiveLocale, getActiveLocale, LOCALE_OPTIONS, localeLabel, t } from './i18n.mjs';
 
 const app = document.querySelector('#app');
 const overlay = document.querySelector('#overlay-root');
 const announcer = document.querySelector('#announcer');
-const viewport = createViewportController({document,window,announce});
+const viewport = createViewportController({document,window,announce,onModuleChange:({direction})=>playTone('navTab',{direction})});
 const safe = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
 // The store app keeps a copy of the journey in its own files (native-shell.mjs), because iOS may
@@ -89,20 +95,24 @@ let deckDraftReady=false;
 let screen='home', filter='all', selectedNode=profile.location||NODES[0].id, trainingId=getActiveDeck(profile)?.instanceIds[0]||null;
 let questTab='daily', activityRoute='owned';
 const worldSelections=new Map(), worldScrollPositions=new Map(), worldPieces=new Map();
-let mapTravel=null;
+let mapTravel=null, mapStage=null;
+let protagonistOath=loadSavedOath(localStorage);
 let bagView={tab:'cards',layout:'groups',expandedCardId:null,printId:'all',query:'',filter:'all',faction:'all',sort:'recent',editingSlotId:profile.activeDeckId,draftInstanceIds:[],deckName:''},bagGroupReturn=null;
 let match=null, encounter=null, selected=null, pills=0, fury=false, aiMove=null, busy=false, recorded=false, revealPending=false, lastReward=null;
 // O1 (docs/GENTLE-GUARDIAN-O1.md): the style this battle plays, decided once when it starts and kept
 // in its snapshot, so every AI choice and every disclosure reads it until the result has been shown.
 let guardian=null;
-let lastRoundPresentation=null, battleEntering=false;
+let lastRoundPresentation=null, battleEntering=false, pendingNavMotion=null;
 let sound=false, toastTimer, lastFocus=null, economyBusy=false;
-let experience, experienceReturn=null, packOpening=null;
+let experience, experienceReturn=null, packOpening=null, packStage=null, sanctuaryStage=null;
 const platformInfo=detectPlatform(window);
 document.body.dataset.shell=platformInfo.shell;
 document.body.dataset.os=platformInfo.os;
 document.body.dataset.input=platformInfo.input;
+initLocale({window,document});
 experience=createExperienceController({storage:{getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)},document,window,onPreferencesChange:applyExperiencePreferences});
+sanctuaryStage=createSanctuaryStage({document,window,reducedMotion:()=>experience.reducedMotion(),getPreferences:()=>experience.getPreferences()});
+const battleStage=createBattleStage({document,window,appRoot:app,overlayRoot:overlay,isBattleScreen:()=>screen==='battle',reducedMotion:()=>experience.reducedMotion(),onSpark:pt=>sanctuaryStage?.onSpark({...pt,fury})});
 applyExperiencePreferences(experience.getPreferences());
 let recoveryDraft=null;
 // The care.upgrade request captured when the card page was painted; a click commits exactly this.
@@ -226,6 +236,7 @@ function applyExperiencePreferences(preferences) {
   document.body.dataset.pageHidden=String(document.hidden);
   packOpening?.syncPreferences();
   mapTravel?.syncPreferences();
+  sanctuaryStage?.syncPreferences();
   document.querySelectorAll('[data-action="sound"]').forEach(button=>{
     button.setAttribute('aria-pressed',String(sound));button.setAttribute('aria-label',`${sound?'關閉':'開啟'}音效`);button.textContent=sound?'♫':'♪';
   });
@@ -233,6 +244,12 @@ function applyExperiencePreferences(preferences) {
 function syncExperienceScene() {
   const preparing=modalKind==='preparation'||(modalKind==='experience-settings'&&experienceReturn?.kind==='preparation');
   experience.setScene((screen==='battle'&&isMistGate())||(preparing&&isMistGate(preparation)));
+  const worldId=screen==='world'?getWorldForNode(selectedNode)?.id:(encounter?.nodeId?getWorldForNode(encounter.nodeId)?.id:null);
+  const lowHp=screen==='battle'&&match?.player&&match?.opponent?Math.min(match.player.hp,match.opponent.hp):12;
+  const packSealed=modalKind==='pack-receipt'&&packOpening?.getState?.().phase==='sealed';
+  const activePackMode=modalKind==='pack-receipt'&&!packSealed?resolveActivePackMode(profile?.wx01?.receipt,packOpening?.getState?.().packIndex||0):null;
+  sanctuaryStage?.setMood({screen,worldId,fury:screen==='battle'&&fury,lowHp,packMode:activePackMode});
+  battleStage?.sync();
 }
 function syncProfile(next){
   // A serial being reassigned proves replacement even before its channel message.
@@ -273,7 +290,8 @@ async function restoreLocalProfile(snapshot, expectedFingerprint, { isCurrent = 
     const next = profileStore.restore(restored, { expectedFingerprint, busy: economyBusy, isCurrent, savedAt: new Date().toISOString() });
     invalidateProfileViews();
     saves.closeRestoreOffer();
-    packOpening?.destroy();packOpening=null;
+    packStage?.destroy();packStage=null;
+  packOpening?.destroy();packOpening=null;
     localStorage.removeItem(BATTLE_KEY);
     profile=next;passportQuote=null;
     match=null;encounter=null;selected=null;busy=false;recorded=false;revealPending=false;lastReward=null;lastRoundPresentation=null;battleEntering=false;
@@ -727,7 +745,61 @@ function restoreFocus(container,focus) {
   if(target&&!target.disabled){viewport.revealElement(target);target.focus({preventScroll:true});}
   else if(['pill-plus','pill-minus'].includes(focus.action))container.querySelector('#pill-slider')?.focus({preventScroll:true});
 }
+const currentCardsTab=()=>screen==='collection'?'codex':screen==='bag'?bagView.tab:null;
+const canAnimateNav=()=>!experience.reducedMotion()&&experience.getPreferences().pace!=='fast'&&document.hidden!==true;
+function queueNavMotion(fromScreen,toScreen,{fromCardsTab=null,toCardsTab=null}={}) {
+  const next=resolveNavigationMotion(fromScreen,toScreen,{fromCardsTab,toCardsTab});
+  if(next.kind!=='none')pendingNavMotion=next;
+  return next;
+}
+function parseElements(html) {
+  const template=document.createElement('template');template.innerHTML=html.trim();
+  return [...template.content.children];
+}
+function parseElement(html) {
+  return parseElements(html)[0]||null;
+}
+function mountShellFrame({shellClass,headerHtml,bannerHtml,hubHtml,mainHtml,dockHtml,motion}) {
+  const existingShell=app.firstElementChild;
+  if(!existingShell?.classList?.contains?.('game-shell')||typeof existingShell.querySelector!=='function'){
+    app.innerHTML=`<div class="${shellClass}">${headerHtml}${bannerHtml}${hubHtml}${mainHtml}${dockHtml}</div>`;
+    return {main:app.querySelector('main'),dock:app.querySelector('.game-dock'),dockMounted:false};
+  }
+  existingShell.className=shellClass;
+  const existingHeader=existingShell.querySelector(':scope > .game-header');
+  if(existingHeader)patchMarkup(existingHeader,headerHtml);
+  else existingShell.prepend(parseElement(headerHtml));
+  // Clear all transient screen siblings (banners, save notices, previous main) while preserving persistent shell chrome.
+  for(const stale of [...existingShell.children]){
+    if(!stale.classList.contains('game-header')&&!stale.classList.contains('cards-hub-tabs')&&!stale.classList.contains('game-dock'))stale.remove();
+  }
+  const headerNode=existingShell.querySelector(':scope > .game-header');
+  let anchorAfter=headerNode;
+  const bannerNodes=bannerHtml.trim()?parseElements(bannerHtml):[];
+  if(bannerNodes.length){
+    headerNode.after(...bannerNodes);
+    anchorAfter=bannerNodes.at(-1);
+  }
+  const existingHub=existingShell.querySelector(':scope > .cards-hub-tabs');
+  if(hubHtml){
+    if(existingHub){patchMarkup(existingHub,hubHtml);if(anchorAfter.nextElementSibling!==existingHub)anchorAfter.after(existingHub);anchorAfter=existingHub;}
+    else{const nextHub=parseElement(hubHtml);anchorAfter.after(nextHub);anchorAfter=nextHub;}
+  }else if(existingHub)existingHub.remove();
+  const existingDock=existingShell.querySelector(':scope > .game-dock');
+  let dockNode=existingDock,dockMounted=false;
+  if(dockHtml){
+    if(existingDock){patchMarkup(existingDock,dockHtml);dockNode=existingDock;}
+    else{dockNode=parseElement(dockHtml);existingShell.append(dockNode);dockMounted=true;}
+  }else if(existingDock){existingDock.remove();dockNode=null;}
+  const mainNodes=parseElements(mainHtml);
+  if(mainNodes.length){
+    if(dockNode)dockNode.before(...mainNodes);
+    else anchorAfter.after(...mainNodes);
+  }
+  return {main:mainNodes.find(node=>node.tagName==='MAIN')||existingShell.querySelector(':scope > main'),dock:dockNode,dockMounted};
+}
 function render() {
+  mapStage?.destroy();mapStage=null;
   mapTravel?.destroy();mapTravel=null;
   const focus=captureFocus(app);
   const previousMap=app.querySelector('.world-map[data-world]');
@@ -735,19 +807,36 @@ function render() {
   profile=refreshDaily(profile);
   if(screen==='bag'&&bagView.tab==='decks'&&!deckDraftReady)loadBagDeck(profile.activeDeckId);
   bindScreenProfile();
-  const pages={home:homeMarkup,collection:collectionMarkup,battle:()=>revealPending||match.status==='finished'?roundHoldMarkup():battleMarkup(),world:()=>worldMarkup(profile,selectedNode,{pieceId:worldPieces.get(getWorldForNode(selectedNode).id)}),market:()=>marketMarkup(profile,cardMarkup,selectedPack),arena:()=>arenaMarkup(profile),bag:()=>backpackMarkup(profile,bagView,cardMarkup,{showTabs:false}),account:()=>`<main><button class="text-button game-back" data-action="account-back">← 返回旅途</button>${accountMarkup(account.getState(),profile)}${saveToolsMarkup(saves.status())}${recoveryMarkup()}</main>`};
+  const motion=pendingNavMotion||{kind:'none',direction:'none'};pendingNavMotion=null;
+  const pages={home:homeMarkup,collection:collectionMarkup,battle:()=>revealPending||match.status==='finished'?roundHoldMarkup():battleMarkup(),world:()=>worldMarkup(profile,selectedNode,{pieceId:worldPieces.get(getWorldForNode(selectedNode).id),oathId:protagonistOath}),market:()=>marketMarkup(profile,cardMarkup,selectedPack),arena:()=>arenaMarkup(profile),bag:()=>backpackMarkup(profile,bagView,cardMarkup,{showTabs:false}),account:()=>`<main><button class="text-button game-back" data-action="account-back">← 返回旅途</button>${accountMarkup(account.getState(),profile)}${saveToolsMarkup(saves.status())}${recoveryMarkup()}</main>`};
   const cardsScreen=['bag','collection'].includes(screen);
-  app.innerHTML=`<div class="shell game-shell screen-${screen}${screen==='battle'&&isMistGate()?' is-mist-gate':''}">${header()}${screen==='battle'?'':screen==='home'?((profile.wx01.receipt||profile.expansion.fireMountain.run)?pendingBanner():''):pendingBanner()}${cardsScreen?cardsHubTabs():''}${(pages[screen]||homeMarkup)()}${gameDockMarkup(screen)}</div>`;
+  const shellClass=`shell game-shell screen-${screen}${screen==='battle'&&isMistGate()?' is-mist-gate':''}`;
+  const bannerHtml=screen==='battle'?'':screen==='home'?((profile.wx01.receipt||profile.expansion.fireMountain.run)?pendingBanner():''):pendingBanner();
+  const {main:mainEl,dock:dockEl,dockMounted}=mountShellFrame({
+    shellClass,headerHtml:header(),bannerHtml,hubHtml:cardsScreen?cardsHubTabs():'',
+    mainHtml:(pages[screen]||homeMarkup)(),dockHtml:gameDockMarkup(screen,profile),motion,
+  });
   const guideCommit=applyGuide(app,'screen',guideScreenKey(screen,bagView.tab));
   prepareScene(app,{screen});viewport.refresh({key:viewKey(),root:app});guideCommit();fitAttackFormula();
+  // Stamp transition motion strictly after viewport.refresh() measures neutral 1.0x layout.
+  if(mainEl&&motion.kind!=='none'&&canAnimateNav()){
+    mainEl.dataset.navMotion=motion.kind;mainEl.dataset.navDir=motion.direction;
+    mainEl.addEventListener?.('animationend',()=>{delete mainEl.dataset.navMotion;delete mainEl.dataset.navDir;},{once:true});
+  }
+  if(dockEl&&dockMounted&&motion.kind==='portal-out'&&canAnimateNav()){
+    dockEl.dataset.dockEnter='portal-out';
+    dockEl.addEventListener?.('animationend',()=>{delete dockEl.dataset.dockEnter;},{once:true});
+  }
   const currentMap=app.querySelector('.world-map[data-world]');
   if(currentMap){
     currentMap.parentElement.scrollLeft=worldScrollPositions.get(currentMap.dataset.world)||0;
     const worldId=currentMap.dataset.world, world=getWorldForNode(selectedNode);
+    const realmNodes=world.nodeIds.map(id=>NODES.find(node=>node.id===id));
     worldPieces.set(worldId,currentMap.querySelector('.map-piece').dataset.pieceNode);
-    mapTravel=createMapTravel({map:currentMap,nodes:world.nodeIds.map(id=>NODES.find(node=>node.id===id)),window,
-      reducedMotion:()=>experience.reducedMotion(),onStep:()=>experience.cue('step'),
-      onArrive:(id,{silent})=>{if(screen!=='world'||!currentMap.isConnected)return;selectedNode=id;worldPieces.set(worldId,id);render();if(!silent)announce(`行旅棋已落在${NODES.find(node=>node.id===id).name}。可查看此境。`);}});
+    mapStage=createMapStage({map:currentMap,nodes:realmNodes,clearedIds:profile.cleared,isUnlocked:id=>isNodeUnlocked(profile,id),sanctuaryStage,reducedMotion:()=>experience.reducedMotion(),document,window});
+    mapTravel=createMapTravel({map:currentMap,nodes:realmNodes,window,
+      reducedMotion:()=>experience.reducedMotion(),onStep:stepId=>{experience.cue('step');mapStage?.sparkPin(stepId);},
+      onArrive:(id,{silent})=>{if(screen!=='world'||!currentMap.isConnected)return;mapStage?.sparkPin(id);selectedNode=id;worldPieces.set(worldId,id);render();if(!silent)announce(`行旅棋已落在${NODES.find(node=>node.id===id).name}。可查看此境。`);}});
   }
   refreshOverlay();
   syncExperienceScene();
@@ -764,14 +853,18 @@ function toast(message) {
 }
 function playTone(kind='select', options=null) {
   experience.cue(kind, options);
+  sanctuaryStage?.onCue(kind, options);
 }
-function closeModal() {
+function closeModal({silent=false}={}) {
+  const wasOpen=Boolean(overlay.firstElementChild);
   if(modalProfile)modalProfile.active=false;modalProfile=null;modalContent=null;passportQuote=null;
   invalidateImport();
   inheritanceView=null;
+  packStage?.destroy();packStage=null;
   packOpening?.destroy();packOpening=null;
   experience.finishReveal();experienceReturn=null;
-  overlay.innerHTML=''; document.body.style.overflow='';app.inert=false;modalKind=null;guide.leave('dialog');retryGuide();
+  overlay.innerHTML=''; document.body.style.overflow='';delete document.body.dataset.modalOpen;app.inert=false;modalKind=null;guide.leave('dialog');retryGuide();
+  if(wasOpen&&!silent&&screen!=='battle')playTone('sheetClose');
   // A preparation-to-battle transition stays in the same soundscape.
   queueMicrotask(syncExperienceScene);
   if(lastFocus?.isConnected) lastFocus.focus({preventScroll:true});
@@ -784,19 +877,46 @@ function closeModal() {
 // first phase is the first style its content ever has: nothing transitions out of
 // the resolved markup (heading, damage line, life ring) into the sealed state.
 function modal(content, className='', dismissible=true, kind=null, stage=null) {
+  const freshOpen=!overlay.firstElementChild;
   if(modalKind==='import-review'&&kind!=='import-review')invalidateImport();
   bindModalProfile({refresh:Boolean(overlay.firstElementChild)&&modalKind===kind&&modalContent===content});
   modalContent=content;
   mapTravel?.finish({silent:true});
   if(!kind?.startsWith('inheritance-'))inheritanceView=null;
+  packStage?.destroy();packStage=null;
   packOpening?.destroy();packOpening=null;
   experience.finishReveal();
-  if(!overlay.firstElementChild){lastFocus=document.activeElement;modalOrigin={screen,focus:captureFocus(app),scroll:window.scrollY};}
+  if(freshOpen){lastFocus=document.activeElement;modalOrigin={screen,focus:captureFocus(app),scroll:window.scrollY};}
   modalKind=kind;
   overlay.innerHTML=`<div class="modal-backdrop" data-dismissible="${dismissible}"><section class="modal ${className}" role="dialog" aria-modal="true" aria-label="萬象契對話框">${dismissible?'<button class="modal-close" data-action="close-modal" aria-label="關閉">×</button>':''}${content}</section></div>`;
-  document.body.style.overflow='hidden';app.inert=true;
+  document.body.style.overflow='hidden';document.body.dataset.modalOpen='true';app.inert=true;
   stage?.(overlay.querySelector('.modal'));
   fitOverlay();
+  if(freshOpen&&canAnimateNav()){
+    const backdrop=overlay.firstElementChild;
+    if(backdrop?.dataset){
+      backdrop.dataset.modalEnter='true';
+      backdrop.addEventListener?.('animationend',event=>{if(event.target===backdrop||event.target?.classList?.contains?.('modal'))delete backdrop.dataset.modalEnter;},{once:true});
+    }
+  }
+  // Subtle museum-lacquer pointer sheen strictly on inspected collector passports (never in battle hand).
+  const passportCard=overlay.querySelector?.('.bag-passport-art > .card');
+  if(passportCard&&typeof passportCard.addEventListener==='function'&&platformInfo.input==='pointer'){
+    passportCard.addEventListener('pointermove',event=>{
+      if(!canAnimateNav()||event.pointerType==='touch')return;
+      const rect=passportCard.getBoundingClientRect();if(!rect.width||!rect.height)return;
+      const rx=(event.clientX-rect.left)/rect.width, ry=(event.clientY-rect.top)/rect.height;
+      passportCard.dataset.luster='active';
+      passportCard.style.setProperty('--tilt-y',`${((rx-.5)*8).toFixed(2)}deg`);
+      passportCard.style.setProperty('--tilt-x',`${((.5-ry)*8).toFixed(2)}deg`);
+      passportCard.style.setProperty('--sheen-x',`${(rx*100).toFixed(1)}%`);
+      passportCard.style.setProperty('--sheen-y',`${(ry*100).toFixed(1)}%`);
+    });
+    const resetLuster=()=>{delete passportCard.dataset.luster;passportCard.style.removeProperty('--tilt-x');passportCard.style.removeProperty('--tilt-y');};
+    passportCard.addEventListener('pointerleave',resetLuster);
+    passportCard.addEventListener('pointercancel',resetLuster);
+  }
+  if(freshOpen&&screen!=='battle')playTone('sheetOpen');
   syncExperienceScene();
   requestAnimationFrame(focusDialogStart);
   // Every dialog is a layer: a dismissible one gets its own history entry on this user turn.
@@ -836,17 +956,18 @@ function dismissModal() {
 function captureModalReturn() {
   return {kind:modalKind,focus:captureFocus(overlay),scroll:overlay.querySelector('.modal')?.scrollTop||0,backdropScroll:overlay.firstElementChild?.scrollTop||0};
 }
-function experienceSettingsModal() {
-  experienceReturn=captureModalReturn();
-  const p=experience.getPreferences();
-  modal(`<div class="eyebrow">旅途隨心</div><h2>聲息與節奏</h2><p>留一點水聲，或安靜落子。依你的步調遊歷。</p>
-    <label class="experience-field"><span>開啟聲音<small>水聲與落子音效</small></span><input id="experience-sound" type="checkbox" ${p.sound?'checked':''}></label>
-    <label class="experience-field"><span>環境聲 <output id="experience-ambience-value">${Math.round(p.ambience*100)}%</output></span><input id="experience-ambience" aria-label="環境聲音量" type="range" min="0" max="1" step="0.05" value="${p.ambience}"></label>
-    <label class="experience-field"><span>落子音效 <output id="experience-effects-value">${Math.round(p.effects*100)}%</output></span><input id="experience-effects" aria-label="落子音效音量" type="range" min="0" max="1" step="0.05" value="${p.effects}"></label>
-    <label class="experience-field"><span>動態</span><select id="experience-motion"><option value="system" ${p.motion==='system'?'selected':''}>跟隨裝置設定</option><option value="reduce" ${p.motion==='reduce'?'selected':''}>減少動態</option></select></label>
-    <label class="experience-field"><span>揭曉節奏</span><select id="experience-pace"><option value="normal" ${p.pace==='normal'?'selected':''}>從容揭曉</option><option value="fast" ${p.pace==='fast'?'selected':''}>直接看結果</option></select></label>
-    ${screen==='battle'?'':`<label class="experience-field"><span>初見提點<small>入門期間，重開可再看</small></span><input id="guide-hints" type="checkbox" ${guide.enabled()?'checked':''}></label>`}
-    <p class="panel-footnote">設定會記在此裝置。揭曉時亦可直接跳過。${platformInfo.input==='pointer'?' 鍵盤快捷：1–4 選卡、−/+ 調丹、F 怒擊。':''}</p><div class="modal-actions"><button class="primary" data-action="close-modal">${screen==='battle'?'返回對局':'返回旅途'} →</button></div>`,'experience-settings',true,'experience-settings');
+function experienceSettingsModal(preserveReturn=false) {
+  if(!preserveReturn)experienceReturn=captureModalReturn();
+  const p=experience.getPreferences(),curLocale=getActiveLocale();
+  modal(`<div class="eyebrow">${safe(t('settings.eyebrow'))}</div><h2>${safe(t('settings.title'))}</h2><p>${safe(t('settings.intro'))}</p>
+    <label class="experience-field"><span>${safe(t('settings.sound'))}<small>${safe(t('settings.soundHint'))}</small></span><input id="experience-sound" type="checkbox" ${p.sound?'checked':''}></label>
+    <label class="experience-field"><span>${safe(t('settings.ambience'))} <output id="experience-ambience-value">${Math.round(p.ambience*100)}%</output></span><input id="experience-ambience" aria-label="${safe(t('settings.ambienceAria'))}" type="range" min="0" max="1" step="0.05" value="${p.ambience}"></label>
+    <label class="experience-field"><span>${safe(t('settings.effects'))} <output id="experience-effects-value">${Math.round(p.effects*100)}%</output></span><input id="experience-effects" aria-label="${safe(t('settings.effectsAria'))}" type="range" min="0" max="1" step="0.05" value="${p.effects}"></label>
+    <label class="experience-field"><span>${safe(t('settings.motion'))}</span><select id="experience-motion"><option value="system" ${p.motion==='system'?'selected':''}>${safe(t('settings.motionSystem'))}</option><option value="reduce" ${p.motion==='reduce'?'selected':''}>${safe(t('settings.motionReduce'))}</option></select></label>
+    <label class="experience-field"><span>${safe(t('settings.pace'))}</span><select id="experience-pace"><option value="normal" ${p.pace==='normal'?'selected':''}>${safe(t('settings.paceNormal'))}</option><option value="fast" ${p.pace==='fast'?'selected':''}>${safe(t('settings.paceFast'))}</option></select></label>
+    <label class="experience-field"><span>${safe(t('settings.locale'))}</span><select id="experience-locale">${LOCALE_OPTIONS.map(o=>`<option value="${o.id}" ${curLocale===o.id?'selected':''}>${safe(o.label)}</option>`).join('')}</select></label>
+    ${screen==='battle'?'':`<label class="experience-field"><span>${safe(t('settings.hints'))}<small>${safe(t('settings.hintsHint'))}</small></span><input id="guide-hints" type="checkbox" ${guide.enabled()?'checked':''}></label>`}
+    <p class="panel-footnote">${safe(t('settings.footnote'))}${platformInfo.input==='pointer'?safe(t('settings.shortcuts')):''}</p><div class="modal-actions"><button class="primary" data-action="close-modal">${safe(screen==='battle'?t('settings.closeBattle'):t('settings.closeJourney'))} →</button></div>`,'experience-settings',true,'experience-settings');
 }
 function questsModal(tab=questTab) {
   questTab=tab==='weekly'?'weekly':'daily';
@@ -859,15 +980,30 @@ function showPackReceipt(recovered=false) {
   if(!receipt){render();return toast('這份畫作已收入行囊。');}
   if(!recovered&&['pack','box','ticket'].includes(receipt.kind))saves.packOpened();
   modal(packReceiptMarkup(receipt,cardMarkup),'pack-modal',true,'pack-receipt');
-  packOpening=createPackOpeningController({element:overlay.querySelector('.pack-opening'),receipt,
+  const packEl=overlay.querySelector('.pack-opening');
+  packOpening=createPackOpeningController({element:packEl,receipt,
     reducedMotion:()=>experience.reducedMotion(),pace:()=>experience.getPreferences().pace,announce,window,document,
-    onOpen:()=>playTone('packUnseal'),
-    onReveal:entry=>{
+    onOpen:()=>{
+      const mode=resolveActivePackMode(receipt,packOpening?.getState?.().packIndex||0);
+      sanctuaryStage?.setMood({packMode:mode});
+      playTone('packUnseal',{mode});
+      packStage?.sync();
+    },
+    onReveal:(entry,index)=>{
       const print=cardPresentation(getCard(entry.cardId),{printId:entry.printId});
-      playTone(entry.rarity==='epic'||print.treatment!=='base'?'rarityEpic':entry.rarity==='rare'?'rarityRare':'rarityCommon');
+      const slotRect=packEl?.querySelector?.(`[data-pack-slot="${index}"]`)?.getBoundingClientRect?.();
+      const x=slotRect&&slotRect.width?slotRect.left+slotRect.width*0.5:null;
+      const y=slotRect&&slotRect.height?slotRect.top+slotRect.height*0.5:null;
+      playTone(entry.rarity==='epic'||print.treatment!=='base'?'rarityEpic':entry.rarity==='rare'?'rarityRare':'rarityCommon',{treatment:print.treatment,x,y});
     },
     onLayout:fitOverlay,revealElement:element=>viewport.revealElement(element)});
-  if(recovered)packOpening.finish();else packOpening.open();
+  packStage=createPackStage({root:packEl,receipt,sanctuaryStage,reducedMotion:()=>experience.reducedMotion(),onUnseal:()=>packOpening?.open(),document,window});
+  if(recovered)packOpening.finish();
+  else if(!shouldHoldSealed(receipt,{recovered,reducedMotion:experience.reducedMotion(),pace:experience.getPreferences().pace}))packOpening.open();
+  else {
+    syncExperienceScene();
+    requestAnimationFrame(()=>packEl?.querySelector('[data-action="pack-open"]')?.focus({preventScroll:true}));
+  }
 }
 function showWX01Choice({story=false,treatment='aa'}={}) {
   syncProfile(loadProfile());
@@ -905,10 +1041,11 @@ function storyArrivalMarkup(node) {
 }
 function storyResultMarkup() {
   if(encounter?.kind!=='expedition')return '';
-  const node=NODES.find(n=>n.id===encounter.nodeId);if(!node?.victory)return '';
+  const node=NODES.find(n=>n.id===encounter.nodeId);if(!node||node.id==='mist-gate')return '';
   const world=getWorldForNode(node.id),won=match.winner==='player';
   const complete=won&&world.nodeIds.every(id=>profile.cleared.includes(id));
-  return `<section class="story-result" data-world="${world.id}"><div class="eyebrow">${safe(world.name)} · ${complete?'全卷已成':won?'此章已成':'故事未完'}</div><h3>${safe(node.subtitle)}</h3><p>${safe(won?node.victory:node.defeat)}</p>${complete?'<button class="text-button" data-action="world">展開輿圖 · 尋訪另一卷 →</button>':''}</section>`;
+  const nextNode=NODES.find(item=>item.id===nextNodeInWorld(node.id))||null;
+  return storyEpilogueMarkup({node,world,won,complete,oathId:protagonistOath,nextNode});
 }
 function openActivity(preparing=false) {
   syncProfile(loadProfile());
@@ -942,9 +1079,12 @@ async function launchActivity({route, supply, expectedRunId, expectedStage}={}) 
   finally{economyBusy=false;}
 }
 function enterStartedBattle(result) {
+  const originScreen=screen;
   encounter=result.encounter;match=result.nextMatch;recorded=false;lastReward=null;
   guardian=guardianStyle({encounter,played:profile.stats.played,cleared:profile.cleared});
-  closeModal();preparation=null;preparationReturn=null;screen='battle';prepareRound();startCoach({fresh:true});battleEntering=true;render();window.scrollTo({top:0,behavior:'instant'});announce('對局開始。選一張戰卡，再分配仙丹。');playTone('select');
+  closeModal({silent:true});preparation=null;preparationReturn=null;screen='battle';
+  queueNavMotion(originScreen,'battle');
+  prepareRound();startCoach({fresh:true});battleEntering=true;render();window.scrollTo({top:0,behavior:'instant'});announce('對局開始。選一張戰卡，再分配仙丹。');playTone('portal');
 }
 function preparationContent() {
   const kind=preparation.kind,node=NODES.find(n=>n.id===preparation.nodeId),deck=getActiveDeck(profile);
@@ -952,7 +1092,8 @@ function preparationContent() {
   const valid=loaner?validateDeck(loaner).valid:validateInstanceDeck(profile,deck?.instanceIds).valid;
   const cards=loaner?loaner.map(cardId=>({cardId,level:1,printId:undefined})):(deck?.instanceIds||[]).map(uid=>profile.instances.find(i=>i.uid===uid)).filter(Boolean);
   const mist=isMistGate(preparation),style=guardianStyle({encounter:preparation,played:profile.stats.played,cleared:profile.cleared});
-  return `${storyArrivalMarkup(node)||(mist?mistGateArrivalMarkup({returning:profile.cleared.includes(node.id),guardian:style}):`<div class="eyebrow">${modeName(kind)} · 出發前整備</div><h2>${safe(node?.name||modeName(kind))}</h2>`)}<p class="prep-opponent">${safe(node?.enemyName||'山海弈者')} · AI 對手<br>${style?`${mistGateRuleMarkup(style)}<br>`:''}${kind==='expedition'?'四回合 · 此張戰卡的修練加成生效':'四回合 · 使用基礎能力對弈'}</p>${node?`${mist||node.worldId!=='shanhai'?'':`<p>${safe(node.description)}</p>`}<p class="destination-rewards">勝利獎勵 · ${rewardText(node.winReward)}</p>`:''}<div class="prep-deck-heading"><h3>${safe(loaner?'借用同行牌組':deck?.name||'尚未選擇牌組')}</h3>${loaner?`<button class="text-button" data-action="travel" data-id="${node.id}">改用自家牌組 →</button>`:'<button class="text-button" data-action="prep-deck">更換／整備牌組 →</button>'}</div><div class="prep-deck-strip">${cards.map(i=>`<div>${cardMarkup(getCard(i.cardId),{printId:i.printId})}<small>Lv.${i.level}</small></div>`).join('')}</div><p class="panel-footnote">從這八張卡隨機抽四張出戰。${loaner?'借牌固定 Lv.1；戰卡不入藏，亦不獲卡牌 EXP。':kind==='practice'?'自由切磋不獲金幣或卡牌 EXP。':''}</p>${valid?'':'<p class="account-message is-error">先儲存並啟用八張不同角色、總星數不超過 25 的牌組。</p>'}<div class="modal-actions"><button class="secondary" data-action="close-modal">稍後出發</button><button class="primary" data-action="confirm-start" ${valid?'':'disabled'}>${mist?'踏上渡口':'進入對局'} →</button></div>${mist?'<button class="text-button" data-action="experience-settings">聲息與節奏 · 設定</button>':''}`;
+  const roleplay=kind==='expedition'&&node?storyOathRoleplayMarkup({node,world:getWorldForNode(node.id),oathId:protagonistOath,cleared:profile.cleared.includes(node.id)}):'';
+  return `${storyArrivalMarkup(node)||(mist?mistGateArrivalMarkup({returning:profile.cleared.includes(node.id),guardian:style}):`<div class="eyebrow">${modeName(kind)} · 出發前整備</div><h2>${safe(node?.name||modeName(kind))}</h2>`)}${roleplay}<p class="prep-opponent">${safe(node?.enemyName||'山海弈者')} · AI 對手<br>${style?`${mistGateRuleMarkup(style)}<br>`:''}${kind==='expedition'?'四回合 · 此張戰卡的修練加成生效':'四回合 · 使用基礎能力對弈'}</p>${node?`${mist||node.worldId!=='shanhai'?'':`<p>${safe(node.description)}</p>`}<p class="destination-rewards">勝利獎勵 · ${rewardText(node.winReward)}</p>`:''}<div class="prep-deck-heading"><h3>${safe(loaner?'借用同行牌組':deck?.name||'尚未選擇牌組')}</h3>${loaner?`<button class="text-button" data-action="travel" data-id="${node.id}">改用自家牌組 →</button>`:'<button class="text-button" data-action="prep-deck">更換／整備牌組 →</button>'}</div><div class="prep-deck-strip">${cards.map(i=>`<div>${cardMarkup(getCard(i.cardId),{printId:i.printId})}<small>Lv.${i.level}</small></div>`).join('')}</div><p class="panel-footnote">從這八張卡隨機抽四張出戰。${loaner?'借牌固定 Lv.1；戰卡不入藏，亦不獲卡牌 EXP。':kind==='practice'?'自由切磋不獲金幣或卡牌 EXP。':''}</p>${valid?'':'<p class="account-message is-error">先儲存並啟用八張不同角色、總星數不超過 25 的牌組。</p>'}<div class="modal-actions"><button class="secondary" data-action="close-modal">稍後出發</button><button class="primary" data-action="confirm-start" ${valid?'':'disabled'}>${mist?'踏上渡口':'進入對局'} →</button></div>${mist?'<button class="text-button" data-action="experience-settings">聲息與節奏 · 設定</button>':''}`;
 }
 function prepareEncounter(kind='practice',nodeId=null,route='owned') {
   if(economyBusy)return;
@@ -1010,11 +1151,11 @@ function rulesModal({term=null}={}) {
   const [action,label]=battle?['close-modal','明白，返回對局']:open?['close-modal','明白了']:['rules-start','知其道，入其局'];
   // 弈道 always opens on its own first page, even if the dialog was last left on 詞彙.
   if(!open)viewport.forget('modal-rules');
-  modal(`<div class="eyebrow">${eyebrow}</div><h2>${title}</h2><p>每局 12 生命、12 仙丹。從八張牌中隨機抽四張，最多交手四回合。牌用過就不能再出，仙丹也要留給後面。</p>
-    <div class="rules-grid"><div class="rule"><span class="rule-number">01 / 藏鋒</span><h3>力量 ×（1 ＋ 仙丹）</h3><p>加丹提高攻擊，不直接提高傷害。零丹亦有基礎攻擊，可以試探、留力，甚至以技能取勝。</p></div>
-    <div class="rule"><span class="rule-number">02 / 決勝</span><h3>高攻得勝，按傷扣血</h3><p>攻擊相同時，低星卡勝；星數亦相同，先手勝。生命歸零即結束，四回合後剩餘生命較高者勝。</p></div>
-    <div class="rule"><span class="rule-number">03 / 共鳴</span><h3>同族同行，天賦甦醒</h3><p>抽出的四張牌中，至少兩張不同角色同族，便啟動該族加成。已出過的卡仍計入共鳴。</p></div>
-    <div class="rule"><span class="rule-number">04 / 破局</span><h3>明牌暗丹，交替先後</h3><p>先手先亮卡，仙丹一直保密。雙方輪換先手。怒擊另付 3 丹，贏得該回合時傷害 +2。</p></div></div>
+  modal(`<div class="eyebrow">${eyebrow}</div><h2>${title}</h2><p class="rules-hero"><span class="rules-hero-copy">每局 12 生命、12 仙丹。從八張牌中隨機抽四張，最多交手四回合。牌用過就不能再出，仙丹也要留給後面。</span><span class="rules-hero-frame"><img class="rules-hero-art" src="assets/derived/display/scenes/key-art.webp" alt="" width="1120" height="752" decoding="async"><span class="rules-hero-scrim" aria-hidden="true"></span><span class="rules-hero-seal" aria-hidden="true"></span></span></p>
+    <div class="rules-grid"><div class="rule"><div class="rule-vignette"><img src="assets/derived/display/rules/cangfeng.webp" alt="" width="640" height="430" decoding="async"></div><div class="rule-copy"><span class="rule-number">01 / 藏鋒</span><h3>力量 ×（1 ＋ 仙丹）</h3><p>加丹提高攻擊，不直接提高傷害。零丹亦有基礎攻擊，可以試探、留力，甚至以技能取勝。</p></div></div>
+    <div class="rule"><div class="rule-vignette"><img src="assets/derived/display/rules/juesheng.webp" alt="" width="640" height="430" decoding="async"></div><div class="rule-copy"><span class="rule-number">02 / 決勝</span><h3>高攻得勝，按傷扣血</h3><p>攻擊相同時，低星卡勝；星數亦相同，先手勝。生命歸零即結束，四回合後剩餘生命較高者勝。</p></div></div>
+    <div class="rule"><div class="rule-vignette"><img src="assets/derived/display/rules/gongming.webp" alt="" width="640" height="430" decoding="async"></div><div class="rule-copy"><span class="rule-number">03 / 共鳴</span><h3>同族同行，天賦甦醒</h3><p>抽出的四張牌中，至少兩張不同角色同族，便啟動該族加成。已出過的卡仍計入共鳴。</p></div></div>
+    <div class="rule"><div class="rule-vignette"><img src="assets/derived/display/rules/poju.webp" alt="" width="640" height="430" decoding="async"></div><div class="rule-copy"><span class="rule-number">04 / 破局</span><h3>明牌暗丹，交替先後</h3><p>先手先亮卡，仙丹一直保密。雙方輪換先手。怒擊另付 3 丹，贏得該回合時傷害 +2。</p></div></div></div>
     <div class="rules-note">第一回合：四張牌總星數較高的一方先手，相同則隨機。<br>攻擊預估只包含己方效果；對手的封鎖、減力、減攻可能改變結果。</div>
     ${glossaryMarkup({open})}${PRIVACY_URL?`<p class="rules-privacy"><a href="${PRIVACY_URL}">私隱政策 · Privacy</a></p>`:''}<div class="modal-actions"><button class="primary" data-action="${action}">${label} <span>↗</span></button></div>`,'rules-dialog',true,'rules');
   // After modal()'s own focusDialogStart frame: open the page that holds the term and focus it.
@@ -1286,11 +1427,12 @@ async function resumeBattle(){
     // The style this battle started with; a snapshot from before O1 names none and plays today's AI.
     guardian=styleById(saved.guardian);
     if(encounter.kind==='expedition')selectedNode=encounter.nodeId;
-    closeModal();screen='battle';lastRoundPresentation=null;battleEntering=false;
+    const originScreen=screen;
+    closeModal({silent:true});screen='battle';queueNavMotion(originScreen,'battle');lastRoundPresentation=null;battleEntering=false;
     if(match.status==='finished'){await recordFinishedMatch();render();return matchEndModal();}
     if(!revealPending&&(!match.player.hand.includes(selected)||match.player.used.includes(selected)))selected=match.player.hand.find(id=>!match.player.used.includes(id));
     ensureLeadingCommitment();startCoach();
-    render();if(revealPending)resultModal();announce('已返回未完對局。');
+    render();playTone('portal');if(revealPending)resultModal();announce('已返回未完對局。');
   }catch(error){pendingModal();toast(error.message);}
 }
 function requestNavigation(destination) {
@@ -1302,14 +1444,18 @@ function requestNavigation(destination) {
 function navigate(destination) {
   // 旅程閣 does not exist in a store build: no screen, no account lookup, whoever asks.
   if(NATIVE_SHELL&&destination==='account')return;
-  if(destination==='daily'){closeModal();questsModal('daily');return;}
-  const originScreen=screen,originScroll=modalOrigin?.scroll??window.scrollY;
-  closeModal();screenScroll.set(viewKey(),originScroll);
+  if(destination==='daily'){closeModal({silent:true});questsModal('daily');return;}
+  const originScreen=screen,originTab=currentCardsTab(),originScroll=modalOrigin?.scroll??window.scrollY;
+  closeModal({silent:true});screenScroll.set(viewKey(),originScroll);
   if(destination==='account'&&originScreen!=='account')accountReturn=originScreen==='battle'?'home':originScreen;
   screen=destination==='classics'?'collection':destination;
   if(destination==='classics'){collectionSet='classics';sourceFilter='all';filter='all';codexStatus='all';}
   preparation=null;preparationReturn=null;
   if(screen==='bag'&&bagView.tab==='decks'&&!deckDraftReady)loadBagDeck(profile.activeDeckId);
+  const motion=queueNavMotion(originScreen,screen,{fromCardsTab:originTab,toCardsTab:currentCardsTab()});
+  if(motion.kind==='lateral')playTone('navStep',{direction:motion.direction});
+  else if(motion.kind==='subtab')playTone('navTab',{direction:motion.direction});
+  else if(motion.kind==='portal-out')playTone('navStep',{direction:'back'});
   render();window.scrollTo({top:screenScroll.get(viewKey())||0,behavior:'instant'});
   if(screen==='account') account.init();
 }
@@ -1344,9 +1490,12 @@ function navBack() {
 const nav=createNavHistory({history,depth:()=>navLayers(navView()).length,signature:()=>navSignature(navView()),back:navBack,
   canPush:()=>{try{return navigator.userActivation?navigator.userActivation.isActive:true;}catch{return true;}}});
 function switchCardsTab(tab) {
+  const originScreen=screen,originTab=currentCardsTab();
   screenScroll.set(viewKey(),window.scrollY);
   if(tab==='codex')screen='collection';
   else{screen='bag';bagView.tab=tab==='decks'?'decks':'cards';if(bagView.tab==='decks'&&!deckDraftReady)loadBagDeck(profile.activeDeckId);}
+  const motion=queueNavMotion(originScreen,screen,{fromCardsTab:originTab,toCardsTab:currentCardsTab()});
+  if(motion.kind==='subtab')playTone('navTab',{direction:motion.direction});
   render();window.scrollTo({top:screenScroll.get(viewKey())||0,behavior:'instant'});
 }
 function updateMovePanel() {
@@ -1368,6 +1517,7 @@ async function commitMove() {
     match=resolveRound(match,playerMove,aiMove);aiMove=null;revealPending=true;coachEvent('commit','',{paint:false,move:playerMove});
     lastRoundPresentation=createRoundPresentation(before,match);
     persistBattle();playTone('commit');
+    sanctuaryStage?.onBattleCommit({playerCost:match.lastResult.player.cost,opponentCost:match.lastResult.opponent.cost,playerFury:match.lastResult.player.fury,opponentFury:match.lastResult.opponent.fury,root:app});
     // The inert table behind the reveal switches to the lastResult view at once.
     // Commit leaves with the planning table, so focus moves to the reveal table's
     // own action first; the dialog records that as its origin instead of <body>.
@@ -1401,6 +1551,7 @@ function resultModal({animate=false}={}) {
     <div class="result-effects"><div><h4>你的技能與共鳴</h4>${effectList('player')}</div><div><h4>對手的技能與共鳴</h4>${effectList('opponent')}</div></div>
     <div class="battle-reveal-footer"><div class="modal-actions"><button class="primary" data-action="next-round">${match.status==='finished'?'查看對局結果':'繼續 · 下一回合'} <span>→</span></button></div><div class="mist-reveal-controls battle-reveal-controls">${revealTeachingMarkup()}<button class="text-button" data-action="skip-reveal">直接看結果</button><button class="text-button" data-action="experience-settings">聲息與節奏</button></div></div>`,`result-modal battle-reveal${mist?' mist-reveal':''}`,false,'round-result',dialog=>experience.reveal(dialog,{animate:Boolean(animate&&presentation?.canAnimate),battle:true,onPhase:(phase,element)=>{
     paintRoundResources(element,presentation,phase);
+    if(phase==='impact')sanctuaryStage?.onBattleImpact({winner:r.winner,damage:r.damage,fury:r[r.winner].fury,factionColor:FACTIONS[r.cards[r.winner].faction]?.color||'#f0ca78',dialog:element});
     if(phase==='complete'&&coach?.step==='reveal')nav.queue();
     if(phase==='recovery'&&presentation&&['player','opponent'].some(side=>presentation[side].hpRecovered>0||presentation[side].pillsRecovered>0))playTone('recovery');
   }}));
@@ -1651,6 +1802,27 @@ document.addEventListener('click', event=>{
     mapTravel?.moveTo(id);return;
   }
   if(action==='travel-loaner')return prepareEncounter('expedition',id,'loaner');
+  if(action==='story-oath'){
+    protagonistOath=saveOath(id,localStorage);
+    playTone('select');
+    const panel=overlay.querySelector('[data-story-roleplay]');
+    if(panel&&preparation?.nodeId){
+      const node=NODES.find(item=>item.id===preparation.nodeId);
+      const {oath,guardianReply}=resolveChapterRoleplay({node,world:getWorldForNode(node.id),oathId:protagonistOath,cleared:profile.cleared.includes(node.id)});
+      panel.dataset.oath=oath.id;
+      for(const btn of panel.querySelectorAll('[data-action="story-oath"]')){
+        const active=btn.dataset.id===oath.id;
+        btn.classList.toggle('is-selected',active);
+        btn.setAttribute('aria-pressed',String(active));
+      }
+      const replyEl=panel.querySelector('[data-story-reply]');
+      if(replyEl)replyEl.textContent=guardianReply;
+      const chip=app.querySelector('.story-oath-chip');
+      if(chip)chip.textContent=`心念 · ${oath.name}`;
+      announce(`此程心念已定：${oath.name}。${guardianReply}`);
+    }
+    return;
+  }
   if(action==='travel')return prepareEncounter('expedition',id);
   if(action==='ranked')return prepareEncounter('arena');
   if(action==='resume')return resumeBattle();
@@ -1721,7 +1893,7 @@ document.addEventListener('click', event=>{
   if(action==='pill-minus'||action==='pill-plus'){
     const max=match.player.pills-(fury?3:0);pills=Math.max(0,Math.min(max,pills+(action==='pill-plus'?1:-1)));updateMovePanel();playTone('pill',{step:pills});coachEvent('pills');return;
   }
-  if(action==='fury'){fury=!fury;pills=Math.min(pills,match.player.pills-(fury?3:0));updateMovePanel();playTone(fury?'fury':'select');coachEvent('fury');return;}
+  if(action==='fury'){fury=!fury;pills=Math.min(pills,match.player.pills-(fury?3:0));updateMovePanel();syncExperienceScene();playTone(fury?'fury':'select',{active:fury});coachEvent('fury');return;}
   if(action==='coach-skip')return endCoach('skipped');
   // 知道了 reads ④ as 繼續 does: it completes the coach, or hands over to an owed ②.
   if(action==='coach-done')return coachEvent('continue',coach?.owed&&match.status==='playing'?'下一回合，再說仙丹。':'新手指引完成。');
@@ -1748,6 +1920,14 @@ document.addEventListener('change',event=>{
   if(event.target.id==='guide-hints'){guide.setEnabled(event.target.checked);if(!event.target.checked)render();return;}
   if(event.target.id==='experience-motion'||event.target.id==='experience-pace'){
     experience.setPreferences({[event.target.id==='experience-motion'?'motion':'pace']:event.target.value});return;
+  }
+  if(event.target.id==='experience-locale'){
+    const next=setActiveLocale(event.target.value,{storage:localStorage,document});
+    render();
+    experienceSettingsModal(true);
+    overlay.querySelector('#experience-locale')?.focus({preventScroll:true});
+    announce(t('settings.localeAnnounce',[localeLabel(next)]));
+    return;
   }
   const bagField={'bag-sort':'sort','bag-filter':'filter','bag-faction':'faction'}[event.target.id];
   if(bagField){bagView[bagField]=event.target.value;if(bagField!=='sort')bagView.printId='all';render();return;}

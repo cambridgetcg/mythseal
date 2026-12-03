@@ -1,0 +1,140 @@
+/* Path A+ Live Battle Table Kinetic Enhancements (PR B)
+ * Enhances `.battle-table` and `.battle-reveal` with 3D specular foil, pointer tilt,
+ * drag-to-stage drop glow, scrubbable pill tray cursor, and 3D opponent flip reveal. */
+
+.battle-table .battle-mini {
+  transform: perspective(760px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  transition: transform 160ms cubic-bezier(.2, .9, .3, 1), border-color 180ms ease, box-shadow 180ms ease;
+  will-change: transform;
+}
+
+.battle-table .battle-mini.selectable {
+  cursor: grab;
+  touch-action: none;
+}
+
+.battle-table .battle-mini.is-kinetic-dragging {
+  z-index: 60 !important;
+  cursor: grabbing;
+  transition: none !important;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.78), 0 0 28px rgba(230, 198, 124, 0.34) !important;
+}
+
+/* Specular foil sheen layer reacting to pointer (--mx, --my) */
+.battle-table .battle-mini::after,
+.battle-clash .clash-card-frame > .card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  mix-blend-mode: color-dodge;
+  background: radial-gradient(
+    circle at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 242, 200, 0.36) 0%,
+    rgba(230, 198, 124, 0.14) 30%,
+    transparent 64%
+  );
+  transition: opacity 180ms ease;
+}
+
+.battle-table .battle-mini:hover::after,
+.battle-table .battle-mini.selected::after,
+.battle-table .battle-mini.is-kinetic-dragging::after,
+.battle-clash .clash-card-frame > .card:hover::after {
+  opacity: 0.78;
+}
+
+.battle-table .battle-mini[data-treatment="treasure"]::after,
+.battle-clash .clash-card-frame > .card[data-treatment="treasure"]::after {
+  opacity: 0.44;
+  background:
+    radial-gradient(circle at var(--mx, 50%) var(--my, 50%), rgba(255, 246, 198, 0.62) 0%, rgba(244, 188, 72, 0.24) 34%, transparent 66%),
+    linear-gradient(125deg, transparent 22%, rgba(255, 224, 130, 0.22) 50%, transparent 76%);
+}
+
+.battle-table .battle-mini[data-treatment="ink"]::after,
+.battle-clash .clash-card-frame > .card[data-treatment="ink"]::after {
+  opacity: 0.34;
+  mix-blend-mode: screen;
+  background: radial-gradient(circle at var(--mx, 50%) var(--my, 50%), rgba(198, 246, 228, 0.48) 0%, rgba(120, 210, 164, 0.16) 35%, transparent 68%);
+}
+
+/* Drop-zone glow when dragging a player card into the confrontation arena */
+.battle-confrontation {
+  transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+.battle-confrontation.is-drop-hot {
+  border-color: rgba(244, 214, 140, 0.88) !important;
+  box-shadow: 0 0 36px rgba(230, 198, 124, 0.26), inset 0 0 28px rgba(120, 210, 164, 0.14);
+}
+
+/* Scrubbable physical jade pill reserve */
+.battle-table[data-battle-phase="planning"] .battle-edge[data-side="player"] .battle-pill-tray {
+  cursor: ew-resize;
+  touch-action: none;
+  padding: 0 3px;
+  border-radius: 8px;
+  transition: background-color 160ms ease;
+}
+.battle-table[data-battle-phase="planning"] .battle-edge[data-side="player"] .battle-pill-tray:hover {
+  background: rgba(230, 198, 124, 0.08);
+}
+
+/* 3D card turn reveal when bids open inside the round-result clash modal */
+@media (prefers-reduced-motion: no-preference) {
+  body[data-motion="full"]:not([data-page-hidden="true"]) .battle-reveal[data-phase="bids"] .clash-side[data-side="opponent"] .clash-card-frame {
+    animation: battle-card-turn-3d 340ms cubic-bezier(.2, .9, .3, 1.06) both;
+  }
+  body[data-motion="full"]:not([data-page-hidden="true"]) .battle-reveal[data-phase="impact"] .clash-attack strong {
+    animation: battle-atk-pop 280ms cubic-bezier(.18, 1.32, .38, 1) both;
+  }
+}
+
+@keyframes battle-card-turn-3d {
+  0% { transform: perspective(900px) rotateY(-95deg) scale(0.92); opacity: 0.35; }
+  65% { transform: perspective(900px) rotateY(8deg) scale(1.04); opacity: 1; }
+  100% { transform: perspective(900px) rotateY(0deg) scale(1); opacity: 1; }
+}
+
+@keyframes battle-atk-pop {
+  0% { transform: scale(0.84); }
+  55% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+
+/* Quiet single-line Seal-Bearer Oath & story whisper beat inside the roomy desktop player edge */
+.battle-oath-whisper {
+  display: block;
+  margin-top: 3px;
+  padding: 2px 8px;
+  border-left: 2px solid rgba(232, 202, 134, 0.65);
+  background: rgba(13, 30, 23, 0.56);
+  font-size: 10px;
+  line-height: 1.45;
+  color: #d6c89a;
+  letter-spacing: 0.3px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 959px), (max-height: 500px) {
+  .battle-oath-whisper {
+    display: none;
+  }
+}
+
+.battle-oath-whisper[data-mood="tension"] {
+  border-left-color: #e67554;
+  color: #f3c4b2;
+}
+
+.battle-oath-whisper[data-mood="finale"],
+.battle-oath-whisper[data-mood="surge"] {
+  border-left-color: #f4d27d;
+  color: #f6e3ad;
+}

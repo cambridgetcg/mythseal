@@ -202,3 +202,97 @@
  .scene-market .surplus-row .small-button{max-width:none;align-self:stretch}
  .scene-market .instance-market-link{flex:0 0 auto}
 }
+
+/* Pre-game navigation motion system: persistent dock rail, directional X-axis glides, Z-axis modal depth & Battle Portal. */
+#app{overflow:clip}
+.game-shell .lobby-sanctuary-glow{position:absolute;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(ellipse 36% 42% at 74% 64%,#f0c56f26 0%,#d7a74d0d 42%,transparent 72%)}
+@media(prefers-reduced-motion:no-preference){
+ body[data-motion="full"]:not([data-page-hidden="true"]) .game-shell .lobby-sanctuary-glow{animation:sanctuary-lantern-breath 7.5s ease-in-out infinite alternate}
+}
+@keyframes sanctuary-lantern-breath{from{opacity:.65;transform:scale(.98)}to{opacity:1;transform:scale(1.03)}}
+
+/* Tall portrait phones (>=700px tall): restore a compact 3-card companion crest inside 洞府 without crowding 360x640 or 568x276. */
+@media(max-width:700px) and (min-height:700px){
+ .game-shell .scene-lobby .lobby-realm{grid-template-rows:auto minmax(0,1fr) auto}
+ .game-shell .scene-lobby .lobby-realm-art{display:grid;grid-column:1;grid-row:1;order:0;height:126px;min-height:126px;padding:10px 0 4px;overflow:hidden;align-self:start}
+ .game-shell .scene-lobby .lobby-halo{width:152px;height:152px;top:6px;box-shadow:0 0 0 11px #cfb88006,0 0 0 12px #cfb88014}
+ .game-shell .scene-lobby .lobby-card-fan{width:236px;height:112px;margin:0 auto;transform:none}
+ .game-shell .scene-lobby .lobby-card-fan>.card{width:66px;top:14px;border-radius:4px}
+ .game-shell .scene-lobby .lobby-card-fan>.card:nth-child(1){transform:translateX(-124%) rotate(-12deg)}
+ .game-shell .scene-lobby .lobby-card-fan>.card:nth-child(2){transform:translateX(24%) rotate(12deg)}
+ .game-shell .scene-lobby .lobby-card-fan>.card:nth-child(3){width:74px;top:4px;transform:translateX(-50%) rotate(-1.5deg)}
+ .game-shell .scene-lobby .lobby-card-fan .card-top,.game-shell .scene-lobby .lobby-card-fan .card-title,.game-shell .scene-lobby .lobby-card-fan .card-divider,.game-shell .scene-lobby .lobby-card-fan .card-stats,.game-shell .scene-lobby .lobby-card-fan .card-skill{display:none}
+ .game-shell .scene-lobby .lobby-card-fan .card-copy{left:4px;right:4px;bottom:4px;text-align:center}
+ .game-shell .scene-lobby .lobby-card-fan .card-name{font-size:11px;letter-spacing:.5px;line-height:1.2}
+ .game-shell .scene-lobby .lobby-route{grid-row:2;padding:6px 18px 12px;align-self:center}
+ .game-shell .scene-lobby .lobby-route h2{font-size:28px;margin:7px 0 5px}
+ .game-shell .scene-lobby .lobby-route>p{margin-bottom:12px}
+ .game-shell .scene-lobby .lobby-trail{grid-row:3}
+}
+
+.game-shell > main.screen-enter,.modal-backdrop{animation:none}
+.game-shell .game-dock{--dock-pad-x:10px;position:relative}
+.game-shell .game-dock-rail{position:absolute;top:4px;bottom:4px;left:var(--dock-pad-x);width:calc((100% - var(--dock-pad-x) * 2) / 5);border-radius:7px;background:linear-gradient(180deg,#e0c48222,#c9a9620a);box-shadow:inset 0 0 0 1px #d9bf8034;transform:translate3d(calc(var(--dock-index,0) * 100%),0,0);pointer-events:none;z-index:0}
+.game-shell .game-dock-rail:before{content:"";position:absolute;top:-4px;left:50%;width:32px;height:2px;transform:translateX(-50%);background:linear-gradient(90deg,transparent,#f5dc9d,transparent);box-shadow:0 1px 12px #f2d588a8}
+.game-shell .game-dock:has(.game-dock-rail) .game-destination.is-current{background:none;box-shadow:none}
+.game-shell .game-dock:has(.game-dock-rail) .game-destination.is-current:before{display:none}
+.game-shell .game-destination{z-index:1}
+.game-shell .game-destination svg{transition:transform 180ms cubic-bezier(.22,1,.36,1),filter 180ms ease-out}
+.game-shell .game-destination.is-current svg{transform:translateY(-1.5px);filter:drop-shadow(0 0 8px #f2d5884a)}
+.game-shell .game-destination .dock-pip{position:absolute;top:7px;left:calc(50% + 9px);width:6px;height:6px;border-radius:50%;background:radial-gradient(circle,#f9e6b2 0%,#d8b56a 70%,#b38838 100%);box-shadow:0 0 8px #e9c97f99;pointer-events:none;opacity:1;transform:scale(1);transition:opacity 180ms ease-out,transform 180ms ease-out}
+.game-shell .game-destination .dock-pip[data-signal=""]{opacity:0;transform:scale(.4)}
+.game-shell .cards-hub-tabs>button{transition:color 160ms ease-out}
+.game-shell .cards-hub-tabs>button:after{content:"";position:absolute;bottom:-1px;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,var(--gold) 18%,var(--gold) 82%,transparent);transform:scaleX(0);transform-origin:center;opacity:0;transition:transform 190ms cubic-bezier(.22,1,.36,1),opacity 160ms ease-out}
+.game-shell .cards-hub-tabs>button.active:after,.game-shell .cards-hub-tabs>button[aria-current="page"]:after,.game-shell .cards-hub-tabs>button[aria-selected="true"]:after{transform:scaleX(1);opacity:1}
+
+@media(max-height:500px){
+ .game-shell .game-dock{--dock-pad-x:8px}
+ .game-shell .game-dock-rail{top:2px;bottom:2px}
+ .game-shell .game-dock-rail:before{top:-2px;width:24px}
+ .game-shell .game-destination .dock-pip{top:6px;right:8px;left:auto}
+}
+
+@media(prefers-reduced-motion:no-preference){
+ body[data-motion="full"]:not([data-page-hidden="true"]) .game-shell .game-dock-rail{transition:transform 220ms cubic-bezier(.22,1,.36,1)}
+ body[data-motion="full"]:not([data-page-hidden="true"]) .game-shell .game-destination{transition:color 180ms ease-out,transform 140ms cubic-bezier(.22,1,.36,1)}
+ body[data-motion="full"]:not([data-page-hidden="true"]) .game-shell .game-destination:active{transform:scale(.95)}
+ body[data-motion="full"]:not([data-page-hidden="true"]) .game-shell .game-destination .dock-pip:not([data-signal=""]){animation:dock-pip-breathe 3.2s ease-in-out infinite}
+ body[data-motion="full"]:not([data-page-hidden="true"]) .game-shell > main[data-nav-motion="lateral"][data-nav-dir="forward"]{animation:nav-glide-right 200ms cubic-bezier(.22,1,.36,1) backwards}
+ body[data-motion="full"]:not([data-page-hidden="true"]) .game-shell > main[data-nav-motion="lateral"][data-nav-dir="back"]{animation:nav-glide-left 200ms cubic-bezier(.22,1,.36,1) backwards}
+ body[data-motion="full"]:not([data-page-hidden="true"]) .game-shell > main[data-nav-motion="subtab"][data-nav-dir="forward"]{animation:nav-subtab-right 155ms cubic-bezier(.22,1,.36,1) backwards}
+ body[data-motion="full"]:not([data-page-hidden="true"]) .game-shell > main[data-nav-motion="subtab"][data-nav-dir="back"]{animation:nav-subtab-left 155ms cubic-bezier(.22,1,.36,1) backwards}
+ body[data-motion="full"]:not([data-page-hidden="true"]) .game-shell > main[data-nav-motion="portal-in"]{animation:nav-portal-in 270ms cubic-bezier(.16,1,.3,1) backwards}
+ body[data-motion="full"]:not([data-page-hidden="true"]) .game-shell > main[data-nav-motion="portal-out"]{animation:nav-portal-out 210ms cubic-bezier(.22,1,.36,1) backwards}
+ body[data-motion="full"]:not([data-page-hidden="true"]) .game-shell .game-dock[data-dock-enter="portal-out"]{animation:nav-dock-rise 220ms cubic-bezier(.22,1,.36,1) backwards}
+ body[data-motion="full"]:not([data-page-hidden="true"]) [data-viewport-module][data-module-enter="forward"]{animation:nav-module-right 150ms cubic-bezier(.22,1,.36,1) backwards}
+ body[data-motion="full"]:not([data-page-hidden="true"]) [data-viewport-module][data-module-enter="back"]{animation:nav-module-left 150ms cubic-bezier(.22,1,.36,1) backwards}
+ body[data-motion="full"]:not([data-page-hidden="true"]) .game-shell:not(.screen-battle){transform-origin:center 38%;transition:transform 200ms cubic-bezier(.22,1,.36,1),filter 200ms ease-out}
+ body[data-motion="full"][data-modal-open="true"]:not([data-page-hidden="true"]) .game-shell:not(.screen-battle){transform:scale(.988);filter:brightness(.84)}
+ body[data-motion="full"]:not([data-page-hidden="true"]) .modal-backdrop[data-modal-enter="true"]{animation:nav-backdrop-in 170ms ease-out backwards}
+ body[data-motion="full"]:not([data-page-hidden="true"]) .modal-backdrop[data-modal-enter="true"] > .modal:not(.battle-reveal){animation:nav-sheet-elevate 200ms cubic-bezier(.22,1,.36,1) backwards}
+}
+
+@keyframes nav-glide-right{from{opacity:.25;transform:translate3d(18px,0,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+@keyframes nav-glide-left{from{opacity:.25;transform:translate3d(-18px,0,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+@keyframes nav-subtab-right{from{opacity:.35;transform:translate3d(10px,0,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+@keyframes nav-subtab-left{from{opacity:.35;transform:translate3d(-10px,0,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+@keyframes nav-module-right{from{opacity:.4;transform:translate3d(8px,0,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+@keyframes nav-module-left{from{opacity:.4;transform:translate3d(-8px,0,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+@keyframes nav-portal-in{from{opacity:0;transform:scale(.978) translate3d(0,6px,0)}to{opacity:1;transform:none}}
+@keyframes nav-portal-out{from{opacity:.2;transform:scale(1.014)}to{opacity:1;transform:none}}
+@keyframes nav-dock-rise{from{opacity:0;transform:translate3d(0,14px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+@keyframes nav-backdrop-in{from{opacity:0}to{opacity:1}}
+@keyframes nav-sheet-elevate{from{opacity:0;transform:translate3d(0,10px,0) scale(.968)}to{opacity:1;transform:none}}
+@keyframes dock-pip-breathe{0%,100%{opacity:.95;box-shadow:0 0 8px #e9c97f99}50%{opacity:.5;box-shadow:0 0 3px #e9c97f44}}
+
+body[data-motion="reduce"] .game-shell,body[data-page-hidden="true"] .game-shell,
+body[data-motion="reduce"] .game-dock-rail,body[data-page-hidden="true"] .game-dock-rail,
+body[data-motion="reduce"] .game-destination,body[data-page-hidden="true"] .game-destination,
+body[data-motion="reduce"] .game-destination svg,body[data-page-hidden="true"] .game-destination svg,
+body[data-motion="reduce"] .dock-pip,body[data-page-hidden="true"] .dock-pip,
+body[data-motion="reduce"] .cards-hub-tabs>button:after,body[data-page-hidden="true"] .cards-hub-tabs>button:after,
+body[data-motion="reduce"] .game-shell > main,body[data-page-hidden="true"] .game-shell > main,
+body[data-motion="reduce"] [data-viewport-module],body[data-page-hidden="true"] [data-viewport-module],
+body[data-motion="reduce"] .modal-backdrop,body[data-page-hidden="true"] .modal-backdrop,
+body[data-motion="reduce"] .modal-backdrop > .modal,body[data-page-hidden="true"] .modal-backdrop > .modal{animation:none!important;transition:none!important;filter:none!important}
+body[data-motion="reduce"] .game-shell,body[data-page-hidden="true"] .game-shell{transform:none!important}
