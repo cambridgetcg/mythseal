@@ -17,7 +17,7 @@
     "APP_ORIGIN": "http://127.0.0.1:8791",
     "ALLOW_INSECURE_LOCAL_AUTH": "true",
     "OTP_ENABLED": "false",
-    "SUPABASE_URL": "https://puiuevggytoxyyearkcq.supabase.co"
+    "SUPABASE_URL": "https://staging-unconfigured.supabase.invalid"
   },
   "ratelimits": [
     { "name": "AUTH_RATE_LIMIT", "namespace_id": "26092101", "simple": { "limit": 5, "period": 60 } },
