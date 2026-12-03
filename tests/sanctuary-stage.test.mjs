@@ -18,6 +18,7 @@ import {
   PACK_MOODS,
   REALM_MOODS,
   createSanctuaryStage,
+  resolvePlaymatBlend,
   resolveStageMood,
 } from '../sanctuary-stage.mjs';
 
@@ -93,6 +94,11 @@ test('resolveStageMood maps screens, story realms, battle fury/danger, and pack 
     assert.equal(pack.aura, PACK_MOODS[mode].aura);
     assert.equal(pack.fury, mode === 'leader' || mode === 'god');
   }
+
+  assert.equal(resolvePlaymatBlend({ screen: 'battle', fury: false }), 0.42);
+  assert.equal(resolvePlaymatBlend({ screen: 'battle', fury: true }), 0.48);
+  assert.equal(resolvePlaymatBlend({ screen: 'market' }), 0.26);
+  assert.equal(resolvePlaymatBlend({ screen: 'home' }), 0.18);
 });
 
 test('createSanctuaryStage stays inert without DOM and tears down cleanly when mounted', () => {
@@ -102,6 +108,8 @@ test('createSanctuaryStage stays inert without DOM and tears down cleanly when m
   inert.onCue('commit');
   inert.onBattleImpact({ winner: 'player', damage: 5, fury: true });
   inert.onPackReveal({ treatment: 'treasure' });
+  assert.equal(inert.setPlaymat(null), false);
+  inert.clearPlaymat();
   inert.destroy();
 
   // Minimal fake DOM to verify canvas mount, reduced-motion single-frame pause, and teardown

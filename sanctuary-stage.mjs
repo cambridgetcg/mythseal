@@ -62,11 +62,20 @@ export function resolveStageMood({ screen = 'home', worldId = null, fury = false
   return { fury: false, danger: 0, aura: 0.16, tint: [0.74, 0.64, 0.38], tension: 0 };
 }
 
+/** Pure playmat visibility resolver: strongest on the Battle Table, whisper-soft behind painterly scenes. */
+export function resolvePlaymatBlend({ screen = 'home', fury = false } = {}) {
+  if (screen === 'battle') return fury ? 0.48 : 0.42;
+  if (screen === 'market' || screen === 'arena') return 0.26;
+  return 0.18;
+}
+
 export function createSanctuaryStage({ document: doc = globalThis.document, window: win = globalThis.window, reducedMotion = () => false, getPreferences = () => ({ sound: false, effects: 0.6, ambience: 0.35 }) } = {}) {
   if (!doc?.body || !win || typeof doc.createElement !== 'function' || typeof doc.body.prepend !== 'function' || typeof doc.body.append !== 'function') {
     return {
       mode: 'inert',
       setMood() {},
+      setPlaymat() { return false; },
+      clearPlaymat() {},
       syncPreferences() {},
       onCue() {},
       onSpark() {},
@@ -82,6 +91,10 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
   let rafId = null;
   let lastFrame = 0;
   let fxActiveUntil = 0;
+  let hasPlaymat = false;
+  let lastScreen = 'home';
+  let lastFury = false;
+  let playmatMixOverride = null;
   const pointerSpringX = createSpring(0.5);
   const pointerSpringY = createSpring(0.5);
 
@@ -170,13 +183,41 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
 
   function setMood(input = {}) {
     if (destroyed) return;
+    if (input.screen) lastScreen = input.screen;
+    lastFury = Boolean(input.fury);
     const mood = resolveStageMood(input);
     backdrop.setFury(mood.fury);
     backdrop.setDanger(mood.danger);
     backdrop.setAura(mood.aura, mood.tint);
+    if (hasPlaymat) {
+      backdrop.setPlaymatMix?.(playmatMixOverride ?? resolvePlaymatBlend({ screen: lastScreen, fury: lastFury }));
+    }
     audio.setTension(mood.tension);
     if (reducedMotion()) backdrop.render(0.016);
     else ensureLoop();
+  }
+
+  function setPlaymat(source, { mix = null, tile = 1.6 } = {}) {
+    if (destroyed) return false;
+    if (!source) {
+      clearPlaymat();
+      return false;
+    }
+    playmatMixOverride = Number.isFinite(mix) ? clamp(mix, 0, 0.85) : null;
+    const effectiveMix = playmatMixOverride ?? resolvePlaymatBlend({ screen: lastScreen, fury: lastFury });
+    const ok = Boolean(backdrop.setPlaymatTexture?.(source, { mix: effectiveMix, tile }));
+    hasPlaymat = ok;
+    if (reducedMotion()) backdrop.render(0.016);
+    else ensureLoop();
+    return ok;
+  }
+
+  function clearPlaymat() {
+    if (destroyed) return;
+    hasPlaymat = false;
+    playmatMixOverride = null;
+    backdrop.clearPlaymatTexture?.();
+    if (reducedMotion()) backdrop.render(0.016);
   }
 
   function centerPoint() {
@@ -345,6 +386,8 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
   return {
     get mode() { return backdrop.mode; },
     setMood,
+    setPlaymat,
+    clearPlaymat,
     syncPreferences,
     onCue,
     onSpark,
