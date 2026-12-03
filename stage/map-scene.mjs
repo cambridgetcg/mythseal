@@ -11,6 +11,7 @@ import { CAMPAIGN_NODES } from '../campaign-content.mjs';
 import { FIRE_MOUNTAIN } from '../activity-content.mjs';
 import { STAGE_PALETTES, CARD_SLEEVES } from './palettes.mjs';
 import { preloadPrintTextures, getPrintTexture } from './card-entity.mjs';
+import { t } from '../i18n.mjs';
 
 const SERIF = '"Songti TC", "Noto Serif TC", "STSong", Georgia, serif';
 const SANS = '"PingFang TC", "Noto Sans TC", -apple-system, sans-serif';
@@ -1213,6 +1214,15 @@ export class WorldMapScene {
   applyPalette() {
     this._paintChrome();
     this._refreshNodes();
+  }
+
+  applyLocale(locale) {
+    if (this.encBtnTxt) {
+      this.encBtnTxt.text = t('stage.map.enter', [], locale);
+      this.encBtnTxt.style.fontSize = locale === 'en' ? 14 : 16;
+      this.encBtnTxt.style.letterSpacing = locale === 'en' ? 1.5 : 3;
+    }
+    this._paintChrome();
   }
 
   _paintChrome() {

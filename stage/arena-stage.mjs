@@ -6,11 +6,16 @@
  */
 import * as PIXI from './vendor/pixi.min.mjs';
 import {
-  RULES, FACTIONS, createMatch, chooseAIMove, previewMove, resolveRound,
-  hasFactionBonus, getBattleCard, getCard,
+  RULES, CARDS, FACTIONS, createMatch, chooseAIMove, previewMove, resolveRound,
+  hasFactionBonus, getBattleCard, getCard, validateDeck,
 } from '../engine.mjs';
 import { getPrintForCard } from '../printing-catalogue.mjs';
 import { PRINT_TREATMENTS, cardPresentation } from '../card-presentation.mjs';
+import { createProfileStore } from '../profile-store.mjs';
+import { createProfile, saveDeck, getHeroLevel } from '../progression.mjs';
+import { mintInstance, getActiveDeck, getPreferredInstance, awardInstanceXP } from '../collection.mjs';
+import { createSnapshot, restoreSnapshot, fingerprintProfile } from '../cloud-save.mjs';
+import { initLocale, setActiveLocale, getActiveLocale, registerCatalog, t } from '../i18n.mjs';
 import { StageAudio } from './audio.mjs';
 import { StageVfx } from './vfx.mjs';
 import { CardEntity, CARD_W, CARD_H, preloadPrintTextures } from './card-entity.mjs';
@@ -25,7 +30,82 @@ import { getMaterialTexture, getChopTexture } from './textures.mjs';
 const SERIF = '"Songti TC", "Noto Serif TC", "STSong", Georgia, serif';
 const SANS = '"PingFang TC", "Noto Sans TC", -apple-system, sans-serif';
 
+const STAGE_LOCALE_ORDER = ['zh-Hant', 'en', 'zh-Hans'];
+const LOCALE_BADGE = { 'zh-Hant': '繁', en: 'EN', 'zh-Hans': '简' };
+
+registerCatalog({
+  'stage.brand': ['萬象契', 'MYTHSEAL', '万象契'],
+  'stage.mode.map': ['星圖', 'Atlas', '星图'],
+  'stage.mode.battle': ['對決', 'Battle', '对决'],
+  'stage.mode.pack': ['啟封開包', 'Packs', '启封开包'],
+  'stage.preset.custom': ['我的牌組', 'My Deck', '我的牌组'],
+  'stage.preset.westward': ['天宮試劍', 'Westward', '天宫试剑'],
+  'stage.preset.classics': ['千古群英', 'Classics', '千古群英'],
+  'stage.rules.v07': ['漸丹 · 五選四', 'Ramp · 5-4', '渐丹 · 五选四'],
+  'stage.rules.v07Full': ['v0.7 漸丹五選四', 'v0.7 Pill Ramp · 5-Pick-4', 'v0.7 渐丹五选四'],
+  'stage.rules.v07Hint': ['起手 6 仙丹 · 每局 +2 丹 · 手牌五選四', 'Start 6 Pills · +2/Round · Draw 5, Play 4', '起手 6 仙丹 · 每局 +2 丹 · 手牌五选四'],
+  'stage.rules.classic': ['原規 · 12丹', 'Classic · 12', '原规 · 12丹'],
+  'stage.rules.classicFull': ['原規 · 12 仙丹', 'Classic · 12 Pills', '原规 · 12 仙丹'],
+  'stage.rules.classicHint': ['起手 12 仙丹 · 四牌對決', 'Start 12 Pills · 4-Card Clash', '起手 12 仙丹 · 四牌对决'],
+  'stage.sound.on': ['聲 · 開', 'SFX On', '声 · 开'],
+  'stage.sound.off': ['聲 · 靜', 'Muted', '声 · 静'],
+  'stage.rematch': ['新局', 'Deal', '新局'],
+  'stage.newPack': ['新包', 'New Pack', '新包'],
+  'stage.binder.prefix': ['典藏', 'Mat', '典藏'],
+  'stage.binder.eyebrow': ['MYTHSEAL v0.7 · 牌組與典藏', 'MYTHSEAL v0.7 · DECK & BINDER', 'MYTHSEAL v0.7 · 牌组与典藏'],
+  'stage.binder.title': ['牌組與典藏匣', 'Deck & Binder', '牌组与典藏匣'],
+  'stage.binder.sync': ['隨牌組自動切換主題弈席', 'Auto-match playmat to deck', '随牌组自动切换主题弈席'],
+  'stage.binder.shortcuts': ['D 牌組 · M 典藏 · L 語系', 'D Deck · M Binder · L Lang', 'D 牌组 · M 典藏 · L 语系'],
+  'stage.tab.deck': ['牌組', 'Deck', '牌组'],
+  'stage.tab.mats': ['弈席', 'Mats', '弈席'],
+  'stage.tab.sleeves': ['卡背', 'Sleeves', '卡背'],
+  'stage.tab.pulls': ['卡冊', 'Prints', '卡册'],
+  'stage.backup.export': ['匯出備份', 'Export Save', '导出备份'],
+  'stage.backup.restore': ['匯入還原', 'Restore Save', '导入还原'],
+  'stage.backup.meta': [
+    (lv, cards) => `v5 存檔 · Lv.${lv} · ${cards} 張藏卡`,
+    (lv, cards) => `v5 Save · Lv.${lv} · ${cards} cards`,
+    (lv, cards) => `v5 存档 · Lv.${lv} · ${cards} 张藏卡`,
+  ],
+  'stage.whisper.v07': [
+    '漸丹五選四：起手 6 丹每局 +2 · D 牌組 · V 換規 · L 語系',
+    'Ramp 5-Pick-4: 6 Pills +2/rnd · D Deck · V Rules · L Lang',
+    '渐丹五选四：起手 6 丹每局 +2 · D 牌组 · V 换规 · L 语系',
+  ],
+  'stage.whisper.classic': [
+    '拖曳戰卡至弈壇 · D 牌組 · V 漸丹五選四 · L 語系',
+    'Drag card to altar · D Deck · V Ramp 5-4 · L Lang',
+    '拖曳战卡至弈坛 · D 牌组 · V 渐丹五选四 · L 语系',
+  ],
+  'stage.deck.lead': [
+    '從已擁有的 v5 藏卡中編組 8 張戰卡（總星數 ≤ 25★）；開包抽中的新卡會即時入庫！',
+    'Build an 8-card deck (<= 25★) from your saved v5 collection. Pack pulls join immediately!',
+    '从已拥有的 v5 藏卡中编组 8 张战卡（总星数 ≤ 25★）；开包抽中的新卡会即时入库！',
+  ],
+  'stage.deck.savePlay': ['儲存並出戰', 'Save & Deal', '保存并出战'],
+  'stage.deck.allClans': ['全部', 'All', '全部'],
+  'stage.hud.playerHp': ['我方生命', 'Your HP', '我方生命'],
+  'stage.hud.enemyHp': ['敵方生命', 'Enemy HP', '敌方生命'],
+  'stage.hud.gongReady': ['落子', 'Clash', '落子'],
+  'stage.hud.gongSub': ['開戰 (Enter)', 'Go (Enter)', '开战 (Enter)'],
+  'stage.hud.win': ['大 勝', 'VICTORY', '大 胜'],
+  'stage.hud.lose': ['惜 敗', 'DEFEAT', '惜 败'],
+  'stage.hud.draw': ['平 手', 'DRAW', '平 手'],
+  'stage.hud.rematch': ['再弈一局', 'Rematch', '再弈一局'],
+  'stage.hud.backMap': ['返回星圖', 'World Map', '返回星图'],
+  'stage.map.enter': ['赴約開戰', 'Battle', '赴约开战'],
+});
+
 const PRESETS = {
+  custom: {
+    label: '我的牌組',
+    opponentTitle: '山海試煉',
+    defaultMat: 'obsidian',
+    playerDeck: ['qingxiao', 'chiling', 'shuangli', 'cangjiao', 'yaoheng', 'yanxin', 'duying', 'cuixian'],
+    opponentDeck: ['xuanjian', 'jinlin', 'zhimeng', 'yunya', 'qingxiao', 'chiling', 'duying', 'yanxin'],
+    playerPrints: {},
+    opponentPrints: {},
+  },
   westward: {
     label: '天宮試劍',
     opponentTitle: '三界強敵',
@@ -120,14 +200,22 @@ class MythsealStage {
     this.ownedMats = this._loadOwnedMats();
     this.ownedSleeves = this._loadOwnedSleeves();
     this.collectedPrints = this._loadCollectedPrints();
+
+    // Canonical Mythseal v5 persistent profile (profile-store.mjs + cloud-save.mjs)
+    this.profileStore = this._initProfileStore();
+    this.profile = this._loadCanonicalProfile();
+    this.deckFilter = 'all';
+    this.draftDeckIds = [...this._getCustomDeckIds()];
+
     const prog = this._loadProgress();
     this.clearedNodes = prog.cleared;
-    this.coins = prog.coins;
+    this.coins = this.profile.coins;
     this.activeEncounter = null;
-    this.preferredPrints = {};
+    this.preferredPrints = this._getOwnedPrintMap();
     this.rulesMode = this._loadRulesMode();
+    this.locale = initLocale({ window, document, storage: this._safeStorage() });
     this.mode = 'battle'; // 'map' | 'battle' | 'pack'
-    this.binderTab = 'mats'; // 'mats' | 'sleeves' | 'pulls'
+    this.binderTab = 'deck'; // 'deck' | 'mats' | 'sleeves' | 'pulls'
     this.deckSync = false;
     this.binderOpen = false;
     this.spotCache = new Map();
@@ -224,6 +312,7 @@ class MythsealStage {
     this._bindGlobalEvents();
     this._bindDomControls();
     this._syncRulesUi();
+    this.applyLocale(this.locale, { persist: false });
     this._updateCoinHud();
 
     this.app.renderer.on('resize', () => this._relayout());
@@ -235,6 +324,200 @@ class MythsealStage {
     await this.startMatch(this.presetKey);
 
     window.__mythsealStage = this;
+  }
+
+  _safeStorage() {
+    try { return window.localStorage; } catch { return null; }
+  }
+
+  _initProfileStore() {
+    const storage = this._safeStorage();
+    if (!storage) return null;
+    try { return createProfileStore({ storage }); } catch { return null; }
+  }
+
+  _loadCanonicalProfile() {
+    try {
+      if (this.profileStore) {
+        const loaded = this.profileStore.load();
+        return this.profileStore.save(loaded);
+      }
+    } catch (err) {
+      console.warn('Profile store load fallback:', err);
+    }
+    return createProfile();
+  }
+
+  _persistProfile(nextProfile) {
+    this.profile = nextProfile;
+    this.coins = nextProfile.coins;
+    this.preferredPrints = { ...this._getOwnedPrintMap(), ...this.preferredPrints };
+    try {
+      if (this.profileStore) this.profile = this.profileStore.save(nextProfile);
+    } catch (err) {
+      console.warn('Profile save warning:', err);
+    }
+    this._updateCoinHud();
+    this._updateSaveMeta();
+    return this.profile;
+  }
+
+  _getCustomDeckIds() {
+    const active = getActiveDeck(this.profile);
+    if (active?.instanceIds?.length === 8) {
+      const ids = active.instanceIds
+        .map((uid) => this.profile.instances.find((item) => item.uid === uid)?.cardId)
+        .filter(Boolean);
+      if (ids.length === 8 && validateDeck(ids).valid) return ids;
+    }
+    if (Array.isArray(this.profile?.deck) && this.profile.deck.length === 8 && validateDeck(this.profile.deck).valid) {
+      return [...this.profile.deck];
+    }
+    return [...PRESETS.custom.playerDeck];
+  }
+
+  _getOwnedPrintMap() {
+    const map = {};
+    const rank = { ink: 4, treasure: 3, leader: 2, aa: 1, base: 0 };
+    for (const inst of this.profile?.instances || []) {
+      const print = getPrintForCard(inst.cardId, inst.printId);
+      if (print.treatment === 'base') continue;
+      const prev = map[inst.cardId] ? getPrintForCard(inst.cardId, map[inst.cardId]) : null;
+      if (!prev || (rank[print.treatment] ?? 0) > (rank[prev.treatment] ?? 0)) {
+        map[inst.cardId] = print.id;
+      }
+    }
+    return map;
+  }
+
+  _updateSaveMeta() {
+    const el = document.getElementById('stage-save-meta');
+    if (!el || !this.profile) return;
+    el.textContent = t('stage.backup.meta', [getHeroLevel(this.profile), this.profile.instances.length], this.locale);
+  }
+
+  _recordProfileBattleResult(state, coinGain) {
+    if (!this.profile) return;
+    const won = state.winner === 'player';
+    let next = structuredClone(this.profile);
+    next.coins = Math.min(1_000_000_000, (next.coins || 0) + (coinGain || 0));
+    next.xp = Math.min(1_000_000_000, (next.xp || 0) + (won ? 40 : 15));
+    next.stats.played = Math.min(1_000_000_000, (next.stats.played || 0) + 1);
+    if (won) next.stats.won = Math.min(next.stats.played, (next.stats.won || 0) + 1);
+    if (this.presetKey === 'custom') {
+      const active = getActiveDeck(next);
+      if (active?.instanceIds?.length) {
+        try {
+          next = awardInstanceXP(next, active.instanceIds, won ? 35 : 15, { win: won }).profile;
+        } catch {}
+      }
+    }
+    this._persistProfile(next);
+  }
+
+  exportBackupJson() {
+    const snap = createSnapshot(this.profile);
+    const json = `${JSON.stringify(snap, null, 2)}\n`;
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mythseal-journey-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    this._announce('已匯出 v5 旅程備份 JSON 檔案。');
+    if (this.layout.cx) {
+      this.vfx.floatingStamp(this.layout.cx, this.layout.h * 0.28, t('stage.backup.export', [], this.locale), {
+        color: this.palette.lightMode ? '#2f5d3e' : '#9cf5d2',
+        strokeColor: this.palette.lightMode ? '#f5ecda' : '#070605',
+        size: 24,
+        subtext: `v5 · ${this.profile.instances.length} cards`,
+        duration: 1.0,
+        rise: 20,
+      });
+    }
+  }
+
+  async restoreBackupFile(file) {
+    if (!file) return;
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const restored = restoreSnapshot(parsed);
+    const savedAt = new Date().toISOString();
+    const next = this.profileStore
+      ? this.profileStore.restore(restored, {
+          expectedFingerprint: fingerprintProfile(this.profile),
+          savedAt,
+          busy: false,
+        })
+      : restored;
+    this.profile = next;
+    this.coins = next.coins;
+    this.preferredPrints = this._getOwnedPrintMap();
+    this.draftDeckIds = [...this._getCustomDeckIds()];
+    this._updateCoinHud();
+    this._updateSaveMeta();
+    if (this.binderOpen) this._renderMatBinder();
+    this._announce('已成功還原 v5 旅程備份。');
+    if (this.layout.cx) {
+      this.vfx.floatingStamp(this.layout.cx, this.layout.h * 0.28, t('stage.backup.restore', [], this.locale), {
+        color: this.palette.lightMode ? '#2f5d3e' : '#9cf5d2',
+        strokeColor: this.palette.lightMode ? '#f5ecda' : '#070605',
+        size: 24,
+        subtext: `${next.instances.length} cards · ${next.coins} coins`,
+        duration: 1.1,
+        rise: 20,
+      });
+    }
+  }
+
+  applyLocale(nextLocale, { persist = true, announce = false } = {}) {
+    this.locale = setActiveLocale(nextLocale, { storage: this._safeStorage(), document, persist });
+    const locBtn = document.getElementById('stage-locale');
+    if (locBtn) locBtn.textContent = LOCALE_BADGE[this.locale] || '繁';
+
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      el.textContent = t(el.dataset.i18n, [], this.locale);
+    });
+
+    const binderTitle = document.getElementById('mat-binder-title');
+    if (binderTitle) binderTitle.textContent = t('stage.binder.title', [], this.locale);
+
+    const soundBtn = document.getElementById('stage-sound');
+    if (soundBtn) soundBtn.textContent = t(this.audio.enabled ? 'stage.sound.on' : 'stage.sound.off', [], this.locale);
+
+    const rematchBtn = document.getElementById('stage-rematch');
+    if (rematchBtn) rematchBtn.textContent = t(this.mode === 'pack' ? 'stage.newPack' : 'stage.rematch', [], this.locale);
+
+    const matLabel = document.getElementById('stage-mat-label');
+    if (matLabel && this.palette) {
+      matLabel.textContent = `${t('stage.binder.prefix', [], this.locale)} · ${this.palette.shortTitle}`;
+    }
+
+    if (this.playerLifeOrb) this.playerLifeOrb.sub.text = t('stage.hud.playerHp', [], this.locale);
+    if (this.opponentLifeOrb) this.opponentLifeOrb.sub.text = t('stage.hud.enemyHp', [], this.locale);
+    if (this.finishOverlay) {
+      this.finishOverlay.btnTxt.text = t('stage.hud.rematch', [], this.locale);
+      this.finishOverlay.mapBtnTxt.text = t('stage.hud.backMap', [], this.locale);
+    }
+
+    this._syncRulesUi();
+    this._updateGongState();
+    this._updateSaveMeta();
+    if (this.mapScene) this.mapScene.applyLocale?.(this.locale);
+    if (this.binderOpen) this._renderMatBinder();
+
+    if (announce && this.layout.cx) {
+      const label = this.locale === 'en' ? 'English' : (this.locale === 'zh-Hans' ? '简体中文' : '繁體中文');
+      this.vfx.floatingStamp(this.layout.cx, this.layout.h * 0.28, label, {
+        color: this.palette.lightMode ? '#3b2412' : this.palette.hudTitleFill,
+        strokeColor: this.palette.lightMode ? '#f5ecda' : '#070605',
+        size: 26,
+        subtext: 'i18n · shanhai.locale.v1',
+        duration: 0.9,
+        rise: 20,
+      });
+    }
   }
 
   _loadProgress() {
@@ -287,17 +570,16 @@ class MythsealStage {
 
   _syncRulesUi() {
     const cfg = this._getRulesConfig();
+    const isV07 = cfg.key === 'v07';
     const btn = document.getElementById('stage-rules');
     if (btn) {
-      btn.textContent = cfg.shortLabel;
-      btn.classList.toggle('is-v07', cfg.key === 'v07');
-      btn.setAttribute('aria-pressed', String(cfg.key === 'v07'));
-      btn.title = `${cfg.fullLabel}（${cfg.hint}）· 點擊或按 V 切換`;
+      btn.textContent = t(isV07 ? 'stage.rules.v07' : 'stage.rules.classic', [], this.locale);
+      btn.classList.toggle('is-v07', isV07);
+      btn.setAttribute('aria-pressed', String(isV07));
+      btn.title = `${t(isV07 ? 'stage.rules.v07Full' : 'stage.rules.classicFull', [], this.locale)} (${t(isV07 ? 'stage.rules.v07Hint' : 'stage.rules.classicHint', [], this.locale)}) · V`;
     }
     if (this.whisper && !this.whisperDimmed) {
-      this.whisper.textContent = cfg.key === 'v07'
-        ? '漸丹五選四：起手 6 丹每局 +2 · V 切換原規 · M 典藏匣'
-        : '拖曳戰卡至弈壇 · V 試玩漸丹五選四 · M 典藏匣 · C 換席';
+      this.whisper.textContent = t(isV07 ? 'stage.whisper.v07' : 'stage.whisper.classic', [], this.locale);
     }
   }
 
@@ -389,7 +671,14 @@ class MythsealStage {
       this.preferredPrints[cardId] = printId;
     }
     this._saveCollectedPrints();
-    if (this.binderOpen && this.binderTab === 'pulls') this._renderMatBinder();
+    // Mint pulled copy directly into canonical v5 profile so it joins your Deckbuilder!
+    try {
+      const minted = mintInstance(this.profile, cardId, { source: 'pack:wx01', printId });
+      this._persistProfile(minted.profile);
+    } catch (err) {
+      console.warn('Canonical pack mint warning:', err);
+    }
+    if (this.binderOpen && (this.binderTab === 'pulls' || this.binderTab === 'deck')) this._renderMatBinder();
     return isNew;
   }
 
@@ -426,7 +715,7 @@ class MythsealStage {
       b.classList.toggle('is-active', b.dataset.mode === target);
     });
     const rematchBtn = document.getElementById('stage-rematch');
-    if (rematchBtn) rematchBtn.textContent = target === 'pack' ? '新包' : '新局';
+    if (rematchBtn) rematchBtn.textContent = t(target === 'pack' ? 'stage.newPack' : 'stage.rematch', [], this.locale);
 
     this.battleLayer.visible = target === 'battle';
     if (target === 'pack') {
@@ -458,7 +747,14 @@ class MythsealStage {
       this.applyPalette(enc.matKey, { announce: false, sweep: true });
     }
     this.setMode('battle');
-    await this.startMatch(enc.presetFallback || this.presetKey, { encounter: enc });
+    const deckPreset = this.presetKey === 'custom' ? 'custom' : (enc.presetFallback || this.presetKey);
+    await this.startMatch(deckPreset, { encounter: enc });
+  }
+
+  _openDeckbuilder() {
+    this.binderTab = 'deck';
+    this.draftDeckIds = [...this._getCustomDeckIds()];
+    this._toggleBinder(true);
   }
 
   _toggleBinder(force) {
@@ -469,7 +765,10 @@ class MythsealStage {
     binder.classList.toggle('is-open', this.binderOpen);
     binder.setAttribute('aria-hidden', String(!this.binderOpen));
     trigger?.setAttribute('aria-expanded', String(this.binderOpen));
-    if (this.binderOpen) this._renderMatBinder();
+    if (this.binderOpen) {
+      this._updateSaveMeta();
+      this._renderMatBinder();
+    }
   }
 
   _renderMatBinder() {
@@ -478,11 +777,132 @@ class MythsealStage {
     const leadEl = document.getElementById('mat-binder-lead');
     if (!grid) return;
 
+    grid.classList.toggle('is-deck-view', this.binderTab === 'deck');
+
     document.querySelectorAll('[data-binder-tab]').forEach((tab) => {
       const active = tab.dataset.binderTab === this.binderTab;
       tab.classList.toggle('is-active', active);
       tab.setAttribute('aria-selected', String(active));
     });
+
+    if (this.binderTab === 'deck') {
+      const ownedIds = CARDS.filter((c) => (this.profile?.inventory?.[c.id] || 0) > 0);
+      const validation = validateDeck(this.draftDeckIds);
+      const starSum = this.draftDeckIds.reduce((sum, id) => sum + getCard(id).stars, 0);
+      const clanCounts = {};
+      for (const id of this.draftDeckIds) {
+        const f = getCard(id).faction;
+        clanCounts[f] = (clanCounts[f] || 0) + 1;
+      }
+
+      if (countEl) countEl.textContent = `${this.draftDeckIds.length}/8 · ${starSum}/25★`;
+      if (leadEl) leadEl.textContent = t('stage.deck.lead', [], this.locale);
+
+      const slotsHtml = Array.from({ length: 8 }, (_, idx) => {
+        const id = this.draftDeckIds[idx];
+        if (!id) return `<div class="deck-slot-empty">#${idx + 1}</div>`;
+        const c = getCard(id);
+        return `<button type="button" class="deck-slot-chip" data-deck-remove="${c.id}" title="移除 ${c.name}"><strong>${c.name}</strong><small>${'★'.repeat(c.stars)} · ${c.power}/${c.damage}</small></button>`;
+      }).join('');
+
+      const clanBadges = Object.entries(FACTIONS).map(([fkey, f]) => {
+        const n = clanCounts[fkey] || 0;
+        return `<span class="deck-clan-pill${n >= 2 ? ' is-lit' : ''}" style="--clan-color:${f.color}">${f.name} ${n}${n >= 2 ? ' ✧' : ''}</span>`;
+      }).join('');
+
+      const filterBtns = [
+        `<button type="button" data-deck-filter="all" class="${this.deckFilter === 'all' ? 'is-active' : ''}">${t('stage.deck.allClans', [], this.locale)} (${ownedIds.length})</button>`,
+        ...Object.entries(FACTIONS).map(([fkey, f]) => (
+          `<button type="button" data-deck-filter="${fkey}" class="${this.deckFilter === fkey ? 'is-active' : ''}">${f.name}</button>`
+        )),
+      ].join('');
+
+      const filtered = ownedIds.filter((c) => this.deckFilter === 'all' || c.faction === this.deckFilter);
+      const cardsHtml = filtered.map((c) => {
+        const slotted = this.draftDeckIds.includes(c.id);
+        const pref = getPreferredInstance(this.profile, c.id);
+        const printId = this.preferredPrints[c.id] || pref?.printId;
+        const pres = cardPresentation(c.id, { printId, size: 'thumb' });
+        const copies = this.profile.inventory[c.id] || 1;
+        const lv = pref?.level || 1;
+        return `<div class="deck-card${slotted ? ' is-slotted' : ''}" role="listitem" data-deck-toggle="${c.id}" tabindex="0">
+          <div class="deck-card-thumb" style="${pres.artStyle}"></div>
+          <div class="deck-card-info">
+            <strong>${c.name} ${slotted ? '✓' : ''}</strong>
+            <span>${'★'.repeat(c.stars)} · 力${c.power} 傷${c.damage}</span>
+            <small>Lv.${lv} ×${copies} · ${c.ability.label}</small>
+          </div>
+        </div>`;
+      }).join('');
+
+      const errLine = !validation.valid
+        ? `<p class="deck-err">${validation.errors[0]}</p>`
+        : '';
+
+      grid.innerHTML = `
+        <div class="deck-summary-card">
+          <div class="deck-summary-top">
+            <span class="deck-meter"><span>${this.draftDeckIds.length} / 8</span><b class="${starSum > RULES.starLimit ? 'is-over' : ''}">${starSum} / ${RULES.starLimit} ★</b></span>
+            <button type="button" id="deck-save-apply" class="deck-save-btn" ${validation.valid ? '' : 'disabled'}>${t('stage.deck.savePlay', [], this.locale)}</button>
+          </div>
+          <div class="deck-resonances">${clanBadges}</div>
+          <div class="deck-slots">${slotsHtml}</div>
+          ${errLine}
+        </div>
+        <div class="deck-filter-row">${filterBtns}</div>
+        <div class="deck-collection-grid">${cardsHtml}</div>
+      `;
+
+      grid.querySelectorAll('[data-deck-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.deckFilter = btn.dataset.deckFilter;
+          this._renderMatBinder();
+        });
+      });
+
+      const toggleId = (id) => {
+        this.audio.unlock();
+        const idx = this.draftDeckIds.indexOf(id);
+        if (idx >= 0) {
+          this.draftDeckIds.splice(idx, 1);
+          this.audio.cardReturn();
+        } else if (this.draftDeckIds.length < 8) {
+          this.draftDeckIds.push(id);
+          this.audio.cardSnap();
+        }
+        this._renderMatBinder();
+      };
+
+      grid.querySelectorAll('[data-deck-remove]').forEach((btn) => {
+        btn.addEventListener('click', () => toggleId(btn.dataset.deckRemove));
+      });
+      grid.querySelectorAll('[data-deck-toggle]').forEach((el) => {
+        el.addEventListener('click', () => toggleId(el.dataset.deckToggle));
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleId(el.dataset.deckToggle); }
+        });
+      });
+
+      grid.querySelector('#deck-save-apply')?.addEventListener('click', () => {
+        this.audio.unlock();
+        try {
+          const next = saveDeck(this.profile, this.draftDeckIds);
+          this._persistProfile(next);
+          this.audio.healChime();
+          this.presetKey = 'custom';
+          document.querySelectorAll('.stage-deck-switch button').forEach((b) => {
+            b.classList.toggle('is-active', b.dataset.preset === 'custom');
+          });
+          this._toggleBinder(false);
+          if (this.mode !== 'battle') this.setMode('battle');
+          this.startMatch('custom', { encounter: this.activeEncounter });
+          this._announce('已儲存自訂牌組至 v5 存檔並發牌出戰！');
+        } catch (err) {
+          console.warn('saveDeck error:', err);
+        }
+      });
+      return;
+    }
 
     if (this.binderTab === 'mats') {
       if (countEl) countEl.textContent = `弈席 ${this.ownedMats.size} / ${PALETTE_ORDER.length}`;
@@ -666,7 +1086,7 @@ class MythsealStage {
     document.body.dataset.palette = p.key;
     document.body.dataset.light = String(Boolean(p.lightMode));
     const matLabel = document.getElementById('stage-mat-label');
-    if (matLabel) matLabel.textContent = `典藏 · ${p.shortTitle}`;
+    if (matLabel) matLabel.textContent = `${t('stage.binder.prefix', [], this.locale)} · ${p.shortTitle}`;
     if (this.binderOpen) this._renderMatBinder();
     if (this.packScene) this.packScene.applyPalette();
     if (this.mapScene) this.mapScene.applyPalette();
@@ -1528,13 +1948,45 @@ class MythsealStage {
       this.setRulesMode(this.rulesMode === 'v07' ? 'classic' : 'v07');
     });
 
+    document.getElementById('stage-locale')?.addEventListener('click', () => {
+      this.audio.unlock();
+      this.audio.cardSnap();
+      const idx = STAGE_LOCALE_ORDER.indexOf(this.locale);
+      const next = STAGE_LOCALE_ORDER[(idx + 1) % STAGE_LOCALE_ORDER.length];
+      this.applyLocale(next, { persist: true, announce: true });
+    });
+
+    document.getElementById('stage-backup-export')?.addEventListener('click', () => {
+      this.audio.unlock();
+      this.audio.cardSnap();
+      this.exportBackupJson();
+    });
+
+    const backupInput = document.getElementById('stage-backup-input');
+    document.getElementById('stage-backup-restore')?.addEventListener('click', () => {
+      this.audio.unlock();
+      backupInput?.click();
+    });
+    backupInput?.addEventListener('change', async () => {
+      const file = backupInput.files?.[0];
+      backupInput.value = '';
+      if (!file) return;
+      try {
+        await this.restoreBackupFile(file);
+        this.audio.healChime();
+      } catch (err) {
+        this._announce(err?.message || '備份還原失敗。');
+        alert(err?.message || '備份還原失敗。');
+      }
+    });
+
     const soundBtn = document.getElementById('stage-sound');
     soundBtn?.addEventListener('click', () => {
       const next = !this.audio.enabled;
       this.audio.setEnabled(next);
       if (next) this.audio.unlock();
       soundBtn.setAttribute('aria-pressed', String(next));
-      soundBtn.textContent = next ? '聲 · 開' : '聲 · 靜';
+      soundBtn.textContent = t(next ? 'stage.sound.on' : 'stage.sound.off', [], this.locale);
     });
 
     document.getElementById('stage-rematch')?.addEventListener('click', () => {
@@ -1613,6 +2065,18 @@ class MythsealStage {
       if (e.key === 'm' || e.key === 'M') {
         this.audio.unlock();
         this._toggleBinder();
+        return;
+      }
+      if (e.key === 'b' || e.key === 'B' || (this.mode !== 'map' && (e.key === 'd' || e.key === 'D'))) {
+        this.audio.unlock();
+        if (this.binderOpen && this.binderTab === 'deck') this._toggleBinder(false);
+        else this._openDeckbuilder();
+        return;
+      }
+      if (e.key === 'l' || e.key === 'L') {
+        this.audio.unlock();
+        const idx = STAGE_LOCALE_ORDER.indexOf(this.locale);
+        this.applyLocale(STAGE_LOCALE_ORDER[(idx + 1) % STAGE_LOCALE_ORDER.length], { persist: true, announce: true });
         return;
       }
       if (e.key === 'p' || e.key === 'P') {
@@ -1973,13 +2437,15 @@ class MythsealStage {
     this.opponentCards = [];
     this.cardByKey.clear();
 
+    const playerDeck = this.presetKey === 'custom' ? this._getCustomDeckIds() : preset.playerDeck;
+    const playerPrints = this.presetKey === 'custom' ? this._getOwnedPrintMap() : preset.playerPrints;
     const oppDeck = encounter ? encounter.opponentDeck : preset.opponentDeck;
     const oppName = encounter ? encounter.opponentName : preset.opponentTitle;
     const oppPrints = encounter ? (encounter.opponentPrints || {}) : preset.opponentPrints;
 
     // Create genuine deterministic match via engine.mjs
     this.state = createMatch({
-      deckIds: preset.playerDeck,
+      deckIds: playerDeck,
       opponentDeckIds: oppDeck,
       opponentName: oppName,
       mode: 'practice',
@@ -1994,7 +2460,7 @@ class MythsealStage {
         if (!pool.length) return null;
         return pool[Math.floor(Math.random() * pool.length)];
       };
-      const extraP = pickExtra(preset.playerDeck, this.state.player.hand);
+      const extraP = pickExtra(playerDeck, this.state.player.hand);
       const extraO = pickExtra(oppDeck, this.state.opponent.hand);
       if (extraP) this.state.player.hand.push(extraP);
       if (extraO) this.state.opponent.hand.push(extraO);
@@ -2014,7 +2480,7 @@ class MythsealStage {
 
     // Preload all WebP textures for both hands before spawning cards
     const printsToLoad = [
-      ...this.state.player.hand.map((id) => getPrintForCard(id, this.preferredPrints[id] || preset.playerPrints[id])),
+      ...this.state.player.hand.map((id) => getPrintForCard(id, this.preferredPrints[id] || playerPrints[id])),
       ...this.state.opponent.hand.map((id) => getPrintForCard(id, oppPrints[id])),
     ];
     await preloadPrintTextures(printsToLoad);
@@ -2025,7 +2491,7 @@ class MythsealStage {
       const card = getBattleCard(this.state, 'player', id);
       const entity = new CardEntity({
         card,
-        printId: this.preferredPrints[id] || preset.playerPrints[id],
+        printId: this.preferredPrints[id] || playerPrints[id],
         side: 'player',
         slot,
         hasBonus: hasFactionBonus(this.state, 'player', id),
@@ -2406,10 +2872,10 @@ class MythsealStage {
     if (ready) {
       this.gong.ring.circle(0, 0, 36).fill({ color: p.gongReadyFill, alpha: 0.96 })
         .stroke({ width: 2.6, color: p.gongReadyBorder, alpha: 0.98 });
-      this.gong.text.text = '落子';
-      this.gong.text.style.fontSize = 18;
+      this.gong.text.text = t('stage.hud.gongReady', [], this.locale);
+      this.gong.text.style.fontSize = this.locale === 'en' ? 14 : 18;
       this.gong.text.style.fill = p.gongReadyText;
-      this.gong.sub.text = '開戰 (Enter)';
+      this.gong.sub.text = t('stage.hud.gongSub', [], this.locale);
     } else {
       this.gong.ring.circle(0, 0, 32).fill({ color: p.gongIdleFill, alpha: 0.92 })
         .stroke({ width: 1.8, color: p.gongIdleBorder, alpha: p.lightMode ? 0.65 : 0.45 });
@@ -2766,7 +3232,9 @@ class MythsealStage {
     this.phase = 'finished';
     this.audio.matchEnd(state.winner);
     const p = this.palette;
-    const title = state.winner === 'player' ? '大 勝' : (state.winner === 'opponent' ? '惜 敗' : '平 手');
+    const title = state.winner === 'player'
+      ? t('stage.hud.win', [], this.locale)
+      : (state.winner === 'opponent' ? t('stage.hud.lose', [], this.locale) : t('stage.hud.draw', [], this.locale));
     const color = p.lightMode
       ? (state.winner === 'player' ? '#9e5410' : (state.winner === 'opponent' ? '#a6261a' : '#3a2b1d'))
       : (state.winner === 'player' ? '#fbe6a2' : (state.winner === 'opponent' ? '#f2937e' : '#d6e6dc'));
@@ -2775,12 +3243,12 @@ class MythsealStage {
     this.finishOverlay.title.style.dropShadow.alpha = p.lightMode ? 0.12 : 0.9;
     this.finishOverlay.score.text = `我方生命 ${state.player.hp}  ·  對手生命 ${state.opponent.hp}`;
 
-    // Award campaign rewards & unlock realm Collectible Playmat + Card Sleeve on Victory!
+    // Award campaign rewards into canonical v5 profile + unlock realm Playmat & Sleeve!
     let rewardLine = '';
+    const enc = this.activeEncounter;
+    const gain = state.winner === 'player' ? (enc ? enc.rewardCoins : 60) : 20;
+    this._recordProfileBattleResult(state, gain);
     if (state.winner === 'player') {
-      const enc = this.activeEncounter;
-      const gain = enc ? enc.rewardCoins : 60;
-      this.coins += gain;
       const unlockedParts = [];
       if (enc) {
         this.clearedNodes.add(enc.id);
@@ -2800,7 +3268,7 @@ class MythsealStage {
         ? `★ 解鎖 ${unlockedParts.join(' ＋ ')} · ＋${gain} 靈錢`
         : `獲得 ＋${gain} 靈錢`;
     } else {
-      rewardLine = this.activeEncounter ? `「${this.activeEncounter.title}」尚未破關，可調整仙丹分配再戰` : '';
+      rewardLine = this.activeEncounter ? `「${this.activeEncounter.title}」尚未破關 · 獲歷練 ＋${gain} 靈錢` : `獲歷練 ＋${gain} 靈錢`;
     }
     this.finishOverlay.epilogue.text = state.winner === 'player' && this.activeEncounter?.epilogue
       ? this.activeEncounter.epilogue

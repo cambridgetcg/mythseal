@@ -12,31 +12,32 @@
   <main id="stage-root" aria-label="萬象契對決弈壇"></main>
 
   <nav class="stage-corner stage-corner-tl" aria-label="模式與牌局切換">
-    <a class="stage-sigil" href="/" title="返回 v0.6.1 介面">
+    <a class="stage-sigil" href="/" title="返回經典介面">
       <img src="assets/mark.svg" alt="" width="24" height="24">
-      <span>萬象契</span>
+      <span data-i18n="stage.brand">萬象契</span>
     </a>
     <div class="stage-mode-switch" role="group" aria-label="切換星圖、對決與開包">
-      <button type="button" data-mode="map">星圖</button>
-      <button type="button" data-mode="battle" class="is-active">對決</button>
-      <button type="button" data-mode="pack">啟封開包</button>
+      <button type="button" data-mode="map" data-i18n="stage.mode.map">星圖</button>
+      <button type="button" data-mode="battle" class="is-active" data-i18n="stage.mode.battle">對決</button>
+      <button type="button" data-mode="pack" data-i18n="stage.mode.pack">啟封開包</button>
     </div>
     <div class="stage-battle-bar" role="group" aria-label="試玩對局與規則切換">
-      <div class="stage-deck-switch" role="group" aria-label="試玩對局">
-        <button type="button" data-preset="westward" class="is-active">天宮試劍</button>
-        <button type="button" data-preset="starter">初入玄門</button>
-        <button type="button" data-preset="classics">千古群英</button>
+      <div class="stage-deck-switch" role="group" aria-label="對局牌組">
+        <button type="button" data-preset="custom" data-i18n="stage.preset.custom">我的牌組</button>
+        <button type="button" data-preset="westward" class="is-active" data-i18n="stage.preset.westward">天宮試劍</button>
+        <button type="button" data-preset="classics" data-i18n="stage.preset.classics">千古群英</button>
       </div>
       <button type="button" id="stage-rules" class="stage-pill-btn stage-rules-btn is-v07" aria-pressed="true" title="切換對局規則 (V)：漸丹五選四 (起手6丹+每局+2丹·5牌選4) ⇄ 原規12丹">漸丹 · 五選四</button>
     </div>
   </nav>
 
   <div class="stage-corner stage-corner-tr" role="group" aria-label="弈境控制">
-    <span id="stage-coins" class="stage-coin-pill" title="旅途靈錢（通關星圖獲得）"><i aria-hidden="true">◉</i> <b>600</b></span>
-    <button type="button" id="stage-mat-trigger" class="stage-mat-btn" aria-expanded="false" aria-controls="mat-binder" title="開啟典藏裝扮匣 (M) · 按 C 快速換席">
+    <span id="stage-coins" class="stage-coin-pill" title="旅途靈錢（與 v5 本機存檔同步）"><i aria-hidden="true">◉</i> <b>1200</b></span>
+    <button type="button" id="stage-mat-trigger" class="stage-mat-btn" aria-expanded="false" aria-controls="mat-binder" title="開啟牌組與典藏匣 (D 牌組 · M 典藏 · C 快速換席)">
       <i class="mat-swatch-dot" aria-hidden="true"></i>
       <span id="stage-mat-label">典藏 · 玄漆金墨</span>
     </button>
+    <button type="button" id="stage-locale" class="stage-pill-btn stage-locale-btn" title="切換語言 (L)：繁體中文 / English / 简体中文">繁</button>
     <button type="button" id="stage-sound" class="stage-pill-btn" aria-pressed="true" title="切換音效與環境聲">聲 · 開</button>
     <button type="button" id="stage-rematch" class="stage-pill-btn" title="重新發牌 / 換新包 (R)">新局</button>
   </div>
@@ -44,28 +45,37 @@
   <!-- 5-Realm Classical Literature PvE Atlas Switcher (visible in World Map mode) -->
   <nav id="stage-realm-bar" class="stage-realm-bar" aria-label="五卷古典星圖切換"></nav>
 
-  <!-- Pokémon TCG Pocket inspired 3-Tab Collectible Accessory & Pull Binder (典藏匣) -->
-  <aside id="mat-binder" class="mat-binder" aria-label="典藏裝扮匣" aria-hidden="true">
+  <!-- Unified 4-Tab Deckbuilder, Collectible Playmat, Sleeve & v5 Backup Drawer -->
+  <aside id="mat-binder" class="mat-binder" aria-label="牌組與典藏匣" aria-hidden="true">
     <div class="mat-binder-head">
       <div>
-        <p class="mat-eyebrow">MYTHSEAL COLLECTOR BINDER · 典藏裝扮</p>
-        <h2>典藏匣 <span id="mat-owned-count" class="mat-count">3 / 6</span></h2>
+        <p class="mat-eyebrow" data-i18n="stage.binder.eyebrow">MYTHSEAL v0.7 · 牌組與典藏</p>
+        <h2><span id="mat-binder-title">典藏匣</span> <span id="mat-owned-count" class="mat-count">3 / 6</span></h2>
       </div>
       <button type="button" id="mat-binder-close" class="mat-close" aria-label="關閉典藏匣">✕</button>
     </div>
     <div class="mat-tabs" role="tablist" aria-label="典藏分類">
-      <button type="button" role="tab" data-binder-tab="mats" aria-selected="true" class="is-active">弈席 · 牌墊</button>
-      <button type="button" role="tab" data-binder-tab="sleeves" aria-selected="false">卡背 · 牌套</button>
-      <button type="button" role="tab" data-binder-tab="pulls" aria-selected="false">卡冊 · 珍藏</button>
+      <button type="button" role="tab" data-binder-tab="deck" aria-selected="false" data-i18n="stage.tab.deck">牌組</button>
+      <button type="button" role="tab" data-binder-tab="mats" aria-selected="true" class="is-active" data-i18n="stage.tab.mats">弈席</button>
+      <button type="button" role="tab" data-binder-tab="sleeves" aria-selected="false" data-i18n="stage.tab.sleeves">卡背</button>
+      <button type="button" role="tab" data-binder-tab="pulls" aria-selected="false" data-i18n="stage.tab.pulls">卡冊</button>
     </div>
     <p id="mat-binder-lead" class="mat-binder-lead">每套卡池皆配專屬弈席與卡背；純屬收藏與對局氛圍，不影響戰力數值。</p>
     <div id="mat-grid" class="mat-grid" role="list"></div>
     <div class="mat-binder-foot">
       <label class="mat-sync-toggle">
         <input type="checkbox" id="mat-deck-sync">
-        <span>隨牌組自動切換主題弈席</span>
+        <span data-i18n="stage.binder.sync">隨牌組自動切換主題弈席</span>
       </label>
-      <span class="mat-shortcut">M 典藏 · C 換席 · P 開包</span>
+      <span class="mat-shortcut" data-i18n="stage.binder.shortcuts">D 牌組 · M 典藏 · L 語系</span>
+    </div>
+    <div class="stage-backup-bar">
+      <span id="stage-save-meta" class="stage-save-meta">v5 本機存檔</span>
+      <div class="stage-backup-actions">
+        <button type="button" id="stage-backup-export" class="stage-mini-btn" data-i18n="stage.backup.export">匯出備份</button>
+        <button type="button" id="stage-backup-restore" class="stage-mini-btn" data-i18n="stage.backup.restore">匯入還原</button>
+        <input type="file" id="stage-backup-input" accept="application/json,.json" hidden>
+      </div>
     </div>
   </aside>
 
