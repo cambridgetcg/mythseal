@@ -48,6 +48,7 @@ import { BACK, createNavHistory, navLayers, navSignature, backDecision } from '.
 import { attackFormula, costVariants, furyNote, planningHint, revealTip, coachStart, advanceCoach, coachCopy, createCoachMemory } from './battle-teaching.mjs';
 import { createGuideMemory, guideHints, guideScreenKey, hintMarkup, rulesStartRoute, questGoRoute, GUIDE_DIALOG_KINDS } from './first-visit.mjs';
 import { glossaryMarkup, GLOSSARY_IDS } from './glossary.mjs';
+import { initLocale, setActiveLocale, getActiveLocale, LOCALE_OPTIONS, localeLabel, t } from './i18n.mjs';
 
 const app = document.querySelector('#app');
 const overlay = document.querySelector('#overlay-root');
@@ -108,6 +109,7 @@ const platformInfo=detectPlatform(window);
 document.body.dataset.shell=platformInfo.shell;
 document.body.dataset.os=platformInfo.os;
 document.body.dataset.input=platformInfo.input;
+initLocale({window,document});
 experience=createExperienceController({storage:{getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)},document,window,onPreferencesChange:applyExperiencePreferences});
 sanctuaryStage=createSanctuaryStage({document,window,reducedMotion:()=>experience.reducedMotion(),getPreferences:()=>experience.getPreferences()});
 const battleStage=createBattleStage({document,window,appRoot:app,overlayRoot:overlay,isBattleScreen:()=>screen==='battle',reducedMotion:()=>experience.reducedMotion(),onSpark:pt=>sanctuaryStage?.onSpark({...pt,fury})});
@@ -954,17 +956,18 @@ function dismissModal() {
 function captureModalReturn() {
   return {kind:modalKind,focus:captureFocus(overlay),scroll:overlay.querySelector('.modal')?.scrollTop||0,backdropScroll:overlay.firstElementChild?.scrollTop||0};
 }
-function experienceSettingsModal() {
-  experienceReturn=captureModalReturn();
-  const p=experience.getPreferences();
-  modal(`<div class="eyebrow">旅途隨心</div><h2>聲息與節奏</h2><p>留一點水聲，或安靜落子。依你的步調遊歷。</p>
-    <label class="experience-field"><span>開啟聲音<small>水聲與落子音效</small></span><input id="experience-sound" type="checkbox" ${p.sound?'checked':''}></label>
-    <label class="experience-field"><span>環境聲 <output id="experience-ambience-value">${Math.round(p.ambience*100)}%</output></span><input id="experience-ambience" aria-label="環境聲音量" type="range" min="0" max="1" step="0.05" value="${p.ambience}"></label>
-    <label class="experience-field"><span>落子音效 <output id="experience-effects-value">${Math.round(p.effects*100)}%</output></span><input id="experience-effects" aria-label="落子音效音量" type="range" min="0" max="1" step="0.05" value="${p.effects}"></label>
-    <label class="experience-field"><span>動態</span><select id="experience-motion"><option value="system" ${p.motion==='system'?'selected':''}>跟隨裝置設定</option><option value="reduce" ${p.motion==='reduce'?'selected':''}>減少動態</option></select></label>
-    <label class="experience-field"><span>揭曉節奏</span><select id="experience-pace"><option value="normal" ${p.pace==='normal'?'selected':''}>從容揭曉</option><option value="fast" ${p.pace==='fast'?'selected':''}>直接看結果</option></select></label>
-    ${screen==='battle'?'':`<label class="experience-field"><span>初見提點<small>入門期間，重開可再看</small></span><input id="guide-hints" type="checkbox" ${guide.enabled()?'checked':''}></label>`}
-    <p class="panel-footnote">設定會記在此裝置。揭曉時亦可直接跳過。${platformInfo.input==='pointer'?' 鍵盤快捷：1–4 選卡、−/+ 調丹、F 怒擊。':''}</p><div class="modal-actions"><button class="primary" data-action="close-modal">${screen==='battle'?'返回對局':'返回旅途'} →</button></div>`,'experience-settings',true,'experience-settings');
+function experienceSettingsModal(preserveReturn=false) {
+  if(!preserveReturn)experienceReturn=captureModalReturn();
+  const p=experience.getPreferences(),curLocale=getActiveLocale();
+  modal(`<div class="eyebrow">${safe(t('settings.eyebrow'))}</div><h2>${safe(t('settings.title'))}</h2><p>${safe(t('settings.intro'))}</p>
+    <label class="experience-field"><span>${safe(t('settings.sound'))}<small>${safe(t('settings.soundHint'))}</small></span><input id="experience-sound" type="checkbox" ${p.sound?'checked':''}></label>
+    <label class="experience-field"><span>${safe(t('settings.ambience'))} <output id="experience-ambience-value">${Math.round(p.ambience*100)}%</output></span><input id="experience-ambience" aria-label="${safe(t('settings.ambienceAria'))}" type="range" min="0" max="1" step="0.05" value="${p.ambience}"></label>
+    <label class="experience-field"><span>${safe(t('settings.effects'))} <output id="experience-effects-value">${Math.round(p.effects*100)}%</output></span><input id="experience-effects" aria-label="${safe(t('settings.effectsAria'))}" type="range" min="0" max="1" step="0.05" value="${p.effects}"></label>
+    <label class="experience-field"><span>${safe(t('settings.motion'))}</span><select id="experience-motion"><option value="system" ${p.motion==='system'?'selected':''}>${safe(t('settings.motionSystem'))}</option><option value="reduce" ${p.motion==='reduce'?'selected':''}>${safe(t('settings.motionReduce'))}</option></select></label>
+    <label class="experience-field"><span>${safe(t('settings.pace'))}</span><select id="experience-pace"><option value="normal" ${p.pace==='normal'?'selected':''}>${safe(t('settings.paceNormal'))}</option><option value="fast" ${p.pace==='fast'?'selected':''}>${safe(t('settings.paceFast'))}</option></select></label>
+    <label class="experience-field"><span>${safe(t('settings.locale'))}</span><select id="experience-locale">${LOCALE_OPTIONS.map(o=>`<option value="${o.id}" ${curLocale===o.id?'selected':''}>${safe(o.label)}</option>`).join('')}</select></label>
+    ${screen==='battle'?'':`<label class="experience-field"><span>${safe(t('settings.hints'))}<small>${safe(t('settings.hintsHint'))}</small></span><input id="guide-hints" type="checkbox" ${guide.enabled()?'checked':''}></label>`}
+    <p class="panel-footnote">${safe(t('settings.footnote'))}${platformInfo.input==='pointer'?safe(t('settings.shortcuts')):''}</p><div class="modal-actions"><button class="primary" data-action="close-modal">${safe(screen==='battle'?t('settings.closeBattle'):t('settings.closeJourney'))} →</button></div>`,'experience-settings',true,'experience-settings');
 }
 function questsModal(tab=questTab) {
   questTab=tab==='weekly'?'weekly':'daily';
@@ -1917,6 +1920,14 @@ document.addEventListener('change',event=>{
   if(event.target.id==='guide-hints'){guide.setEnabled(event.target.checked);if(!event.target.checked)render();return;}
   if(event.target.id==='experience-motion'||event.target.id==='experience-pace'){
     experience.setPreferences({[event.target.id==='experience-motion'?'motion':'pace']:event.target.value});return;
+  }
+  if(event.target.id==='experience-locale'){
+    const next=setActiveLocale(event.target.value,{storage:localStorage,document});
+    render();
+    experienceSettingsModal(true);
+    overlay.querySelector('#experience-locale')?.focus({preventScroll:true});
+    announce(t('settings.localeAnnounce',[localeLabel(next)]));
+    return;
   }
   const bagField={'bag-sort':'sort','bag-filter':'filter','bag-faction':'faction'}[event.target.id];
   if(bagField){bagView[bagField]=event.target.value;if(bagField!=='sort')bagView.printId='all';render();return;}
