@@ -130,5 +130,6 @@
   "pack-stage.css",
   "story-journey.mjs",
   "map-stage.mjs",
-  "map-stage.css"
+  "map-stage.css",
+  "mythseal-artifact.css"
 ]

@@ -105,9 +105,9 @@
   100% { transform: scale(1); }
 }
 
-/* Quiet single-line Seal-Bearer Oath & story whisper beat inside the player edge */
+/* Quiet single-line Seal-Bearer Oath & story whisper beat inside the roomy desktop player edge */
 .battle-oath-whisper {
-  display: inline-block;
+  display: block;
   margin-top: 3px;
   padding: 2px 8px;
   border-left: 2px solid rgba(232, 202, 134, 0.65);
@@ -120,6 +120,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (max-width: 959px), (max-height: 500px) {
+  .battle-oath-whisper {
+    display: none;
+  }
 }
 
 .battle-oath-whisper[data-mood="tension"] {
