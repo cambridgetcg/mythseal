@@ -104,3 +104,31 @@
   55% { transform: scale(1.18); }
   100% { transform: scale(1); }
 }
+
+/* Quiet single-line Seal-Bearer Oath & story whisper beat inside the player edge */
+.battle-oath-whisper {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 2px 8px;
+  border-left: 2px solid rgba(232, 202, 134, 0.65);
+  background: rgba(13, 30, 23, 0.56);
+  font-size: 10px;
+  line-height: 1.45;
+  color: #d6c89a;
+  letter-spacing: 0.3px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.battle-oath-whisper[data-mood="tension"] {
+  border-left-color: #e67554;
+  color: #f3c4b2;
+}
+
+.battle-oath-whisper[data-mood="finale"],
+.battle-oath-whisper[data-mood="surge"] {
+  border-left-color: #f4d27d;
+  color: #f6e3ad;
+}

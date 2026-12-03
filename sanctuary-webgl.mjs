@@ -27,6 +27,9 @@ uniform float uDanger;
 uniform float uFlash;
 uniform float uAura;
 uniform vec3 uTint;
+uniform sampler2D uMaterialTex;
+uniform float uMaterialMix;
+uniform vec2 uMaterialTile;
 
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -72,6 +75,13 @@ void main() {
   vec3 midSlate = vec3(0.068, 0.132, 0.112);
   float centerPool = smoothstep(0.95, 0.08, length(sp * vec2(0.78, 1.08)));
   vec3 col = mix(deepJade, midSlate, centerPool * 0.85) + grain * vec3(0.45, 0.62, 0.54);
+
+  // Optional procedural cultural Playmat texture inlaid beneath lantern light & ink mist.
+  if (uMaterialMix > 0.001) {
+    vec2 muv = fract(sp * uMaterialTile + 0.5);
+    vec3 matCol = texture(uMaterialTex, muv).rgb;
+    col = mix(col, col * 0.44 + matCol * 0.72, uMaterialMix * (0.55 + 0.45 * centerPool));
+  }
 
   // Subtle carved concentric duel stone ring in the table center.
   float ringDist = length(sp * vec2(0.92, 1.0));
@@ -164,6 +174,9 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
     targetAura: 0,
     tint: [0.90, 0.72, 0.36],
     targetTint: [0.90, 0.72, 0.36],
+    materialMix: 0,
+    targetMaterialMix: 0,
+    materialTile: [1.6, 1.6],
     flash: 0,
     time: 0,
     mode: 'none',
@@ -172,7 +185,9 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
   let gl = null;
   let program = null;
   let uniforms = null;
+  let materialTex = null;
   let ctx2d = null;
+  let playmatPattern = null;
 
   try {
     gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' });
@@ -202,7 +217,19 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
         flash: gl.getUniformLocation(program, 'uFlash'),
         aura: gl.getUniformLocation(program, 'uAura'),
         tint: gl.getUniformLocation(program, 'uTint'),
+        materialTex: gl.getUniformLocation(program, 'uMaterialTex'),
+        materialMix: gl.getUniformLocation(program, 'uMaterialMix'),
+        materialTile: gl.getUniformLocation(program, 'uMaterialTile'),
       };
+      materialTex = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, materialTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([16, 36, 30, 255]));
+      gl.uniform1i(uniforms.materialTex, 0);
       state.mode = 'webgl2';
     }
   } catch {
@@ -236,6 +263,7 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
     state.fury += (state.targetFury - state.fury) * lerp;
     state.danger += (state.targetDanger - state.danger) * lerp;
     state.aura += (state.targetAura - state.aura) * lerp;
+    state.materialMix += (state.targetMaterialMix - state.materialMix) * lerp;
     for (let i = 0; i < 3; i += 1) {
       state.tint[i] += (state.targetTint[i] - state.tint[i]) * lerp;
     }
@@ -250,6 +278,8 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
       gl.uniform1f(uniforms.flash, state.flash);
       gl.uniform1f(uniforms.aura, state.aura);
       gl.uniform3f(uniforms.tint, state.tint[0], state.tint[1], state.tint[2]);
+      gl.uniform1f(uniforms.materialMix, state.materialMix);
+      gl.uniform2f(uniforms.materialTile, state.materialTile[0], state.materialTile[1]);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       return;
     }
@@ -262,6 +292,13 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
       grad.addColorStop(1, '#07100e');
       ctx2d.fillStyle = grad;
       ctx2d.fillRect(0, 0, cw, ch);
+      if (playmatPattern && state.materialMix > 0.01) {
+        ctx2d.save();
+        ctx2d.globalAlpha = Math.min(0.45, state.materialMix);
+        ctx2d.fillStyle = playmatPattern;
+        ctx2d.fillRect(0, 0, cw, ch);
+        ctx2d.restore();
+      }
     }
   }
 
@@ -277,5 +314,47 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
       if (Array.isArray(tint) && tint.length === 3) state.targetTint = [tint[0], tint[1], tint[2]];
     },
     flash(strength = 1) { state.flash = Math.max(state.flash, strength); },
+    setPlaymatTexture(source, { mix = 0.36, tile = 1.6 } = {}) {
+      if (!source) {
+        state.targetMaterialMix = 0;
+        playmatPattern = null;
+        return false;
+      }
+      const clampedMix = Math.max(0, Math.min(0.85, Number.isFinite(mix) ? mix : 0.36));
+      const tilePair = Array.isArray(tile) && tile.length === 2
+        ? [Math.max(0.25, Number(tile[0]) || 1.6), Math.max(0.25, Number(tile[1]) || 1.6)]
+        : [Math.max(0.25, Number(tile) || 1.6), Math.max(0.25, Number(tile) || 1.6)];
+      state.materialTile = tilePair;
+      state.targetMaterialMix = clampedMix;
+      if (gl && materialTex) {
+        try {
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, materialTex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+          return true;
+        } catch {
+          state.targetMaterialMix = 0;
+          return false;
+        }
+      }
+      if (ctx2d && typeof ctx2d.createPattern === 'function') {
+        try {
+          playmatPattern = ctx2d.createPattern(source, 'repeat');
+          return Boolean(playmatPattern);
+        } catch {
+          playmatPattern = null;
+          state.targetMaterialMix = 0;
+          return false;
+        }
+      }
+      return false;
+    },
+    setPlaymatMix(mix = 0) {
+      state.targetMaterialMix = Math.max(0, Math.min(0.85, Number.isFinite(mix) ? mix : 0));
+    },
+    clearPlaymatTexture() {
+      state.targetMaterialMix = 0;
+      playmatPattern = null;
+    },
   };
 }

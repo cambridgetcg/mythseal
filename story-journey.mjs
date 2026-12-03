@@ -177,3 +177,34 @@ export function storyEpilogueMarkup({ node, world, won = false, complete = false
   if (!text) return '';
   return `<section class="story-result story-chronicle-epilogue" data-world="${safe(world.id)}"><div class="eyebrow">${safe(world.name)} · ${complete ? '全卷已成' : won ? '此章已成' : '故事未完'}</div><div class="story-epilogue-meta"><span>${safe(mandate.role)} · 攜《${safe(mandate.relic)}》</span><span>以「${safe(oath.name)}」落子</span></div><h3>${safe(node.subtitle)}</h3><p>${safe(text)}</p>${won ? `<small class="story-next-lead">${safe(nextLead)}</small>` : ''}${complete ? '<button class="text-button" data-action="world">展開輿圖 · 尋訪另一卷 →</button>' : ''}</section>`;
 }
+
+/** Atmospheric single-line Protagonist / Oath whisper beat shown quietly on the live Battle Table. */
+export function resolveBattleWhisper({ round = 1, leader = 'player', playerHp = 12, opponentHp = 12, oathId = 'cangfeng', enemyName = '' } = {}) {
+  const oath = resolveOath(oathId);
+  const r = Math.max(1, Math.min(4, Math.floor(Number(round) || 1)));
+  const pHp = Number.isFinite(Number(playerHp)) ? Number(playerHp) : 12;
+  const oHp = Number.isFinite(Number(opponentHp)) ? Number(opponentHp) : 12;
+  const foe = String(enemyName || '').trim() || '對手';
+
+  if (r >= 4) {
+    return { mood: 'finale', tag: `末局 · ${oath.seal}`, text: `最後一回合 · 以「${oath.name}」寫下此局答案。` };
+  }
+  if (pHp <= 4 && pHp <= oHp) {
+    return { mood: 'tension', tag: `危局 · ${oath.seal}`, text: `生命僅餘 ${pHp} · 守住「${oath.name}」，以餘丹定生死。` };
+  }
+  if (oHp <= 4) {
+    return { mood: 'surge', tag: `乘勢 · ${oath.seal}`, text: `${foe}氣勢已衰 · 順勢落子可一舉定局。` };
+  }
+  if (r === 1) {
+    return {
+      mood: 'opening',
+      tag: `${oath.name}`,
+      text: leader === 'player' ? `先手執印 · ${oath.vow}` : `後手觀勢 · ${oath.vow}`,
+    };
+  }
+  return {
+    mood: 'steady',
+    tag: `${oath.name}`,
+    text: leader === 'player' ? '輪到你先手亮牌 · 莫忘留丹給後手。' : '先讀清對手來勢，再定今手虛實。',
+  };
+}

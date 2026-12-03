@@ -12,6 +12,7 @@ import {
   worldProtagonistDispatchMarkup,
   storyOathRoleplayMarkup,
   storyEpilogueMarkup,
+  resolveBattleWhisper,
   loadSavedOath,
   saveOath,
 } from '../story-journey.mjs';
@@ -65,4 +66,22 @@ test('roleplay markup escapes fields and renders dispatch, oath selector, and ep
   const epilogue = storyEpilogueMarkup({ node, world, won: true, complete: false, oathId: 'poju', nextNode });
   assert.match(epilogue, /以「破局直前」落子/);
   assert.match(epilogue, /下一程線索 · 黃風嶺/);
+});
+
+test('resolveBattleWhisper adapts to round 1 opening, low-HP tension/surge, and final-round climax', () => {
+  const open = resolveBattleWhisper({ round: 1, leader: 'player', playerHp: 12, opponentHp: 12, oathId: 'cangfeng' });
+  assert.equal(open.mood, 'opening');
+  assert.match(open.text, /先手執印/);
+
+  const tense = resolveBattleWhisper({ round: 2, leader: 'opponent', playerHp: 3, opponentHp: 9, oathId: 'huxing' });
+  assert.equal(tense.mood, 'tension');
+  assert.match(tense.text, /生命僅餘 3/);
+
+  const surge = resolveBattleWhisper({ round: 3, leader: 'player', playerHp: 10, opponentHp: 4, oathId: 'poju', enemyName: '花果守山客' });
+  assert.equal(surge.mood, 'surge');
+  assert.match(surge.text, /花果守山客氣勢已衰/);
+
+  const finale = resolveBattleWhisper({ round: 4, leader: 'opponent', playerHp: 2, opponentHp: 2, oathId: 'poju' });
+  assert.equal(finale.mood, 'finale');
+  assert.match(finale.text, /破局直前/);
 });

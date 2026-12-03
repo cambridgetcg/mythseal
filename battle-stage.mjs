@@ -7,6 +7,7 @@
  * Strictly non-invasive: dispatches through existing `[data-action]` & `#pill-slider` hooks
  * so coach marks, accessibility labels, and all battle rules stay 100% intact. */
 import { clamp, dragVelocityTilt } from './motion-springs.mjs';
+import { loadSavedOath, resolveBattleWhisper } from './story-journey.mjs';
 
 /** Compute 0..maxPills target from horizontal pointer position across the 12-pill tray. */
 export function pillCountFromTrayRatio(ratio, maxPills, totalSlots = 12) {
@@ -288,8 +289,35 @@ export function createBattleStage({
 
   startGamepadIfConnected();
 
+  function syncBattleWhisper() {
+    if (destroyed || !isBattleScreen() || typeof doc.createElement !== 'function') return;
+    const table = activeTable();
+    if (!table || table.hasAttribute('data-coach-step')) return;
+    const identity = table.querySelector('.battle-edge[data-side="player"] .battle-identity');
+    if (!identity) return;
+    const roundMatch = table.querySelector('.round-steps')?.textContent?.match(/第\s*(\d+)/);
+    const round = roundMatch ? Number(roundMatch[1]) : 1;
+    const leader = table.dataset.leader || 'player';
+    const playerHp = Number(table.querySelector('.battle-resources[data-side="player"]')?.dataset?.hp ?? 12);
+    const opponentHp = Number(table.querySelector('.battle-resources[data-side="opponent"]')?.dataset?.hp ?? 12);
+    const enemyName = table.querySelector('.battle-edge[data-side="opponent"] .battle-identity h2')?.textContent || '';
+    const oathId = loadSavedOath(win.localStorage);
+    const beat = resolveBattleWhisper({ round, leader, playerHp, opponentHp, oathId, enemyName });
+    let node = identity.querySelector('.battle-oath-whisper');
+    if (!node) {
+      node = doc.createElement('span');
+      node.className = 'battle-oath-whisper';
+      identity.append(node);
+    }
+    node.dataset.mood = beat.mood;
+    node.textContent = `${beat.tag} · ${beat.text}`;
+  }
+
   return {
-    sync() { startGamepadIfConnected(); },
+    sync() {
+      startGamepadIfConnected();
+      syncBattleWhisper();
+    },
     destroy() {
       if (destroyed) return;
       destroyed = true;
