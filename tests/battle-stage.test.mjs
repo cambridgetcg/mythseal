@@ -4,6 +4,7 @@ import {
   createBattleStage,
   mapGamepadBattleButton,
   pillCountFromTrayRatio,
+  resolveBattleCraftAttrs,
 } from '../battle-stage.mjs';
 
 test('pillCountFromTrayRatio maps pointer positions cleanly across 12 jade capsules', () => {
@@ -86,4 +87,23 @@ test('createBattleStage stays inert without DOM and tears down cleanly when moun
   stage.destroy();
   assert.equal(docListeners.size, 0);
   assert.equal(winListeners.size, 0);
+});
+
+test('resolveBattleCraftAttrs maps Playmats and Card Sleeves to Yin-Ni chops and table accents', () => {
+  const def = resolveBattleCraftAttrs();
+  assert.equal(def.playmat, 'obsidian');
+  assert.equal(def.sleeve, 'ming-gold');
+  assert.equal(def.chopGlyph, '萬象');
+  assert.equal(def.chopInverted, false);
+
+  const scroll = resolveBattleCraftAttrs({ playmat: 'scroll', sleeve: 'westward-scroll' });
+  assert.equal(scroll.playmat, 'scroll');
+  assert.equal(scroll.sleeve, 'westward-scroll');
+  assert.equal(scroll.chopGlyph, '西行');
+  assert.equal(scroll.chopInverted, true);
+  assert.ok(scroll.matGold.startsWith('#'));
+
+  const vermilion = resolveBattleCraftAttrs({ playmat: 'vermilion', sleeve: 'fire-phoenix' });
+  assert.equal(vermilion.chopGlyph, '赤嶺');
+  assert.equal(vermilion.sleeveBorder, '#f2a65a');
 });

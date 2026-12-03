@@ -4,6 +4,35 @@
  * specular foil card tilt, rarity-rim back glow, and Steam Deck / Xbox Gamepad support.
  * Purely presentational: never mutates receipts, RNG, inventory, or pack-opening rules. */
 import { clamp } from './motion-springs.mjs';
+import {
+  COSMETIC_STORAGE_KEY,
+  buildCinnabarChopCanvas,
+  getMaterialDataUrl,
+  loadCosmeticLoadout,
+  resolveCardSleeve,
+  resolvePlaymat,
+} from './cultural-materials.mjs';
+
+const COSMETIC_CHANGED_EVENT = 'mythseal:cosmetics-changed';
+
+/** Pure resolver mapping equipped Playmat & Card Sleeve to WX-01 pack ritual visual tokens. */
+export function resolvePackCraftStyle(loadout = null) {
+  const mat = resolvePlaymat(loadout?.playmat);
+  const sleeve = resolveCardSleeve(loadout?.sleeve);
+  return {
+    playmat: mat.key,
+    sleeve: sleeve.key,
+    sleeveMaterial: sleeve.material,
+    sleeveBg: sleeve.cssBg,
+    sleeveBorder: sleeve.borderColor,
+    sleeveAccent: sleeve.accentColor,
+    sleeveEmblem: sleeve.emblemGlyph,
+    sleeveLight: Boolean(sleeve.light),
+    chopGlyph: mat.chopGlyph,
+    chopInverted: Boolean(mat.lightMode),
+    matGold: mat.lightMode ? '#d8ad5e' : mat.css.gold,
+  };
+}
 
 /** Compute gentle 3D perspective tilt + specular light coordinates for the sealed pack. */
 export function computePackTilt(nx = 0.5, ny = 0.5) {
@@ -85,6 +114,44 @@ export function createPackStage({
   }
 
   const activeMode = () => resolveActivePackMode(receipt, Number(root.dataset.packIndex || 0));
+
+  function syncPackCraft() {
+    if (destroyed) return;
+    const craft = resolvePackCraftStyle(loadCosmeticLoadout(win.localStorage ?? null));
+    if (root.dataset) {
+      root.dataset.playmat = craft.playmat;
+      root.dataset.sleeve = craft.sleeve;
+      root.dataset.sleeveLight = String(craft.sleeveLight);
+    }
+    if (root.style?.setProperty) {
+      root.style.setProperty('--sleeve-bg', craft.sleeveBg);
+      root.style.setProperty('--sleeve-border', craft.sleeveBorder);
+      root.style.setProperty('--sleeve-accent', craft.sleeveAccent);
+      root.style.setProperty('--pack-mat-gold', craft.matGold);
+      const texUrl = getMaterialDataUrl(craft.sleeveMaterial, { size: 192, document: doc });
+      if (texUrl) root.style.setProperty('--sleeve-tex', `url("${texUrl}")`);
+    }
+    if (sealedBox) {
+      const chopKey = `${craft.chopGlyph}:${craft.chopInverted ? 1 : 0}`;
+      let chop = sealedBox.querySelector('.pack-yinni-chop');
+      if (!chop || chop.dataset?.chopKey !== chopKey) {
+        const canvas = buildCinnabarChopCanvas(craft.chopGlyph, { inverted: craft.chopInverted, document: doc });
+        const dataUrl = canvas?.toDataURL?.('image/png');
+        if (dataUrl) {
+          if (!chop) {
+            chop = doc.createElement('img');
+            chop.className = 'pack-yinni-chop';
+            chop.alt = '';
+            chop.decoding = 'async';
+            chop.setAttribute('aria-hidden', 'true');
+            sealedBox.append(chop);
+          }
+          if (chop.dataset) chop.dataset.chopKey = chopKey;
+          chop.src = dataUrl;
+        }
+      }
+    }
+  }
 
   function updateSealedTilt(event) {
     if (destroyed || reducedMotion() || !sealedBox || root.dataset.phase !== 'sealed') return;
@@ -265,8 +332,17 @@ export function createPackStage({
     sealedBox.addEventListener('pointercancel', onSealedUp);
     sealedBox.addEventListener('click', onSealedClick, true);
   }
+  const onCosmeticsChanged = () => syncPackCraft();
+  const onCosmeticStorage = event => {
+    if (event?.key === COSMETIC_STORAGE_KEY) syncPackCraft();
+  };
+
   root.addEventListener('pointermove', onRootPointerMove, { passive: true });
   root.addEventListener('pointerleave', clearCardTilt, { passive: true });
+  win.addEventListener?.(COSMETIC_CHANGED_EVENT, onCosmeticsChanged);
+  win.addEventListener?.('storage', onCosmeticStorage);
+
+  syncPackCraft();
 
   if (typeof win.navigator?.getGamepads === 'function' && typeof win.requestAnimationFrame === 'function') {
     gpRaf = win.requestAnimationFrame(pollGamepad);
@@ -276,6 +352,7 @@ export function createPackStage({
     sync() {
       if (destroyed) return;
       root.dataset.activePackMode = activeMode();
+      syncPackCraft();
     },
     destroy() {
       if (destroyed) return;
@@ -296,6 +373,8 @@ export function createPackStage({
       }
       root.removeEventListener('pointermove', onRootPointerMove);
       root.removeEventListener('pointerleave', clearCardTilt);
+      win.removeEventListener?.(COSMETIC_CHANGED_EVENT, onCosmeticsChanged);
+      win.removeEventListener?.('storage', onCosmeticStorage);
     },
   };
 }
