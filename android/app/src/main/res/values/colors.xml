@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">#142C22</color>
+    <color name="colorPrimaryDark">#0D211A</color>
+    <color name="colorAccent">#E2C686</color>
+    <color name="mythseal_ground">#0D211A</color>
+    <color name="mythseal_surface">#142C22</color>
+    <color name="mythseal_gold">#E2C686</color>
+</resources>

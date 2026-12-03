@@ -1,6 +1,6 @@
 # Android release pipeline (Keychain + keyless WIF)
 
-Status: `current · 2026-12-01` (merged on `main`; Google Play **Internal testing** live for `0.6.0 (100001)`, App ID `4976390157888789818`).
+Status: `current · 2026-12-03` (Google Play **Internal testing** live for `0.6.0 (100001)`, App ID `4976390157888789818`; `0.6.1 (100002)` latest-design update built and guarded on `android/latest-design-sync`, ready for local Keychain sign & Play Internal upload).
 
 This upgrades Mythseal's Android route to match the zero-static-secrets pattern established in `Mindicraft/slowburn`:
 
@@ -18,6 +18,18 @@ This upgrades Mythseal's Android route to match the zero-static-secrets pattern 
   - Removed `android.permission.INTERNET` (bundled assets load via Capacitor's local `WebViewAssetLoader`).
   - Set `android:usesCleartextTraffic="false"`, `android:appCategory="game"`, `android:screenOrientation="portrait"`, and `android.webkit.WebView.MetricsOptOut=true`.
 - Hardened `capacitor.config.json`: `loggingBehavior: "debug"`, `CapacitorHttp.enabled: false`, `CapacitorCookies.enabled: false`, `android.resolveServiceWorkerRequests: false` (no `server.url`; remains compatible with `orchard doctor`).
+
+## Rungs proved (2026-12-03, `0.6.1 (100002)` latest-design sync on Apple M2 Air, JDK 21.0.12.1, Android SDK 36)
+
+Synced Android from `v0.6.0` (`744ebe7`) to `origin/main` (`34993ed` — East Asian Cultural Artifact UI `mythseal-artifact.css`, EN/zh-Hant/zh-Hans i18n, WebGL2 playmats, Path A+ pack ritual & sanctuary map, Scenario B WebP assets) and upgraded the Android native shell (`colors.xml`, `#0D211A` adaptive icon background, Android 12+ `Theme.SplashScreen` + `SplashScreen.installSplashScreen(this)` + zero-white-flash `MainActivity`, `capacitor.config.json` `SystemBars.style: "DARK"` + `android:windowLightStatusBar=false`, localized `zh-rTW`/`zh-rHK` `萬象契` & `zh-rCN` `万象契` app names, and 26 frameless deep-jade splash drawables rendered via `tools/render-android-splash.mjs`).
+
+| Rung | Status | Evidence |
+| --- | --- | --- |
+| `web` | **READY** | `npm test` (883/883 pass); `node tools/android-release-doctor.mjs --build` (8/8 pass, `+149.9 KiB gz` headroom); `npm run build:native` produces 131 public files (manifest `88987b84bc03ac5fb2a7bb176ae566bea213791693b06b722af3d4227cbc1189`, `account-offline.mjs` only, 0 forbidden files) |
+| `native-project` | **READY** | `./node_modules/.bin/cap sync android` clean (`@capacitor/filesystem@8.1.5`, `@capacitor/share@8.0.3`); `node tools/render-android-splash.mjs --verify` (26/26 opaque RGB PNGs, `2.63 MiB` total) |
+| `unsigned-aab` | **READY** | `./android/gradlew -p android --no-daemon bundleRelease -PmythsealVersionCode=100002 -PmythsealVersionName=0.6.1` builds `app-release.aab` (**`10.7 MiB`** / `11,247,678 B`, `-85%` vs `72 MB` on `0.6.0`; DEX `7,386,500 B < 8 MiB`; empty `base/lib/`; unsigned SHA-256 `0d091950b337776e6e5ec8458543db3fd168d44c681ac078ffb24ebd5a21c96d`); pinned `bundletool 1.18.3 validate` + `tools/android-aab-guard.mjs --expect-unsigned` pass on both Gradle merged XML and `bundletool dump manifest` (`com.mythseal.game`, `versionCode=100002`, `versionName=0.6.1`, `targetSdkVersion=36`, `minSdkVersion=24`, no `INTERNET`, `usesCleartextTraffic=false`, `portrait`/`1`, `game`/`0`, `MetricsOptOut=true`, localized `app_name` in `zh-TW`/`zh-HK`/`zh-CN`) |
+| `rehearsal-signed-aab` | **READY** | Isolated `/tmp` scratch keychain via `tools/android-key.swift make/has/cert/sign`: RSA-4096 SHA256withRSA signed AAB verified with `jarsigner -verify -strict` (exit 4, self-signed, 0 other warnings) and `tools/android-aab-guard.mjs --expect-signed --verify-cert` |
+| `emulator` | **READY** | Local Android 36 (`arm64-v8a`, `pixel_6`, Apple M2 Metal Vulkan) installed split APKs built directly from `0.6.1 (100002)` Release AAB via `bundletool install-apks` (`splits=[base, config.en, config.xxhdpi]`, `0` `INTERNET` permission); cold launch succeeded with `0` crashes/`AndroidRuntime`/`Uncaught` errors; visually verified Cultural Artifact Sanctuary (`洞府`), Pack Market (`有緣市集 · 西行秘匣`), Sanctuary Map (`萬象行卷`), and white status bar icons on `#0D211A` deep jade after pinning `SystemBars.style: "DARK"` |
 
 ## Rungs proved (2026-12-01, local on Apple M2 Air, JDK 21.0.12.1, Android SDK 36)
 
