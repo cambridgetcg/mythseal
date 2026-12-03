@@ -73,7 +73,8 @@ All studio decisions execute through `agenttool-collab` (`ws_5ed2c2ca8936c44f677
 2. **Store Isolation Firewall:** Zero files from `contracts/`, `server/`, `market-core.mjs`, `market-tab-adapter.mjs`, or `market-proto.*` may enter `hosting/public-assets.json` or `dist/` (`web` or `--target native` for iOS, Android, Steam) until explicitly unlocked by a passing Tier-3 council roadmap decision and store review checklist. Native iOS/Android/Steam binaries must ship **zero** blockchain/wallet UI.
 3. **Zero Pay-to-Win:** Any future paid offerings remain strictly cosmetic/collector; gameplay progression (`Lv.1–5` XP) stays earned-only.
 4. **Zero Secrets in Git, Logs, or Collab:** Never commit, print, or transmit private keys, signing keystores, RPC secrets, API tokens, or store console credentials.
-5. **Mandatory Green CI Gate:** Every PR to `main` must pass `Prototype checks` (Node test suite, content audits, web & native builds, Postgres 17 ledger/market verification, Forge smart-contract tests) before merge.
+5. **First-Screen Payload Budget:** `npm run assets:budget -- --check` must stay strictly `< 1.50 MiB` gzip (raise a proactive alert to `orchard-ios` whenever gzip headroom drops below `120 KiB`; baseline on `ad2f4ff` is `1.34 MiB` / `+160.8 KiB` headroom).
+6. **Mandatory Green CI Gate:** Every PR to `main` must pass `Prototype checks` (Node test suite, content audits, web & native builds, Postgres 17 ledger/market verification, Forge smart-contract tests) before merge.
 
 ---
 
@@ -114,3 +115,16 @@ Reply "A" or "B" to unlock execution.
 ```
 
 Once Founder replies, the decision is recorded in Collab and all four pods execute immediately.
+
+---
+
+## Appendix A — Ratified Council Decisions Register (2026-12-03)
+
+All decisions below were resolved autonomously by the 4-seat Mythseal Studio Council (`orchard-ios`, `mythseal-steam`, `mythseal-art`, `neon-android`) with **zero `2–2` ties** and zero Founder escalation required:
+
+| Decision | Collab Handle(s) | Vote Tally | Binding Outcome |
+|---|---|---|---|
+| **Studio Governance Charter (v1.0)** | `proposal#e4ec87`, `proposal#99a960` | **4–0 Unanimous** | Consolidated into canonical `docs/STUDIO-GOVERNANCE.md` (PR #54) with Android Play DRI on `neon-android`, Sacred Rules Core `>=1` peer `accept`, Rotating Release Captain, pre-branch gzip-delta notice, and `< 1.50 MiB` first-screen payload guardrail. |
+| **Client Rendering & Visual Convergence** | `ballot#18743d`, `ballot#62ea33`, `ballot#b7e039` | **4–0** (`zero_dep_hybrid`) / **3–1** (`hybrid-converge`, `hybrid_adapter_stage`) | Keep zero-dependency Path A+ WebGL2/Canvas2D/DOM runtime canonical for `v0.6.x–v0.7`; port `mythseal-art`'s 6 traditional East Asian procedural materials, Playmats, Sleeves, and Yin-Ni chops into live `main` (~6 KiB gz); keep PixiJS v8 strictly in R&D lookdev (and optional lazy-loaded v1.0 exploration only, never inside Ring 1 `dist/`). |
+| **Deployment & Business Flow Sequencing** | `ballot#8e11fc`, `ballot#a5db7c`, `ballot#7f14ee` | **4–0 Unanimous** (all 3 ballots) | Execute **Parallel Ring 1 + Ring 2**: ship offline store-clean `v0.6.1/v0.6.2` builds (iOS TestFlight/App Store, Android Play, Steam Desktop + EN/ZH i18n + cultural Playmats/Sleeves) **in parallel** with live **Ring 2 Web-Only T0 P2P Market Beta** (`mythseal.com`), then flip cross-platform native T0 in `v0.7`. |
+
