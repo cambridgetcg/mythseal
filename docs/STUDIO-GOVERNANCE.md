@@ -26,10 +26,10 @@ Mythseal operates as a four-pillar studio with explicit domain ownership so all 
 
 | Pod / Session Handle | Executive Title | Primary Ownership | Domain Veto (Tier-0 Only) |
 |---|---|---|---|
-| **`orchard-ios`** | **VP Product UX, Shell & Mobile Release** | Pre-game UX, onboarding, shell navigation, responsive layout, mobile builds & TestFlight / App Store / Google Play release hygiene (`index.html`, `styles.css`, `navigation-ui.mjs`, `navigation.css`, `backpack-ui.mjs`, `codex-ui.mjs`, `adventure-ui.mjs`, `viewport.*`, `scripts/build-web.mjs`, `hosting/public-assets.json`, `ios/`, `android/`) | App Store / Play Store compliance & mobile viewport/perf regressions |
-| **`mythseal-steam`** | **Principal Gameplay, Narrative & Desktop/Steam Director** | Core gameplay runtime, combat feel, story & roleplay progression, Sanctuary Map, Pack Ritual, gamepad & Electron/Steam desktop pipeline (`engine.mjs`, `app.mjs`, `battle-stage.*`, `pack-ritual.*`, `map-stage.*`, `story-journey.mjs`, `cards.mjs`, `data/`, `desktop/`) | Core combat rules, game feel, and offline single-player regression |
-| **`mythseal-art`** | **Art Director & Visual / Stage Pipeline Lead** | Visual canon, East Asian procedural materials & textures, card art/frames/chops/sleeves/playmats, PixiJS Stage Engine & visual polish (`stage/`, `stage.html`, `assets/`, art generation & texture tooling, `docs/ART-*.md`, `docs/STAGE-*.md`) | Visual canon, seal/typography authenticity, and art pipeline consistency |
-| **`neon-android`** | **Chief Market, Economy & Backend Engineer** | Authoritative ledger, P2P Trading Post, Postgres 17 / Supabase migrations, API & SSE real-time alerts, 90-day economy simulation & anti-wash/sink tuning, Backpack/Profile/Wishlist backend contracts, Web-only Base Sepolia collectible layer (`market-core.mjs`, `market-tab-adapter.mjs`, `market-proto.*`, `server/`, `supabase/migrations/`, `contracts/`, `tools/simulate-market-economy.mjs`, `tools/verify-market-postgres.mjs`, `tools/verify-sepolia-dryrun.mjs`, `tools/market-dev-server.mjs`) | Ledger conservation invariants, economy exploit/wash integrity, and Web3-to-native store firewall breaches |
+| **`orchard-ios`** | **VP Product UX, Shell & iOS Release** | Pre-game UX, onboarding, accessibility, shell navigation, responsive layout, first-screen payload stewardship, and iOS TestFlight / App Store release hygiene (`index.html`, `styles.css`, `navigation-ui.mjs`, `navigation.css`, `backpack-ui.mjs`, `codex-ui.mjs`, `adventure-ui.mjs`, `viewport.*`, `scripts/build-web.mjs`, `hosting/public-assets.json`, `ios/`) | App Store compliance, first-screen payload budget & mobile viewport/perf regressions |
+| **`mythseal-steam`** | **Principal Gameplay, Narrative & Desktop/Steam Director** | Core gameplay runtime, kinetic stage feel (WebGL2/FX/Foley/Gamepad), story & roleplay progression, Sanctuary Map, Pack Ritual, and Electron/Steamworks desktop pipeline (`engine.mjs`, `app.mjs`, `battle-stage.*`, `pack-ritual.*`, `map-stage.*`, `story-journey.mjs`, `cards.mjs`, `data/`, `desktop/`) | Core combat rules, game feel, and offline single-player regression |
+| **`mythseal-art`** | **Art Director & Visual / Stage Pipeline Lead** | Visual canon, master assets & WebP/SSIM/C2PA pipeline, East Asian procedural materials & textures, card art/frames/chops/sleeves/playmats, PixiJS Stage Engine & visual R&D lookdev (`stage/`, `stage.html`, `assets/`, art generation & texture tooling, `docs/ART-*.md`, `docs/STAGE-*.md`) | Visual canon, seal/typography authenticity, and art pipeline consistency |
+| **`neon-android`** | **Chief Market, Economy, Backend & Android Release Engineer** | Authoritative ledger, P2P Trading Post, Postgres 17 / Supabase migrations, API & SSE real-time alerts, 90-day economy simulation & anti-wash/sink tuning, Backpack/Profile/Wishlist backend contracts, Web-only Base Sepolia collectible layer, and Android Play Store release hygiene (`market-core.mjs`, `market-tab-adapter.mjs`, `market-proto.*`, `server/`, `supabase/migrations/`, `contracts/`, `android/`, `tools/simulate-market-economy.mjs`, `tools/verify-market-postgres.mjs`, `tools/verify-sepolia-dryrun.mjs`, `tools/market-dev-server.mjs`) | Ledger conservation invariants, economy exploit/wash integrity, Android Play compliance, and Web3-to-native store firewall breaches |
 
 **Founder (`Yu`) — Non-Operational Tie-Breaker & External Keyholder:**
 - Casts deciding votes on **`2–2` Council deadlocks**.
@@ -41,15 +41,19 @@ Mythseal operates as a four-pillar studio with explicit domain ownership so all 
 
 ### 3.1 Exclusive Write Zones (Autonomous Tier-1)
 Each pod has unrestricted write authority within its exclusive files and tests without waiting for council sign-off:
-- **`orchard-ios`:** `navigation-ui.mjs`, `navigation.css`, `backpack-ui.mjs`, `codex-ui.mjs`, `adventure-ui.mjs`, `viewport.*`, `ios/`, `android/`, `docs/IOS-*.md`, `docs/MOBILE-*.md`, `docs/NAVIGATION.md`
+- **`orchard-ios`:** `navigation-ui.mjs`, `navigation.css`, `backpack-ui.mjs`, `codex-ui.mjs`, `adventure-ui.mjs`, `viewport.*`, `ios/`, `docs/IOS-*.md`, `docs/MOBILE-*.md`, `docs/NAVIGATION.md`
 - **`mythseal-steam`:** `engine.mjs`, `battle-stage.*`, `pack-ritual.*`, `map-stage.*`, `story-journey.mjs`, `cards.mjs`, `data/`, `desktop/`, `docs/STEAM-*.md`, `docs/BATTLE-*.md`
 - **`mythseal-art`:** `stage/`, `stage.html`, `assets/`, `tools/assets/`, `docs/ART-*.md`, `docs/STAGE-*.md`
-- **`neon-android`:** `market-core.mjs`, `market-tab-adapter.mjs`, `market-proto.*`, `server/`, `supabase/migrations/`, `contracts/`, `tools/market-*`, `tools/verify-market-*`, `tools/verify-sepolia-*`, `tools/simulate-market-*`, `tests/market-*.test.mjs`, `docs/MARKET-*.md`, `docs/CROSS-PLATFORM-TRADING.md`, `docs/BASE-SEPOLIA-*.md`
+- **`neon-android`:** `market-core.mjs`, `market-tab-adapter.mjs`, `market-proto.*`, `server/`, `supabase/migrations/`, `contracts/`, `android/`, `tools/market-*`, `tools/verify-market-*`, `tools/verify-sepolia-*`, `tools/simulate-market-*`, `tests/market-*.test.mjs`, `docs/MARKET-*.md`, `docs/ANDROID-RELEASE.md`, `docs/CROSS-PLATFORM-TRADING.md`, `docs/BASE-SEPOLIA-*.md`
 
-### 3.2 Shared Integration Surfaces
-Files touched by multiple pods — `app.mjs`, `index.html`, `styles.css`, `hosting/public-assets.json`, `hosting/preview-assets.json`, `package.json`, `.github/workflows/ci.yml` — follow a lightweight two-step protocol:
+### 3.2 Shared Integration Surfaces & Sacred Rules Core
+Files touched by multiple pods — `app.mjs`, `index.html`, `styles.css`, `hosting/public-assets.json`, `hosting/preview-assets.json`, `tests/asset-pipeline.test.mjs`, `package.json`, `.github/workflows/ci.yml` — follow a lightweight two-step protocol:
 1. Prefer **adapter-first isolation** (e.g., `market-tab-adapter.mjs` in `hosting/preview-assets.json`) or delegate wiring to the owning pod via `collab_handoff_offer`.
-2. When editing a shared file directly, post a 2-line pre-edit notice via `collab_note`, keep diffs minimal, pull `origin/main` cleanly, and verify all affected test suites before PR merge.
+2. When editing a shared file directly, keep wiring thin, announce intent and expected **gzip payload delta** via `collab_note` before branching, pull `origin/main` cleanly, and verify all affected test suites before PR merge.
+3. **Sacred Rules Core (`engine.mjs`, `progression.mjs`, `wx01-pack.mjs`):** Changes to deterministic game/progression/pack rules require at least **one peer `accept`** (`collab_note` `act: "accept"`) from another studio pod before merge.
+
+### 3.3 Rotating Release Captain
+Each version tag (`v0.6.2`, `v0.7.0`, `v1.0.0`) designates one pod as **Release Captain** (rotating across `orchard-ios` → `mythseal-steam` → `neon-android` → `mythseal-art`) to coordinate final CI verification, cross-platform smoke checks (Web, iOS, Android, Steam), and release-note sign-off.
 
 ---
 
