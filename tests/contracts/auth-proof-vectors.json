@@ -1,0 +1,154 @@
+{
+  "version": 1,
+  "description": "Deterministic contract vectors for Mythseal Phases 2-3 signed proofs, IP bucketing, and OD9(b) review code verification (PLATFORM-AUTH-DESIGN-2026-12.md §5.4a, §5.5, OD9).",
+  "keys": {
+    "stepUpKey": "mythseal-test-stepup-key-v1-do-not-use-in-prod",
+    "rpcProofKey": "mythseal-test-rpc-proof-key-v1-do-not-use-in-prod",
+    "emailHmacKey": "mythseal-test-email-hmac-key-v1-do-not-use-in-prod"
+  },
+  "fixtures": {
+    "uid": "de73b050-00b6-4f47-966c-abcd00000011",
+    "otherUid": "de73b050-00b6-4f47-966c-abcd00000099",
+    "sid": "11111111-2222-4333-8444-555555555555",
+    "otherSid": "99999999-2222-4333-8444-555555555555",
+    "d": "AbCdEfGhIjKlMnOpQrStUv",
+    "reqHash": "8bfb4a7f6c1cb4073b47072626084118324bcbb904ec7f27e62a39270926b999",
+    "now": 1796320000
+  },
+  "stepUpCases": [
+    {
+      "name": "valid delete step-up proof",
+      "proof": "su1.eyJ2IjoxLCJ1aWQiOiJkZTczYjA1MC0wMGI2LTRmNDctOTY2Yy1hYmNkMDAwMDAwMTEiLCJzaWQiOiIxMTExMTExMS0yMjIyLTQzMzMtODQ0NC01NTU1NTU1NTU1NTUiLCJwdXJwb3NlIjoiZGVsZXRlIiwibWV0aG9kIjoiZW1haWxfY29kZSIsInBsYXRmb3JtIjoid2ViIiwiZXhwIjoxNzk2MzIwNjAwfQ.1a5eb7fc0bb74482d19a8f70e37bd84cbfd5e1d42041de7af41d15c8be07ccad",
+      "uid": "de73b050-00b6-4f47-966c-abcd00000011",
+      "sid": "11111111-2222-4333-8444-555555555555",
+      "requiredPurpose": "delete",
+      "now": 1796320100,
+      "expectValid": true
+    },
+    {
+      "name": "recent-sign-in satisfies any purpose (R7)",
+      "proof": "su1.eyJ2IjoxLCJ1aWQiOiJkZTczYjA1MC0wMGI2LTRmNDctOTY2Yy1hYmNkMDAwMDAwMTEiLCJzaWQiOiIxMTExMTExMS0yMjIyLTQzMzMtODQ0NC01NTU1NTU1NTU1NTUiLCJwdXJwb3NlIjoicmVjZW50LXNpZ24taW4iLCJtZXRob2QiOiJyZWNlbnRfc2lnbl9pbiIsInBsYXRmb3JtIjoid2ViIiwiZXhwIjoxNzk2MzIwNjAwfQ.a54fedcf1a59d5dd70d8339694631ffe3a1532078bfdf8e6da93911086c298e9",
+      "uid": "de73b050-00b6-4f47-966c-abcd00000011",
+      "sid": "11111111-2222-4333-8444-555555555555",
+      "requiredPurpose": "delete",
+      "now": 1796320599,
+      "expectValid": true
+    },
+    {
+      "name": "link proof rejected for delete purpose",
+      "proof": "su1.eyJ2IjoxLCJ1aWQiOiJkZTczYjA1MC0wMGI2LTRmNDctOTY2Yy1hYmNkMDAwMDAwMTEiLCJzaWQiOiIxMTExMTExMS0yMjIyLTQzMzMtODQ0NC01NTU1NTU1NTU1NTUiLCJwdXJwb3NlIjoibGluayIsIm1ldGhvZCI6ImVtYWlsX2NvZGUiLCJwbGF0Zm9ybSI6ImlvcyIsImV4cCI6MTc5NjMyMDYwMH0.ad66ec897eff6ce40f6013e1018d5289bbc907c3cbbed55e4d953cdfcce95e96",
+      "uid": "de73b050-00b6-4f47-966c-abcd00000011",
+      "sid": "11111111-2222-4333-8444-555555555555",
+      "requiredPurpose": "delete",
+      "now": 1796320100,
+      "expectValid": false,
+      "reason": "purpose_mismatch"
+    },
+    {
+      "name": "expired step-up proof rejected",
+      "proof": "su1.eyJ2IjoxLCJ1aWQiOiJkZTczYjA1MC0wMGI2LTRmNDctOTY2Yy1hYmNkMDAwMDAwMTEiLCJzaWQiOiIxMTExMTExMS0yMjIyLTQzMzMtODQ0NC01NTU1NTU1NTU1NTUiLCJwdXJwb3NlIjoiZGVsZXRlIiwibWV0aG9kIjoiZW1haWxfY29kZSIsInBsYXRmb3JtIjoid2ViIiwiZXhwIjoxNzk2MzIwNjAwfQ.1a5eb7fc0bb74482d19a8f70e37bd84cbfd5e1d42041de7af41d15c8be07ccad",
+      "uid": "de73b050-00b6-4f47-966c-abcd00000011",
+      "sid": "11111111-2222-4333-8444-555555555555",
+      "requiredPurpose": "delete",
+      "now": 1796320601,
+      "expectValid": false,
+      "reason": "expired"
+    },
+    {
+      "name": "wrong session id rejected",
+      "proof": "su1.eyJ2IjoxLCJ1aWQiOiJkZTczYjA1MC0wMGI2LTRmNDctOTY2Yy1hYmNkMDAwMDAwMTEiLCJzaWQiOiIxMTExMTExMS0yMjIyLTQzMzMtODQ0NC01NTU1NTU1NTU1NTUiLCJwdXJwb3NlIjoiZGVsZXRlIiwibWV0aG9kIjoiZW1haWxfY29kZSIsInBsYXRmb3JtIjoid2ViIiwiZXhwIjoxNzk2MzIwNjAwfQ.1a5eb7fc0bb74482d19a8f70e37bd84cbfd5e1d42041de7af41d15c8be07ccad",
+      "uid": "de73b050-00b6-4f47-966c-abcd00000011",
+      "sid": "99999999-2222-4333-8444-555555555555",
+      "requiredPurpose": "delete",
+      "now": 1796320100,
+      "expectValid": false,
+      "reason": "sid_mismatch"
+    },
+    {
+      "name": "wrong uid rejected",
+      "proof": "su1.eyJ2IjoxLCJ1aWQiOiJkZTczYjA1MC0wMGI2LTRmNDctOTY2Yy1hYmNkMDAwMDAwMTEiLCJzaWQiOiIxMTExMTExMS0yMjIyLTQzMzMtODQ0NC01NTU1NTU1NTU1NTUiLCJwdXJwb3NlIjoiZGVsZXRlIiwibWV0aG9kIjoiZW1haWxfY29kZSIsInBsYXRmb3JtIjoid2ViIiwiZXhwIjoxNzk2MzIwNjAwfQ.1a5eb7fc0bb74482d19a8f70e37bd84cbfd5e1d42041de7af41d15c8be07ccad",
+      "uid": "de73b050-00b6-4f47-966c-abcd00000099",
+      "sid": "11111111-2222-4333-8444-555555555555",
+      "requiredPurpose": "delete",
+      "now": 1796320100,
+      "expectValid": false,
+      "reason": "uid_mismatch"
+    }
+  ],
+  "rpcProofCases": [
+    {
+      "name": "valid web email_code rpc proof",
+      "proof": "rp1.eyJ2IjoxLCJ1aWQiOiJkZTczYjA1MC0wMGI2LTRmNDctOTY2Yy1hYmNkMDAwMDAwMTEiLCJwdXJwb3NlIjoiZGVsZXRlIiwicmVxIjoiOGJmYjRhN2Y2YzFjYjQwNzNiNDcwNzI2MjYwODQxMTgzMjRiY2JiOTA0ZWM3ZjI3ZTYyYTM5MjcwOTI2Yjk5OSIsIm1ldGhvZCI6ImVtYWlsX2NvZGUiLCJwbGF0Zm9ybSI6IndlYiIsImlhdCI6MTc5NjMyMDAwMCwiZXhwIjoxNzk2MzIwMTIwfQ.1ca417b21ce3cbb87b45a09fec8a095043a16ab2fd1828a604b8d5af790ed029",
+      "now": 1796320050,
+      "expectValid": true,
+      "expectedPlatform": "web",
+      "expectedMethod": "email_code"
+    },
+    {
+      "name": "valid ios recent_sign_in rpc proof",
+      "proof": "rp1.eyJ2IjoxLCJ1aWQiOiJkZTczYjA1MC0wMGI2LTRmNDctOTY2Yy1hYmNkMDAwMDAwMTEiLCJwdXJwb3NlIjoiZGVsZXRlIiwicmVxIjoiOGJmYjRhN2Y2YzFjYjQwNzNiNDcwNzI2MjYwODQxMTgzMjRiY2JiOTA0ZWM3ZjI3ZTYyYTM5MjcwOTI2Yjk5OSIsIm1ldGhvZCI6InJlY2VudF9zaWduX2luIiwicGxhdGZvcm0iOiJpb3MiLCJpYXQiOjE3OTYzMjAwMDAsImV4cCI6MTc5NjMyMDEyMH0.093046a86224460fe70f7fa23f376185fb9afc73ddc413ed4818540151a2a99e",
+      "now": 1796320000,
+      "expectValid": true,
+      "expectedPlatform": "ios",
+      "expectedMethod": "recent_sign_in"
+    },
+    {
+      "name": "rpc proof accepted within +30s expiry clock skew",
+      "proof": "rp1.eyJ2IjoxLCJ1aWQiOiJkZTczYjA1MC0wMGI2LTRmNDctOTY2Yy1hYmNkMDAwMDAwMTEiLCJwdXJwb3NlIjoiZGVsZXRlIiwicmVxIjoiOGJmYjRhN2Y2YzFjYjQwNzNiNDcwNzI2MjYwODQxMTgzMjRiY2JiOTA0ZWM3ZjI3ZTYyYTM5MjcwOTI2Yjk5OSIsIm1ldGhvZCI6ImVtYWlsX2NvZGUiLCJwbGF0Zm9ybSI6IndlYiIsImlhdCI6MTc5NjMyMDAwMCwiZXhwIjoxNzk2MzIwMTIwfQ.1ca417b21ce3cbb87b45a09fec8a095043a16ab2fd1828a604b8d5af790ed029",
+      "now": 1796320150,
+      "expectValid": true,
+      "expectedPlatform": "web",
+      "expectedMethod": "email_code"
+    },
+    {
+      "name": "rpc proof accepted within -30s iat clock skew",
+      "proof": "rp1.eyJ2IjoxLCJ1aWQiOiJkZTczYjA1MC0wMGI2LTRmNDctOTY2Yy1hYmNkMDAwMDAwMTEiLCJwdXJwb3NlIjoiZGVsZXRlIiwicmVxIjoiOGJmYjRhN2Y2YzFjYjQwNzNiNDcwNzI2MjYwODQxMTgzMjRiY2JiOTA0ZWM3ZjI3ZTYyYTM5MjcwOTI2Yjk5OSIsIm1ldGhvZCI6ImVtYWlsX2NvZGUiLCJwbGF0Zm9ybSI6IndlYiIsImlhdCI6MTc5NjMyMDAwMCwiZXhwIjoxNzk2MzIwMTIwfQ.1ca417b21ce3cbb87b45a09fec8a095043a16ab2fd1828a604b8d5af790ed029",
+      "now": 1796319970,
+      "expectValid": true,
+      "expectedPlatform": "web",
+      "expectedMethod": "email_code"
+    },
+    {
+      "name": "rpc proof rejected past +30s expiry skew",
+      "proof": "rp1.eyJ2IjoxLCJ1aWQiOiJkZTczYjA1MC0wMGI2LTRmNDctOTY2Yy1hYmNkMDAwMDAwMTEiLCJwdXJwb3NlIjoiZGVsZXRlIiwicmVxIjoiOGJmYjRhN2Y2YzFjYjQwNzNiNDcwNzI2MjYwODQxMTgzMjRiY2JiOTA0ZWM3ZjI3ZTYyYTM5MjcwOTI2Yjk5OSIsIm1ldGhvZCI6ImVtYWlsX2NvZGUiLCJwbGF0Zm9ybSI6IndlYiIsImlhdCI6MTc5NjMyMDAwMCwiZXhwIjoxNzk2MzIwMTIwfQ.1ca417b21ce3cbb87b45a09fec8a095043a16ab2fd1828a604b8d5af790ed029",
+      "now": 1796320151,
+      "expectValid": false
+    },
+    {
+      "name": "rpc proof rejected before -30s iat skew",
+      "proof": "rp1.eyJ2IjoxLCJ1aWQiOiJkZTczYjA1MC0wMGI2LTRmNDctOTY2Yy1hYmNkMDAwMDAwMTEiLCJwdXJwb3NlIjoiZGVsZXRlIiwicmVxIjoiOGJmYjRhN2Y2YzFjYjQwNzNiNDcwNzI2MjYwODQxMTgzMjRiY2JiOTA0ZWM3ZjI3ZTYyYTM5MjcwOTI2Yjk5OSIsIm1ldGhvZCI6ImVtYWlsX2NvZGUiLCJwbGF0Zm9ybSI6IndlYiIsImlhdCI6MTc5NjMyMDAwMCwiZXhwIjoxNzk2MzIwMTIwfQ.1ca417b21ce3cbb87b45a09fec8a095043a16ab2fd1828a604b8d5af790ed029",
+      "now": 1796319969,
+      "expectValid": false
+    },
+    {
+      "name": "rpc proof signed with wrong key rejected",
+      "proof": "rp1.eyJ2IjoxLCJ1aWQiOiJkZTczYjA1MC0wMGI2LTRmNDctOTY2Yy1hYmNkMDAwMDAwMTEiLCJwdXJwb3NlIjoiZGVsZXRlIiwicmVxIjoiOGJmYjRhN2Y2YzFjYjQwNzNiNDcwNzI2MjYwODQxMTgzMjRiY2JiOTA0ZWM3ZjI3ZTYyYTM5MjcwOTI2Yjk5OSIsIm1ldGhvZCI6ImVtYWlsX2NvZGUiLCJwbGF0Zm9ybSI6IndlYiIsImlhdCI6MTc5NjMyMDAwMCwiZXhwIjoxNzk2MzIwMTIwfQ.fb9ea4158911cd8ec0f36a77e3ecec5d3d2ec1a4b90a6568cdddef4914c32a33",
+      "now": 1796320050,
+      "expectValid": false
+    },
+    {
+      "name": "rpc proof with tampered mac rejected",
+      "proof": "rp1.eyJ2IjoxLCJ1aWQiOiJkZTczYjA1MC0wMGI2LTRmNDctOTY2Yy1hYmNkMDAwMDAwMTEiLCJwdXJwb3NlIjoiZGVsZXRlIiwicmVxIjoiOGJmYjRhN2Y2YzFjYjQwNzNiNDcwNzI2MjYwODQxMTgzMjRiY2JiOTA0ZWM3ZjI3ZTYyYTM5MjcwOTI2Yjk5OSIsIm1ldGhvZCI6ImVtYWlsX2NvZGUiLCJwbGF0Zm9ybSI6IndlYiIsImlhdCI6MTc5NjMyMDAwMCwiZXhwIjoxNzk2MzIwMTIwfQ.1ca417b21ce3cbb87b45a09fec8a095043a16ab2fd1828a604b8d5af790ed020",
+      "now": 1796320050,
+      "expectValid": false
+    },
+    {
+      "name": "step-up proof rejected as rpc proof (domain separation)",
+      "proof": "su1.eyJ2IjoxLCJ1aWQiOiJkZTczYjA1MC0wMGI2LTRmNDctOTY2Yy1hYmNkMDAwMDAwMTEiLCJzaWQiOiIxMTExMTExMS0yMjIyLTQzMzMtODQ0NC01NTU1NTU1NTU1NTUiLCJwdXJwb3NlIjoiZGVsZXRlIiwibWV0aG9kIjoiZW1haWxfY29kZSIsInBsYXRmb3JtIjoid2ViIiwiZXhwIjoxNzk2MzIwNjAwfQ.1a5eb7fc0bb74482d19a8f70e37bd84cbfd5e1d42041de7af41d15c8be07ccad",
+      "now": 1796320050,
+      "expectValid": false
+    }
+  ],
+  "reviewCode": {
+    "email": "review-bot@example.invalid",
+    "code": "482913",
+    "hmac": "3aefd68cebae61aadb739be85545cfc3cda37c8afe007b7d4cf2eb88a99b8325"
+  },
+  "ipBuckets": [
+    { "input": "192.0.2.42", "expected": "192.0.2.42" },
+    { "input": "::ffff:192.0.2.42", "expected": "192.0.2.42" },
+    { "input": "2001:db8:85a3:1:aaaa:bbbb:cccc:dddd", "expected": "2001:0db8:85a3:0001::/64" },
+    { "input": "2001:0DB8:85a3:0001::1", "expected": "2001:0db8:85a3:0001::/64" },
+    { "input": "::1", "expected": "0000:0000:0000:0000::/64" }
+  ]
+}

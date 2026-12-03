@@ -8,6 +8,17 @@ import { build } from './build.mjs';
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const ACCOUNT_ID = 'cf4198e651bf3009877d49f688c9d88e';
 const WRANGLER_VERSION = '4.136.1';
+export const RELEASE_FENCE_COMMIT = '7a7d03e';
+export const ALLOWED_APEX_SECRETS = Object.freeze([
+  'SUPABASE_PUBLISHABLE_KEY',
+  'STEPUP_KEY',
+  'EMAIL_HMAC_KEY',
+  'RPC_PROOF_KEY',
+  'NATIVE_SESSION_KEYS',
+  'REVIEW_EMAIL',
+  'REVIEW_CODE_HMAC',
+  'REVIEW_PASSWORD',
+]);
 const TARGETS = [
   { config: 'wrangler.jsonc', name: 'mythseal', keepVars: true },
   { config: 'wrangler.www.jsonc', name: 'mythseal-www', keepVars: false },
@@ -60,7 +71,11 @@ export async function runDeploy({
       stop('Commit or preserve outstanding work before deploying a recorded release.');
     }
   };
-  if (!dryRun) requireClean();
+  if (!dryRun) {
+    requireClean();
+    capture('git', ['merge-base', '--is-ancestor', RELEASE_FENCE_COMMIT, 'HEAD'],
+      `Refusing to deploy a build without the ${RELEASE_FENCE_COMMIT} release fence; no deployment attempted.`);
+  }
   if (wrangler(['--version'], `Run npm ci to install project-local Wrangler ${WRANGLER_VERSION}.`) !== WRANGLER_VERSION) {
     stop(`Run npm ci to install project-local Wrangler ${WRANGLER_VERSION}.`);
   }
@@ -80,6 +95,10 @@ export async function runDeploy({
     'Account binding metadata was invalid; no deployment attempted.');
     if (!Array.isArray(secrets) || !secrets.some(secret => secret?.name === 'SUPABASE_PUBLISHABLE_KEY' && secret.type === 'secret_text')) {
       stop('SUPABASE_PUBLISHABLE_KEY is missing from the existing apex Worker; use secure owner setup before deploying.');
+    }
+    const disallowed = secrets.filter(secret => !ALLOWED_APEX_SECRETS.includes(secret?.name));
+    if (disallowed.length > 0) {
+      stop('Unexpected privileged secret binding found on the apex Worker; remove non-allowlisted secrets before deploying.');
     }
     log('Verified Mythseal account access and existing publishable-key binding metadata.');
   }
