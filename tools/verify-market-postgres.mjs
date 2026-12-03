@@ -524,6 +524,64 @@ async function run() {
     const steamActiveWishes = await market.getWishlist(uSteam, { activeOnly: true });
     assert.equal(steamActiveWishes.length, 0, 'Acquiring a wishlisted card must auto-fulfill active wishlist item');
 
+    // -------------------------------------------------------------------------
+    // 8. POKÉMON-STYLE CARD PASSPORT, 1.5x TRADED XP, RIBBONS & POSTGRES IMMUTABILITY TRIGGER
+    // -------------------------------------------------------------------------
+    // expAsset1 was minted by uWeb (birthPlatform=web) and bought by uSteam (steam) above -> traded cross-platform!
+    const tradedPassport = await market.getCardPassport(expAsset1.assetId, { viewerClearedChapters: 2 });
+    assert.equal(tradedPassport.birthDna.originalOwnerId, uWeb, 'Original Trainer (OT) must remain uWeb after trade');
+    assert.equal(tradedPassport.holderState.ownerId, uSteam);
+    assert.equal(tradedPassport.holderState.isTradedCard, true);
+    assert.equal(tradedPassport.holderState.xpMultiplier, 1.5);
+    assert.equal(tradedPassport.holderState.bond, 10, 'Stall trade must reset holder bond to 10');
+    assert.equal(tradedPassport.livingHistory.tradeCount, 1);
+    assert.equal(tradedPassport.livingHistory.ownerHistory.length, 1);
+    assert.ok(
+      tradedPassport.livingHistory.ribbons.some(r => r.id === 'cross-realm-voyager'),
+      'Cross-platform trade (web -> steam) must stamp cross-realm-voyager ribbon',
+    );
+    assert.equal(tradedPassport.digestValid, true, 'PostgreSQL state_digest must match canonical SHA-256');
+
+    // Battle with traded card earns 1.5x Traded XP Boost + clutch & fire-mountain ribbons + bond growth!
+    const tradedBattle = await market.recordCardBattle({
+      actorId: uSteam,
+      assetId: expAsset1.assetId,
+      mode: 'expedition',
+      won: true,
+      roundsWonByCard: 2,
+      clutchWin: true,
+      fireMountainClear: true,
+      idempotencyKey: 'pg-traded-battle-1',
+    });
+    // base 20 + 2*6 + 8 clutch = 40 * 1.5 = 60 XP!
+    assert.equal(tradedBattle.xpBreakdown.gainedXp, 60);
+    assert.equal(tradedBattle.isTradedCard, true);
+    assert.equal(tradedBattle.bond, 16);
+    assert.ok(tradedBattle.ribbons.includes('clutch-hero'));
+    assert.ok(tradedBattle.ribbons.includes('fire-mountain-victor'));
+
+    // Friend Trade Code swap (fcOfferWeb) must have stamped oathbound-traveler + friend bond 25!
+    const friendPassport = await market.getCardPassport(fcOfferWeb.assetId);
+    assert.equal(friendPassport.holderState.bond, 25, 'Friend Trade Code must set warmer starting bond 25');
+    assert.ok(friendPassport.livingHistory.ribbons.some(r => r.id === 'oathbound-traveler'));
+
+    // Prove PostgreSQL BEFORE UPDATE immutability trigger actively blocks tampering!
+    await assert.rejects(
+      () => pool.query('UPDATE game_ledger.card_assets SET original_owner_id = $2 WHERE asset_id = $1', [expAsset1.assetId, uSteam]),
+      err => /CARD_PASSPORT_IMMUTABLE_OT/.test(err.message),
+      'DB trigger must reject mutating original_owner_id',
+    );
+    await assert.rejects(
+      () => pool.query('UPDATE game_ledger.card_assets SET xp = 0 WHERE asset_id = $1', [expAsset1.assetId]),
+      err => /CARD_PASSPORT_MONOTONIC_VIOLATION/.test(err.message),
+      'DB trigger must reject rolling back xp',
+    );
+    await assert.rejects(
+      () => pool.query('UPDATE game_ledger.card_assets SET ribbons = \'{}\' WHERE asset_id = $1', [expAsset1.assetId]),
+      err => /CARD_PASSPORT_RIBBON_STRIPPED/.test(err.message),
+      'DB trigger must reject stripping earned ribbons',
+    );
+
     const audit = await market.getEconomyAudit();
     assert.equal(audit.escrowedCoinsTotal, 0, 'Zero coins may remain stuck in escrow after sweepExpired');
     assert.equal(audit.ledgerBalanced, true, 'accounts SUM(coins) must equal currency_entries SUM(delta)');
