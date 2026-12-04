@@ -1,24 +1,52 @@
-/** Production-Hardened Ring 2 Web-Only T0 Market Beta Gateway.
- * Connects verified Supabase HttpOnly session cookies (__Host-mythseal-access / __Host-mythseal-refresh)
- * to server/ledger-api.mjs + PostgresMarketEngine + live PostgreSQL LISTEN/NOTIFY SSE alerts.
+/** Production-Hardened Multi-Platform T0 Trading Post Gateway (Web + Native Carrier).
+ * Connects verified Supabase HttpOnly cookies (__Host-mythseal-access / __Host-mythseal-refresh)
+ * on `/api/v1/ledger/*` AND Phase 5 sealed native envelopes (`Authorization: Mythseal ms1...`)
+ * on `/api/native/v1/ledger/*` to server/ledger-api.mjs + PostgresMarketEngine.
  *
  * Security & Store-Isolation Invariants:
  *  - Strictly server-side; NEVER packaged into dist/ web or native store bundles.
- *  - Fail-closed behind env.MARKET_BETA_ENABLED === 'true'.
- *  - Actor identity ALWAYS derives from verified Supabase auth.getUser(); never trusts client body/headers.
- *  - Enforces exact Origin CSRF, X-Mythseal-Account stale-tab guard (409), closed-beta invite allowlist
- *    (when MARKET_BETA_INVITE_ONLY === 'true'), per-account sliding-window rate limits (429), and
- *    constant-time health probe tokens. */
-import crypto from 'node:crypto';
-import http from 'node:http';
+ *  - Pure WebCrypto + Fetch at top level (lazy `node:http` only in startMarketBetaServer) so
+ *    createMarketBetaGateway runs on both Cloudflare Workers + Hyperdrive and Node 22 hosts (LG9).
+ *  - Fail-closed behind env.MARKET_BETA_ENABLED === 'true' (and env.NATIVE_ENABLED === 'true' on native).
+ *  - Strict I1 carrier separation: web routes ignore Authorization; native routes ignore Cookies.
+ *  - Actor identity and platform ALWAYS derive from the verified session/envelope (LG3).
+ *  - Enforces exact Origin CSRF / NATIVE_ORIGINS CORS, X-Mythseal-Account stale-tab guard (409),
+ *    closed-beta invite allowlist, per-account rate limits (429), and constant-time health probes. */
 import { createClient as defaultCreateSupabaseClient } from '@supabase/supabase-js';
 import { createLedgerHandler } from './ledger-api.mjs';
+import {
+  applyNativeCorsHeaders,
+  checkNativeOrigin,
+  extractNativeEnvelope,
+  handleNativePreflight,
+  parseNativeSessionKeys,
+  sealNativeEnvelope,
+  unsealNativeEnvelope,
+  verifyDeviceSignature,
+} from './native-carrier.mjs';
 
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
+const REFRESH_MARGIN_SECONDS = 5 * 60;
 const DEFAULT_READ_LIMIT_PER_MIN = 120;
 const DEFAULT_WRITE_LIMIT_PER_MIN = 30;
 const DEFAULT_MAX_SSE_PER_ACCOUNT = 3;
 const SSE_HEARTBEAT_MS = 30_000;
+const TEXT_ENCODER = new TextEncoder();
+
+function jwtExpSeconds(jwt) {
+  if (typeof jwt !== 'string') return null;
+  const parts = jwt.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const decoded = typeof atob === 'function' ? atob(padded) : Buffer.from(padded, 'base64').toString('utf8');
+    const payload = JSON.parse(decoded);
+    return Number.isSafeInteger(payload?.exp) ? payload.exp : null;
+  } catch {
+    return null;
+  }
+}
 
 const INVALID_SESSION_CODES = new Set([
   'refresh_token_not_found',
@@ -102,29 +130,36 @@ function buildSessionCookies(config, session = null) {
 
 function safeTimingEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+  const bytesA = TEXT_ENCODER.encode(a);
+  const bytesB = TEXT_ENCODER.encode(b);
+  if (bytesA.length !== bytesB.length) return false;
+  let diff = 0;
+  for (let i = 0; i < bytesA.length; i += 1) {
+    diff |= bytesA[i] ^ bytesB[i];
+  }
+  return diff === 0;
 }
 
-function withSecurityHeaders(res, extraCookies = [], extraHeaders = {}) {
+function withSecurityHeaders(res, extraCookies = [], extraHeaders = {}, nativeOrigin = null) {
   const headers = new Headers(res.headers);
   headers.set('Cache-Control', 'no-store, private');
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('Referrer-Policy', 'no-referrer');
-  headers.set('Cross-Origin-Resource-Policy', 'same-origin');
+  headers.set('Cross-Origin-Resource-Policy', nativeOrigin ? 'cross-origin' : 'same-origin');
+  if (nativeOrigin) {
+    applyNativeCorsHeaders(headers, nativeOrigin);
+  }
   for (const [k, v] of Object.entries(extraHeaders)) headers.set(k, v);
   for (const cookie of extraCookies) headers.append('Set-Cookie', cookie);
   return new Response(res.body, { status: res.status, headers });
 }
 
-function jsonError(status, code, message, extraCookies = [], extraHeaders = {}) {
+function jsonError(status, code, message, extraCookies = [], extraHeaders = {}, nativeOrigin = null) {
   const res = new Response(JSON.stringify({ error: { code, message } }), {
     status,
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
   });
-  return withSecurityHeaders(res, extraCookies, extraHeaders);
+  return withSecurityHeaders(res, extraCookies, extraHeaders, nativeOrigin);
 }
 
 /** Deterministic in-process sliding-window rate limiter (60s window). */
@@ -226,8 +261,143 @@ async function authenticateSupabaseCookieSession(request, env, config, createSup
         : [];
 
     return {
-      user: { id: user.id, email: typeof user.email === 'string' ? user.email : null },
+      user: { id: user.id, email: typeof user.email === 'string' ? user.email : null, platform: 'web' },
       rotatedCookies,
+      nativeSessionHeader: null,
+    };
+  } finally {
+    unsubscribe();
+  }
+}
+
+/**
+ * Verifies a Phase 5 native sealed envelope (`Authorization: Mythseal ms1...`) on
+ * `/api/native/v1/ledger/*`. Ignores all cookies (I1), derives `user.platform` strictly
+ * from the authenticated envelope (LG3), enforces refresh margin + X-Mythseal-Binding,
+ * and returns any rotated/cleared `X-Mythseal-Session` header.
+ */
+async function authenticateNativeEnvelopeSession(request, env, createSupabaseClient, { nowFn, rawBodyBytes = new Uint8Array(0) }) {
+  const rawEnvelope = extractNativeEnvelope(request);
+  if (!rawEnvelope) {
+    throw new GatewayError(401, 'UNAUTHORIZED', 'Sign in with your Mythseal native account to access Trading Post.');
+  }
+  const nativeKeys = parseNativeSessionKeys(env?.NATIVE_SESSION_KEYS);
+  const currentKid = typeof env?.NATIVE_SESSION_KID === 'string' ? env.NATIVE_SESSION_KID.trim() : '';
+  if (!nativeKeys || !currentKid || !nativeKeys.has(currentKid)) {
+    throw new GatewayError(503, 'NATIVE_UNAVAILABLE', 'Native session sealing is not configured.');
+  }
+  const nowSeconds = Math.floor(nowFn() / 1000);
+  const unsealed = await unsealNativeEnvelope(nativeKeys, rawEnvelope, { nowSeconds });
+  if (!unsealed.valid) {
+    const err = new GatewayError(401, 'UNAUTHORIZED', 'Your Mythseal session has expired; sign in again.');
+    err.clearNativeSession = true;
+    throw err;
+  }
+
+  const access = unsealed.payload.a;
+  const refresh = unsealed.payload.r;
+  const exp = jwtExpSeconds(access);
+  const needsRefresh = exp !== null && exp - nowSeconds <= REFRESH_MARGIN_SECONDS;
+  const method = request.method.toUpperCase();
+
+  // §4.5 Refresh margin: mutating calls fail fast with 401 session_refresh_required without touching tokens.
+  if (needsRefresh && method !== 'GET') {
+    throw new GatewayError(401, 'session_refresh_required', 'Refresh your session before retrying this market action.');
+  }
+
+  // §5.4a Binding proof: native refresh requires a fresh X-Mythseal-Binding signature over the envelope when bk is bound.
+  if (needsRefresh && unsealed.payload.bk) {
+    const sigHeader = request.headers.get('x-mythseal-binding');
+    const url = new URL(request.url);
+    const binding = await verifyDeviceSignature(unsealed.payload.bk, sigHeader, {
+      kind: 'binding',
+      method,
+      pathAndQuery: `${url.pathname}${url.search}`,
+      bodyBytes: rawBodyBytes,
+      envelope: rawEnvelope,
+      nowSeconds,
+    });
+    if (!binding.valid) {
+      throw new GatewayError(401, 'binding_required', 'Device binding signature required to refresh native session.');
+    }
+  }
+
+  if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) {
+    throw new GatewayError(503, 'AUTH_UNAVAILABLE', 'Supabase authentication is not configured.');
+  }
+
+  const supabase = createSupabaseClient(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+
+  let latestSession = null;
+  let unsubscribe = () => {};
+  try {
+    if (typeof supabase.auth?.onAuthStateChange === 'function') {
+      const sub = supabase.auth.onAuthStateChange((_event, session) => {
+        if (session?.access_token && session?.refresh_token) latestSession = session;
+      });
+      unsubscribe = () => sub?.data?.subscription?.unsubscribe?.();
+    }
+
+    const setRes = needsRefresh && typeof supabase.auth?.refreshSession === 'function'
+      ? await supabase.auth.refreshSession({ refresh_token: refresh })
+      : await supabase.auth.setSession({ access_token: access, refresh_token: refresh });
+
+    if (setRes?.error) {
+      if (isInvalidSessionError(setRes.error)) {
+        const err = new GatewayError(401, 'UNAUTHORIZED', 'Your Mythseal session has expired; sign in again.');
+        err.clearNativeSession = true;
+        throw err;
+      }
+      throw new GatewayError(503, 'AUTH_UNAVAILABLE', 'Authentication service is temporarily unavailable.');
+    }
+    if (setRes?.data?.session?.access_token && setRes?.data?.session?.refresh_token) {
+      latestSession = setRes.data.session;
+    }
+
+    const userRes = await supabase.auth.getUser();
+    if (userRes?.error) {
+      if (isInvalidSessionError(userRes.error)) {
+        const err = new GatewayError(401, 'UNAUTHORIZED', 'Your Mythseal session could not be verified.');
+        err.clearNativeSession = true;
+        throw err;
+      }
+      throw new GatewayError(503, 'AUTH_UNAVAILABLE', 'Authentication service is temporarily unavailable.');
+    }
+    const user = userRes?.data?.user;
+    if (!user || typeof user.id !== 'string' || user.id !== unsealed.payload.u) {
+      const err = new GatewayError(401, 'UNAUTHORIZED', 'Verified Mythseal account is required.');
+      err.clearNativeSession = true;
+      throw err;
+    }
+
+    let nativeSessionHeader = null;
+    if (latestSession && (latestSession.access_token !== access || latestSession.refresh_token !== refresh)) {
+      const sealed = await sealNativeEnvelope(
+        nativeKeys,
+        currentKid,
+        {
+          a: latestSession.access_token,
+          r: latestSession.refresh_token,
+          u: user.id,
+          p: unsealed.payload.p,
+          dk: unsealed.payload.dk ?? null,
+          bk: unsealed.payload.bk ?? null,
+        },
+        { nowSeconds },
+      );
+      nativeSessionHeader = sealed.envelope;
+    }
+
+    return {
+      user: {
+        id: user.id,
+        email: typeof user.email === 'string' ? user.email : null,
+        platform: unsealed.payload.p,
+      },
+      rotatedCookies: [],
+      nativeSessionHeader,
     };
   } finally {
     unsubscribe();
@@ -272,13 +442,20 @@ export function createMarketBetaGateway({
   };
   const unsubscribeMarket = typeof market.subscribe === 'function' ? market.subscribe(pushMarketEvent) : () => {};
 
-  async function resolveSession(request, env, config) {
+  async function resolveSession(request, env, config, { isNative = false, rawBodyBytes = new Uint8Array(0) } = {}) {
     if (typeof authenticate === 'function') {
       const user = await authenticate(request, env, config);
       if (!user || typeof user.id !== 'string' || !user.id.trim()) {
         throw new GatewayError(401, 'UNAUTHORIZED', 'Verified Mythseal account is required.');
       }
-      return { user, rotatedCookies: [] };
+      return {
+        user: { ...user, platform: user.platform || (isNative ? 'ios' : 'web') },
+        rotatedCookies: [],
+        nativeSessionHeader: null,
+      };
+    }
+    if (isNative) {
+      return authenticateNativeEnvelopeSession(request, env, createSupabaseClient, { nowFn, rawBodyBytes });
     }
     return authenticateSupabaseCookieSession(request, env, config, createSupabaseClient);
   }
@@ -320,19 +497,36 @@ export function createMarketBetaGateway({
     );
   }
 
-  async function verifyAuthenticatedActor(request, env) {
+  async function verifyAuthenticatedActor(request, env, { isNative = false, rawBodyBytes = new Uint8Array(0) } = {}) {
     if (env.MARKET_BETA_ENABLED !== 'true') {
       throw new GatewayError(503, 'MARKET_BETA_DISABLED', 'Web T0 Market Beta is disabled in this environment.');
     }
-    const config = parseGatewayOrigin(request, env);
-    const { user, rotatedCookies } = await resolveSession(request, env, config);
+    let config = null;
+    let nativeOrigin = null;
+    if (isNative) {
+      if (env.NATIVE_ENABLED !== 'true') {
+        throw new GatewayError(503, 'NATIVE_DISABLED', 'Native Trading Post channel is disabled in this environment.');
+      }
+      const originCheck = checkNativeOrigin(request, env);
+      if (!originCheck.allowed) {
+        throw new GatewayError(403, 'ORIGIN_REJECTED', 'Native request origin is not allowlisted.');
+      }
+      nativeOrigin = originCheck.origin;
+    } else {
+      config = parseGatewayOrigin(request, env);
+    }
+
+    const { user, rotatedCookies, nativeSessionHeader } = await resolveSession(request, env, config, {
+      isNative,
+      rawBodyBytes,
+    });
 
     const expectedTabAccount = request.headers.get('x-mythseal-account')?.trim();
     if (expectedTabAccount && expectedTabAccount !== user.id) {
       throw new GatewayError(
         409,
         'ACCOUNT_MISMATCH',
-        'Active browser tab belongs to a different signed-in account; reload Market Beta.',
+        'Active session belongs to a different signed-in account; reload Trading Post.',
       );
     }
 
@@ -350,39 +544,90 @@ export function createMarketBetaGateway({
       });
     }
 
-    return { user, rotatedCookies, config };
+    return { user, rotatedCookies, nativeSessionHeader, nativeOrigin, config };
   }
 
   async function handleRequest(request, env = {}) {
     let configForErrors = null;
+    let nativeOriginForErrors = null;
+    let isNative = false;
     try {
-      if (env.MARKET_BETA_ENABLED !== 'true') {
-        throw new GatewayError(503, 'MARKET_BETA_DISABLED', 'Web T0 Market Beta is disabled in this environment.');
-      }
       const url = new URL(request.url);
       const path = url.pathname;
       const method = request.method.toUpperCase();
+      isNative = path.startsWith('/api/native/v1/ledger');
 
-      // Health probe path: permits either constant-time ops probe token OR verified beta account.
-      if (method === 'GET' && path === '/api/v1/ledger/market/beta-health') {
-        const probeToken = request.headers.get('x-mythseal-health-token');
-        if (probeToken && env.MARKET_BETA_HEALTH_TOKEN && safeTimingEqual(probeToken, env.MARKET_BETA_HEALTH_TOKEN)) {
-          return await handleBetaHealth(request, env);
+      if (isNative && method === 'OPTIONS') {
+        const preflight = handleNativePreflight(request, env);
+        if (preflight.status === 204) {
+          const headers = new Headers(preflight.headers);
+          const allowed = headers.get('Access-Control-Allow-Headers') || '';
+          if (!allowed.toLowerCase().includes('idempotency-key')) {
+            headers.set('Access-Control-Allow-Headers', allowed ? `${allowed}, Idempotency-Key` : 'Idempotency-Key');
+          }
+          return new Response(null, { status: 204, headers });
         }
-        configForErrors = parseGatewayOrigin(request, env);
-        const { rotatedCookies } = await verifyAuthenticatedActor(request, env);
-        const res = await handleBetaHealth(request, env);
-        return withSecurityHeaders(res, rotatedCookies);
+        return preflight;
       }
 
-      configForErrors = parseGatewayOrigin(request, env);
-      const { user, rotatedCookies } = await verifyAuthenticatedActor(request, env);
+      if (isNative) {
+        const originCheck = checkNativeOrigin(request, env);
+        if (!originCheck.allowed) {
+          return jsonError(403, 'ORIGIN_REJECTED', 'Native request origin is not allowlisted.');
+        }
+        nativeOriginForErrors = originCheck.origin;
+      }
+
+      if (env.MARKET_BETA_ENABLED !== 'true') {
+        throw new GatewayError(503, 'MARKET_BETA_DISABLED', 'Web T0 Market Beta is disabled in this environment.');
+      }
+
+      const normalizedPath = isNative ? path.replace(/^\/api\/native\/v1\/ledger/, '/api/v1/ledger') : path;
+
+      // Health probe path: permits either constant-time ops probe token OR verified beta account.
+      if (method === 'GET' && normalizedPath === '/api/v1/ledger/market/beta-health') {
+        const probeToken = request.headers.get('x-mythseal-health-token');
+        if (probeToken && env.MARKET_BETA_HEALTH_TOKEN && safeTimingEqual(probeToken, env.MARKET_BETA_HEALTH_TOKEN)) {
+          return withSecurityHeaders(await handleBetaHealth(request, env), [], {}, nativeOriginForErrors);
+        }
+        if (!isNative) configForErrors = parseGatewayOrigin(request, env);
+        const { rotatedCookies, nativeSessionHeader, nativeOrigin } = await verifyAuthenticatedActor(request, env, { isNative });
+        const extraHeaders = nativeSessionHeader ? { 'X-Mythseal-Session': nativeSessionHeader } : {};
+        const res = await handleBetaHealth(request, env);
+        return withSecurityHeaders(res, rotatedCookies, extraHeaders, nativeOrigin);
+      }
+
+      if (!isNative) configForErrors = parseGatewayOrigin(request, env);
+
+      // Buffer body once on native requests so X-Mythseal-Binding & ledger-api both see exact bytes.
+      let rawBodyBytes = new Uint8Array(0);
+      let forwardedRequest = request;
+      if (isNative) {
+        const hasBody = !['GET', 'HEAD'].includes(method);
+        const rawBuf = hasBody ? new Uint8Array(await request.arrayBuffer()) : new Uint8Array(0);
+        rawBodyBytes = rawBuf;
+        const rewrittenUrl = `${url.origin}${normalizedPath}${url.search}`;
+        const fwdHeaders = new Headers(request.headers);
+        fwdHeaders.delete('cookie');
+        forwardedRequest = new Request(rewrittenUrl, {
+          method,
+          headers: fwdHeaders,
+          ...(hasBody ? { body: rawBuf } : {}),
+        });
+      }
+
+      const { user, rotatedCookies, nativeSessionHeader, nativeOrigin } = await verifyAuthenticatedActor(request, env, {
+        isNative,
+        rawBodyBytes,
+      });
+      const sessionHeaders = nativeSessionHeader ? { 'X-Mythseal-Session': nativeSessionHeader } : {};
 
       // Authenticated per-account Server-Sent Events stream (works in Workers, Node HTTP, and zero-socket tests).
-      if (method === 'GET' && path === '/api/v1/ledger/market/stream') {
+      if (method === 'GET' && normalizedPath === '/api/v1/ledger/market/stream') {
         if (!acquireSseSlot(user.id)) {
-          return jsonError(429, 'SSE_LIMIT_EXCEEDED', 'Too many active alert streams for this account.', rotatedCookies);
+          return jsonError(429, 'SSE_LIMIT_EXCEEDED', 'Too many active alert streams for this account.', rotatedCookies, sessionHeaders, nativeOrigin);
         }
+        const publicId = typeof market.getPublicId === 'function' ? await market.getPublicId(user.id) : null;
         let streamRec = null;
         let released = false;
         const cleanup = () => {
@@ -396,7 +641,14 @@ export function createMarketBetaGateway({
             streamRec = { accountId: user.id, controller };
             sseStreams.add(streamRec);
             controller.enqueue(
-              encoder.encode(`event: connected\ndata: ${JSON.stringify({ accountId: user.id, ring: 'ring-2-web-beta' })}\n\n`),
+              encoder.encode(
+                `event: connected\ndata: ${JSON.stringify({
+                  accountId: user.id,
+                  ...(publicId ? { publicId } : {}),
+                  platform: user.platform || 'web',
+                  ring: isNative ? 'ring-3-native-market' : 'ring-2-web-beta',
+                })}\n\n`,
+              ),
             );
             request.signal?.addEventListener?.('abort', () => {
               cleanup();
@@ -418,22 +670,27 @@ export function createMarketBetaGateway({
             Connection: 'keep-alive',
           },
         });
-        return withSecurityHeaders(sseRes, rotatedCookies);
+        return withSecurityHeaders(sseRes, rotatedCookies, sessionHeaders, nativeOrigin);
       }
 
       const ledgerHandler = createLedgerHandler({
         ledger,
         market,
         authenticate: async () => user,
+        allowNativeOrigin: isNative,
       });
-      const res = await ledgerHandler(request, { ...env, LEDGER_ENABLED: 'true' });
-      return withSecurityHeaders(res, rotatedCookies);
+      const res = await ledgerHandler(forwardedRequest, { ...env, LEDGER_ENABLED: 'true' });
+      return withSecurityHeaders(res, rotatedCookies, sessionHeaders, nativeOrigin);
     } catch (err) {
       if (err instanceof GatewayError) {
-        const clearCookies = err.clearSessionCookies && configForErrors ? buildSessionCookies(configForErrors, null) : [];
-        return jsonError(err.status, err.code, err.message, clearCookies, err.extraHeaders);
+        const clearCookies = !isNative && err.clearSessionCookies && configForErrors ? buildSessionCookies(configForErrors, null) : [];
+        const extraHeaders = {
+          ...(err.extraHeaders || {}),
+          ...(isNative && err.clearNativeSession ? { 'X-Mythseal-Session': 'cleared' } : {}),
+        };
+        return jsonError(err.status, err.code, err.message, clearCookies, extraHeaders, nativeOriginForErrors);
       }
-      return jsonError(500, 'GATEWAY_ERROR', 'Market beta request could not be completed.');
+      return jsonError(500, 'GATEWAY_ERROR', 'Market beta request could not be completed.', [], {}, nativeOriginForErrors);
     }
   }
 
@@ -489,6 +746,7 @@ export async function startMarketBetaServer({
   authenticate = null,
   createSupabaseClient = defaultCreateSupabaseClient,
 } = {}) {
+  const { default: http } = await import('node:http');
   const gateway = createMarketBetaGateway({ ledger, market, authenticate, createSupabaseClient });
   const sseClients = new Set();
 

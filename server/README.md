@@ -70,3 +70,36 @@ the rollback isolation/CAS suite and races independent connections on first
 insert and update. The minimal Auth bootstrap is test-only, never a Supabase
 migration. On hosted development Supabase, only the real migration and optional
 rollback SQL suite apply; the test bootstrap must never run there.
+
+## Trading Post gateway (Phase T — `market-beta-gateway.mjs` & `ledger-api.mjs`)
+
+`server/market-beta-gateway.mjs` exposes the authoritative Trading Post and
+ledger routes behind explicit opt-in flags (`MARKET_BETA_ENABLED=true`, plus
+`NATIVE_ENABLED=true` on native) without top-level `node:http` or `node:crypto`
+imports so the same `Request -> Response` handler runs on Cloudflare Workers +
+Hyperdrive or a standalone Node 22 host (see `docs/PHASE-T-HOSTING-AND-GATES.md`
+for the LG9 hosting & PITR record):
+
+- **Web door (`/api/v1/ledger/*`):** verifies Supabase HttpOnly cookies
+  (`__Host-mythseal-access` / `__Host-mythseal-refresh`), requires exact
+  `APP_ORIGIN`, ignores `Authorization`, and derives `user.platform = 'web'`.
+- **Native door (`/api/native/v1/ledger/*`):** uses exact-origin CORS from
+  `NATIVE_ORIGINS` (including `Idempotency-Key` in preflight headers), ignores
+  cookies (I1), unseals `Authorization: Mythseal ms1...` with `NATIVE_SESSION_KEYS`
+  / `NATIVE_SESSION_KID`, enforces the 5-minute refresh margin and P-256
+  `X-Mythseal-Binding` proof on refresh, derives `user.platform` strictly from
+  the envelope (LG3), and blocks web-only wallet/sealing routes (`/wallet/*`,
+  `/seal`) with `403 STORE_FIREWALL_BLOCKED` (I3).
+- **OD9 App Review trader sandbox:** optional env-gated isolation via
+  `REVIEW_TRADER_USER_ID`, `REVIEW_TRADER_COUNTERPARTY_ID`, and
+  `REVIEW_TRADER_COIN_CAP` (default `500` coins). When set, the review account
+  sees and trades only with the owner-run counterparty under the coin cap, real
+  players never see review listings, and incomplete config fails closed (`503`).
+- **LG10 migration promotion:** ledger SQL remains quarantined in
+  `supabase/ledger-migrations/`. Build a consolidated, strictly-monotonic
+  migration (`> supabase/migrations/`) with
+  `node tools/export-phase-t-migration.mjs --out /tmp/phase-t.sql` (or
+  `--promote` only when owner signs off Phase T on staging).
+- **Verification:** run `node --test tests/phase-t-ledger-gates.test.mjs`,
+  `node tools/simulate-market-economy.mjs`, and (against disposable
+  `mythseal_test`) `bash tools/test-backup-sql.sh && bash tools/test-ledger-sql.sh`.

@@ -1,6 +1,9 @@
-/** Phase T Trading Post Production Hardening Gate Tests (LG2, LG3, LG4, LG5, LG6, LG11).
+/** Phase T Trading Post Production Hardening Gate Tests (LG1–LG6, LG9–LG11, G-T / OD9).
  * Verifies every code-level gate from docs/PLATFORM-AUTH-DESIGN-2026-12.md §5.6 without sockets. */
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import {
   CrossPlatformMarket,
@@ -9,10 +12,18 @@ import {
   PRESET_TRADER_HANDLES,
 } from '../market-core.mjs';
 import { AuthoritativeLedger } from '../server/authoritative-ledger.mjs';
+import { base64UrlEncode } from '../server/auth-proofs.mjs';
 import { formatSiweLinkMessage } from '../server/collectible-protocol.mjs';
 import { createLedgerHandler } from '../server/ledger-api.mjs';
 import { GAME_LEDGER_ADVISORY_SEED, PostgresAuthoritativeLedger } from '../server/ledger-postgres.mjs';
 import { createMarketBetaGateway } from '../server/market-beta-gateway.mjs';
+import {
+  sealNativeEnvelope,
+  signDeviceSignature,
+  unsealNativeEnvelope,
+} from '../server/native-carrier.mjs';
+import { buildPhaseTMigration, exportPhaseTMigration } from '../tools/export-phase-t-migration.mjs';
+import { runEconomySimulation } from '../tools/simulate-market-economy.mjs';
 
 const ORIGIN = 'https://mythseal.com';
 const ENV_ON = Object.freeze({ LEDGER_ENABLED: 'true', APP_ORIGIN: ORIGIN });
@@ -304,4 +315,546 @@ test('LG6: Market Beta /beta-health fails closed (503) whenever cardsConserved i
   const body = await res.json();
   assert.equal(body.ok, false);
   assert.equal(body.economy.cardsConserved, false);
+});
+
+function makeFakeJwt(expSeconds, sub = '11111111-1111-4111-8111-111111111111') {
+  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payload = base64UrlEncode(JSON.stringify({ sub, exp: expSeconds }));
+  return `${header}.${payload}.fakesig`;
+}
+
+async function generateP256BindingKeyPair() {
+  const pair = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify'],
+  );
+  const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', pair.publicKey));
+  return { privateKey: pair.privateKey, publicKeyB64Url: base64UrlEncode(rawPub) };
+}
+
+test('Phase 5 Native Carrier + I1 + LG3 + I3 Store Firewall on /api/native/v1/ledger/*', async () => {
+  const { ledger, market, a, wukong } = makeHarness();
+  const keyHex = 'a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00';
+  const keysJson = JSON.stringify({ k1: keyHex });
+  const nowSeconds = 1_800_000_000;
+  let refreshCalls = 0;
+
+  const mockCreateSupabase = () => ({
+    auth: {
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+      setSession: async ({ access_token, refresh_token }) => ({
+        data: { session: { access_token, refresh_token } },
+        error: null,
+      }),
+      refreshSession: async () => {
+        refreshCalls += 1;
+        return {
+          data: {
+            session: {
+              access_token: makeFakeJwt(nowSeconds + 3600, a.accountId),
+              refresh_token: 'rt-rotated-2',
+            },
+          },
+          error: null,
+        };
+      },
+      getUser: async () => ({ data: { user: { id: a.accountId, email: 'ios-trader@example.invalid' } }, error: null }),
+    },
+  });
+
+  const gateway = createMarketBetaGateway({
+    ledger,
+    market,
+    createSupabaseClient: mockCreateSupabase,
+    nowFn: () => nowSeconds * 1000,
+  });
+
+  const baseNativeEnv = {
+    APP_ORIGIN: ORIGIN,
+    MARKET_BETA_ENABLED: 'true',
+    NATIVE_ENABLED: 'true',
+    NATIVE_ORIGINS: 'capacitor://localhost,https://localhost',
+    NATIVE_SESSION_KEYS: keysJson,
+    NATIVE_SESSION_KID: 'k1',
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
+  };
+
+  // 1. OPTIONS preflight allows capacitor://localhost + Idempotency-Key, rejects evil origin.
+  const preflightOk = await gateway.handleRequest(
+    new Request(`${ORIGIN}/api/native/v1/ledger/market/listings`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'capacitor://localhost' },
+    }),
+    baseNativeEnv,
+  );
+  assert.equal(preflightOk.status, 204);
+  assert.equal(preflightOk.headers.get('access-control-allow-origin'), 'capacitor://localhost');
+  assert.match(preflightOk.headers.get('access-control-allow-headers') || '', /Idempotency-Key/);
+
+  const preflightBad = await gateway.handleRequest(
+    new Request(`${ORIGIN}/api/native/v1/ledger/market/listings`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.example' },
+    }),
+    baseNativeEnv,
+  );
+  assert.equal(preflightBad.status, 403);
+
+  // 2. Fail-closed when NATIVE_ENABLED !== 'true' (with exact ACAO header preserved).
+  const disabledRes = await gateway.handleRequest(
+    new Request(`${ORIGIN}/api/native/v1/ledger/market/overview`, {
+      headers: { Origin: 'capacitor://localhost' },
+    }),
+    { ...baseNativeEnv, NATIVE_ENABLED: 'false' },
+  );
+  assert.equal(disabledRes.status, 503);
+  assert.equal(disabledRes.headers.get('access-control-allow-origin'), 'capacitor://localhost');
+
+  // 3. Seal fresh iOS envelope and verify I1 strict carrier separation (cookies ignored on native; bearer ignored on web).
+  const bkPair = await generateP256BindingKeyPair();
+  const freshSealed = await sealNativeEnvelope(
+    keysJson,
+    'k1',
+    {
+      a: makeFakeJwt(nowSeconds + 3600, a.accountId),
+      r: 'rt-initial-1',
+      u: a.accountId,
+      p: 'ios',
+      bk: bkPair.publicKeyB64Url,
+    },
+    { nowSeconds },
+  );
+
+  const cookieOnNative = await gateway.handleRequest(
+    new Request(`${ORIGIN}/api/native/v1/ledger/market/overview`, {
+      headers: {
+        Origin: 'capacitor://localhost',
+        Cookie: `__Host-mythseal-access=${makeFakeJwt(nowSeconds + 3600, a.accountId)}; __Host-mythseal-refresh=rt-cookie`,
+      },
+    }),
+    baseNativeEnv,
+  );
+  assert.equal(cookieOnNative.status, 401);
+  assert.equal(cookieOnNative.headers.get('access-control-allow-origin'), 'capacitor://localhost');
+
+  const bearerOnWeb = await gateway.handleRequest(
+    new Request(`${ORIGIN}/api/v1/ledger/market/overview`, {
+      headers: { Authorization: `Mythseal ${freshSealed.envelope}` },
+    }),
+    baseNativeEnv,
+  );
+  assert.equal(bearerOnWeb.status, 401);
+
+  // 4. Valid native iOS envelope derives sellerPlatform='ios' even when body spoofs platform='steam' (LG3).
+  const listRes = await gateway.handleRequest(
+    new Request(`${ORIGIN}/api/native/v1/ledger/market/listings`, {
+      method: 'POST',
+      headers: {
+        Origin: 'capacitor://localhost',
+        Authorization: `Mythseal ${freshSealed.envelope}`,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'native-ios-list-1',
+      },
+      body: JSON.stringify({ assetId: wukong.assetId, priceCoins: 210, platform: 'steam', note: 'fair-swap' }),
+    }),
+    baseNativeEnv,
+  );
+  assert.equal(listRes.status, 201);
+  assert.equal(listRes.headers.get('access-control-allow-origin'), 'capacitor://localhost');
+  assert.equal(listRes.headers.get('access-control-expose-headers'), 'X-Mythseal-Session');
+  const createdListing = await listRes.json();
+  assert.equal(createdListing.sellerPlatform, 'ios');
+
+  // 5. Store Firewall (I3): native iOS/Android sessions are blocked (403 STORE_FIREWALL_BLOCKED) on Web3 wallet/seal routes.
+  for (const [route, payload] of [
+    ['/api/native/v1/ledger/wallet/challenge', { address: '0x000000000000000000000000000000000000dead' }],
+    ['/api/native/v1/ledger/wallet/link', { nonce: 'abc', message: 'msg', signature: '0x00' }],
+    ['/api/native/v1/ledger/seal', { assetId: wukong.assetId, editionId: 1, recipientWallet: '0x000000000000000000000000000000000000dead' }],
+  ]) {
+    const blocked = await gateway.handleRequest(
+      new Request(`${ORIGIN}${route}`, {
+        method: 'POST',
+        headers: {
+          Origin: 'capacitor://localhost',
+          Authorization: `Mythseal ${freshSealed.envelope}`,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': `fw-${route}`,
+        },
+        body: JSON.stringify(payload),
+      }),
+      baseNativeEnv,
+    );
+    assert.equal(blocked.status, 403, `Expected 403 on ${route}`);
+    assert.equal((await blocked.json()).error.code, 'STORE_FIREWALL_BLOCKED');
+    assert.equal(blocked.headers.get('access-control-allow-origin'), 'capacitor://localhost');
+  }
+
+  // 6. Tampered envelope returns 401 + X-Mythseal-Session: cleared + exact ACAO.
+  const tamperedRes = await gateway.handleRequest(
+    new Request(`${ORIGIN}/api/native/v1/ledger/market/overview`, {
+      headers: {
+        Origin: 'capacitor://localhost',
+        Authorization: `Mythseal ${freshSealed.envelope}tamper`,
+      },
+    }),
+    baseNativeEnv,
+  );
+  assert.equal(tamperedRes.status, 401);
+  assert.equal(tamperedRes.headers.get('x-mythseal-session'), 'cleared');
+  assert.equal(tamperedRes.headers.get('access-control-allow-origin'), 'capacitor://localhost');
+
+  // 7. Refresh margin + X-Mythseal-Binding device proof + rotated X-Mythseal-Session envelope.
+  const expiringSealed = await sealNativeEnvelope(
+    keysJson,
+    'k1',
+    {
+      a: makeFakeJwt(nowSeconds + 120, a.accountId),
+      r: 'rt-expiring-1',
+      u: a.accountId,
+      p: 'android',
+      bk: bkPair.publicKeyB64Url,
+    },
+    { nowSeconds },
+  );
+
+  // Mutation during refresh window fails fast without touching refreshSession.
+  const mutateDuringRefresh = await gateway.handleRequest(
+    new Request(`${ORIGIN}/api/native/v1/ledger/market/profile`, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://localhost',
+        Authorization: `Mythseal ${expiringSealed.envelope}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ bio: 'craft-collector' }),
+    }),
+    baseNativeEnv,
+  );
+  assert.equal(mutateDuringRefresh.status, 401);
+  assert.equal((await mutateDuringRefresh.json()).error.code, 'session_refresh_required');
+  assert.equal(refreshCalls, 0);
+
+  // GET refresh without X-Mythseal-Binding fails 401 binding_required.
+  const missingBinding = await gateway.handleRequest(
+    new Request(`${ORIGIN}/api/native/v1/ledger/market/overview`, {
+      headers: {
+        Origin: 'https://localhost',
+        Authorization: `Mythseal ${expiringSealed.envelope}`,
+      },
+    }),
+    baseNativeEnv,
+  );
+  assert.equal(missingBinding.status, 401);
+  assert.equal((await missingBinding.json()).error.code, 'binding_required');
+  assert.equal(refreshCalls, 0);
+
+  // GET refresh WITH valid P-256 X-Mythseal-Binding rotates tokens and reseals X-Mythseal-Session.
+  const signed = await signDeviceSignature(bkPair.privateKey, {
+    kind: 'binding',
+    method: 'GET',
+    pathAndQuery: '/api/native/v1/ledger/market/overview',
+    ts: nowSeconds,
+    envelope: expiringSealed.envelope,
+  });
+  const refreshed = await gateway.handleRequest(
+    new Request(`${ORIGIN}/api/native/v1/ledger/market/overview`, {
+      headers: {
+        Origin: 'https://localhost',
+        Authorization: `Mythseal ${expiringSealed.envelope}`,
+        'X-Mythseal-Binding': signed.header,
+      },
+    }),
+    baseNativeEnv,
+  );
+  assert.equal(refreshed.status, 200);
+  assert.equal(refreshCalls, 1);
+  assert.equal(refreshed.headers.get('access-control-allow-origin'), 'https://localhost');
+  const rotatedHeader = refreshed.headers.get('x-mythseal-session');
+  assert.ok(rotatedHeader?.startsWith('ms1.k1.'));
+  const unsealedRotated = await unsealNativeEnvelope(keysJson, rotatedHeader, { nowSeconds });
+  assert.equal(unsealedRotated.valid, true);
+  assert.equal(unsealedRotated.payload.r, 'rt-rotated-2');
+  assert.equal(unsealedRotated.payload.p, 'android');
+  assert.equal(unsealedRotated.payload.bk, bkPair.publicKeyB64Url);
+});
+
+test('OD9 / G-T: App Review Trader Sandbox isolates reviewer <-> owner counterparty under coin cap and fails closed', async () => {
+  const { ledger, market, a: reviewer, b: counterparty, wukong: revCard, nezha: cpCard, handle } = makeHarness();
+  const bystander = market.registerAccount({
+    accountId: '33333333-3333-4333-8333-333333333333',
+    handle: '煙波行者',
+    platform: 'web',
+    startingCoins: 1000,
+    completedMatches: 5,
+  });
+  const revCard2 = market.grantCard({ ownerId: reviewer.accountId, templateId: 'bajie' });
+  const revCard3 = market.grantCard({ ownerId: reviewer.accountId, templateId: 'guanyin' });
+  const cpCardHigh = market.grantCard({ ownerId: counterparty.accountId, templateId: 'baigu' });
+  const byCard = market.grantCard({ ownerId: bystander.accountId, templateId: 'tieshan' });
+  const byCard2 = market.grantCard({ ownerId: bystander.accountId, templateId: 'liuer' });
+
+  // 1. Misconfigured sandbox (reviewer set without distinct counterparty) fails closed 503.
+  const badEnv = { ...ENV_ON, REVIEW_TRADER_USER_ID: reviewer.accountId };
+  const misconfList = await handle(
+    makeReq('/api/v1/ledger/market/listings', {
+      method: 'POST',
+      actor: reviewer.accountId,
+      key: 'od9-misconf-1',
+      body: { assetId: revCard.assetId, priceCoins: 100, note: 'fair-swap' },
+    }),
+    badEnv,
+  );
+  assert.equal(misconfList.status, 503);
+  assert.equal((await misconfList.json()).error.code, 'REVIEW_SANDBOX_MISCONFIGURED');
+
+  const sandboxEnv = {
+    ...ENV_ON,
+    REVIEW_TRADER_USER_ID: reviewer.accountId,
+    REVIEW_TRADER_COUNTERPARTY_ID: counterparty.accountId,
+    REVIEW_TRADER_COIN_CAP: '300',
+  };
+
+  // 2. Coin cap blocks reviewer listing > 300 coins and want > 300 coins.
+  const overCapList = await handle(
+    makeReq('/api/v1/ledger/market/listings', {
+      method: 'POST',
+      actor: reviewer.accountId,
+      key: 'od9-overcap-list',
+      body: { assetId: revCard.assetId, priceCoins: 350, note: 'fair-swap' },
+    }),
+    sandboxEnv,
+  );
+  assert.equal(overCapList.status, 403);
+  assert.equal((await overCapList.json()).error.code, 'REVIEW_COIN_CAP_EXCEEDED');
+
+  const overCapWant = await handle(
+    makeReq('/api/v1/ledger/wants', {
+      method: 'POST',
+      actor: reviewer.accountId,
+      key: 'od9-overcap-want',
+      body: { templateId: 'nezha', offerCoins: 301, note: 'looking-for-aa' },
+    }),
+    sandboxEnv,
+  );
+  assert.equal(overCapWant.status, 403);
+  assert.equal((await overCapWant.json()).error.code, 'REVIEW_COIN_CAP_EXCEEDED');
+
+  // 3. Create listings for reviewer (200), counterparty (200 & 400), and bystander (200).
+  const revList = await (
+    await handle(
+      makeReq('/api/v1/ledger/market/listings', {
+        method: 'POST',
+        actor: reviewer.accountId,
+        key: 'od9-rev-list',
+        body: { assetId: revCard.assetId, priceCoins: 200, note: 'fair-swap' },
+      }),
+      sandboxEnv,
+    )
+  ).json();
+  const cpListLow = await (
+    await handle(
+      makeReq('/api/v1/ledger/market/listings', {
+        method: 'POST',
+        actor: counterparty.accountId,
+        key: 'od9-cp-low',
+        body: { assetId: cpCard.assetId, priceCoins: 200, note: 'fair-swap' },
+      }),
+      sandboxEnv,
+    )
+  ).json();
+  const cpListHigh = await (
+    await handle(
+      makeReq('/api/v1/ledger/market/listings', {
+        method: 'POST',
+        actor: counterparty.accountId,
+        key: 'od9-cp-high',
+        body: { assetId: cpCardHigh.assetId, priceCoins: 400, note: 'fair-swap' },
+      }),
+      sandboxEnv,
+    )
+  ).json();
+  const byList = await (
+    await handle(
+      makeReq('/api/v1/ledger/market/listings', {
+        method: 'POST',
+        actor: bystander.accountId,
+        key: 'od9-by-list',
+        body: { assetId: byCard.assetId, priceCoins: 200, note: 'fair-swap' },
+      }),
+      sandboxEnv,
+    )
+  ).json();
+
+  // 4. Visibility isolation: reviewer never sees bystander; bystander never sees reviewer.
+  const revOverview = await (await handle(makeReq('/api/v1/ledger/market/overview', { actor: reviewer.accountId }), sandboxEnv)).json();
+  assert.equal(revOverview.listings.some(l => l.listingId === byList.listingId), false);
+  assert.equal(revOverview.listings.some(l => l.listingId === cpListLow.listingId), true);
+  assert.equal(revOverview.listings.some(l => l.listingId === revList.listingId), true);
+
+  const byOverview = await (await handle(makeReq('/api/v1/ledger/market/overview', { actor: bystander.accountId }), sandboxEnv)).json();
+  assert.equal(byOverview.listings.some(l => l.listingId === revList.listingId), false);
+  assert.equal(byOverview.listings.some(l => l.listingId === byList.listingId), true);
+
+  // 5. Cross-isolation enforcement on buy, barter, and friend-code redeem.
+  const revBuyBystander = await handle(
+    makeReq(`/api/v1/ledger/market/listings/${byList.listingId}/buy`, {
+      method: 'POST',
+      actor: reviewer.accountId,
+      key: 'od9-rev-buy-by',
+      body: {},
+    }),
+    sandboxEnv,
+  );
+  assert.equal(revBuyBystander.status, 403);
+  assert.equal((await revBuyBystander.json()).error.code, 'REVIEW_COUNTERPARTY_REQUIRED');
+
+  const byBuyReviewer = await handle(
+    makeReq(`/api/v1/ledger/market/listings/${revList.listingId}/buy`, {
+      method: 'POST',
+      actor: bystander.accountId,
+      key: 'od9-by-buy-rev',
+      body: {},
+    }),
+    sandboxEnv,
+  );
+  assert.equal(byBuyReviewer.status, 403);
+  assert.equal((await byBuyReviewer.json()).error.code, 'REVIEW_COUNTERPARTY_REQUIRED');
+
+  const revBarterBystander = await handle(
+    makeReq('/api/v1/ledger/barters', {
+      method: 'POST',
+      actor: reviewer.accountId,
+      key: 'od9-rev-barter-by',
+      body: { listingId: byList.listingId, offeredAssetIds: [revCard2.assetId], offeredCoins: 0 },
+    }),
+    sandboxEnv,
+  );
+  assert.equal(revBarterBystander.status, 403);
+  assert.equal((await revBarterBystander.json()).error.code, 'REVIEW_COUNTERPARTY_REQUIRED');
+
+  const revCodeRes = await handle(
+    makeReq('/api/v1/ledger/friend-codes', {
+      method: 'POST',
+      actor: reviewer.accountId,
+      key: 'od9-rev-fc',
+      body: { offeredAssetIds: [revCard3.assetId] },
+    }),
+    sandboxEnv,
+  );
+  assert.equal(revCodeRes.status, 201);
+  const { code: revFriendCode } = await revCodeRes.json();
+
+  const byRedeemRevCode = await handle(
+    makeReq(`/api/v1/ledger/friend-codes/${revFriendCode}/redeem`, {
+      method: 'POST',
+      actor: bystander.accountId,
+      key: 'od9-by-redeem-rev',
+      body: { counterAssetIds: [byCard2.assetId] },
+    }),
+    sandboxEnv,
+  );
+  assert.equal(byRedeemRevCode.status, 403);
+  assert.equal((await byRedeemRevCode.json()).error.code, 'REVIEW_COUNTERPARTY_REQUIRED');
+
+  // 6. Reviewer buying counterparty's over-cap (400) listing fails 403; buying under-cap (200) SUCCEEDS!
+  const revBuyOverCap = await handle(
+    makeReq(`/api/v1/ledger/market/listings/${cpListHigh.listingId}/buy`, {
+      method: 'POST',
+      actor: reviewer.accountId,
+      key: 'od9-rev-buy-over',
+      body: {},
+    }),
+    sandboxEnv,
+  );
+  assert.equal(revBuyOverCap.status, 403);
+  assert.equal((await revBuyOverCap.json()).error.code, 'REVIEW_COIN_CAP_EXCEEDED');
+
+  const revBuyCounterparty = await handle(
+    makeReq(`/api/v1/ledger/market/listings/${cpListLow.listingId}/buy`, {
+      method: 'POST',
+      actor: reviewer.accountId,
+      key: 'od9-rev-buy-ok',
+      body: {},
+    }),
+    sandboxEnv,
+  );
+  assert.equal(revBuyCounterparty.status, 200);
+});
+
+test('LG6: CrossPlatformMarket getEconomyAudit verifies full card conservation & economy simulator passes', () => {
+  const { market, a, b, wukong, nezha } = makeHarness();
+  const extraCard = market.grantCard({ ownerId: b.accountId, templateId: 'bajie' });
+  const listing = market.createListing({ actorId: a.accountId, assetId: wukong.assetId, priceCoins: 200, idempotencyKey: 'lg6-l1' });
+  market.proposeBarterOnListing({
+    actorId: b.accountId,
+    listingId: listing.listingId,
+    offeredAssetIds: [nezha.assetId],
+    offeredCoins: 50,
+    idempotencyKey: 'lg6-b1',
+  });
+  market.createFriendTradeCode({ actorId: b.accountId, offeredAssetIds: [extraCard.assetId], idempotencyKey: 'lg6-fc1' });
+
+  const midAudit = market.getEconomyAudit();
+  assert.equal(midAudit.coinsConserved, true);
+  assert.equal(midAudit.listedCardAssets, 1);
+  assert.equal(midAudit.openListingAssets, 1);
+  assert.equal(midAudit.escrowedCardAssets, 2);
+  assert.equal(midAudit.openEscrowAssets, 2);
+  assert.equal(midAudit.duplicateEscrowAssets, 0);
+  assert.equal(midAudit.orphanOwnerAssets, 0);
+  assert.equal(midAudit.cardsConserved, true);
+
+  // Synthetic custody corruption is caught immediately by cardsConserved === false.
+  market.assets.get(wukong.assetId).custody = 'owned';
+  assert.equal(market.getEconomyAudit().cardsConserved, false);
+
+  // Economy simulation conserves BOTH coins and cards with zero duplicate escrows.
+  const sim = runEconomySimulation({ days: 30, players: 30, feeBps: 500 });
+  assert.equal(sim.audit.coinsConserved, true);
+  assert.equal(sim.audit.cardsConserved, true);
+  assert.equal(sim.audit.duplicateEscrowAssets, 0);
+});
+
+test('LG9 & LG10: Workers-compatible gateway imports, hosting/PITR ADR, and monotonic LG10 migration builder', () => {
+  const gatewaySrc = readFileSync(new URL('../server/market-beta-gateway.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(gatewaySrc, /^\s*import\s+.*['"]node:(http|crypto)['"]/m, 'LG9: gateway must have zero top-level node:http/node:crypto imports');
+
+  const adrSrc = readFileSync(new URL('../docs/PHASE-T-HOSTING-AND-GATES.md', import.meta.url), 'utf8');
+  assert.match(adrSrc, /Hyperdrive/);
+  assert.match(adrSrc, /PITR/);
+  assert.match(adrSrc, /game_api_worker/);
+  assert.match(adrSrc, /REVIEW_TRADER_USER_ID/);
+
+  // LG10: refuses non-monotonic timestamps (<= latest supabase/migrations/ timestamp).
+  assert.throws(
+    () => buildPhaseTMigration({ timestamp: '20261212000000' }),
+    /must sort strictly after latest account migration/,
+  );
+  assert.throws(
+    () => buildPhaseTMigration({ timestamp: '20261203174000' }),
+    /must sort strictly after latest account migration/,
+  );
+
+  // Builds deterministically with strictly newer timestamp and writes cleanly to temp file without modifying supabase/migrations/.
+  const dir = mkdtempSync(join(tmpdir(), 'mythseal-lg10-'));
+  try {
+    const outFile = join(dir, 'phase-t.sql');
+    const res = exportPhaseTMigration({ timestamp: '20261220000000', outPath: outFile });
+    assert.equal(res.filename, '20261220000000_phase_t_trading_post.sql');
+    assert.ok(res.timestamp > res.latestAccountTimestamp);
+    assert.ok(res.sourceCount >= 8);
+    assert.match(res.sql, /pseudonymize_deleted_trader/);
+    assert.match(res.sql, /delete from game_ledger\.market_events where recipient_id = old\.id/i);
+    assert.match(res.sql, /accounts_public_id_key/);
+    assert.match(res.sql, /create role game_api_worker login/i);
+    assert.match(res.sql, /game_ledger\.ugc_reports/);
+    assert.match(res.sql, /game_ledger\.blocked_traders/);
+    const reloadMatches = res.sql.match(/notify\s+pgrst\s*,\s*'reload schema'\s*;/gi) || [];
+    assert.equal(reloadMatches.length, 1, 'Consolidated LG10 SQL should emit exactly one trailing PostgREST schema reload');
+    assert.equal(readFileSync(outFile, 'utf8'), res.sql);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

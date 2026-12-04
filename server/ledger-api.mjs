@@ -11,6 +11,7 @@ import {
 } from '../market-core.mjs';
 
 const MAX_BODY_BYTES = 16 * 1024;
+const DEFAULT_REVIEW_COIN_CAP = 500;
 const INTERNAL_ID_KEYS = new Set([
   'sellerId',
   'buyerId',
@@ -40,6 +41,93 @@ function stripInternalIds(value) {
 /** Derives platform strictly from the authenticated door/session, never from request body (Phase T Gate LG3). */
 function deriveSessionPlatform(user) {
   return typeof user?.platform === 'string' && PLATFORMS.includes(user.platform) ? user.platform : 'web';
+}
+
+/**
+ * Resolves the OD9 / G-T App Review trading sandbox policy from Worker/server env vars.
+ * When REVIEW_TRADER_USER_ID is configured, the reviewer may ONLY trade with the configured
+ * owner-run counterparty (REVIEW_TRADER_COUNTERPARTY_ID) and within REVIEW_TRADER_COIN_CAP.
+ * Misconfiguration fails closed (503) rather than exposing real players to the reviewer.
+ */
+function resolveReviewSandbox(env) {
+  const reviewerId = typeof env?.REVIEW_TRADER_USER_ID === 'string' ? env.REVIEW_TRADER_USER_ID.trim() : '';
+  if (!reviewerId) return null;
+  const counterpartyId = typeof env?.REVIEW_TRADER_COUNTERPARTY_ID === 'string' ? env.REVIEW_TRADER_COUNTERPARTY_ID.trim() : '';
+  const rawCap = env?.REVIEW_TRADER_COIN_CAP;
+  const coinCap = rawCap === undefined || rawCap === '' ? DEFAULT_REVIEW_COIN_CAP : Number(rawCap);
+  const misconfigured = !counterpartyId || counterpartyId === reviewerId || !Number.isSafeInteger(coinCap) || coinCap < 0;
+  return { reviewerId, counterpartyId, coinCap, misconfigured };
+}
+
+function assertReviewSandboxTrade({ sandbox, actorId, targetOwnerId = null, coins = 0 }) {
+  if (!sandbox) return;
+  const actorIsReviewer = actorId === sandbox.reviewerId;
+  const targetIsReviewer = targetOwnerId !== null && targetOwnerId === sandbox.reviewerId;
+  if (!actorIsReviewer && !targetIsReviewer) return;
+  if (sandbox.misconfigured) {
+    throw new LedgerError(
+      'REVIEW_SANDBOX_MISCONFIGURED',
+      'App Review trading sandbox requires a distinct configured counterparty and valid coin cap.',
+      503,
+    );
+  }
+  if (actorIsReviewer && targetOwnerId !== null && targetOwnerId !== sandbox.counterpartyId) {
+    throw new LedgerError(
+      'REVIEW_COUNTERPARTY_REQUIRED',
+      'Review accounts may only trade with the designated review counterparty.',
+      403,
+    );
+  }
+  if (targetIsReviewer && actorId !== sandbox.counterpartyId) {
+    throw new LedgerError(
+      'REVIEW_COUNTERPARTY_REQUIRED',
+      'Only the designated review counterparty may trade with this review listing.',
+      403,
+    );
+  }
+  const numericCoins = Number(coins || 0);
+  if (numericCoins > sandbox.coinCap) {
+    throw new LedgerError(
+      'REVIEW_COIN_CAP_EXCEEDED',
+      `Review trading is capped at ${sandbox.coinCap} coins per transaction.`,
+      403,
+    );
+  }
+}
+
+async function resolvePublicId(market, ledger, accountId) {
+  if (!accountId) return null;
+  if (market && typeof market.getPublicId === 'function') {
+    const pid = await market.getPublicId(accountId);
+    if (pid) return pid;
+  }
+  if (ledger && typeof ledger.getAccountSnapshot === 'function') {
+    try {
+      const snap = await ledger.getAccountSnapshot(accountId);
+      if (snap?.publicId) return snap.publicId;
+    } catch {
+      // Account may not exist in ledger yet.
+    }
+  }
+  return null;
+}
+
+async function filterSandboxPublicItems(items, { sandbox, actorId, market, ledger, ownerField }) {
+  if (!sandbox || !Array.isArray(items) || !items.length) return items;
+  const reviewerPublicId = await resolvePublicId(market, ledger, sandbox.reviewerId);
+  const counterpartyPublicId = sandbox.misconfigured
+    ? null
+    : await resolvePublicId(market, ledger, sandbox.counterpartyId);
+  if (actorId === sandbox.reviewerId) {
+    if (sandbox.misconfigured) return [];
+    const allowed = new Set([reviewerPublicId, counterpartyPublicId].filter(Boolean));
+    return items.filter(item => allowed.has(item?.[ownerField]));
+  }
+  if (actorId === sandbox.counterpartyId) {
+    return items;
+  }
+  if (!reviewerPublicId) return items;
+  return items.filter(item => item?.[ownerField] !== reviewerPublicId);
 }
 
 function jsonReply(body, status = 200) {
@@ -123,7 +211,7 @@ function requireIdempotencyKey(request) {
  * @param {object} deps.ledger - PostgresAuthoritativeLedger or AuthoritativeLedger instance
  * @param {(request: Request, env: object) => Promise<{id: string} | null>} deps.authenticate
  */
-export function createLedgerHandler({ ledger, market = null, authenticate }) {
+export function createLedgerHandler({ ledger, market = null, authenticate, allowNativeOrigin = false }) {
   if (!ledger) throw new TypeError('createLedgerHandler requires a ledger instance.');
   if (typeof authenticate !== 'function') throw new TypeError('createLedgerHandler requires an authenticate function.');
 
@@ -132,19 +220,28 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
       if (env.LEDGER_ENABLED !== 'true') {
         throw new LedgerError('LEDGER_DISABLED', 'Authoritative online ledger is disabled in this environment.', 503);
       }
-      const allowedOrigin = checkOrigin(request, env);
+      const allowedOrigin = allowNativeOrigin ? (env.APP_ORIGIN || new URL(request.url).origin) : checkOrigin(request, env);
+      const sandbox = resolveReviewSandbox(env);
       const url = new URL(request.url);
       const path = url.pathname;
       const method = request.method.toUpperCase();
 
-      // Public read-only open listings projection (LG2: zero auth UUIDs exposed).
+      // Public read-only open listings projection (LG2: zero auth UUIDs exposed; hides OD9 review listings).
       if (method === 'GET' && path === '/api/v1/ledger/listings') {
         const limit = Number(url.searchParams.get('limit') ?? 50);
         const listings =
           typeof ledger.listOpenListings === 'function'
             ? await ledger.listOpenListings({ limit })
             : [...ledger.listings.values()].filter(l => l.status === 'open').slice(0, limit);
-        return jsonReply({ listings: stripInternalIds(listings) }, 200);
+        const stripped = stripInternalIds(listings);
+        const visible = await filterSandboxPublicItems(stripped, {
+          sandbox,
+          actorId: null,
+          market,
+          ledger,
+          ownerField: 'sellerPublicId',
+        });
+        return jsonReply({ listings: visible }, 200);
       }
 
       const user = await authenticate(request, env);
@@ -210,6 +307,9 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
       // All P2P listings & fills execute exclusively through /api/v1/ledger/market/listings (5% burned sink).
 
       if (method === 'POST' && path === '/api/v1/ledger/wallet/challenge') {
+        if (sessionPlatform !== 'web') {
+          throw new LedgerError('STORE_FIREWALL_BLOCKED', 'Wallet linking is available on web only.', 403);
+        }
         const body = await readJsonObject(request);
         const originUrl = new URL(allowedOrigin);
         const res = await ledger.issueWalletLinkChallenge({
@@ -222,6 +322,9 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
       }
 
       if (method === 'POST' && path === '/api/v1/ledger/wallet/link') {
+        if (sessionPlatform !== 'web') {
+          throw new LedgerError('STORE_FIREWALL_BLOCKED', 'Wallet linking is available on web only.', 403);
+        }
         const body = await readJsonObject(request);
         const res = await ledger.confirmWalletLink({
           actorId,
@@ -233,6 +336,9 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
       }
 
       if (method === 'POST' && path === '/api/v1/ledger/seal') {
+        if (sessionPlatform !== 'web') {
+          throw new LedgerError('STORE_FIREWALL_BLOCKED', 'Collectible sealing is available on web only.', 403);
+        }
         const idempotencyKey = requireIdempotencyKey(request);
         const body = await readJsonObject(request);
         const res = await ledger.requestSealToCollectible({
@@ -265,10 +371,24 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
             market.getEconomyAudit(),
           ]);
           const history = Array.isArray(market.tradeHistory) ? market.tradeHistory.slice(-40).reverse() : [];
+          const visibleListings = await filterSandboxPublicItems(stripInternalIds(listings), {
+            sandbox,
+            actorId,
+            market,
+            ledger,
+            ownerField: 'sellerPublicId',
+          });
+          const visibleWants = await filterSandboxPublicItems(stripInternalIds(wants), {
+            sandbox,
+            actorId,
+            market,
+            ledger,
+            ownerField: 'seekerPublicId',
+          });
           return jsonReply(
             {
-              listings: stripInternalIds(listings),
-              wants: stripInternalIds(wants),
+              listings: visibleListings,
+              wants: visibleWants,
               audit,
               history: stripInternalIds(history),
             },
@@ -286,6 +406,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         if (method === 'POST' && path === '/api/v1/ledger/market/listings') {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
+          assertReviewSandboxTrade({ sandbox, actorId, coins: body.priceCoins });
           const note = assertPresetTradeNote(body.note ?? '');
           const res = await market.createListing({
             actorId,
@@ -303,6 +424,12 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         if (method === 'POST' && buyMarketListing) {
           const idempotencyKey = requireIdempotencyKey(request);
           await readJsonObject(request);
+          if (sandbox && typeof market.getTradeTargetMeta === 'function') {
+            const target = await market.getTradeTargetMeta({ listingId: buyMarketListing[1] });
+            if (target) {
+              assertReviewSandboxTrade({ sandbox, actorId, targetOwnerId: target.ownerId, coins: target.coins });
+            }
+          }
           return jsonReply(
             stripInternalIds(
               await market.buyListing({
@@ -328,6 +455,17 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         if (method === 'POST' && path === '/api/v1/ledger/barters') {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
+          if (sandbox && typeof market.getTradeTargetMeta === 'function') {
+            const target = await market.getTradeTargetMeta({ listingId: body.listingId });
+            assertReviewSandboxTrade({
+              sandbox,
+              actorId,
+              targetOwnerId: target?.ownerId ?? null,
+              coins: body.offeredCoins ?? 0,
+            });
+          } else {
+            assertReviewSandboxTrade({ sandbox, actorId, coins: body.offeredCoins ?? 0 });
+          }
           const note = assertPresetTradeNote(body.note ?? '');
           const res = await market.proposeBarterOnListing({
             actorId,
@@ -345,6 +483,12 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         if (method === 'POST' && acceptBarter) {
           const idempotencyKey = requireIdempotencyKey(request);
           await readJsonObject(request);
+          if (sandbox && typeof market.getTradeTargetMeta === 'function') {
+            const target = await market.getTradeTargetMeta({ barterId: acceptBarter[1] });
+            if (target) {
+              assertReviewSandboxTrade({ sandbox, actorId, targetOwnerId: target.counterpartyId, coins: target.coins });
+            }
+          }
           return jsonReply(stripInternalIds(await market.acceptBarter({ actorId, barterId: acceptBarter[1], idempotencyKey })), 200);
         }
 
@@ -364,6 +508,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         if (method === 'POST' && path === '/api/v1/ledger/wants') {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
+          assertReviewSandboxTrade({ sandbox, actorId, coins: body.offerCoins });
           const note = assertPresetTradeNote(body.note ?? '');
           const res = await market.postWantOrder({
             actorId,
@@ -383,6 +528,12 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         if (method === 'POST' && fulfillWant) {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
+          if (sandbox && typeof market.getTradeTargetMeta === 'function') {
+            const target = await market.getTradeTargetMeta({ wantOrderId: fulfillWant[1] });
+            if (target) {
+              assertReviewSandboxTrade({ sandbox, actorId, targetOwnerId: target.ownerId, coins: target.coins });
+            }
+          }
           return jsonReply(
             stripInternalIds(
               await market.fulfillWantOrder({
@@ -406,6 +557,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         if (method === 'POST' && path === '/api/v1/ledger/friend-codes') {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
+          assertReviewSandboxTrade({ sandbox, actorId, coins: 0 });
           const note = assertPresetTradeNote(body.note ?? '');
           const res = await market.createFriendTradeCode({
             actorId,
@@ -423,6 +575,12 @@ export function createLedgerHandler({ ledger, market = null, authenticate }) {
         if (method === 'POST' && redeemCode) {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
+          if (sandbox && typeof market.getTradeTargetMeta === 'function') {
+            const target = await market.getTradeTargetMeta({ friendCode: redeemCode[1] });
+            if (target) {
+              assertReviewSandboxTrade({ sandbox, actorId, targetOwnerId: target.ownerId, coins: 0 });
+            }
+          }
           return jsonReply(
             stripInternalIds(
               await market.redeemFriendTradeCode({

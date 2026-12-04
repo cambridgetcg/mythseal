@@ -2365,18 +2365,84 @@ export class CrossPlatformMarket {
     return results;
   }
 
-  /** Live conservation audit proving zero coin creation/loss and unique ownership of every card copy. */
+  /** Returns the opaque public_id ('ms-trd-...') for an internal accountId, or null. */
+  getPublicId(accountId) {
+    return this.accounts.get(accountId)?.publicId ?? null;
+  }
+
+  /** Resolves owner/counterparty/coin metadata for a trade target (used by OD9 review sandbox guard). */
+  getTradeTargetMeta({ listingId = null, barterId = null, wantOrderId = null, friendCode = null } = {}) {
+    if (listingId) {
+      const listing = this.listings.get(listingId);
+      if (!listing) return null;
+      return { kind: 'listing', ownerId: listing.sellerId, counterpartyId: null, coins: Number(listing.priceCoins || 0) };
+    }
+    if (barterId) {
+      const barter = this.barters.get(barterId);
+      if (!barter) return null;
+      return { kind: 'barter', ownerId: barter.sellerId, counterpartyId: barter.proposerId, coins: Number(barter.offeredCoins || 0) };
+    }
+    if (wantOrderId) {
+      const want = this.wants.get(wantOrderId);
+      if (!want) return null;
+      return { kind: 'want', ownerId: want.seekerId, counterpartyId: null, coins: Number(want.offerCoins || 0) };
+    }
+    if (friendCode) {
+      const codeRec = this.friendCodes.get(friendCode);
+      if (!codeRec) return null;
+      return { kind: 'friend-code', ownerId: codeRec.creatorId, counterpartyId: null, coins: 0 };
+    }
+    return null;
+  }
+
+  /** Live conservation audit proving zero coin creation/loss and full LG6 card custody + escrow conservation. */
   getEconomyAudit() {
     let accountCoinsSum = 0;
     for (const acct of this.accounts.values()) accountCoinsSum += acct.coins;
     const accountedCoins = accountCoinsSum + this.escrowedCoinsTotal + this.burnedCoinsTotal;
     const coinsConserved = accountedCoins === this.mintedCoinsTotal;
 
-    const ownerCounts = new Map();
+    let listedCardAssets = 0;
+    let escrowedCardAssets = 0;
+    let orphanOwnerAssets = 0;
     for (const asset of this.assets.values()) {
-      ownerCounts.set(asset.assetId, (ownerCounts.get(asset.assetId) ?? 0) + 1);
+      if (!this.accounts.has(asset.ownerId)) orphanOwnerAssets += 1;
+      if (asset.custody === 'listed') listedCardAssets += 1;
+      else if (asset.custody === 'escrowed') escrowedCardAssets += 1;
     }
-    const cardsConserved = [...ownerCounts.values()].every(c => c === 1);
+
+    const lockCounts = new Map();
+    let openListingAssets = 0;
+    const openEscrowSet = new Set();
+    for (const listing of this.listings.values()) {
+      if (listing.status !== 'open') continue;
+      openListingAssets += 1;
+      lockCounts.set(listing.assetId, (lockCounts.get(listing.assetId) ?? 0) + 1);
+    }
+    for (const barter of this.barters.values()) {
+      if (barter.status !== 'open') continue;
+      for (const assetId of barter.offeredAssetIds || []) {
+        openEscrowSet.add(assetId);
+        lockCounts.set(assetId, (lockCounts.get(assetId) ?? 0) + 1);
+      }
+    }
+    for (const codeRec of this.friendCodes.values()) {
+      if (codeRec.status !== 'open') continue;
+      for (const assetId of codeRec.offeredAssetIds || []) {
+        openEscrowSet.add(assetId);
+        lockCounts.set(assetId, (lockCounts.get(assetId) ?? 0) + 1);
+      }
+    }
+    let duplicateEscrowAssets = 0;
+    for (const count of lockCounts.values()) {
+      if (count > 1) duplicateEscrowAssets += 1;
+    }
+    const openEscrowAssets = openEscrowSet.size;
+    const cardsConserved =
+      orphanOwnerAssets === 0 &&
+      listedCardAssets === openListingAssets &&
+      escrowedCardAssets === openEscrowAssets &&
+      duplicateEscrowAssets === 0;
     const washCount = this.tradeHistory.filter(t => this._isSymmetricWashTrade(t)).length;
     return {
       mintedCoinsTotal: this.mintedCoinsTotal,
@@ -2385,6 +2451,13 @@ export class CrossPlatformMarket {
       burnedCoinsTotal: this.burnedCoinsTotal,
       coinsConserved,
       totalAssets: this.assets.size,
+      totalCardAssets: this.assets.size,
+      listedCardAssets,
+      openListingAssets,
+      escrowedCardAssets,
+      openEscrowAssets,
+      duplicateEscrowAssets,
+      orphanOwnerAssets,
       cardsConserved,
       completedTrades: this.tradeHistory.length,
       washExcludedTrades: washCount,
