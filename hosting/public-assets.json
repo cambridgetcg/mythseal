@@ -11,7 +11,6 @@
   "cloud-save.mjs",
   "account-client.mjs",
   "account-ui.mjs",
-  "account-transport.mjs",
   "account-offline.mjs",
   "navigation-ui.mjs",
   "mist-gate-ui.mjs",

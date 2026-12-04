@@ -42,7 +42,7 @@ test('Phase 1 §6.1a: wrangler.staging.jsonc defines isolated Worker, domain, fl
   assert.equal(staging.vars.JOURNEY_V3_ENABLED, 'true');
   assert.equal(staging.vars.JOURNEY_V2_ENABLED, 'false');
   assert.equal(staging.vars.NATIVE_ENABLED, 'true');
-  assert.equal(staging.vars.NATIVE_ORIGINS, 'capacitor://localhost');
+  assert.equal(staging.vars.NATIVE_ORIGINS, 'capacitor://localhost,https://localhost');
   assert.equal(staging.vars.NATIVE_SESSION_KID, 'stg-1');
   assert.equal(staging.vars.AUTH_GUARD_PLAN, 'free');
   assert.equal(staging.vars.ALLOW_INSECURE_LOCAL_AUTH, undefined);

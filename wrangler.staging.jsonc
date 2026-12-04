@@ -22,7 +22,7 @@
     "JOURNEY_V3_ENABLED": "true",
     "JOURNEY_V2_ENABLED": "false",
     "NATIVE_ENABLED": "true",
-    "NATIVE_ORIGINS": "capacitor://localhost",
+    "NATIVE_ORIGINS": "capacitor://localhost,https://localhost",
     "NATIVE_SESSION_KID": "stg-1",
     "AUTH_GUARD_PLAN": "free"
   },
