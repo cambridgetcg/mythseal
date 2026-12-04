@@ -251,3 +251,34 @@ test('real repo hosting/_headers derives exact §7.2 native meta CSP and real io
   await assert.rejects(build(root, { target: 'android' }), /forbidden store symbol "viem"/);
   await assert.rejects(build(root, { target: 'native' }), /forbidden store symbol "viem"/);
 });
+
+test('the real ios and android online bundles resolve every reference from index.html through build-config.mjs and account-native-transport.mjs', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'mythseal-online-native-real-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const path of [...PUBLIC_FILES, 'account-native-transport.mjs', 'package.json', 'hosting/_headers']) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), /\.(?:mjs|css|html|json)$|_headers$/.test(path) ? await readFile(new URL(path, repository)) : `asset ${path}`);
+  }
+  for (const target of ['ios', 'android']) {
+    await build(root, { target, apiOrigin: 'https://staging.mythseal.com' });
+    const shipped = new Set(await outputFiles(root));
+    const broken = [];
+    const seen = new Set(), queue = ['index.html'];
+    while (queue.length) {
+      const path = queue.shift();
+      if (seen.has(path)) continue;
+      seen.add(path);
+      if (!/\.(?:mjs|css|html)$/.test(path)) continue;
+      for (const reference of localReferences(path, await readFile(join(root, 'dist', path), 'utf8'))) {
+        if (!shipped.has(reference)) broken.push(`${target}: ${path} → ${reference}`);
+        else queue.push(reference);
+      }
+    }
+    assert.deepEqual(broken, [], `${target}: every local reference reachable from dist/index.html resolves inside dist/`);
+    for (const module of ['build-config.mjs', 'account-native-transport.mjs', 'app.mjs', 'account-client.mjs', 'account-ui.mjs']) {
+      assert.ok(seen.has(module), `${target}: ${module} is reached`);
+    }
+    const builtApp = await readFile(join(root, 'dist/app.mjs'), 'utf8');
+    assert.match(builtApp, /__MYTHSEAL_NATIVE_ACCOUNT__/, `${target}: dist/app.mjs wires native transport bridge`);
+  }
+});

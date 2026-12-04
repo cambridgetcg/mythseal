@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "mythseal-mailer",
+  "main": "server/mailer-worker.mjs",
+  "account_id": "cf4198e651bf3009877d49f688c9d88e",
+  "compatibility_date": "2026-06-16",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "MAIL_ENV": "production",
+    "MAIL_FROM": "Mythseal <noreply@mythseal.com>"
+  }
+}

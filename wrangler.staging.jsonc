@@ -20,8 +20,23 @@
     "SUPABASE_URL": "https://staging-unconfigured.supabase.co",
     "OTP_ENABLED": "true",
     "JOURNEY_V3_ENABLED": "true",
-    "JOURNEY_V2_ENABLED": "false"
+    "JOURNEY_V2_ENABLED": "false",
+    "NATIVE_ENABLED": "true",
+    "NATIVE_ORIGINS": "capacitor://localhost,https://localhost",
+    "NATIVE_SESSION_KID": "stg-1",
+    "AUTH_GUARD_PLAN": "free"
   },
+  "durable_objects": {
+    "bindings": [
+      { "name": "AUTH_GUARD", "class_name": "AuthGuard" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["AuthGuard"] }
+  ],
+  "services": [
+    { "binding": "MAILER", "service": "mythseal-mailer-staging" }
+  ],
   "ratelimits": [
     { "name": "AUTH_OTP_IP", "namespace_id": "26092111", "simple": { "limit": 5, "period": 60 } },
     { "name": "BACKUP_RATE_LIMIT", "namespace_id": "26092112", "simple": { "limit": 10, "period": 60 } },
