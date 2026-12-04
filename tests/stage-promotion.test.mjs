@@ -89,6 +89,9 @@ test('stage runtime ships strict-CSP PixiJS unsafe-eval polyfill and disables Bl
   const arena = read('stage/arena-stage.mjs');
   assert.match(arena, /import '\.\/vendor\/pixi-unsafe-eval\.mjs';/, 'arena-stage.mjs installs unsafe-eval polyfill before boot');
   assert.match(arena, /preferWorkers\s*=\s*false/, 'arena-stage.mjs disables PixiJS Blob WebWorkers under strict CSP');
+
+  const cardEntity = read('stage/card-entity.mjs');
+  assert.match(cardEntity, /resolveRootAssetUrl\(src\)/, 'card-entity.mjs resolves catalogue art URLs via import.meta.url for extensionless /stage Cloudflare routes');
 });
 
 test('stage.html closure resolves inside Web, Native (Android/Steam), and iOS builds with §7.2 CSP injected on iOS', async (t) => {
