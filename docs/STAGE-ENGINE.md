@@ -8,7 +8,8 @@ It reads and writes Mythseal's canonical v5 local profile (`profile-store.mjs` +
 ## Sibling-Route & Payload-Budget Invariant
 - `stage.html` and `stage/*` are allowlisted in `hosting/public-assets.json` so Web (`npm run build`), Android/Steam (`npm run build:native`), and iOS (`npm run build:ios` / `npm run build:ios:staging`) all ship `/stage.html` automatically.
 - `index.html` never imports `stage/*`, so `tools/payload-budget.mjs` (`staticClosure(root, 'index.html')`) incurs **0 B** additional gzip payload on the classic Sanctuary first screen.
-- The Sanctuary return sigil (`#stage-sanctuary-link`) uses relative `href="index.html"` so returning to Sanctuary works identically on Web (`https://mythseal.com`), iOS WKWebView (`capacitor://localhost`), Android WebView (`https://localhost`), and Electron (`file://`).
+- The Sanctuary return sigil (`#stage-sanctuary-link`) uses relative `href="index.html"` and Sanctuary's lobby doorway (`#sanctuary-stage-link` in `navigation-ui.mjs`) uses relative `href="stage.html?mode=map"` so round-trip navigation works identically on Web (`https://mythseal.com`), iOS WKWebView (`capacitor://localhost`), Android WebView (`https://localhost`), and Electron (`mythseal://app`) with `0 B` of `stage/*` in `index.html`'s static closure.
+- `stage/stage-bridge.mjs` unifies Playmat/Sleeve cosmetics (`cultural-materials.mjs`), canonical v5 prints & `NODES` clears, Capacitor durable mirror (`mirroredStorage`) + IndexedDB cross-tab fence (`PROFILE_LOCK`), shared `'mythseal-account-session'` Web Lock (§7.1), and `pagehide` / `webglcontextlost` teardown. Verified end-to-end under exact production strict CSP via `npm run test:stage` (`tools/stage-smoke.mjs`).
 
 ## Strict CSP Compliance (Zero `'unsafe-eval'`, Zero `blob:` Workers)
 Both Web (`hosting/_headers`) and iOS (`tools/build.mjs --target ios` generated §7.2 `<meta http-equiv="Content-Security-Policy">`) enforce:

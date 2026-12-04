@@ -25,6 +25,7 @@ const REQUIRED_STAGE_ASSETS = [
   'stage/card-entity.mjs',
   'stage/pack-scene.mjs',
   'stage/map-scene.mjs',
+  'stage/stage-bridge.mjs',
   'stage/arena-stage.mjs',
   'stage/art/chronicler-lantern.webp',
   'stage/art/chronicler-piying.webp',

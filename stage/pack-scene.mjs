@@ -135,6 +135,7 @@ export class PackOpeningScene {
         PIXI.Assets.load(FIGURINE_URLS.piying),
         PIXI.Assets.load(FIGURINE_URLS.crane),
       ]);
+      if (this.stage?._destroyed || this.root?.destroyed || this.packCapSprite?.destroyed) return;
       this.figurineTexCache.set('lantern', lanternTex);
       this.figurineTexCache.set('piying', piyingTex);
       this.figurineTexCache.set('crane', craneTex);
@@ -841,7 +842,7 @@ export class PackOpeningScene {
     // Preload all 3 real card print textures
     const prints = pack.cards.map((c) => getPrintForCard(c.cardId, c.printId));
     await preloadPrintTextures(prints);
-    if (seq !== this.seq || !this.active) return;
+    if (this.stage?._destroyed || seq !== this.seq || !this.active) return;
 
     // Spawn 3 face-down sleeved physical cards bursting out of the torn pouch!
     this.packCards = [];
