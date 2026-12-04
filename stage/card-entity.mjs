@@ -251,15 +251,21 @@ function getGlowTexture() {
 const atlasCache = new Map();
 const cardDepthCache = new Map();
 
+function resolveRootAssetUrl(src) {
+  if (!src || /^(?:[a-z][a-z0-9+.-]*:|\/\/|\/)/i.test(src)) return src;
+  return new URL(`../${src.replace(/^\.\//, '')}`, import.meta.url).href;
+}
+
 export async function preloadPrintTextures(printList) {
   const uniqueSrcs = [...new Set(printList.map(p => p.art.src))];
   await Promise.all(uniqueSrcs.map(async src => {
     const tasks = [];
     if (!atlasCache.has(src)) {
+      const resolvedSrc = resolveRootAssetUrl(src);
       tasks.push(
-        PIXI.Assets.load(src)
+        PIXI.Assets.load(resolvedSrc)
           .then((tex) => atlasCache.set(src, tex))
-          .catch((err) => console.warn('Stage texture load warning:', src, err)),
+          .catch((err) => console.warn('Stage texture load warning:', resolvedSrc, err)),
       );
     }
     const depthUrl = getCardDepthUrl(src);
