@@ -21,6 +21,8 @@
     "OTP_ENABLED": "true",
     "JOURNEY_V3_ENABLED": "true",
     "JOURNEY_V2_ENABLED": "false",
+    "ACCOUNT_CONTROLS_ENABLED": "true",
+    "SESSION_REGISTRY_ENABLED": "true",
     "NATIVE_ENABLED": "true",
     "NATIVE_ORIGINS": "capacitor://localhost,https://localhost",
     "NATIVE_SESSION_KID": "stg-1",

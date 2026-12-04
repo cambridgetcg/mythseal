@@ -25,6 +25,20 @@ export const ALLOWED_APEX_SECRETS = Object.freeze([
   'REVIEW_CODE_HMAC',
   'REVIEW_PASSWORD',
 ]);
+
+/** Computes the secret bindings required before deploying a Worker config (§6.5). */
+export function requiredSecretsForConfig(settings) {
+  const required = ['SUPABASE_PUBLISHABLE_KEY'];
+  const hasAuthGuard = Array.isArray(settings?.durable_objects?.bindings)
+    && settings.durable_objects.bindings.some(binding => binding?.name === 'AUTH_GUARD');
+  if (hasAuthGuard) {
+    required.push('EMAIL_HMAC_KEY', 'STEPUP_KEY', 'RPC_PROOF_KEY');
+  }
+  if (settings?.vars?.NATIVE_ENABLED === 'true') {
+    required.push('NATIVE_SESSION_KEYS');
+  }
+  return required;
+}
 export const PRODUCTION_TARGETS = Object.freeze([
   { config: 'wrangler.jsonc', name: 'mythseal', keepVars: true },
   { config: 'wrangler.www.jsonc', name: 'mythseal-www', keepVars: false },
@@ -76,10 +90,12 @@ export async function runDeploy({
   const primaryConfig = targets[0].config;
   root = resolve(root);
 
+  let primarySettings = null;
   for (const { config, name } of targets) {
     let settings;
     try { settings = JSON.parse(await readFile(join(root, config), 'utf8')); }
     catch { stop(`Cannot read ${config} as JSON; review the deployment configuration.`); }
+    if (!primarySettings) primarySettings = settings;
     if (staging && PRODUCTION_NAMES.has(settings.name)) {
       stop(`Staging deploy refuses production Worker name ${settings.name} in ${config}; no deployment attempted.`);
     }
@@ -88,6 +104,11 @@ export async function runDeploy({
     }
     if (settings.name !== name || settings.account_id !== ACCOUNT_ID) {
       stop(`Unexpected Worker/account in ${config}; no deployment attempted.`);
+    }
+    if (settings.vars?.NATIVE_ENABLED === 'true') {
+      if (!String(settings.vars?.NATIVE_SESSION_KID ?? '').trim() || !String(settings.vars?.NATIVE_ORIGINS ?? '').trim()) {
+        stop(`Config ${config} enables NATIVE_ENABLED without NATIVE_SESSION_KID and NATIVE_ORIGINS; no deployment attempted.`);
+      }
     }
     if (staging) {
       if (settings.vars?.ALLOW_INSECURE_LOCAL_AUTH === 'true') {
@@ -151,14 +172,22 @@ export async function runDeploy({
     const secrets = parse(wrangler(['secret', 'list', '--config', primaryConfig, '--format', 'json'],
       'Cannot verify existing account binding metadata; no deployment attempted.'),
     'Account binding metadata was invalid; no deployment attempted.');
-    if (!Array.isArray(secrets) || !secrets.some(secret => secret?.name === 'SUPABASE_PUBLISHABLE_KEY' && secret.type === 'secret_text')) {
-      stop(`SUPABASE_PUBLISHABLE_KEY is missing from the existing ${staging ? 'staging' : 'apex'} Worker; use secure owner setup before deploying.`);
+    const requiredSecrets = requiredSecretsForConfig(primarySettings);
+    const presentTextSecrets = new Set(
+      Array.isArray(secrets)
+        ? secrets.filter(secret => secret?.type === 'secret_text').map(secret => secret.name)
+        : [],
+    );
+    const missingRequired = requiredSecrets.filter(name => !presentTextSecrets.has(name));
+    if (!Array.isArray(secrets) || missingRequired.length > 0) {
+      const verb = missingRequired.length === 1 ? 'is' : 'are';
+      stop(`${missingRequired.join(', ')} ${verb} missing from the existing ${staging ? 'staging' : 'apex'} Worker; use secure owner setup before deploying.`);
     }
     const disallowed = secrets.filter(secret => !ALLOWED_APEX_SECRETS.includes(secret?.name));
     if (disallowed.length > 0) {
       stop(`Unexpected privileged secret binding found on the ${staging ? 'staging' : 'apex'} Worker; remove non-allowlisted secrets before deploying.`);
     }
-    log(`Verified Mythseal account access and existing ${staging ? 'staging' : 'publishable-key'} binding metadata.`);
+    log(`Verified Mythseal account access and existing ${staging ? 'staging' : 'publishable-key'} binding metadata (${requiredSecrets.length} required secrets present).`);
   }
 
   let release;

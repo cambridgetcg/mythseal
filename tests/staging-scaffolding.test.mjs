@@ -3,7 +3,16 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { runDeploy, STAGING_TARGETS, PRODUCTION_TARGETS, stampStagingNoIndexHeaders } from '../tools/deploy.mjs';
+import { createAccountHandler } from '../server/account-api.mjs';
+import { base64UrlEncode } from '../server/auth-proofs.mjs';
+import {
+  runDeploy,
+  requiredSecretsForConfig,
+  STAGING_TARGETS,
+  PRODUCTION_TARGETS,
+  stampStagingNoIndexHeaders,
+} from '../tools/deploy.mjs';
+import { runFullStagingSmoke, runPublicStagingSmoke } from '../tools/staging-smoke.mjs';
 import { readProductionConfig } from '../tools/supabase-guard.mjs';
 
 const ROOT = new URL('../', import.meta.url);
@@ -41,6 +50,8 @@ test('Phase 1 §6.1a: wrangler.staging.jsonc defines isolated Worker, domain, fl
   assert.equal(staging.vars.OTP_ENABLED, 'true');
   assert.equal(staging.vars.JOURNEY_V3_ENABLED, 'true');
   assert.equal(staging.vars.JOURNEY_V2_ENABLED, 'false');
+  assert.equal(staging.vars.ACCOUNT_CONTROLS_ENABLED, 'true');
+  assert.equal(staging.vars.SESSION_REGISTRY_ENABLED, 'true');
   assert.equal(staging.vars.NATIVE_ENABLED, 'true');
   assert.equal(staging.vars.NATIVE_ORIGINS, 'capacitor://localhost,https://localhost');
   assert.equal(staging.vars.NATIVE_SESSION_KID, 'stg-1');
@@ -131,8 +142,37 @@ test('Phase 1 §6.1a: deploy:staging refuses production names, production ref, p
   const placeholderDir = await stagingFixture(t);
   await assert.rejects(runDeploy({ ...baseOpts, root: placeholderDir, args: ['--staging'] }), /placeholder SUPABASE_URL/);
 
-  // Real staging deploy with valid non-prod ref deploys ONLY wrangler.staging.jsonc.
+  // §6.5 secret preflight: refuses missing NATIVE_SESSION_KID/NATIVE_ORIGINS when NATIVE_ENABLED=true.
+  const badNativeVarsDir = await stagingFixture(t, { vars: { NATIVE_SESSION_KID: '' } });
+  await assert.rejects(runDeploy({ ...baseOpts, root: badNativeVarsDir, args: ['--staging', '--dry-run'] }), /NATIVE_SESSION_KID/);
+
+  // §6.5 secret preflight: real staging deploy refuses when required AUTH_GUARD / NATIVE secrets are absent.
   const realDir = await stagingFixture(t, { vars: { SUPABASE_URL: 'https://staging0000000000001.supabase.co' } });
+  await assert.rejects(
+    runDeploy({
+      ...baseOpts,
+      root: realDir,
+      args: ['--staging'],
+      execute(command, args) {
+        const cli = command === 'git' ? args : args.slice(1);
+        if (command === 'git') return cli[0] === 'status' ? '' : 'd'.repeat(40);
+        if (cli[0] === '--version') return '4.136.1';
+        if (cli[0] === 'whoami') return JSON.stringify({ loggedIn: true, accounts: [{ id: ACCOUNT_ID }] });
+        if (cli[0] === 'secret') return JSON.stringify([{ name: 'SUPABASE_PUBLISHABLE_KEY', type: 'secret_text' }]);
+        return '';
+      },
+    }),
+    /EMAIL_HMAC_KEY, STEPUP_KEY, RPC_PROOF_KEY, NATIVE_SESSION_KEYS are missing/,
+  );
+
+  // Real staging deploy with valid non-prod ref and all 5 §6.5 staging secrets deploys ONLY wrangler.staging.jsonc.
+  const allStagingSecrets = [
+    'SUPABASE_PUBLISHABLE_KEY',
+    'EMAIL_HMAC_KEY',
+    'STEPUP_KEY',
+    'RPC_PROOF_KEY',
+    'NATIVE_SESSION_KEYS',
+  ].map(name => ({ name, type: 'secret_text' }));
   const writes = [];
   await runDeploy({
     ...baseOpts,
@@ -143,7 +183,7 @@ test('Phase 1 §6.1a: deploy:staging refuses production names, production ref, p
       if (command === 'git') return cli[0] === 'status' ? '' : 'd'.repeat(40);
       if (cli[0] === '--version') return '4.136.1';
       if (cli[0] === 'whoami') return JSON.stringify({ loggedIn: true, accounts: [{ id: ACCOUNT_ID }] });
-      if (cli[0] === 'secret') return JSON.stringify([{ name: 'SUPABASE_PUBLISHABLE_KEY', type: 'secret_text' }]);
+      if (cli[0] === 'secret') return JSON.stringify(allStagingSecrets);
       if (cli[0] === 'deploy' && !cli.includes('--dry-run')) writes.push(cli[cli.indexOf('--config') + 1]);
       return '';
     },
@@ -151,6 +191,17 @@ test('Phase 1 §6.1a: deploy:staging refuses production names, production ref, p
   assert.deepEqual(writes, ['wrangler.staging.jsonc']);
   assert.deepEqual(STAGING_TARGETS.map(x => x.name), ['mythseal-staging']);
   assert.deepEqual(PRODUCTION_TARGETS.map(x => x.name), ['mythseal', 'mythseal-www']);
+
+  const prodConfig = JSON.parse(await readFile(new URL('wrangler.jsonc', ROOT), 'utf8'));
+  const stgConfig = JSON.parse(await readFile(new URL('wrangler.staging.jsonc', ROOT), 'utf8'));
+  assert.deepEqual(requiredSecretsForConfig(prodConfig), ['SUPABASE_PUBLISHABLE_KEY']);
+  assert.deepEqual(requiredSecretsForConfig(stgConfig), [
+    'SUPABASE_PUBLISHABLE_KEY',
+    'EMAIL_HMAC_KEY',
+    'STEPUP_KEY',
+    'RPC_PROOF_KEY',
+    'NATIVE_SESSION_KEYS',
+  ]);
 });
 
 test('Phase 1 §6.1a: supabase/staging/before-user-created.sql lives outside migrations and restricts execute to supabase_auth_admin', async () => {
@@ -165,4 +216,235 @@ test('Phase 1 §6.1a: supabase/staging/before-user-created.sql lives outside mig
 
   const pkg = JSON.parse(await readFile(new URL('package.json', ROOT), 'utf8'));
   assert.equal(pkg.scripts['deploy:staging'], 'node tools/deploy.mjs --staging');
+
+  const runbook = await readFile(new URL('docs/STAGING-RUNBOOK.md', ROOT), 'utf8');
+  assert.match(runbook, /supabase-safe\.mjs db push/);
+  assert.match(runbook, /mythseal-mailer-staging/);
+  assert.match(runbook, /wrangler logout && npx supabase logout/);
+  assert.match(runbook, /staging-smoke\.mjs/);
+});
+
+function makeSmokeJwt(sub, expSeconds = Math.floor(Date.now() / 1000) + 3600) {
+  const h = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const p = base64UrlEncode(JSON.stringify({ sub, sid: 'sid-smoke-1', exp: expSeconds }));
+  return `${h}.${p}.sig`;
+}
+
+test('Phases 1–6 staging-smoke.mjs: refuses production ref/origin and passes public + full lifecycle in-process', async () => {
+  const prod = readProductionConfig();
+  let networkTouches = 0;
+  const failFetch = async () => {
+    networkTouches += 1;
+    throw new Error('Must not issue network calls when refusing production target');
+  };
+
+  const refusedProdOrigin = await runPublicStagingSmoke({ origin: prod.appOrigin, fetchImpl: failFetch });
+  assert.equal(refusedProdOrigin.passed, false);
+  assert.equal(refusedProdOrigin.failure.check, 'production_origin_forbidden');
+  assert.equal(networkTouches, 0);
+
+  const refusedProdRef = await runFullStagingSmoke({
+    origin: 'https://staging.mythseal.com',
+    projectRef: prod.ref,
+    managementToken: 'sbp_01234567890123456789012345678901',
+    fetchImpl: failFetch,
+  });
+  assert.equal(refusedProdRef.passed, false);
+  assert.equal(refusedProdRef.failure.check, 'production_ref_forbidden');
+  assert.equal(networkTouches, 0);
+
+  // Build an in-process staging Worker + mock Supabase backing store matching wrangler.staging.jsonc.
+  const stagingRef = 'stg00000000000000001';
+  const stagingOrigin = 'https://staging.mythseal.com';
+  const nativeKeys = JSON.stringify({ 'stg-1': '11'.repeat(32) });
+  const userId = '11111111-2222-4333-8444-555555555555';
+  const accessToken = makeSmokeJwt(userId);
+  const refreshToken = 'rt-smoke-1';
+  const state = {
+    v3Backup: null,
+    v3Revision: 0,
+    shelf: new Map(),
+    shelfSeq: 1,
+    users: new Map(),
+  };
+
+  const mockSupabaseClient = () => ({
+    auth: {
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+      setSession: async ({ access_token, refresh_token }) => ({
+        data: { session: { access_token, refresh_token } },
+        error: null,
+      }),
+      getUser: async () => ({
+        data: {
+          user: {
+            id: userId,
+            email: state.users.get(userId)?.email || 'smoke@example.invalid',
+            created_at: '2026-01-01T00:00:00Z',
+            last_sign_in_at: '2026-12-04T12:00:00Z',
+          },
+        },
+        error: null,
+      }),
+      signInWithOtp: async () => ({ data: null, error: { status: 403, message: 'Sign-ups on staging are restricted.' } }),
+      signInWithPassword: async ({ email }) => {
+        const entry = [...state.users.values()].find(u => u.email === email);
+        if (!entry) return { data: null, error: { status: 400, message: 'invalid' } };
+        return {
+          data: {
+            user: { id: entry.id, email: entry.email },
+            session: { access_token: accessToken, refresh_token: refreshToken },
+          },
+          error: null,
+        };
+      },
+      admin: {
+        createUser: async ({ email }) => {
+          state.users.set(userId, { id: userId, email });
+          return { data: { user: { id: userId, email } }, error: null };
+        },
+        deleteUser: async id => {
+          state.users.delete(id);
+          state.v3Backup = null;
+          return { data: {}, error: null };
+        },
+      },
+    },
+    rpc: async (name, params = {}) => {
+      if (name === 'mythseal_health') return { data: { ok: true }, error: null };
+      if (name === 'mythseal_deletion_status') return { data: { completed: false, receipt: null }, error: null };
+      if (name === 'mythseal_backup_v3_replace' || name === 'mythseal_backup_v3_write') {
+        if (params.p_expected_revision !== state.v3Revision) {
+          return { data: null, error: { code: 'PT409', message: 'conflict' } };
+        }
+        state.v3Revision += 1;
+        state.v3Backup = {
+          revision: state.v3Revision,
+          updatedAt: '2026-12-04T12:00:00.000Z',
+          snapshot: params.p_snapshot,
+        };
+        return { data: state.v3Backup, error: null };
+      }
+      if (name === 'mythseal_backup_read') {
+        return { data: null, error: null };
+      }
+      if (name === 'mythseal_backup_v3_read') {
+        return { data: state.v3Backup, error: null };
+      }
+      if (name === 'mythseal_backup_formats') {
+        return { data: state.v3Backup ? [3] : [], error: null };
+      }
+      if (name === 'mythseal_shelf_put') {
+        const id = state.shelfSeq++;
+        const item = {
+          id,
+          format: params.p_format,
+          bytes: JSON.stringify(params.p_snapshot).length,
+          reason: params.p_reason,
+          writerCode: 'web-smoke',
+          shelvedAt: '2026-12-04T12:00:00.000Z',
+          expiresAt: '2027-01-03T12:00:00.000Z',
+          snapshot: params.p_snapshot,
+        };
+        state.shelf.set(id, item);
+        return { data: { id, expiresAt: item.expiresAt }, error: null };
+      }
+      if (name === 'mythseal_shelf_list') {
+        const items = [...state.shelf.values()].map(({ snapshot: _s, ...meta }) => meta);
+        return { data: { items, used: items.length, max: 3 }, error: null };
+      }
+      if (name === 'mythseal_shelf_delete') {
+        state.shelf.delete(params.p_id);
+        return { data: { deleted: true }, error: null };
+      }
+      if (name === 'mythseal_session_list') {
+        return {
+          data: { sessions: [{ sessionId: 'sid-smoke-1', platform: 'web', deviceCode: 'web-smoke', current: true }] },
+          error: null,
+        };
+      }
+      return { data: null, error: { code: '42883', message: `Unhandled RPC ${name}` } };
+    },
+  });
+
+  const workerHandler = createAccountHandler({ createClient: mockSupabaseClient });
+  const passLimiter = { limit: async () => ({ success: true }) };
+  const workerEnv = {
+    APP_ORIGIN: stagingOrigin,
+    SUPABASE_URL: `https://${stagingRef}.supabase.co`,
+    SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_staging_test',
+    OTP_ENABLED: 'true',
+    JOURNEY_V3_ENABLED: 'true',
+    JOURNEY_V2_ENABLED: 'false',
+    ACCOUNT_CONTROLS_ENABLED: 'true',
+    SESSION_REGISTRY_ENABLED: 'true',
+    NATIVE_ENABLED: 'true',
+    NATIVE_ORIGINS: 'capacitor://localhost,https://localhost',
+    NATIVE_SESSION_KID: 'stg-1',
+    NATIVE_SESSION_KEYS: nativeKeys,
+    AUTH_OTP_IP: passLimiter,
+    AUTH_VERIFY_IP: passLimiter,
+    BACKUP_RATE_LIMIT: passLimiter,
+    ACCOUNT_SENSITIVE: passLimiter,
+    PUBLIC_IP: passLimiter,
+  };
+
+  const inProcessFetch = async input => {
+    const req = input instanceof Request ? input : new Request(input);
+    const url = new URL(req.url);
+    if (url.hostname === 'api.supabase.com') {
+      if (url.pathname.endsWith('/api-keys')) {
+        return new Response(JSON.stringify([
+          { type: 'publishable', api_key: 'sb_publishable_staging_test' },
+          { name: 'service_role', api_key: 'sb_secret_staging_test' },
+        ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/database/query')) {
+        return new Response(JSON.stringify([{
+          users_remaining: state.users.size,
+          v1_remaining: 0,
+          v3_remaining: state.v3Backup ? 1 : 0,
+        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+    }
+    if (url.pathname === '/release.json') {
+      return new Response(JSON.stringify({ clientVersion: '0.6.1' }), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Robots-Tag': 'noindex',
+        },
+      });
+    }
+    const headers = new Headers(req.headers);
+    if (!headers.has('cf-connecting-ip')) headers.set('cf-connecting-ip', '192.0.2.9');
+    const cloned = new Request(req, { headers });
+    return workerHandler(cloned, workerEnv);
+  };
+
+  const full = await runFullStagingSmoke({
+    origin: stagingOrigin,
+    projectRef: stagingRef,
+    managementToken: 'sbp_01234567890123456789012345678901',
+    nativeSessionKeys: nativeKeys,
+    nativeSessionKid: 'stg-1',
+    fetchImpl: inProcessFetch,
+    createSupabaseClient: mockSupabaseClient,
+  });
+
+  assert.equal(full.passed, true, `Expected full staging smoke to pass, got: ${JSON.stringify(full)}`);
+  assert.equal(full.checks.release_json_and_noindex, true);
+  assert.equal(full.checks.health_endpoint, true);
+  assert.equal(full.checks.native_preflight_ios, true);
+  assert.equal(full.checks.native_preflight_android, true);
+  assert.equal(full.checks.native_preflight_evil_rejected, true);
+  assert.equal(full.checks.native_text_plain_csrf_rejected, true);
+  assert.equal(full.checks.native_unauth_error_cors, true);
+  assert.equal(full.checks.staging_allowlist_hook_blocks_unlisted, true);
+  assert.equal(full.checks.web_v3_round_trip_and_conflict, true);
+  assert.equal(full.checks.web_shelf_lifecycle, true);
+  assert.equal(full.checks.web_sessions_and_export, true);
+  assert.equal(full.checks.native_envelope_and_i1_isolation, true);
+  assert.equal(full.cleanup.verified, true);
+  assert.equal(full.cleanup.syntheticUsersDeleted, 1);
 });
