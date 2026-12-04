@@ -59,7 +59,14 @@ export function createOfflineAccount() {
   };
 }
 
-// The names app.mjs imports from account-client.mjs and account-ui.mjs, for the store build.
+// The names app.mjs imports from account-client.mjs, account-ui.mjs, and account-transport.mjs, for the store build.
 export const createAccountController = () => createOfflineAccount();
 export const accountMarkup = () => '';
 export const accountButtonMarkup = () => '';
+export const ACCOUNTS_CONFIG = Object.freeze({
+  target: 'native',
+  accounts: 'off',
+  apiOrigin: null,
+  clientVersion: null,
+});
+export const createAccountTransport = () => null;

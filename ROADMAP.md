@@ -793,3 +793,9 @@ Rules and edge cases are recorded in [DESIGN.md](docs/DESIGN.md#同名傳承--lo
 - [x] Numbered character codex with monochrome missing entries, chapter completion and all/collected/missing filters. Missing art stays monochrome when inspected.
 - [x] Responsive layouts, keyboard focus/scroll restoration and derived ownership refresh, without save or economy changes.
 - [ ] Public release remains behind the existing hosted rollout gates; these changes are local only.
+
+### `v0.7.0` Platform Auth Cutover & Sanctuary ↔ `/stage.html` Unification · 2026-12-04
+
+- [x] Platform auth design of record ([PLATFORM-AUTH-DESIGN-2026-12.md](docs/PLATFORM-AUTH-DESIGN-2026-12.md)) landed on `main` alongside Phases 0–6 & T code (PRs #65–#74 + Phase 6 iOS transport cutover, staging `AuthGuard` DO + route-less `mythseal-mailer` scaffold, and `privacy.html` UK complaints/ICO disclosures).
+- [ ] Owner staging & release cutover: provision staging Supabase + `ERASURE_LIST` KV + `mythseal-mailer-staging`, run G0–G6 physical-iPhone gates, bump `0.7.0` with `orchard` manifest + `PrivacyInfo.xcprivacy` update, and complete LG9/LG10 before enabling live Trading Post ([V070-STORE-COMPLIANCE-CHECKLIST.md](docs/V070-STORE-COMPLIANCE-CHECKLIST.md)).
+- [ ] **Queued Next Track — Sanctuary (`index.html`) ↔ Stage (`/stage.html`) Unification ([STAGE-V1-PLAN.md](docs/STAGE-V1-PLAN.md) Phase 1.5):** add a `0 B`-closure Cultural Artifact doorway from Sanctuary into `/stage.html` for iOS/Android/Steam/Web, unify Playmat/Sleeve cosmetics and canonical v5/command-ledger progression (retiring parallel `shanhai.stage.*` keys), wire shared `account-client.mjs` session-lock awareness across both pages (§7.1), and add a Playwright strict-CSP `tools/stage-smoke.mjs` suite.

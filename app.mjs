@@ -22,6 +22,7 @@ import { createRoundPresentation, paintRoundResources, permittedAnnouncement, cr
 import { createAccountController as createAccountClient } from './account-client.mjs';
 import { createOfflineAccount } from './account-offline.mjs';
 import { accountMarkup, accountButtonMarkup } from './account-ui.mjs';
+import { ACCOUNTS_CONFIG, createAccountTransport } from './account-transport.mjs';
 import { restoreSnapshot, fingerprintProfile } from './cloud-save.mjs';
 import { isNativeShell } from './platform.mjs';
 import { createProfileStore, BATTLE_KEY, RECOVERY_KEY, PROFILE_LOCK } from './profile-store.mjs';
@@ -218,14 +219,27 @@ let inheritanceView=null;
 // Navigation drafts never create, settle or replace a persisted encounter.
 let preparation=null, preparationReturn=null, accountReturn='home', modalKind=null, modalOrigin=null;
 const screenScroll=new Map();
-// Store builds (Capacitor) are offline guest builds: the account client's same-origin /api
-// calls cannot reach mythseal.com from the app, so it is never started or shown there. The
-// choke point is the controller itself: in a native shell it is account-offline.mjs's inert
-// one, so every path to the account (navigate, the lobby strips' 雲端旅程 and 旅程閣, a session
-// broadcast, an account action) reaches nothing, wherever it is called from.
+// Account mode is decided at build time (PLATFORM-AUTH-DESIGN-2026-12.md §7.1):
+// - --target web: cookie account client on browsers (fails closed offline if loaded in a native WebView)
+// - --target native: account files stripped, ACCOUNTS_CONFIG.accounts === 'off' (offline guest build)
+// - --target ios: ACCOUNTS_CONFIG.accounts === 'native', wired to account-native-transport.mjs + Keychain.
 const DESKTOP_SHELL = nativeShellKind() === 'desktop';
 const NATIVE_SHELL = isNativeShell();
-const createAccountController = options => NATIVE_SHELL ? createOfflineAccount() : createAccountClient(options);
+const ACCOUNTS_OFF = ACCOUNTS_CONFIG.accounts === 'off' || (ACCOUNTS_CONFIG.accounts === 'cookie' && NATIVE_SHELL);
+const ACCOUNT_TRANSPORT = !ACCOUNTS_OFF && ACCOUNTS_CONFIG.accounts === 'native'
+  ? createAccountTransport({ deviceCode: /ipad/i.test(navigator.userAgent || '') ? 'ipad' : 'iphone' })
+  : null;
+const createAccountController = options => ACCOUNTS_OFF
+  ? createOfflineAccount()
+  : createAccountClient({
+    ...options,
+    ...(ACCOUNT_TRANSPORT ? {
+      fetchImpl: ACCOUNT_TRANSPORT.fetch,
+      withSessionLock: ACCOUNT_TRANSPORT.withSessionLock,
+      platform: ACCOUNT_TRANSPORT.platform,
+      clientVersion: ACCOUNTS_CONFIG.clientVersion,
+    } : {}),
+  });
 const account = createAccountController({
   getLocalProfile: loadProfile,
   restoreLocalProfile: restoreCloudJourney,
@@ -385,10 +399,10 @@ function lobbySaveNotice() {
   if(profile.wx01.receipt||profile.expansion.fireMountain.run)return '';
   // The lobby makes no account request: it knows only what 旅程閣 looked up in this page.
   const known=account.getState();
-  // A store build has no cloud: its strips offer the file and nothing that leads to 旅程閣.
-  if(saves.showRestoreOffer(profile))return saveNoticeMarkup('restore-offer',{cloud:!NATIVE_SHELL&&(Boolean(known.account)||!known.initialized||known.emailEnabled)});
+  // Offline store builds have no cloud: their strips offer file backup and never lead to 旅程閣.
+  if(saves.showRestoreOffer(profile))return saveNoticeMarkup('restore-offer',{cloud:!ACCOUNTS_OFF&&(Boolean(known.account)||!known.initialized||known.emailEnabled)});
   saveNotice??=saves.takePrompt({guest:!known.account});
-  return saveNoticeMarkup(saveNotice,{wins:profile.stats.won,cloud:!NATIVE_SHELL});
+  return saveNoticeMarkup(saveNotice,{wins:profile.stats.won,cloud:!ACCOUNTS_OFF});
 }
 // A cloud backup the account API confirmed saved: the last backup, and the prompt's end.
 function backupMade() {
@@ -490,7 +504,7 @@ async function reviewImport(file,generation=importGeneration) {
   // Nothing is written until the confirmation; it restores only this journey, unchanged.
   importDraft={snapshot:result.snapshot,fingerprint:fingerprintProfile(current)};
   const kept=read(RECOVERY_KEY,null);
-  modal(importConfirmMarkup({current:journeySummary(current),backup:result.summary,fileName:file.name,recovery:kept?.snapshot?{savedAt:kept.savedAt}:null,legacy:result.legacy,place:NATIVE_SHELL?SAVE_PANEL_NAME:'旅程閣',cloud:!NATIVE_SHELL}),'import-modal',true,'import-review');
+  modal(importConfirmMarkup({current:journeySummary(current),backup:result.summary,fileName:file.name,recovery:kept?.snapshot?{savedAt:kept.savedAt}:null,legacy:result.legacy,place:ACCOUNTS_OFF?SAVE_PANEL_NAME:'旅程閣',cloud:!ACCOUNTS_OFF}),'import-modal',true,'import-review');
 }
 // While a confirmed restore is written its dialog cannot be dismissed: ×, Escape and the
 // backdrop are off and Back holds (BACK.HOLD re-arms its entry), since closing it could not
@@ -553,7 +567,7 @@ function cardMarkup(card, options = {}) {
 }
 
 function header() {
-  return gameHeaderMarkup({profile,screen,sound,accountButton:NATIVE_SHELL?savesButtonMarkup():accountButtonMarkup(account.getState())});
+  return gameHeaderMarkup({profile,screen,sound,accountButton:ACCOUNTS_OFF?savesButtonMarkup():accountButtonMarkup(account.getState())});
 }
 function homeMarkup() { return `${lobbySaveNotice()}${lobbyMarkup(profile,cardMarkup,selectedNode)}`; }
 
@@ -1494,14 +1508,14 @@ async function resumeBattle(){
   }catch(error){pendingModal();toast(error.message);}
 }
 function requestNavigation(destination) {
-  if(NATIVE_SHELL&&destination==='account')return;
+  if(ACCOUNTS_OFF&&destination==='account')return;
   if(screen==='battle'&&match?.status==='playing'){
     modal(`<div class="eyebrow">LEAVE THE DUEL</div><h2>暫別此局？</h2><p>可以保留對局稍後繼續，或放棄本局。放棄不會獲得獎勵；牌組與修練進度會保留。</p><div class="modal-actions"><button class="secondary" data-action="navigate-confirm" data-id="${destination}">保留並離開</button><button class="primary" data-action="abandon-navigate" data-id="${destination}" data-encounter="${encounter.id}">放棄此局</button></div>`);
   }else navigate(destination);
 }
 function navigate(destination) {
-  // 旅程閣 does not exist in a store build: no screen, no account lookup, whoever asks.
-  if(NATIVE_SHELL&&destination==='account')return;
+  // 旅程閣 does not exist in offline builds: no screen, no account lookup, whoever asks.
+  if(ACCOUNTS_OFF&&destination==='account')return;
   if(destination==='daily'){closeModal({silent:true});questsModal('daily');return;}
   const originScreen=screen,originTab=currentCardsTab(),originScroll=modalOrigin?.scroll??window.scrollY;
   closeModal({silent:true});screenScroll.set(viewKey(),originScroll);
@@ -1644,7 +1658,7 @@ function roundHoldMarkup(){
 
 document.addEventListener('click', event=>{
   const button=event.target.closest('[data-action]');if(!button||button.disabled)return;
-  const {action,id}=button.dataset;if(NATIVE_SHELL&&action.startsWith('account'))return;
+  const {action,id}=button.dataset;if(ACCOUNTS_OFF&&action.startsWith('account'))return;
   experience.unlockAudio().catch(()=>{});
   if(action==='activity-open'||action==='activity-route'){if(action==='activity-route')activityRoute=id==='loaner'?'loaner':'owned';return openActivity(action==='activity-route');}
   if(action==='activity-start')return launchActivity({route:id});
@@ -1769,7 +1783,7 @@ document.addEventListener('click', event=>{
     // it is ignored too, not queued as a second restore that is refused after the first lands;
     // it opens held, as that restore's dialog is (holdRestore).
     if(!recoveryDraft?.restoring)recoveryDraft={snapshot:saved.snapshot,savedAt:saved.savedAt,fingerprint:fingerprintProfile(loadProfile())};
-    modal(recoveryConfirmMarkup({cloud:!NATIVE_SHELL}),'',true,'recovery-restore');
+    modal(recoveryConfirmMarkup({cloud:!ACCOUNTS_OFF}),'',true,'recovery-restore');
     if(recoveryDraft.restoring)holdRestore('recovery-restore',true);
     return;
   }

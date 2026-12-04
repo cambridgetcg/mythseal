@@ -7,7 +7,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { build, PUBLIC_FILES, NATIVE_EXCLUDED, localReferences } from '../tools/build.mjs';
+import { build, PUBLIC_FILES, NATIVE_EXCLUDED, IOS_EXTRA_FILES, localReferences } from '../tools/build.mjs';
 
 const repository = new URL('../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, repository), 'utf8');
@@ -94,7 +94,7 @@ test('stage runtime ships strict-CSP PixiJS unsafe-eval polyfill and disables Bl
 test('stage.html closure resolves inside Web, Native (Android/Steam), and iOS builds with §7.2 CSP injected on iOS', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'mythseal-stage-promo-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  for (const path of [...PUBLIC_FILES, 'package.json', 'hosting/_headers', 'hosting/robots.txt']) {
+  for (const path of [...PUBLIC_FILES, ...IOS_EXTRA_FILES, 'package.json', 'hosting/_headers', 'hosting/robots.txt']) {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(
       join(root, path),

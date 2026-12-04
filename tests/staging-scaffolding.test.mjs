@@ -41,8 +41,22 @@ test('Phase 1 §6.1a: wrangler.staging.jsonc defines isolated Worker, domain, fl
   assert.equal(staging.vars.OTP_ENABLED, 'true');
   assert.equal(staging.vars.JOURNEY_V3_ENABLED, 'true');
   assert.equal(staging.vars.JOURNEY_V2_ENABLED, 'false');
+  assert.equal(staging.vars.NATIVE_ENABLED, 'true');
+  assert.equal(staging.vars.NATIVE_ORIGINS, 'capacitor://localhost');
+  assert.equal(staging.vars.NATIVE_SESSION_KID, 'stg-1');
+  assert.equal(staging.vars.AUTH_GUARD_PLAN, 'free');
   assert.equal(staging.vars.ALLOW_INSECURE_LOCAL_AUTH, undefined);
   assert.equal(staging.vars.SUPABASE_URL.includes(prod.ref), false);
+
+  assert.deepEqual(staging.durable_objects, {
+    bindings: [{ name: 'AUTH_GUARD', class_name: 'AuthGuard' }],
+  });
+  assert.deepEqual(staging.migrations, [
+    { tag: 'v1', new_sqlite_classes: ['AuthGuard'] },
+  ]);
+  assert.deepEqual(staging.services, [
+    { binding: 'MAILER', service: 'mythseal-mailer-staging' },
+  ]);
 
   const byName = Object.fromEntries(staging.ratelimits.map(r => [r.name, r.namespace_id]));
   assert.deepEqual(byName, {

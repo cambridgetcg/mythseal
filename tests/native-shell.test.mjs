@@ -91,15 +91,16 @@ test("a store build's lobby strips lead to the file, never to 旅程閣 or a clo
 
 test('app.mjs routes every account path through those choke points', () => {
   const app = read('app.mjs');
-  assert.match(app, /^const NATIVE_SHELL = isNativeShell\(\);\nconst createAccountController = options => NATIVE_SHELL \? createOfflineAccount\(\) : createAccountClient\(options\);\nconst account = createAccountController\(\{/m);
+  assert.match(app, /^const NATIVE_SHELL = isNativeShell\(\);\nconst ACCOUNTS_OFF = ACCOUNTS_CONFIG\.accounts === 'off' \|\| \(ACCOUNTS_CONFIG\.accounts === 'cookie' && NATIVE_SHELL\);/m);
+  assert.match(app, /const createAccountController = options => ACCOUNTS_OFF\n\s+\? createOfflineAccount\(\)\n\s+: createAccountClient\(/m);
   assert.equal(app.match(/createAccountClient\(/g).length, 1, 'the account client is created in one place only');
-  assert.match(app, /^function navigate\(destination\) \{\n[^\n]*\n  if\(NATIVE_SHELL&&destination==='account'\)return;/m, 'navigate refuses 旅程閣 whoever calls it');
-  assert.match(app, /saveNoticeMarkup\('restore-offer',\{cloud:!NATIVE_SHELL&&\(/);
-  assert.match(app, /saveNoticeMarkup\(saveNotice,\{wins:profile\.stats\.won,cloud:!NATIVE_SHELL\}\)/);
-  assert.match(app, /const accountChannel = !NATIVE_SHELL && /, 'no session broadcast channel in the app');
+  assert.match(app, /^function navigate\(destination\) \{\n[^\n]*\n  if\(ACCOUNTS_OFF&&destination==='account'\)return;/m, 'navigate refuses 旅程閣 whenever accounts are off');
+  assert.match(app, /saveNoticeMarkup\('restore-offer',\{cloud:!ACCOUNTS_OFF&&\(/);
+  assert.match(app, /saveNoticeMarkup\(saveNotice,\{wins:profile\.stats\.won,cloud:!ACCOUNTS_OFF\}\)/);
+  assert.match(app, /const accountChannel = !NATIVE_SHELL && /, 'no session broadcast channel in a native shell');
 });
 
 test('the native seams are served with the game', () => {
   const served = JSON.parse(read('hosting/public-assets.json'));
-  for (const file of ['platform.mjs', 'account-offline.mjs']) assert.ok(served.includes(file), file);
+  for (const file of ['platform.mjs', 'account-offline.mjs', 'account-transport.mjs']) assert.ok(served.includes(file), file);
 });

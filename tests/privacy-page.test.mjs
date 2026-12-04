@@ -45,3 +45,15 @@ test('a page with placeholders is not served, and the app links only a served pa
   assert.match(app, /function rulesModal\([^)]*\)[\s\S]*?\$\{PRIVACY_URL\?`<p class="rules-privacy"><a href="\$\{PRIVACY_URL\}">/, 'the rules dialog links that address');
   assert.match(url[1], /^'https:\/\/mythseal\.com\/privacy\.html'$/, 'the deployed page, over https');
 });
+
+test('PR0.4 & §6.9: privacy page covers UK complaints route, ICO right to complain, in-game deletion, and younger players', () => {
+  const page = read('privacy.html');
+  assert.match(page, /Information Commissioner's Office/, 'names the UK ICO');
+  assert.match(page, /ico\.org\.uk/, 'gives ICO plain-text reference without external href');
+  assert.match(page, /英國資訊專員公署/, 'zh-Hant ICO reference');
+  assert.match(page, /within one month/, 'states UK GDPR/DUAA one-month response window');
+  assert.match(page, /permanently delete your account/, 'documents in-game account deletion');
+  assert.match(page, /永久刪除帳戶/, 'zh-Hant in-game account deletion');
+  assert.match(page, /Plain-language summary for younger players/, 'OD15 younger players summary (EN)');
+  assert.match(page, /給年青玩家的簡明說明/, 'OD15 younger players summary (zh-Hant)');
+});
