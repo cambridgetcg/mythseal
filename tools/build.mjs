@@ -107,11 +107,14 @@ function injectNativeHtml(path, bytes, csp, { target }) {
 
 function applyOnlineNativeAppEdit(path, bytes) {
   if (path !== 'app.mjs') return bytes;
-  const text = bytes.toString('utf8');
-  const from = 'const NATIVE_SHELL = isNativeShell();';
-  const to = "const NATIVE_SHELL = isNativeShell() && globalThis.__MYTHSEAL_NATIVE_ACCOUNT__?.config?.accounts !== 'native';";
-  if (!text.includes(from)) return bytes;
-  return Buffer.from(text.replace(from, to), 'utf8');
+  let text = bytes.toString('utf8');
+  const shellFrom = 'const NATIVE_SHELL = isNativeShell();';
+  const shellTo = "const NATIVE_SHELL = isNativeShell() && globalThis.__MYTHSEAL_NATIVE_ACCOUNT__?.config?.accounts !== 'native';";
+  if (text.includes(shellFrom)) text = text.replace(shellFrom, shellTo);
+  const ctrlFrom = 'const createAccountController = options => NATIVE_SHELL ? createOfflineAccount() : createAccountClient(options);';
+  const ctrlTo = 'const createAccountController = options => NATIVE_SHELL ? createOfflineAccount() : createAccountClient(globalThis.__MYTHSEAL_NATIVE_ACCOUNT__ ? { ...options, ...globalThis.__MYTHSEAL_NATIVE_ACCOUNT__.transportOptions() } : options);';
+  if (text.includes(ctrlFrom)) text = text.replace(ctrlFrom, ctrlTo);
+  return Buffer.from(text, 'utf8');
 }
 
 function renderBuildConfig({ target, accounts, apiOrigin, clientVersion }) {
@@ -122,9 +125,27 @@ function renderBuildConfig({ target, accounts, apiOrigin, clientVersion }) {
     '',
     `export const BUILD_CONFIG = Object.freeze(${cfg});`,
     '',
+    'const deviceCode = BUILD_CONFIG.target === \'ios\'',
+    '  ? (/iPad/i.test(globalThis.navigator?.userAgent || \'\') ? \'ipad\' : \'iphone\')',
+    '  : BUILD_CONFIG.target === \'android\' ? \'android-device\' : \'desktop-app\';',
+    '',
     'globalThis.__MYTHSEAL_NATIVE_ACCOUNT__ = Object.freeze({',
     '  config: BUILD_CONFIG,',
     '  createTransport: createNativeAccountTransport,',
+    '  transportOptions() {',
+    '    const transport = createNativeAccountTransport({',
+    '      apiOrigin: BUILD_CONFIG.apiOrigin,',
+    '      clientVersion: BUILD_CONFIG.clientVersion,',
+    '      platform: BUILD_CONFIG.target,',
+    '      deviceCode,',
+    '    });',
+    '    return {',
+    '      fetchImpl: transport.fetch,',
+    '      withSessionLock: transport.withSessionLock,',
+    '      platform: BUILD_CONFIG.target,',
+    '      clientVersion: BUILD_CONFIG.clientVersion,',
+    '    };',
+    '  },',
     '});',
     '',
   ].join('\n');

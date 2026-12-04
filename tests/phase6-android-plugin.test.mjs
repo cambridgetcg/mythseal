@@ -200,6 +200,11 @@ test('--target android generates runnable build-config.mjs bootstrapping globalT
   assert.equal(mod.BUILD_CONFIG.apiOrigin, API_ORIGIN);
   assert.equal(globalThis.__MYTHSEAL_NATIVE_ACCOUNT__?.config, mod.BUILD_CONFIG);
   assert.equal(typeof globalThis.__MYTHSEAL_NATIVE_ACCOUNT__?.createTransport, 'function');
+  assert.equal(typeof globalThis.__MYTHSEAL_NATIVE_ACCOUNT__?.transportOptions, 'function');
+  const opts = globalThis.__MYTHSEAL_NATIVE_ACCOUNT__.transportOptions();
+  assert.equal(typeof opts.fetchImpl, 'function');
+  assert.equal(typeof opts.withSessionLock, 'function');
+  assert.equal(opts.platform, 'android');
   assert.ok(Object.isFrozen(globalThis.__MYTHSEAL_NATIVE_ACCOUNT__));
 });
 
