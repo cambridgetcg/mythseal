@@ -30,7 +30,7 @@ export function parseZipListing(unzipVerboseOutput) {
   return entries;
 }
 
-export function checkBundleEntries({ entries, releaseJson, expectSigned }) {
+export function checkBundleEntries({ entries, releaseJson, expectSigned, mode = 'offline' }) {
   const problems = [];
   const names = new Set(entries.map(e => e.name));
 
@@ -47,21 +47,42 @@ export function checkBundleEntries({ entries, releaseJson, expectSigned }) {
     problems.push(`Uncompressed DEX size ${totalDex} exceeds ${MAX_DEX_BYTES} bytes tripwire`);
   }
 
-  for (const forbidden of EXCLUDED_NATIVE_FILES) {
-    const match = entries.find(e => e.name === `base/assets/public/${forbidden}` || e.name.endsWith(`/${forbidden}`));
-    if (match) problems.push(`Forbidden web-account file present in AAB: ${match.name}`);
-  }
-  if (!names.has('base/assets/public/account-offline.mjs')) {
-    problems.push('Missing base/assets/public/account-offline.mjs in native bundle');
-  }
-  if (!names.has('base/assets/public/index.html')) {
-    problems.push('Missing base/assets/public/index.html in native bundle');
-  }
+  if (mode === 'online') {
+    for (const required of ['account-client.mjs', 'account-ui.mjs', 'account-native-transport.mjs', 'build-config.mjs', 'index.html']) {
+      if (!names.has(`base/assets/public/${required}`)) {
+        problems.push(`Missing base/assets/public/${required} in online Android bundle`);
+      }
+    }
+    if (!releaseJson) {
+      problems.push('Missing or unparsable base/assets/public/release.json');
+    } else {
+      if (releaseJson.target !== 'android') {
+        problems.push(`release.json target must be "android", got ${JSON.stringify(releaseJson.target)}`);
+      }
+      if (releaseJson.accountsMode !== 'native') {
+        problems.push(`release.json accountsMode must be "native", got ${JSON.stringify(releaseJson.accountsMode)}`);
+      }
+    }
+  } else {
+    for (const forbidden of EXCLUDED_NATIVE_FILES) {
+      const match = entries.find(e => e.name === `base/assets/public/${forbidden}` || e.name.endsWith(`/${forbidden}`));
+      if (match) problems.push(`Forbidden web-account file present in AAB: ${match.name}`);
+    }
+    if (names.has('base/assets/public/account-native-transport.mjs')) {
+      problems.push('Forbidden native account transport present in offline AAB: base/assets/public/account-native-transport.mjs');
+    }
+    if (!names.has('base/assets/public/account-offline.mjs')) {
+      problems.push('Missing base/assets/public/account-offline.mjs in native bundle');
+    }
+    if (!names.has('base/assets/public/index.html')) {
+      problems.push('Missing base/assets/public/index.html in native bundle');
+    }
 
-  if (!releaseJson) {
-    problems.push('Missing or unparsable base/assets/public/release.json');
-  } else if (releaseJson.target !== 'native') {
-    problems.push(`release.json target must be "native", got ${JSON.stringify(releaseJson.target)}`);
+    if (!releaseJson) {
+      problems.push('Missing or unparsable base/assets/public/release.json');
+    } else if (releaseJson.target !== 'native') {
+      problems.push(`release.json target must be "native", got ${JSON.stringify(releaseJson.target)}`);
+    }
   }
 
   const sigEntries = entries.filter(e => SIGNATURE_ENTRY_RE.test(e.name)).map(e => e.name);
@@ -75,20 +96,28 @@ export function checkBundleEntries({ entries, releaseJson, expectSigned }) {
   return { problems, totalDex, sigEntries };
 }
 
-export function checkMergedManifestXml(xml) {
+export function checkMergedManifestXml(xml, { mode = 'offline', staging = false } = {}) {
   const problems = [];
   if (!xml || !xml.includes('<manifest')) {
     return ['Merged AndroidManifest.xml is missing or empty'];
   }
   const stripped = xml.replace(/<!--[\s\S]*?-->/g, '');
-  if (!new RegExp(`package="${EXPECTED_APP_ID.replace(/\./g, '\\.')}"`).test(stripped)) {
-    problems.push(`Manifest package is not ${EXPECTED_APP_ID}`);
+  const expectedAppId = staging ? `${EXPECTED_APP_ID}.staging` : EXPECTED_APP_ID;
+  if (!new RegExp(`package="${expectedAppId.replace(/\./g, '\\.')}"`).test(stripped)) {
+    problems.push(`Manifest package is not ${expectedAppId}`);
   }
   const targetMatch = stripped.match(/android:targetSdkVersion="(\d+)"/);
   if (!targetMatch || Number(targetMatch[1]) < MIN_TARGET_SDK) {
     problems.push(`android:targetSdkVersion must be >= ${MIN_TARGET_SDK}, got ${targetMatch?.[1] ?? 'missing'}`);
   }
-  if (/android\.permission\.INTERNET/.test(stripped)) {
+  if (mode === 'online') {
+    if (!/android\.permission\.INTERNET/.test(stripped)) {
+      problems.push('Online Android build must request android.permission.INTERNET');
+    }
+    if (!/android\.permission\.USE_BIOMETRIC/.test(stripped)) {
+      problems.push('Online Android build must request android.permission.USE_BIOMETRIC');
+    }
+  } else if (/android\.permission\.INTERNET/.test(stripped)) {
     problems.push('Offline guest build must not request android.permission.INTERNET');
   }
   if (!/android:usesCleartextTraffic="false"/.test(stripped)) {
@@ -167,13 +196,15 @@ function main(argv) {
     options: {
       'expect-unsigned': { type: 'boolean', default: false },
       'expect-signed': { type: 'boolean', default: false },
+      mode: { type: 'string', default: 'offline' },
+      staging: { type: 'boolean', default: false },
       manifest: { type: 'string' },
       'verify-cert': { type: 'string' },
     },
   });
   const aabPath = positionals[0];
-  if (!aabPath) {
-    console.error('Usage: node tools/android-aab-guard.mjs <path/to/app.aab> [--expect-unsigned|--expect-signed] [--manifest <xml>] [--verify-cert <pem>]');
+  if (!aabPath || !['offline', 'online'].includes(values.mode)) {
+    console.error('Usage: node tools/android-aab-guard.mjs <path/to/app.aab> [--expect-unsigned|--expect-signed] [--mode offline|online] [--staging] [--manifest <xml>] [--verify-cert <pem>]');
     process.exit(2);
   }
   if (values['expect-unsigned'] && values['expect-signed']) {
@@ -197,11 +228,11 @@ function main(argv) {
     releaseJson = null;
   }
 
-  const { problems, totalDex, sigEntries } = checkBundleEntries({ entries, releaseJson, expectSigned });
+  const { problems, totalDex, sigEntries } = checkBundleEntries({ entries, releaseJson, expectSigned, mode: values.mode });
 
   const mergedXml = readMergedManifest(aabPath, values.manifest);
   if (mergedXml !== null) {
-    problems.push(...checkMergedManifestXml(mergedXml));
+    problems.push(...checkMergedManifestXml(mergedXml, { mode: values.mode, staging: values.staging }));
   } else if (values.manifest) {
     problems.push(`Manifest not readable: ${values.manifest}`);
   }

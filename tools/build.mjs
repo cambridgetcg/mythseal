@@ -19,43 +19,48 @@ async function readRegular(root, relative) {
   return readFile(path);
 }
 
-export const BUILD_TARGETS = Object.freeze(['web', 'native', 'ios']);
+export const BUILD_TARGETS = Object.freeze(['web', 'native', 'ios', 'android']);
+export const ONLINE_NATIVE_TARGETS = Object.freeze(['ios', 'android']);
+export const ONLINE_NATIVE_EXTRA_FILES = Object.freeze(['account-native-transport.mjs']);
 export const DEFAULT_IOS_API_ORIGIN = 'https://mythseal.com';
+export const DEFAULT_ANDROID_API_ORIGIN = 'https://mythseal.com';
 export const PRODUCTION_API_ORIGIN = 'https://mythseal.com';
 const STORE_FORBIDDEN_RE = /MythsealCardsV1|collectible-protocol|authoritative-ledger|\bviem\b/;
 
-/** Validate an iOS build's baked-in API origin (PLATFORM-AUTH-DESIGN-2026-12.md §7.2).
+/** Validate an online store build's baked-in API origin (PLATFORM-AUTH-DESIGN-2026-12.md §7.2–§7.3).
  * Must be a canonical HTTPS origin (no path, query, hash, or trailing slash). When
- * releaseGuard is true (Xcode Cloud Release workflow), refuses anything except production. */
-export function validateApiOrigin(apiOrigin, { releaseGuard = false } = {}) {
+ * releaseGuard is true (Release CI workflow), refuses anything except production. */
+export function validateApiOrigin(apiOrigin, { releaseGuard = false, target = 'ios' } = {}) {
+  const label = target === 'android' ? 'Android' : 'iOS';
   if (typeof apiOrigin !== 'string' || !apiOrigin.trim()) {
-    throw new Error('iOS build: apiOrigin must be a non-empty HTTPS origin');
+    throw new Error(`${label} build: apiOrigin must be a non-empty HTTPS origin`);
   }
   let parsed;
   try {
     parsed = new URL(apiOrigin);
   } catch {
-    throw new Error(`iOS build: invalid apiOrigin ${JSON.stringify(apiOrigin)}`);
+    throw new Error(`${label} build: invalid apiOrigin ${JSON.stringify(apiOrigin)}`);
   }
   if (parsed.protocol !== 'https:') {
-    throw new Error(`iOS build: apiOrigin must use https:, got ${JSON.stringify(apiOrigin)}`);
+    throw new Error(`${label} build: apiOrigin must use https:, got ${JSON.stringify(apiOrigin)}`);
   }
   if (parsed.origin !== apiOrigin || parsed.username || parsed.password) {
-    throw new Error(`iOS build: apiOrigin must be a bare origin with no path, query, hash or credentials, got ${JSON.stringify(apiOrigin)}`);
+    throw new Error(`${label} build: apiOrigin must be a bare origin with no path, query, hash or credentials, got ${JSON.stringify(apiOrigin)}`);
   }
   if (releaseGuard && parsed.origin !== PRODUCTION_API_ORIGIN) {
-    throw new Error(`iOS Release guard: apiOrigin must be ${PRODUCTION_API_ORIGIN}, got ${parsed.origin}`);
+    throw new Error(`${label} Release guard: apiOrigin must be ${PRODUCTION_API_ORIGIN}, got ${parsed.origin}`);
   }
   return parsed.origin;
 }
 
-/** Derive the iOS WKWebView <meta http-equiv="Content-Security-Policy"> directly from
- * hosting/_headers so web and iOS policies never drift (§7.2): drops frame-ancestors
+/** Derive the native WebView <meta http-equiv="Content-Security-Policy"> directly from
+ * hosting/_headers so web, iOS, and Android policies never drift (§7.2–§7.3): drops frame-ancestors
  * (ignored in meta tags) and expands connect-src 'self' to include the validated apiOrigin. */
-export function generateIosCsp(headersText, apiOrigin) {
-  const origin = validateApiOrigin(apiOrigin);
+export function generateIosCsp(headersText, apiOrigin, { target = 'ios' } = {}) {
+  const label = target === 'android' ? 'Android' : 'iOS';
+  const origin = validateApiOrigin(apiOrigin, { target });
   const match = headersText.match(/^\s*Content-Security-Policy:\s*(.+)$/m);
-  if (!match) throw new Error('iOS build: hosting/_headers is missing Content-Security-Policy');
+  if (!match) throw new Error(`${label} build: hosting/_headers is missing Content-Security-Policy`);
   const directives = match[1].split(';').map(part => part.trim()).filter(Boolean);
   let sawConnect = false;
   const out = [];
@@ -63,7 +68,7 @@ export function generateIosCsp(headersText, apiOrigin) {
     if (/^frame-ancestors\b/i.test(directive)) continue;
     if (/^connect-src\b/i.test(directive)) {
       if (directive !== "connect-src 'self'") {
-        throw new Error(`iOS build: expected connect-src 'self' in hosting/_headers, got ${JSON.stringify(directive)}`);
+        throw new Error(`${label} build: expected connect-src 'self' in hosting/_headers, got ${JSON.stringify(directive)}`);
       }
       sawConnect = true;
       out.push(`connect-src 'self' ${origin}`);
@@ -71,26 +76,79 @@ export function generateIosCsp(headersText, apiOrigin) {
     }
     out.push(directive);
   }
-  if (!sawConnect) throw new Error('iOS build: hosting/_headers CSP is missing connect-src');
+  if (!sawConnect) throw new Error(`${label} build: hosting/_headers CSP is missing connect-src`);
   return out.join('; ');
 }
+export const generateNativeCsp = generateIosCsp;
 
-function injectIosCspMeta(path, bytes, csp) {
-  const text = bytes.toString('utf8');
+function injectNativeHtml(path, bytes, csp, { target }) {
+  const label = target === 'android' ? 'Android' : 'iOS';
+  let text = bytes.toString('utf8');
   if (/http-equiv=["']Content-Security-Policy["']/i.test(text)) {
-    throw new Error(`iOS build: ${path} already contains a Content-Security-Policy meta tag`);
+    throw new Error(`${label} build: ${path} already contains a Content-Security-Policy meta tag`);
   }
   const headMatches = text.match(/<head>\r?\n/g) || [];
   if (headMatches.length !== 1) {
-    throw new Error(`iOS build: expected exactly one <head> line in ${path}, found ${headMatches.length}`);
+    throw new Error(`${label} build: expected exactly one <head> line in ${path}, found ${headMatches.length}`);
   }
   const nl = headMatches[0].endsWith('\r\n') ? '\r\n' : '\n';
   const meta = `  <meta http-equiv="Content-Security-Policy" content="${csp}">${nl}`;
-  return Buffer.from(text.replace(/<head>\r?\n/, `<head>${nl}${meta}`), 'utf8');
+  text = text.replace(/<head>\r?\n/, `<head>${nl}${meta}`);
+  if (path === 'index.html') {
+    const bootTag = '<script type="module" src="bootstrap.mjs"></script>';
+    const bootCount = text.split(bootTag).length - 1;
+    if (bootCount !== 1) {
+      throw new Error(`${label} build: expected exactly one ${JSON.stringify(bootTag)} in index.html, found ${bootCount}`);
+    }
+    text = text.replace(bootTag, `<script type="module" src="build-config.mjs"></script>${nl}  ${bootTag}`);
+  }
+  return Buffer.from(text, 'utf8');
 }
 
-function renderBuildConfig({ target, accounts, apiOrigin }) {
-  return `// Generated by tools/build.mjs — do not edit by hand.\nexport const BUILD_CONFIG = Object.freeze(${JSON.stringify({ target, accounts, apiOrigin }, null, 2)});\n`;
+function applyOnlineNativeAppEdit(path, bytes) {
+  if (path !== 'app.mjs') return bytes;
+  let text = bytes.toString('utf8');
+  const shellFrom = 'const NATIVE_SHELL = isNativeShell();';
+  const shellTo = "const NATIVE_SHELL = isNativeShell() && globalThis.__MYTHSEAL_NATIVE_ACCOUNT__?.config?.accounts !== 'native';";
+  if (text.includes(shellFrom)) text = text.replace(shellFrom, shellTo);
+  const ctrlFrom = 'const createAccountController = options => NATIVE_SHELL ? createOfflineAccount() : createAccountClient(options);';
+  const ctrlTo = 'const createAccountController = options => NATIVE_SHELL ? createOfflineAccount() : createAccountClient(globalThis.__MYTHSEAL_NATIVE_ACCOUNT__ ? { ...options, ...globalThis.__MYTHSEAL_NATIVE_ACCOUNT__.transportOptions() } : options);';
+  if (text.includes(ctrlFrom)) text = text.replace(ctrlFrom, ctrlTo);
+  return Buffer.from(text, 'utf8');
+}
+
+function renderBuildConfig({ target, accounts, apiOrigin, clientVersion }) {
+  const cfg = JSON.stringify({ target, accounts, apiOrigin, clientVersion }, null, 2);
+  return [
+    '// Generated by tools/build.mjs — do not edit by hand.',
+    "import { createNativeAccountTransport } from './account-native-transport.mjs';",
+    '',
+    `export const BUILD_CONFIG = Object.freeze(${cfg});`,
+    '',
+    'const deviceCode = BUILD_CONFIG.target === \'ios\'',
+    '  ? (/iPad/i.test(globalThis.navigator?.userAgent || \'\') ? \'ipad\' : \'iphone\')',
+    '  : BUILD_CONFIG.target === \'android\' ? \'android-device\' : \'desktop-app\';',
+    '',
+    'globalThis.__MYTHSEAL_NATIVE_ACCOUNT__ = Object.freeze({',
+    '  config: BUILD_CONFIG,',
+    '  createTransport: createNativeAccountTransport,',
+    '  transportOptions() {',
+    '    const transport = createNativeAccountTransport({',
+    '      apiOrigin: BUILD_CONFIG.apiOrigin,',
+    '      clientVersion: BUILD_CONFIG.clientVersion,',
+    '      platform: BUILD_CONFIG.target,',
+    '      deviceCode,',
+    '    });',
+    '    return {',
+    '      fetchImpl: transport.fetch,',
+    '      withSessionLock: transport.withSessionLock,',
+    '      platform: BUILD_CONFIG.target,',
+    '      clientVersion: BUILD_CONFIG.clientVersion,',
+    '    };',
+    '  },',
+    '});',
+    '',
+  ].join('\n');
 }
 
 function assertStoreFirewall(target, files) {
@@ -185,8 +243,9 @@ export async function build(
   { target = 'web', apiOrigin, releaseGuard = false } = {},
 ) {
   if (!BUILD_TARGETS.includes(target)) throw new Error(`Unknown build target: ${target}`);
-  if (target !== 'ios' && (apiOrigin !== undefined || releaseGuard)) {
-    throw new Error(`${target} build: apiOrigin and releaseGuard are only supported for --target ios`);
+  const isOnlineNative = ONLINE_NATIVE_TARGETS.includes(target);
+  if (!isOnlineNative && (apiOrigin !== undefined || releaseGuard)) {
+    throw new Error(`${target} build: apiOrigin and releaseGuard are only supported for --target ios and --target android`);
   }
   root = resolve(root);
   const output = join(root, 'dist');
@@ -195,18 +254,25 @@ export async function build(
     return null;
   });
   if (previous && (!previous.isDirectory() || previous.isSymbolicLink())) throw new Error('dist must be a regular directory');
-  const resolvedApiOrigin = target === 'ios'
-    ? validateApiOrigin(apiOrigin ?? DEFAULT_IOS_API_ORIGIN, { releaseGuard })
+  const defaultOrigin = target === 'android' ? DEFAULT_ANDROID_API_ORIGIN : DEFAULT_IOS_API_ORIGIN;
+  const resolvedApiOrigin = isOnlineNative
+    ? validateApiOrigin(apiOrigin ?? defaultOrigin, { releaseGuard, target })
     : null;
-  // _headers is Cloudflare's hosting file; iOS derives its meta CSP from it without shipping it.
-  const headersSource = target === 'web' || target === 'ios' ? await readRegular(root, 'hosting/_headers') : null;
-  const iosCsp = target === 'ios' ? generateIosCsp(headersSource.toString('utf8'), resolvedApiOrigin) : null;
+  // _headers is Cloudflare's hosting file; ios/android derive their meta CSP from it without shipping it.
+  const headersSource = target === 'web' || isOnlineNative ? await readRegular(root, 'hosting/_headers') : null;
+  const nativeCsp = isOnlineNative ? generateNativeCsp(headersSource.toString('utf8'), resolvedApiOrigin, { target }) : null;
+  const { version } = JSON.parse(await readRegular(root, 'package.json'));
   // Validate every source before replacing an earlier build. Never recurse through the repo.
-  const shipped = target === 'native' ? PUBLIC_FILES.filter(path => !NATIVE_EXCLUDED.includes(path)) : PUBLIC_FILES;
+  const shipped = target === 'native'
+    ? PUBLIC_FILES.filter(path => !NATIVE_EXCLUDED.includes(path))
+    : isOnlineNative
+      ? [...PUBLIC_FILES, ...ONLINE_NATIVE_EXTRA_FILES.filter(path => !PUBLIC_FILES.includes(path))]
+      : PUBLIC_FILES;
   const files = await Promise.all(shipped.map(async path => {
     const bytes = await readRegular(root, path);
     if (target === 'native') return { path, bytes: applyNativeEdits(path, bytes) };
-    if (target === 'ios' && path.endsWith('.html')) return { path, bytes: injectIosCspMeta(path, bytes, iosCsp) };
+    if (isOnlineNative && path.endsWith('.html')) return { path, bytes: injectNativeHtml(path, bytes, nativeCsp, { target }) };
+    if (isOnlineNative && path === 'app.mjs') return { path, bytes: applyOnlineNativeAppEdit(path, bytes) };
     return { path, bytes };
   }));
   if (target === 'native') {
@@ -223,22 +289,21 @@ export async function build(
       if (missing.length) throw new Error(`Native build: ${path} imports ${missing.join(', ')} from ${NATIVE_OFFLINE}, which ${offline ? `does not export ${missing.length > 1 ? 'them' : 'it'} by that name` : 'the build does not ship'}; give ${NATIVE_OFFLINE} an inert export for each name app.mjs takes from account-client.mjs and account-ui.mjs`);
     }
   }
-  if (target === 'ios') {
+  if (isOnlineNative) {
     if (files.some(file => file.path === 'build-config.mjs')) {
-      throw new Error('iOS build: build-config.mjs is generated per build and must not be static in PUBLIC_FILES');
+      throw new Error(`${target} build: build-config.mjs is generated per build and must not be static in PUBLIC_FILES`);
     }
     files.push({
       path: 'build-config.mjs',
-      bytes: Buffer.from(renderBuildConfig({ target: 'ios', accounts: 'native', apiOrigin: resolvedApiOrigin }), 'utf8'),
+      bytes: Buffer.from(renderBuildConfig({ target, accounts: 'native', apiOrigin: resolvedApiOrigin, clientVersion: version }), 'utf8'),
     });
   }
-  if (target === 'native' || target === 'ios') {
+  if (target === 'native' || isOnlineNative) {
     assertStoreFirewall(target, files);
   }
-  // Only the web build ships _headers and robots.txt; native/ios shells serve dist/ locally.
+  // Only the web build ships _headers and robots.txt; native/ios/android shells serve dist/ locally.
   const headers = target === 'web' ? headersSource : null;
   const robots = target === 'web' ? await readRegular(root, 'hosting/robots.txt') : null;
-  const { version } = JSON.parse(await readRegular(root, 'package.json'));
   let commit = null;
   try { commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
   const assets = files.map(({ path, bytes }) => ({ path, bytes: bytes.length, sha256: sha256(bytes) }));
@@ -246,16 +311,16 @@ export async function build(
     schemaVersion: 1,
     name: 'mythseal',
     ...(target === 'web' ? {} : { target }),
-    ...(target === 'ios' ? { apiOrigin: resolvedApiOrigin, accountsMode: 'native', cspConnectSrc: resolvedApiOrigin } : {}),
+    ...(isOnlineNative ? { apiOrigin: resolvedApiOrigin, accountsMode: 'native', cspConnectSrc: resolvedApiOrigin } : {}),
     clientVersion: version,
     gitCommit: commit,
     assetsManifestSHA256: sha256(JSON.stringify(assets)),
     assets,
     hostingHeadersSHA256: headers ? sha256(headers) : null,
     contractRefs: [],
-    // Offline native builds strip 旅程閣 (journey-archive-ui); web and ios ship it.
+    // Offline native builds strip 旅程閣 (journey-archive-ui); web, ios, and android ship it.
     enabledFeatures: ['offline-game', 'local-backpack', 'npc-market', ...(target === 'native' ? [] : ['journey-archive-ui'])],
-    // Offline native builds start no account client (account-offline.mjs); web and ios gate these at runtime.
+    // Offline native builds start no account client (account-offline.mjs); web, ios, and android gate these at runtime.
     runtimeGatedFeatures: target === 'native' ? [] : ['email-login', 'private-journey-backup'],
   };
   await rm(output, { recursive: true, force: true });
@@ -291,10 +356,13 @@ export function parseBuildArgs(args) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { target, apiOrigin, releaseGuard } = parseBuildArgs(process.argv.slice(2));
-  const resolvedOrigin = target === 'ios' && apiOrigin === undefined && process.env.MYTHSEAL_API_ORIGIN
+  const isOnlineNative = ONLINE_NATIVE_TARGETS.includes(target);
+  const resolvedOrigin = isOnlineNative && apiOrigin === undefined && process.env.MYTHSEAL_API_ORIGIN
     ? process.env.MYTHSEAL_API_ORIGIN
     : apiOrigin;
-  const resolvedGuard = Boolean(releaseGuard || (target === 'ios' && process.env.MYTHSEAL_IOS_RELEASE_GUARD === '1'));
+  const envGuard = (target === 'ios' && process.env.MYTHSEAL_IOS_RELEASE_GUARD === '1')
+    || (target === 'android' && process.env.MYTHSEAL_ANDROID_RELEASE_GUARD === '1');
+  const resolvedGuard = Boolean(releaseGuard || envGuard);
   const release = await build(undefined, {
     target,
     ...(resolvedOrigin !== undefined ? { apiOrigin: resolvedOrigin } : {}),

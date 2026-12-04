@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Android 12+ (API 31+) data extraction rules: exclude device-local encrypted session prefs
+     from both cloud backup and device-to-device transfer (§4.3). -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="com.mythseal.game.session.prefs.xml" />
+        <exclude domain="sharedpref" path="com.mythseal.game.staging.session.prefs.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="com.mythseal.game.session.prefs.xml" />
+        <exclude domain="sharedpref" path="com.mythseal.game.staging.session.prefs.xml" />
+    </device-transfer>
+</data-extraction-rules>

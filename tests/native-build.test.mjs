@@ -10,8 +10,8 @@ import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  build, BUILD_TARGETS, DEFAULT_IOS_API_ORIGIN, PUBLIC_FILES, NATIVE_EXCLUDED, NATIVE_EDITS, NATIVE_OFFLINE,
-  localReferences, importedNames, exportedNames, parseBuildArgs, validateApiOrigin, generateIosCsp,
+  build, BUILD_TARGETS, DEFAULT_IOS_API_ORIGIN, DEFAULT_ANDROID_API_ORIGIN, PUBLIC_FILES, NATIVE_EXCLUDED, NATIVE_EDITS, NATIVE_OFFLINE,
+  localReferences, importedNames, exportedNames, parseBuildArgs, validateApiOrigin, generateIosCsp, generateNativeCsp,
 } from '../tools/build.mjs';
 
 const HEADERS_FIXTURE = "/*\n  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\n";
@@ -22,12 +22,13 @@ const INDEX = '<!doctype html>\n<head>\n  <link rel="stylesheet" href="styles.cs
 const OFFLINE = "export function createOfflineAccount() { return {}; }\nexport const createAccountController = () => createOfflineAccount();\nexport const accountMarkup = () => '';\nexport const accountButtonMarkup = () => '';\n";
 const PRIVACY = '<!doctype html>\n<head>\n  <title>Privacy</title>\n</head>\n';
 const STAGE = '<!doctype html>\n<head>\n  <title>Stage</title>\n</head>\n';
-const fixtureText = { 'app.mjs': APP, 'index.html': INDEX, 'privacy.html': PRIVACY, 'stage.html': STAGE, 'account-offline.mjs': OFFLINE, 'hosting/_headers': HEADERS_FIXTURE };
+const NATIVE_TRANSPORT = 'export function createNativeAccountTransport() { return { fetch: globalThis.fetch, withSessionLock: fn => fn() }; }\n';
+const fixtureText = { 'app.mjs': APP, 'index.html': INDEX, 'privacy.html': PRIVACY, 'stage.html': STAGE, 'account-offline.mjs': OFFLINE, 'account-native-transport.mjs': NATIVE_TRANSPORT, 'hosting/_headers': HEADERS_FIXTURE };
 
 async function fixture(t, { headers = true, text = {} } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'mythseal-native-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const paths = [...PUBLIC_FILES, 'package.json', ...(headers ? ['hosting/_headers', 'hosting/robots.txt'] : [])];
+  const paths = [...PUBLIC_FILES, 'account-native-transport.mjs', 'package.json', ...(headers ? ['hosting/_headers', 'hosting/robots.txt'] : [])];
   const contents = { ...fixtureText, ...text };
   for (const path of paths) {
     await mkdir(dirname(join(root, path)), { recursive: true });
@@ -42,9 +43,10 @@ async function outputFiles(root) {
   return files.filter(Boolean).sort();
 }
 
-test('the build targets are web, native and ios, and native leaves out exactly the account files', () => {
-  assert.deepEqual(BUILD_TARGETS, ['web', 'native', 'ios']);
+test('the build targets are web, native, ios and android, and native leaves out exactly the account files', () => {
+  assert.deepEqual(BUILD_TARGETS, ['web', 'native', 'ios', 'android']);
   assert.equal(DEFAULT_IOS_API_ORIGIN, 'https://mythseal.com');
+  assert.equal(DEFAULT_ANDROID_API_ORIGIN, 'https://mythseal.com');
   assert.deepEqual([...NATIVE_EXCLUDED], ['account-client.mjs', 'account-ui.mjs', 'account.css']);
   for (const file of NATIVE_EXCLUDED) assert.ok(PUBLIC_FILES.includes(file), `${file} is served on the web`);
   assert.ok(PUBLIC_FILES.includes('cloud-save.mjs'), 'cloud-save.mjs is the local journey validator and ships in both');
@@ -178,31 +180,38 @@ test('the real native bundle: no account file, and every import and asset refere
   for (const rule of ['.account-message{', '.account-message.is-error{']) assert.ok(styles.some(text => text.includes(rule)), `${rule} ships in a stylesheet the app loads`);
 });
 
-test('iOS build target ships accounts, generated §7.2 meta CSP, build-config.mjs, and no Cloudflare hosting files', async t => {
-  const root = await fixture(t);
-  const release = await build(root, { target: 'ios', apiOrigin: 'https://staging.mythseal.com' });
-  assert.deepEqual(await outputFiles(root), [...PUBLIC_FILES, 'build-config.mjs', 'release.json'].sort());
-  assert.equal(release.target, 'ios');
-  assert.equal(release.apiOrigin, 'https://staging.mythseal.com');
-  assert.equal(release.accountsMode, 'native');
-  assert.equal(release.cspConnectSrc, 'https://staging.mythseal.com');
-  assert.equal(release.hostingHeadersSHA256, null);
-  assert.ok(release.enabledFeatures.includes('journey-archive-ui'));
-  assert.deepEqual(release.runtimeGatedFeatures, ['email-login', 'private-journey-backup']);
-  const html = await readFile(join(root, 'dist/index.html'), 'utf8');
-  const privacyHtml = await readFile(join(root, 'dist/privacy.html'), 'utf8');
-  const stageHtml = await readFile(join(root, 'dist/stage.html'), 'utf8');
-  const expectedCsp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://staging.mythseal.com; object-src 'none'; base-uri 'none'; form-action 'none'";
-  assert.ok(html.includes(`<meta http-equiv="Content-Security-Policy" content="${expectedCsp}">`), 'exact §7.2 meta CSP injected in index.html');
-  assert.ok(privacyHtml.includes(`<meta http-equiv="Content-Security-Policy" content="${expectedCsp}">`), 'exact §7.2 meta CSP injected in sibling HTML pages');
-  assert.ok(stageHtml.includes(`<meta http-equiv="Content-Security-Policy" content="${expectedCsp}">`), 'exact §7.2 meta CSP injected in stage.html');
-  assert.doesNotMatch(html, /frame-ancestors/, 'frame-ancestors stripped from meta CSP');
-  assert.match(html, /account\.css/, 'iOS build keeps account stylesheet');
-  const cfg = await readFile(join(root, 'dist/build-config.mjs'), 'utf8');
-  assert.match(cfg, /"target": "ios"/);
-  assert.match(cfg, /"accounts": "native"/);
-  assert.match(cfg, /"apiOrigin": "https:\/\/staging\.mythseal\.com"/);
-  assert.ok(release.assets.some(asset => asset.path === 'build-config.mjs'), 'build-config.mjs hashed in release.json');
+test('iOS and Android build targets ship accounts, account-native-transport.mjs, generated §7.2 meta CSP, build-config.mjs, and no Cloudflare hosting files', async t => {
+  for (const target of ['ios', 'android']) {
+    const root = await fixture(t);
+    const release = await build(root, { target, apiOrigin: 'https://staging.mythseal.com' });
+    assert.deepEqual(await outputFiles(root), [...PUBLIC_FILES, 'account-native-transport.mjs', 'build-config.mjs', 'release.json'].sort());
+    assert.equal(release.target, target);
+    assert.equal(release.apiOrigin, 'https://staging.mythseal.com');
+    assert.equal(release.accountsMode, 'native');
+    assert.equal(release.cspConnectSrc, 'https://staging.mythseal.com');
+    assert.equal(release.hostingHeadersSHA256, null);
+    assert.ok(release.enabledFeatures.includes('journey-archive-ui'));
+    assert.deepEqual(release.runtimeGatedFeatures, ['email-login', 'private-journey-backup']);
+    const html = await readFile(join(root, 'dist/index.html'), 'utf8');
+    const privacyHtml = await readFile(join(root, 'dist/privacy.html'), 'utf8');
+    const stageHtml = await readFile(join(root, 'dist/stage.html'), 'utf8');
+    const expectedCsp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://staging.mythseal.com; object-src 'none'; base-uri 'none'; form-action 'none'";
+    assert.ok(html.includes(`<meta http-equiv="Content-Security-Policy" content="${expectedCsp}">`), `${target}: exact §7.2 meta CSP injected in index.html`);
+    assert.ok(html.includes('<script type="module" src="build-config.mjs"></script>'), `${target}: build-config.mjs bootstrapped before bootstrap.mjs`);
+    assert.ok(html.indexOf('src="build-config.mjs"') < html.indexOf('src="bootstrap.mjs"'), `${target}: build-config.mjs precedes bootstrap.mjs`);
+    assert.ok(privacyHtml.includes(`<meta http-equiv="Content-Security-Policy" content="${expectedCsp}">`), `${target}: exact §7.2 meta CSP injected in sibling HTML pages`);
+    assert.ok(stageHtml.includes(`<meta http-equiv="Content-Security-Policy" content="${expectedCsp}">`), `${target}: exact §7.2 meta CSP injected in stage.html`);
+    assert.doesNotMatch(html, /frame-ancestors/, 'frame-ancestors stripped from meta CSP');
+    assert.match(html, /account\.css/, `${target} build keeps account stylesheet`);
+    const cfg = await readFile(join(root, 'dist/build-config.mjs'), 'utf8');
+    assert.match(cfg, new RegExp(`"target": "${target}"`));
+    assert.match(cfg, /"accounts": "native"/);
+    assert.match(cfg, /"apiOrigin": "https:\/\/staging\.mythseal\.com"/);
+    assert.match(cfg, /"clientVersion": "0\.5\.1"/);
+    assert.match(cfg, /__MYTHSEAL_NATIVE_ACCOUNT__/);
+    assert.ok(release.assets.some(asset => asset.path === 'build-config.mjs'), 'build-config.mjs hashed in release.json');
+    assert.ok(release.assets.some(asset => asset.path === 'account-native-transport.mjs'), 'account-native-transport.mjs hashed in release.json');
+  }
 });
 
 test('iOS build validates apiOrigin strictly, enforces Release origin guard, and refuses apiOrigin on web/native', async t => {
@@ -212,25 +221,33 @@ test('iOS build validates apiOrigin strictly, enforces Release origin guard, and
     assert.throws(() => validateApiOrigin(bad), /iOS build:/, bad);
   }
   assert.throws(() => validateApiOrigin('https://staging.mythseal.com', { releaseGuard: true }), /iOS Release guard/);
+  assert.throws(() => validateApiOrigin('https://staging.mythseal.com', { releaseGuard: true, target: 'android' }), /Android Release guard/);
   const root = await fixture(t);
   await assert.rejects(build(root, { target: 'ios', apiOrigin: 'https://staging.mythseal.com', releaseGuard: true }), /iOS Release guard/);
+  await assert.rejects(build(root, { target: 'android', apiOrigin: 'https://staging.mythseal.com', releaseGuard: true }), /Android Release guard/);
   await assert.rejects(build(root, { target: 'native', apiOrigin: 'https://mythseal.com' }), /only supported for --target ios/);
   await assert.rejects(build(root, { target: 'web', releaseGuard: true }), /only supported for --target ios/);
   await assert.rejects(lstat(join(root, 'dist')), { code: 'ENOENT' }, 'refused builds write nothing');
-  // CLI arg parsing for --target ios options
+  // CLI arg parsing for --target ios and --target android options
   assert.deepEqual(parseBuildArgs(['--target', 'ios', '--api-origin', 'https://staging.mythseal.com']), {
     target: 'ios', apiOrigin: 'https://staging.mythseal.com',
   });
   assert.deepEqual(parseBuildArgs(['--target=ios', '--release-guard']), { target: 'ios', releaseGuard: true });
+  assert.deepEqual(parseBuildArgs(['--target', 'android', '--api-origin', 'https://staging.mythseal.com']), {
+    target: 'android', apiOrigin: 'https://staging.mythseal.com',
+  });
+  assert.deepEqual(parseBuildArgs(['--target=android', '--release-guard']), { target: 'android', releaseGuard: true });
 });
 
-test('real repo hosting/_headers derives exact §7.2 iOS meta CSP and real iOS build passes store isolation firewall', async t => {
+test('real repo hosting/_headers derives exact §7.2 native meta CSP and real ios/android builds pass store isolation firewall', async t => {
   const realHeaders = await readFile(new URL('hosting/_headers', repository), 'utf8');
   assert.equal(
     generateIosCsp(realHeaders, 'https://mythseal.com'),
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://mythseal.com; object-src 'none'; base-uri 'none'; form-action 'none'",
   );
+  assert.equal(generateNativeCsp(realHeaders, 'https://mythseal.com', { target: 'android' }), generateIosCsp(realHeaders, 'https://mythseal.com'));
   const root = await fixture(t, { text: { 'app.mjs': `${APP}\n// viem leak\n` } });
   await assert.rejects(build(root, { target: 'ios' }), /forbidden store symbol "viem"/);
+  await assert.rejects(build(root, { target: 'android' }), /forbidden store symbol "viem"/);
   await assert.rejects(build(root, { target: 'native' }), /forbidden store symbol "viem"/);
 });

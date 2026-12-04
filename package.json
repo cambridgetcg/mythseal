@@ -24,6 +24,8 @@
     "build:native": "node tools/build.mjs --target native",
     "build:ios": "node tools/build.mjs --target ios --release-guard",
     "build:ios:staging": "node tools/build.mjs --target ios --api-origin https://staging.mythseal.com",
+    "build:android": "node tools/build.mjs --target android --release-guard",
+    "build:android:staging": "node tools/build.mjs --target android --api-origin https://staging.mythseal.com",
     "deploy": "node tools/deploy.mjs",
     "deploy:staging": "node tools/deploy.mjs --staging",
     "verify:hosting": "node tools/verify-hosting.mjs",
