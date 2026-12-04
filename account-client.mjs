@@ -117,11 +117,39 @@ export function createAccountController({
   eraseLocalProfile = null,
   onChange = () => {},
   notify = () => {},
-  fetchImpl = globalThis.fetch,
-  withSessionLock = browserSessionLock,
+  fetchImpl,
+  withSessionLock,
   clientVersion = null,
   platform = 'web',
 } = {}) {
+  // Online store builds (--target ios / --target android) register a frozen native transport
+  // bridge via generated build-config.mjs before bootstrap.mjs executes.
+  if (!fetchImpl) {
+    const bridge = globalThis.__MYTHSEAL_NATIVE_ACCOUNT__;
+    if (bridge?.config?.accounts === 'native' && typeof bridge.createTransport === 'function') {
+      const target = bridge.config.target;
+      const deviceCode = target === 'ios'
+        ? (/iPad/i.test(globalThis.navigator?.userAgent || '') ? 'ipad' : 'iphone')
+        : target === 'android'
+          ? 'android-device'
+          : 'desktop-app';
+      const transport = bridge.createTransport({
+        apiOrigin: bridge.config.apiOrigin,
+        clientVersion: bridge.config.clientVersion || clientVersion || '0.7.0',
+        platform: target,
+        deviceCode,
+      });
+      fetchImpl = transport.fetch;
+      if (!withSessionLock) withSessionLock = transport.withSessionLock;
+      platform = target;
+      clientVersion = bridge.config.clientVersion || clientVersion;
+    } else {
+      fetchImpl = globalThis.fetch;
+    }
+  }
+  if (!withSessionLock) {
+    withSessionLock = browserSessionLock;
+  }
   let generation = 0;
   let activeController = null;
   let state = {

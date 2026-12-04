@@ -1,10 +1,16 @@
 apply plugin: 'com.android.application'
 
+def mythsealAccounts = (project.findProperty('mythsealAccounts') ?: 'off').toString()
+def mythsealStaging = (project.findProperty('mythsealStaging') ?: 'false').toString() == 'true'
+
 android {
     namespace = "com.mythseal.game"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.mythseal.game"
+        if (mythsealStaging) {
+            applicationIdSuffix ".staging"
+        }
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // Set by fastlane from the workflow run (tools/mobile-release.mjs); 1 / 0.0.0 for local builds.
@@ -15,6 +21,13 @@ android {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    if (mythsealAccounts == 'native') {
+        sourceSets {
+            main {
+                manifest.srcFile 'src/online/AndroidManifest.xml'
+            }
         }
     }
     // The Play upload key comes only from the CI environment (decoded to $RUNNER_TEMP);

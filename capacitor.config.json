@@ -15,6 +15,7 @@
     "loggingBehavior": "none"
   },
   "android": {
+    "loggingBehavior": "none",
     "resolveServiceWorkerRequests": false
   }
 }

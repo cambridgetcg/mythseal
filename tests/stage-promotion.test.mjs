@@ -94,7 +94,7 @@ test('stage runtime ships strict-CSP PixiJS unsafe-eval polyfill and disables Bl
 test('stage.html closure resolves inside Web, Native (Android/Steam), and iOS builds with §7.2 CSP injected on iOS', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'mythseal-stage-promo-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  for (const path of [...PUBLIC_FILES, 'package.json', 'hosting/_headers', 'hosting/robots.txt']) {
+  for (const path of [...PUBLIC_FILES, 'account-native-transport.mjs', 'package.json', 'hosting/_headers', 'hosting/robots.txt']) {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(
       join(root, path),
@@ -102,7 +102,12 @@ test('stage.html closure resolves inside Web, Native (Android/Steam), and iOS bu
     );
   }
 
-  for (const opts of [{ target: 'web' }, { target: 'native' }, { target: 'ios', apiOrigin: 'https://mythseal.com', releaseGuard: true }]) {
+  for (const opts of [
+    { target: 'web' },
+    { target: 'native' },
+    { target: 'ios', apiOrigin: 'https://mythseal.com', releaseGuard: true },
+    { target: 'android', apiOrigin: 'https://mythseal.com', releaseGuard: true },
+  ]) {
     const release = await build(root, opts);
     const shipped = new Set(release.assets.map((asset) => asset.path));
     assert.ok(shipped.has('stage.html'), `${opts.target} ships stage.html`);
