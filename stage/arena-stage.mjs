@@ -23,10 +23,22 @@ import {
 import { getPrintForCard } from '../printing-catalogue.mjs';
 import { PRINT_TREATMENTS, cardPresentation } from '../card-presentation.mjs';
 import { createProfileStore } from '../profile-store.mjs';
-import { createProfile, saveDeck, getHeroLevel } from '../progression.mjs';
+import { createProfile, saveDeck, getHeroLevel, PROFILE_KEY } from '../progression.mjs';
 import { mintInstance, getActiveDeck, getPreferredInstance, awardInstanceXP } from '../collection.mjs';
 import { createSnapshot, restoreSnapshot, fingerprintProfile } from '../cloud-save.mjs';
+import { exportJourney } from '../platform.mjs';
 import { initLocale, setActiveLocale, getActiveLocale, registerCatalog, t } from '../i18n.mjs';
+import {
+  loadUnifiedCosmetics,
+  saveUnifiedCosmetics,
+  mergeCanonicalPrints,
+  mergeClearedNodes,
+  recordCanonicalClear,
+  createStageProfilePersistence,
+  withSharedAccountSessionLock,
+  notifyJourneyReplaced,
+  COSMETIC_STORAGE_KEY,
+} from './stage-bridge.mjs';
 import { StageAudio } from './audio.mjs';
 import { StageVfx } from './vfx.mjs';
 import { CardEntity, CARD_W, CARD_H, preloadPrintTextures } from './card-entity.mjs';
@@ -205,30 +217,41 @@ class MythsealStage {
     this.audio = new StageAudio();
     this.vfx = new StageVfx();
     this.presetKey = 'westward';
-    this.paletteKey = DEFAULT_PALETTE;
-    this.palette = STAGE_PALETTES[DEFAULT_PALETTE];
-    this.sleeveKey = DEFAULT_SLEEVE;
-    this.sleeve = CARD_SLEEVES[DEFAULT_SLEEVE];
-    this.ownedMats = this._loadOwnedMats();
-    this.ownedSleeves = this._loadOwnedSleeves();
-    this.collectedPrints = this._loadCollectedPrints();
-
-    // Canonical Mythseal v5 persistent profile (profile-store.mjs + cloud-save.mjs)
-    this.profileStore = this._initProfileStore();
+    // Canonical Mythseal v5 persistent profile (profile-store.mjs + Capacitor mirror + IDB fence)
+    const storage = this._safeStorage();
+    this.persistence = createStageProfilePersistence({ storage });
+    this.profileStore = this.persistence.profileStore;
     this.profile = this._loadCanonicalProfile();
+    this.withSessionLock = withSharedAccountSessionLock;
+    this._destroyed = false;
+
+    // Unified cosmetics synced with Sanctuary (cultural-materials.mjs `mythseal_cosmetics_v1`)
+    const unified = loadUnifiedCosmetics({
+      storage,
+      profile: this.profile,
+      legacyMatKeys: this._loadOwnedMats(),
+      legacySleeveKeys: this._loadOwnedSleeves(),
+    });
+    this.paletteKey = unified.playmat;
+    this.palette = STAGE_PALETTES[this.paletteKey] || STAGE_PALETTES[DEFAULT_PALETTE];
+    this.sleeveKey = unified.sleeve;
+    this.sleeve = CARD_SLEEVES[this.sleeveKey] || CARD_SLEEVES[DEFAULT_SLEEVE];
+    this.ownedMats = unified.ownedMats;
+    this.ownedSleeves = unified.ownedSleeves;
+    this.collectedPrints = mergeCanonicalPrints(this.profile, [...this._loadCollectedPrints().values()]);
     this.deckFilter = 'all';
     this.draftDeckIds = [...this._getCustomDeckIds()];
 
     const prog = this._loadProgress();
-    this.clearedNodes = prog.cleared;
+    this.clearedNodes = mergeClearedNodes(this.profile, prog.cleared);
     this.coins = this.profile.coins;
     this.activeEncounter = null;
     this.preferredPrints = this._getOwnedPrintMap();
     this.rulesMode = this._loadRulesMode();
-    this.locale = initLocale({ window, document, storage: this._safeStorage() });
+    this.locale = initLocale({ window, document, storage });
     this.mode = 'battle'; // 'map' | 'battle' | 'pack'
     this.binderTab = 'deck'; // 'deck' | 'mats' | 'sleeves' | 'pulls'
-    this.deckSync = false;
+    this.deckSync = unified.syncWithDeck;
     this.binderOpen = false;
     this.spotCache = new Map();
     this.grainCache = new Map();
@@ -343,11 +366,66 @@ class MythsealStage {
     this._syncRulesUi();
     this.applyLocale(this.locale, { persist: false });
     this._updateCoinHud();
+    const syncCheck = document.getElementById('mat-deck-sync');
+    if (syncCheck) syncCheck.checked = Boolean(this.deckSync);
 
-    this.app.renderer.on('resize', () => this._relayout());
-    window.addEventListener('orientationchange', () => setTimeout(() => this._relayout(), 80));
-    window.visualViewport?.addEventListener('resize', () => this._relayout());
+    this._onOrientationChange = () => setTimeout(() => { if (!this._destroyed) this._relayout(); }, 80);
+    this._onVisualResize = () => { if (!this._destroyed) this._relayout(); };
+    this._onStorageSync = (e) => {
+      if (this._destroyed) return;
+      if (e.key === COSMETIC_STORAGE_KEY) {
+        const synced = loadUnifiedCosmetics({ storage: this._safeStorage(), profile: this.profile });
+        if (synced.playmat !== this.paletteKey) this.applyPalette(synced.playmat, { announce: false, sweep: false, persist: false });
+        if (synced.sleeve !== this.sleeveKey) this.applySleeve(synced.sleeve, { announce: false, persist: false });
+        this.deckSync = synced.syncWithDeck;
+        if (syncCheck) syncCheck.checked = Boolean(this.deckSync);
+      } else if (e.key === PROFILE_KEY) {
+        try {
+          if (this.profileStore) {
+            this.profile = this.profileStore.load();
+            this.coins = this.profile.coins;
+            this.clearedNodes = mergeClearedNodes(this.profile, this.clearedNodes);
+            this.collectedPrints = mergeCanonicalPrints(this.profile, [...this.collectedPrints.values()]);
+            this.preferredPrints = { ...this._getOwnedPrintMap(), ...this.preferredPrints };
+            this._updateCoinHud();
+            this._updateSaveMeta();
+          }
+        } catch {}
+      }
+    };
+    this._onContextLost = (e) => {
+      e.preventDefault();
+      this.app?.ticker?.stop();
+    };
+    this._onContextRestored = () => {
+      if (this._destroyed) return;
+      this.app?.ticker?.start();
+      this._relayout();
+    };
+    this._onPageHide = (e) => {
+      if (e?.persisted) {
+        this.app?.ticker?.stop();
+        return;
+      }
+      this.destroy();
+    };
+    this._onPageShow = (e) => {
+      if (e?.persisted && !this._destroyed) {
+        this.app?.ticker?.start();
+        this._relayout();
+      }
+    };
+
+    this.app.renderer.on('resize', () => { if (!this._destroyed) this._relayout(); });
+    this.app.canvas.addEventListener('webglcontextlost', this._onContextLost, false);
+    this.app.canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
+    window.addEventListener('orientationchange', this._onOrientationChange);
+    window.visualViewport?.addEventListener('resize', this._onVisualResize);
+    window.addEventListener('storage', this._onStorageSync);
+    window.addEventListener('pagehide', this._onPageHide);
+    window.addEventListener('pageshow', this._onPageShow);
     this.applyPalette(this.paletteKey);
+    this.applySleeve(this.sleeveKey);
     this._relayout();
 
     this.app.ticker.add((ticker) => this._tick(Math.min(0.05, ticker.deltaMS / 1000)));
@@ -386,14 +464,36 @@ class MythsealStage {
     return createProfile();
   }
 
+  destroy() {
+    if (this._destroyed) return;
+    this._destroyed = true;
+    this.roundSeq += 1;
+    if (this.packScene) this.packScene.active = false;
+    try { this.app?.ticker?.stop?.(); } catch {}
+    try { window.removeEventListener('orientationchange', this._onOrientationChange); } catch {}
+    try { window.removeEventListener('keydown', this._onKeyDown); } catch {}
+    try { window.visualViewport?.removeEventListener('resize', this._onVisualResize); } catch {}
+    try { window.removeEventListener('storage', this._onStorageSync); } catch {}
+    try { window.removeEventListener('pagehide', this._onPageHide); } catch {}
+    try { window.removeEventListener('pageshow', this._onPageShow); } catch {}
+    try { this.app?.canvas?.removeEventListener('webglcontextlost', this._onContextLost); } catch {}
+    try { this.app?.canvas?.removeEventListener('webglcontextrestored', this._onContextRestored); } catch {}
+    try { this.audio?.setEnabled?.(false); } catch {}
+    try { this.app?.destroy?.(true, { children: true }); } catch {}
+  }
+
   _persistProfile(nextProfile) {
     this.profile = nextProfile;
     this.coins = nextProfile.coins;
+    this.collectedPrints = mergeCanonicalPrints(nextProfile, [...this.collectedPrints.values()]);
     this.preferredPrints = { ...this._getOwnedPrintMap(), ...this.preferredPrints };
-    try {
-      if (this.profileStore) this.profile = this.profileStore.save(nextProfile);
-    } catch (err) {
-      console.warn('Profile save warning:', err);
+    if (this.profileStore) {
+      try {
+        this.profile = this.profileStore.save(nextProfile);
+        this.persistence?.withWriterLock?.(() => this.profileStore.save(this.profile)).catch?.(() => {});
+      } catch (err) {
+        console.warn('Profile save warning:', err);
+      }
     }
     this._updateCoinHud();
     this._updateSaveMeta();
@@ -434,14 +534,17 @@ class MythsealStage {
     el.textContent = t('stage.backup.meta', [getHeroLevel(this.profile), this.profile.instances.length], this.locale);
   }
 
-  _recordProfileBattleResult(state, coinGain) {
+  _recordProfileBattleResult(state, coinGain, { clearedEncounterId = null } = {}) {
     if (!this.profile) return;
     const won = state.winner === 'player';
     let next = structuredClone(this.profile);
     next.coins = Math.min(1_000_000_000, (next.coins || 0) + (coinGain || 0));
     next.xp = Math.min(1_000_000_000, (next.xp || 0) + (won ? 40 : 15));
     next.stats.played = Math.min(1_000_000_000, (next.stats.played || 0) + 1);
-    if (won) next.stats.won = Math.min(next.stats.played, (next.stats.won || 0) + 1);
+    if (won) {
+      next.stats.won = Math.min(next.stats.played, (next.stats.won || 0) + 1);
+      if (clearedEncounterId) next = recordCanonicalClear(next, clearedEncounterId);
+    }
     if (this.presetKey === 'custom') {
       const active = getActiveDeck(next);
       if (active?.instanceIds?.length) {
@@ -453,16 +556,20 @@ class MythsealStage {
     this._persistProfile(next);
   }
 
-  exportBackupJson() {
-    const snap = createSnapshot(this.profile);
-    const json = `${JSON.stringify(snap, null, 2)}\n`;
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `mythseal-journey-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  async exportBackupJson() {
+    try {
+      await exportJourney(this.profile, { document });
+    } catch {
+      const snap = createSnapshot(this.profile);
+      const json = `${JSON.stringify(snap, null, 2)}\n`;
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `mythseal-journey-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
     this._announce('已匯出 v5 旅程備份 JSON 檔案。');
     if (this.layout.cx) {
       this.vfx.floatingStamp(this.layout.cx, this.layout.h * 0.28, t('stage.backup.export', [], this.locale), {
@@ -482,17 +589,20 @@ class MythsealStage {
     const parsed = JSON.parse(text);
     const restored = restoreSnapshot(parsed);
     const savedAt = new Date().toISOString();
-    const next = this.profileStore
-      ? this.profileStore.restore(restored, {
-          expectedFingerprint: fingerprintProfile(this.profile),
-          savedAt,
-          busy: false,
-        })
-      : restored;
+    const expectedFingerprint = fingerprintProfile(this.profile);
+    const applyRestore = () => (
+      this.profileStore
+        ? this.profileStore.restore(restored, { expectedFingerprint, savedAt, busy: false })
+        : restored
+    );
+    const next = await (this.persistence?.withStrictLock ? this.persistence.withStrictLock(applyRestore) : applyRestore());
     this.profile = next;
     this.coins = next.coins;
+    this.clearedNodes = mergeClearedNodes(next, this.clearedNodes);
+    this.collectedPrints = mergeCanonicalPrints(next, [...this.collectedPrints.values()]);
     this.preferredPrints = this._getOwnedPrintMap();
     this.draftDeckIds = [...this._getCustomDeckIds()];
+    notifyJourneyReplaced(this._safeStorage());
     this._updateCoinHud();
     this._updateSaveMeta();
     if (this.binderOpen) this._renderMatBinder();
@@ -728,10 +838,16 @@ class MythsealStage {
     return isNew;
   }
 
-  applySleeve(key, { announce = false } = {}) {
+  applySleeve(key, { announce = false, persist = false } = {}) {
     const sl = CARD_SLEEVES[key] || CARD_SLEEVES[DEFAULT_SLEEVE];
     this.sleeveKey = sl.key;
     this.sleeve = sl;
+    if (persist) {
+      saveUnifiedCosmetics(
+        { playmat: this.paletteKey, sleeve: this.sleeveKey, syncWithDeck: this.deckSync },
+        { storage: this._safeStorage() },
+      );
+    }
     for (const c of [...this.playerCards, ...this.opponentCards]) {
       c.setSleeve(sl);
     }
@@ -986,7 +1102,7 @@ class MythsealStage {
           if (!STAGE_PALETTES[key]) return;
           this.audio.cardPickup();
           this.audio.pillPour(4);
-          this.applyPalette(key, { announce: true, sweep: true });
+          this.applyPalette(key, { announce: true, sweep: true, persist: true });
           this._renderMatBinder();
         };
         cardEl.addEventListener('click', (e) => {
@@ -1007,7 +1123,7 @@ class MythsealStage {
           this.ownedMats.add(key);
           this._saveOwnedMats();
           this.audio.healChime();
-          this.applyPalette(key, { announce: true, sweep: true });
+          this.applyPalette(key, { announce: true, sweep: true, persist: true });
           this._renderMatBinder();
           this._announce(`已將「${STAGE_PALETTES[key].fullName}」收入典藏匣並鋪設。`);
         });
@@ -1044,7 +1160,7 @@ class MythsealStage {
           const key = cardEl.dataset.sleeveSelect;
           if (!CARD_SLEEVES[key]) return;
           this.audio.cardSnap();
-          this.applySleeve(key, { announce: true });
+          this.applySleeve(key, { announce: true, persist: true });
           this._renderMatBinder();
         };
         cardEl.addEventListener('click', (e) => {
@@ -1065,7 +1181,7 @@ class MythsealStage {
           this.ownedSleeves.add(key);
           this._saveOwnedSleeves();
           this.audio.healChime();
-          this.applySleeve(key, { announce: true });
+          this.applySleeve(key, { announce: true, persist: true });
           this._renderMatBinder();
         });
       });
@@ -1116,10 +1232,16 @@ class MythsealStage {
     return getMaterialTexture(p.material || 'sajin-lacquer');
   }
 
-  applyPalette(key, { announce = false, sweep = false } = {}) {
+  applyPalette(key, { announce = false, sweep = false, persist = false } = {}) {
     const p = STAGE_PALETTES[key] || STAGE_PALETTES[DEFAULT_PALETTE];
     this.paletteKey = p.key;
     this.palette = p;
+    if (persist) {
+      saveUnifiedCosmetics(
+        { playmat: this.paletteKey, sleeve: this.sleeveKey, syncWithDeck: this.deckSync },
+        { storage: this._safeStorage() },
+      );
+    }
 
     // 1. Sync CSS theme variables & Playmat trigger button
     const rootStyle = document.documentElement.style;
@@ -1984,9 +2106,13 @@ class MythsealStage {
     const syncCheck = document.getElementById('mat-deck-sync');
     syncCheck?.addEventListener('change', () => {
       this.deckSync = Boolean(syncCheck.checked);
+      saveUnifiedCosmetics(
+        { playmat: this.paletteKey, sleeve: this.sleeveKey, syncWithDeck: this.deckSync },
+        { storage: this._safeStorage() },
+      );
       if (this.deckSync && PRESETS[this.presetKey]?.defaultMat) {
         this.audio.unlock();
-        this.applyPalette(PRESETS[this.presetKey].defaultMat, { announce: true, sweep: true });
+        this.applyPalette(PRESETS[this.presetKey].defaultMat, { announce: true, sweep: true, persist: true });
       }
     });
 
@@ -2110,7 +2236,8 @@ class MythsealStage {
     }, { passive: false });
 
     // Full desktop/Steam keyboard support
-    window.addEventListener('keydown', (e) => {
+    this._onKeyDown = (e) => {
+      if (this._destroyed) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') {
         if (this.binderOpen) this._toggleBinder(false);
@@ -2155,7 +2282,7 @@ class MythsealStage {
         const nextIdx = (PALETTE_ORDER.indexOf(this.paletteKey) + 1) % PALETTE_ORDER.length;
         this.audio.cardPickup();
         this.audio.pillPour(4);
-        this.applyPalette(PALETTE_ORDER[nextIdx], { announce: true, sweep: true });
+        this.applyPalette(PALETTE_ORDER[nextIdx], { announce: true, sweep: true, persist: true });
         return;
       }
       if (e.key === 'v' || e.key === 'V') {
@@ -2201,7 +2328,8 @@ class MythsealStage {
         this.audio.unlock();
         this._commitPlayerMove();
       }
-    });
+    };
+    window.addEventListener('keydown', this._onKeyDown);
   }
 
   _drawTableGeometry() {
@@ -2566,7 +2694,7 @@ class MythsealStage {
       ...this.state.opponent.hand.map((id) => getPrintForCard(id, oppPrints[id])),
     ];
     await preloadPrintTextures(printsToLoad);
-    if (seq !== this.roundSeq) return;
+    if (this._destroyed || seq !== this.roundSeq) return;
 
     // Spawn player hand
     this.state.player.hand.forEach((id, slot) => {
@@ -2615,7 +2743,7 @@ class MythsealStage {
 
     this._syncCardTargets();
     await sleep(340);
-    if (seq !== this.roundSeq) return;
+    if (this._destroyed || seq !== this.roundSeq) return;
 
     this._beginRound(seq);
   }
@@ -2678,7 +2806,7 @@ class MythsealStage {
   }
 
   async _beginRound(seq) {
-    if (seq !== this.roundSeq || !this.state || this.state.status !== 'playing') return;
+    if (this._destroyed || seq !== this.roundSeq || !this.state || this.state.status !== 'playing') return;
     this.phase = 'planning';
     this.selectedCardId = null;
     this.draftPills = 0;
@@ -2726,7 +2854,7 @@ class MythsealStage {
     // If opponent leads, AI commits fairly upfront and sweeps its card onto the right altar
     if (!playerLeads) {
       await sleep(360);
-      if (seq !== this.roundSeq) return;
+      if (this._destroyed || seq !== this.roundSeq) return;
       this.aiCommittedMove = chooseAIMove(this.state, Math.random, null);
       const enemyEntity = this.cardByKey.get(`opponent:${this.aiCommittedMove.cardId}`);
       if (enemyEntity) {
@@ -3361,7 +3489,7 @@ class MythsealStage {
     let rewardLine = '';
     const enc = this.activeEncounter;
     const gain = state.winner === 'player' ? (enc ? enc.rewardCoins : 60) : 20;
-    this._recordProfileBattleResult(state, gain);
+    this._recordProfileBattleResult(state, gain, { clearedEncounterId: enc?.id || null });
     if (state.winner === 'player') {
       const unlockedParts = [];
       if (enc) {
@@ -3515,6 +3643,7 @@ class MythsealStage {
   }
 
   _tick(dt) {
+    if (this._destroyed || !this.world || this.world.destroyed) return;
     this.time += dt;
 
     // 1. Hitstop freeze frame for crunchy combat impact!

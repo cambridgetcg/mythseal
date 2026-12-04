@@ -66,6 +66,8 @@ export const SHELL_STRINGS = Object.freeze({
   'lobby.trailAria': [(w, n) => `${w}，已通過 ${n} 境`, (w, n) => `${w}, ${n} cleared`, (w, n) => `${w}，已通过 ${n} 境`],
   'lobby.trailScroll': [w => `${w}行卷`, w => `${w} Scroll`],
   'lobby.openMap': ['展開輿圖', 'Open Map', '展开舆图'],
+  'lobby.stagePortal': ['弈境星圖', 'Stage Atlas', '弈境星图'],
+  'lobby.stagePortalAria': ['進入萬象契弈境星圖', 'Enter Mythseal Stage Atlas', '进入万象契弈境星图'],
   'lobby.deckUnset': ['尚未整備', 'No deck set', '尚未整备'],
   'lobby.deckAria': [(d, c, s) => `整備目前出戰牌組：${d}，${c} 張，${s} 星`, (d, c, s) => `Edit active deck: ${d}, ${c} cards, ${s} stars`, (d, c, s) => `整备当前出战牌组：${d}，${c} 张，${s} 星`],
   'lobby.deckMeta': [(c, s) => `目前出戰 · ${c} 張 · ${s} 星`, (c, s) => `Active · ${c} cards · ${s}★`, (c, s) => `当前出战 · ${c} 张 · ${s} 星`],

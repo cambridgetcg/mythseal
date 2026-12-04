@@ -30,6 +30,11 @@
 .game-shell .scene-lobby .lobby-art-caption{bottom:12px;letter-spacing:1.5px}
 .game-shell .scene-lobby .lobby-trail{grid-row:2;order:initial;min-height:44px;padding:4px 20px;gap:13px}
 .game-shell .scene-lobby .lobby-trail .text-button{min-height:40px}
+.game-shell .lobby-trail-actions{margin-left:auto;display:inline-flex;align-items:center;gap:8px;flex-shrink:0}
+.game-shell .lobby-trail-actions .text-button{margin-left:0}
+.game-shell .stage-portal-link{display:inline-flex;align-items:center;gap:5px;min-height:44px;padding:0 11px;border-radius:99px;border:1px solid var(--am,#c8af7652);background:var(--al,linear-gradient(180deg,#153126,#0c2119));color:#f7e2a8;text-decoration:none;white-space:nowrap;box-shadow:var(--ag,none);font-size:10px;line-height:1}
+.game-shell .stage-portal-link:hover,.game-shell .stage-portal-link:focus-visible{border-color:var(--ah,#f3d58e99);color:#fff4d2;filter:brightness(1.08)}
+.stage-portal-seal{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:4px;font:600 10px/1 var(--serif);font-style:normal;background:var(--ar,#a43424);color:#fcf1d8;border:1px solid #f8d0aa70}
 .game-shell .scene-lobby-companions{display:flex;align-items:stretch;gap:10px;flex-shrink:0;min-width:0}
 .game-shell .scene-lobby .scene-deck-button{display:flex;align-items:center;gap:12px;text-align:left;flex:1;min-width:0;margin:0;padding:8px 12px;min-height:64px;color:var(--paper)}
 .game-shell .scene-deck-portraits{display:flex;flex-shrink:0;padding-left:5px}
@@ -296,3 +301,5 @@ body[data-motion="reduce"] [data-viewport-module],body[data-page-hidden="true"] 
 body[data-motion="reduce"] .modal-backdrop,body[data-page-hidden="true"] .modal-backdrop,
 body[data-motion="reduce"] .modal-backdrop > .modal,body[data-page-hidden="true"] .modal-backdrop > .modal{animation:none!important;transition:none!important;filter:none!important}
 body[data-motion="reduce"] .game-shell,body[data-page-hidden="true"] .game-shell{transform:none!important}
+@media(max-width:460px){.game-shell .scene-lobby .lobby-trail>span{display:none}.game-shell .scene-lobby .lobby-trail{gap:6px;padding:3px 8px}.game-shell .lobby-trail-actions{gap:5px}.game-shell .stage-portal-link{padding:0 8px;gap:4px}}
+@media(max-width:340px){.game-shell .scene-lobby .lobby-trail-marks{display:none}}
