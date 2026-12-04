@@ -17,7 +17,7 @@
   "routes": [{ "pattern": "staging.mythseal.com", "custom_domain": true }],
   "vars": {
     "APP_ORIGIN": "https://staging.mythseal.com",
-    "SUPABASE_URL": "https://staging-unconfigured.supabase.co",
+    "SUPABASE_URL": "https://rhmteqszqzufendlqxtu.supabase.co",
     "OTP_ENABLED": "true",
     "JOURNEY_V3_ENABLED": "true",
     "JOURNEY_V2_ENABLED": "false",

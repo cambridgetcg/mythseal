@@ -128,7 +128,7 @@ test('Phase 1 §6.1a: deploy:staging refuses production names, production ref, p
   await assert.rejects(runDeploy({ ...baseOpts, root: localAuthDir, args: ['--staging', '--dry-run'] }), /ALLOW_INSECURE_LOCAL_AUTH/);
 
   // Real staging deploy refuses placeholder SUPABASE_URL before any provider call.
-  const placeholderDir = await stagingFixture(t);
+  const placeholderDir = await stagingFixture(t, { vars: { SUPABASE_URL: 'https://staging-unconfigured.supabase.co' } });
   await assert.rejects(runDeploy({ ...baseOpts, root: placeholderDir, args: ['--staging'] }), /placeholder SUPABASE_URL/);
 
   // Real staging deploy with valid non-prod ref deploys ONLY wrangler.staging.jsonc.
