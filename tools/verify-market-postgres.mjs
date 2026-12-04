@@ -3,6 +3,7 @@
  *  Requires loopback TEST_DATABASE_URL pointing at disposable database mythseal_test (after migrations). */
 import assert from 'node:assert/strict';
 import pg from 'pg';
+import { mintRpcDeletionProof } from '../server/auth-proofs.mjs';
 import { PostgresAuthoritativeLedger } from '../server/ledger-postgres.mjs';
 import { PostgresMarketEngine } from '../server/market-postgres.mjs';
 
@@ -589,10 +590,11 @@ async function run() {
     // -------------------------------------------------------------------------
     // 9. PHASE T GATES: LG1 (TRADER-SAFE AUTH DELETE), LG2 (PUBLIC IDs), LG6 (CARD CONSERVATION), LG11 (REPORT/BLOCK)
     // -------------------------------------------------------------------------
-    // 9a. LG2: Public profile lookup via opaque publicId (no auth UUID leaked in browse/wants/profile).
+    // 9a. LG2: Public profile lookup via opaque publicId & getPublicId / getTradeTargetMeta live SQL parity.
     const webSnap = await ledger.getAccountSnapshot(uWeb);
     assert.match(webSnap.publicId, /^ms-trd-[0-9a-f]{12}$/);
     const steamSnap = await ledger.getAccountSnapshot(uSteam);
+    assert.equal(await market.getPublicId(uSteam), steamSnap.publicId);
     const publicSteamProf = await market.getPublicProfile(steamSnap.publicId, { viewerId: uWeb });
     assert.equal(publicSteamProf.publicId, steamSnap.publicId);
     assert.equal(publicSteamProf.accountId, undefined);
@@ -612,6 +614,8 @@ async function run() {
       note: 'fair-swap',
       idempotencyKey: 'pg-phase-t-list',
     });
+    const metaListing = await market.getTradeTargetMeta({ listingId: delListing.listingId });
+    assert.deepEqual(metaListing, { kind: 'listing', ownerId: uWeb, counterpartyId: null, coins: 240 });
     const liveListings = await market.browseListings({ viewerId: uAndroid });
     const foundDel = liveListings.find(l => l.listingId === delListing.listingId);
     assert.ok(foundDel);
@@ -658,6 +662,12 @@ async function run() {
       idempotencyKey: 'pg-phase-t-want',
     });
 
+    // Confirm uWeb has at least one personal market_events inbox row (barter_received) before deletion.
+    const inboxBeforeDelete = Number(
+      (await pool.query('SELECT COUNT(*)::int AS c FROM game_ledger.market_events WHERE recipient_id = $1', [uWeb])).rows[0].c,
+    );
+    assert.ok(inboxBeforeDelete >= 1, 'Expected uWeb to have >=1 market_events inbox row before deletion');
+
     // LG6 mid-escrow check: 1 listed card + 1 escrowed card, 0 duplicate escrows -> cardsConserved === true!
     const midAudit = await market.getEconomyAudit();
     assert.equal(midAudit.listedCardAssets, 1);
@@ -667,9 +677,69 @@ async function run() {
     assert.equal(midAudit.duplicateEscrowAssets, 0);
     assert.equal(midAudit.cardsConserved, true);
 
-    // 9c. LG1 LIVE PROOF: REAL `DELETE FROM auth.users WHERE id = uWeb` on a trader with active escrows,
-    // completed trades, and currency_entries MUST succeed atomically with ZERO FK violations!
-    await pool.query('DELETE FROM auth.users WHERE id = $1', [uWeb]);
+    // 9c. LG1 + PHASE 3 COMBINED LIVE PROOF: Seed a private_backup.journeys_v3 cloud save for uWeb,
+    // then execute the real Phase 3 `public.mythseal_account_delete(rp1_proof, req_hash)` RPC as `authenticated`!
+    // Must atomically cascade cloud backups, record a sessionless deletion receipt, unwind active Trading Post
+    // escrows, refund counterparties, purge uWeb's market_events inbox, and pseudonymize uWeb with ZERO FK errors!
+    const deleteReqHash = '9999b05000b64f47966c2a9ce70000039999b05000b64f47966c2a9ce7000003';
+    const hasPhase3DeleteRpc = Boolean(
+      (await pool.query("SELECT to_regprocedure('public.mythseal_account_delete(text,text)') AS fn")).rows[0].fn,
+    );
+    assert.equal(hasPhase3DeleteRpc, true, 'Phase 3 public.mythseal_account_delete RPC must exist in mythseal_test');
+
+    const rpcProofKey = 'mythseal-test-rpc-proof-key-v1-do-not-use-in-prod';
+    await pool.query(
+      `INSERT INTO vault.decrypted_secrets (name, decrypted_secret)
+       VALUES ('mythseal_rpc_proof_key', $1)
+       ON CONFLICT (name) DO UPDATE SET decrypted_secret = excluded.decrypted_secret`,
+      [rpcProofKey],
+    );
+
+    const authClient = await pool.connect();
+    let deleteResult;
+    let statusResult;
+    try {
+      await authClient.query('BEGIN');
+      await authClient.query('SET LOCAL ROLE authenticated');
+      await authClient.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [uWeb]);
+      await authClient.query(
+        `SELECT public.mythseal_backup_v3_write(
+           0,
+           '{"format":"mythseal.offline-journey","version":3,"profile":{"version":5,"collectionVersion":2,"collectionExpansion":2,"wx01":{},"expansion":{"version":1,"fireMountain":{"run":null}},"pending":null}}'::jsonb
+         )`,
+      );
+      const { proof } = await mintRpcDeletionProof(rpcProofKey, {
+        uid: uWeb,
+        reqHash: deleteReqHash,
+        method: 'email_code',
+        platform: 'web',
+      });
+      deleteResult = (await authClient.query('SELECT public.mythseal_account_delete($1, $2) AS res', [proof, deleteReqHash])).rows[0].res;
+      await authClient.query('SET LOCAL ROLE anon');
+      statusResult = (await authClient.query('SELECT public.mythseal_deletion_status($1) AS res', [deleteReqHash])).rows[0].res;
+      await authClient.query('COMMIT');
+    } catch (err) {
+      await authClient.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      authClient.release();
+    }
+    assert.equal(deleteResult?.deleted, true, 'Phase 3 mythseal_account_delete must succeed for active trader');
+    assert.ok(deleteResult?.receipt, 'Phase 3 mythseal_account_delete must return deletion receipt UUID');
+    assert.equal(statusResult?.completed, true);
+    assert.equal(statusResult?.receipt, deleteResult.receipt);
+
+    // Verify Phase 3 backup cascade AND LG1 market_events inbox purge both completed atomically!
+    assert.equal(
+      Number((await pool.query('SELECT COUNT(*)::int AS c FROM private_backup.journeys_v3 WHERE user_id = $1', [uWeb])).rows[0].c),
+      0,
+      'Phase 3 v3 journey backup must cascade on mythseal_account_delete',
+    );
+    assert.equal(
+      Number((await pool.query('SELECT COUNT(*)::int AS c FROM game_ledger.market_events WHERE recipient_id = $1', [uWeb])).rows[0].c),
+      0,
+      'LG1: deleted trader personal market_events inbox rows must be purged',
+    );
 
     // Counterparty uSteam receives 100% of their 80 coins & expAsset2 back!
     assert.equal((await ledger.getAccountSnapshot(uSteam)).coins, steamCoinsBeforeBarter);
@@ -709,9 +779,12 @@ async function run() {
     assert.ok(audit.burnedCoinsTotal > 0, 'Burned market coin sink must be positive');
 
     console.log(
-      `READY: PostgresMarketEngine v2 verified (buyVsBarterWinner=${winnerKind}, friendCodeRace=1win/1conflict, wantRace=1win/1conflict, washRefMedian=${refBand.median}, sweep=1/1/1/1, pgNotifyDelivered=${receivedNotifies.length}, mutualMatch=true, wishAutoFulfilled=true, lg1AuthDeleteSucceeded=true, lg6CardsConserved=${audit.cardsConserved}, burnedCoins=${audit.burnedCoinsTotal}, ledgerBalanced=${audit.ledgerBalanced})`,
+      `READY: PostgresMarketEngine v2 verified (buyVsBarterWinner=${winnerKind}, friendCodeRace=1win/1conflict, wantRace=1win/1conflict, washRefMedian=${refBand.median}, sweep=1/1/1/1, pgNotifyDelivered=${receivedNotifies.length}, mutualMatch=true, wishAutoFulfilled=true, phase3PlusLg1AtomicDelete=true, lg6CardsConserved=${audit.cardsConserved}, burnedCoins=${audit.burnedCoinsTotal}, ledgerBalanced=${audit.ledgerBalanced})`,
     );
   } finally {
+    await pool.query(
+      "DELETE FROM private_account.deletion_receipts WHERE request_hash = '9999b05000b64f47966c2a9ce70000039999b05000b64f47966c2a9ce7000003'",
+    ).catch(() => {});
     await pool.query('DELETE FROM game_ledger.ugc_reports WHERE reporter_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM game_ledger.blocked_traders WHERE blocker_id = ANY($1::uuid[]) OR blocked_user_id = ANY($1::uuid[])', [allUsers]);
     await pool.query('DELETE FROM game_ledger.market_beta_allowlist WHERE account_id = ANY($1::uuid[])', [allUsers]);

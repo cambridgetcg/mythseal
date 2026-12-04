@@ -528,4 +528,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const comparison = compareFeeScenarios();
   if (jsonMode) console.log(JSON.stringify(comparison, null, 2));
   else printMarkdownReport(comparison);
+  const failed = comparison.scenarios.filter(
+    sc => !sc.audit.coinsConserved || !sc.audit.cardsConserved || sc.audit.duplicateEscrowAssets !== 0,
+  );
+  if (failed.length) {
+    console.error('FAIL: Economy simulation failed coin or card conservation audit.');
+    process.exit(1);
+  }
 }

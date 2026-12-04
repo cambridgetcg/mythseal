@@ -2687,6 +2687,59 @@ export class PostgresMarketEngine {
     });
   }
 
+  /** Returns the opaque public_id ('ms-trd-...') for an internal auth UUID, or null. */
+  async getPublicId(accountId) {
+    const actor = assertUuid(accountId, 'accountId');
+    return this._withTx(async client => {
+      const res = await client.query('SELECT public_id FROM game_ledger.accounts WHERE user_id = $1', [actor]);
+      return res.rows[0]?.public_id ?? null;
+    });
+  }
+
+  /** Resolves owner/counterparty/coin metadata for a trade target (used by OD9 review sandbox guard). */
+  async getTradeTargetMeta({ listingId = null, barterId = null, wantOrderId = null, friendCode = null } = {}) {
+    return this._withTx(async client => {
+      if (listingId) {
+        const res = await client.query(
+          'SELECT seller_id, price_coins FROM game_ledger.trade_listings WHERE listing_id = $1',
+          [listingId],
+        );
+        if (!res.rows.length) return null;
+        return { kind: 'listing', ownerId: res.rows[0].seller_id, counterpartyId: null, coins: Number(res.rows[0].price_coins) };
+      }
+      if (barterId) {
+        const res = await client.query(
+          'SELECT seller_id, proposer_id, offered_coins FROM game_ledger.barter_offers WHERE barter_id = $1',
+          [barterId],
+        );
+        if (!res.rows.length) return null;
+        return {
+          kind: 'barter',
+          ownerId: res.rows[0].seller_id,
+          counterpartyId: res.rows[0].proposer_id,
+          coins: Number(res.rows[0].offered_coins),
+        };
+      }
+      if (wantOrderId) {
+        const res = await client.query(
+          'SELECT seeker_id, offer_coins FROM game_ledger.want_orders WHERE want_order_id = $1',
+          [wantOrderId],
+        );
+        if (!res.rows.length) return null;
+        return { kind: 'want', ownerId: res.rows[0].seeker_id, counterpartyId: null, coins: Number(res.rows[0].offer_coins) };
+      }
+      if (friendCode) {
+        const res = await client.query(
+          'SELECT creator_id FROM game_ledger.friend_trade_codes WHERE code = $1',
+          [friendCode],
+        );
+        if (!res.rows.length) return null;
+        return { kind: 'friend-code', ownerId: res.rows[0].creator_id, counterpartyId: null, coins: 0 };
+      }
+      return null;
+    });
+  }
+
   /** Live SQL coin + card conservation audit (LG6) across accounts, open listings/escrows, and burned market fees. */
   async getEconomyAudit() {
     return this._withTx(async client => {

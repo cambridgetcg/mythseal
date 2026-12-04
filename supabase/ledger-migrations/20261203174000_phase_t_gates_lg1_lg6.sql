@@ -210,8 +210,9 @@ begin
     where code = v_code.code;
   end loop;
 
-  -- 5. Purge personal alerts, wishlists, wallets, beta allowlist, and block lists.
+  -- 5. Purge personal alerts, notification inbox, wishlists, wallets, beta allowlist, and block lists.
   update game_ledger.price_alerts set status = 'cancelled' where account_id = old.id and status = 'active';
+  delete from game_ledger.market_events where recipient_id = old.id;
   update game_ledger.wishlists set status = 'removed' where account_id = old.id and status = 'active';
   delete from game_ledger.linked_wallets where account_id = old.id;
   delete from game_ledger.wallet_challenges where account_id = old.id;
