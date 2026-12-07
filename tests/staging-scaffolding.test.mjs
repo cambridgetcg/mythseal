@@ -496,7 +496,7 @@ function stagingHarness(overrides = {}) {
     createSupabaseClient: mockSupabaseClient,
     ...extra,
   });
-  return { state, run };
+  return { state, run, fetchImpl };
 }
 
 test('Phases 1–6 staging-smoke.mjs: refuses production ref/origin and passes public + full lifecycle in-process', async () => {
@@ -615,6 +615,19 @@ test('review D2/D4: the smoke reads the Worker error code and tells a proof-key 
   const off = await stagingHarness({ accountFeatures: { deletion: false, sessions: true, export: true, shelf: true } }).run();
   assert.equal(off.failure.check, 'deletion_feature_off_on_worker');
   assert.deepEqual(off.failure.accountFeatures, { deletion: false, sessions: true, export: true, shelf: true });
+
+  // Review D2 with no injection: a Worker without ERASURE_LIST. One that reports accountFeatures
+  // (fix/account-server-sql) turns deletion off and the smoke names it; one that reports none
+  // (main today) still deletes.
+  const unbound = stagingHarness({ unbind: ['ERASURE_LIST'] });
+  const signedOut = await (await unbound.fetchImpl(new Request(`${STAGING_ORIGIN}/api/v1/account`, { headers: { Accept: 'application/json' } }))).json();
+  const unboundReport = await unbound.run();
+  if (signedOut.accountFeatures) {
+    assert.equal(signedOut.accountFeatures.deletion, false);
+    assert.equal(unboundReport.failure?.check, 'deletion_feature_off_on_worker', JSON.stringify(unboundReport.failure));
+  } else {
+    assert.equal(unboundReport.passed, true, JSON.stringify(unboundReport.failure));
+  }
 });
 
 /** Advisor keys the account migrations should raise: deny-all tables (RLS on, no policy) and
