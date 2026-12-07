@@ -3,12 +3,15 @@
  *
  * Deny by default. Only the subcommands in COMMANDS run, each with its own flag list, and every
  * command that reaches a database needs an explicit target: `--local`, a loopback `--db-url`, or a
- * `--db-url` whose Supabase ref equals the staging ref in wrangler.staging.jsonc. It refuses:
+ * `--db-url` whose Supabase ref equals the staging ref in wrangler.staging.jsonc. A --db-url must be
+ * the plain URL form (one host, lower-case scheme, query keys sslmode and connect_timeout only),
+ * because the CLI's parser lets query parameters such as host= or user= override the authority. It
+ * refuses:
  *   - any argument list that does not start with the subcommand (a global flag's value can no
  *     longer shift the parse), and --workdir, --profile, --project-ref, --linked, --include-all;
  *   - `config push` and every other subcommand not listed (M9), and `migration new` (M5);
- *   - the production ref from wrangler.jsonc anywhere in argv, SUPABASE_DB_URL or a CLI env file,
- *     including the pooler username form postgres.<ref> (M8);
+ *   - the production ref from wrangler.jsonc anywhere in argv or SUPABASE_DB_URL, as written or
+ *     percent-encoded, including the pooler username form postgres.<ref> (M8);
  *   - SUPABASE_PROJECT_ID, SUPABASE_WORKDIR or SUPABASE_PROFILE set in the environment or in the
  *     .env files the CLI reads, and a checkout whose supabase/.temp/project-ref is production.
  *
@@ -35,6 +38,11 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const REFUSED_ENV = ['SUPABASE_PROJECT_ID', 'SUPABASE_WORKDIR', 'SUPABASE_PROFILE'];
 const CLI_ENV_FILES = ['.env', '.env.local', '.env.development', '.env.development.local'];
 const RPC_PROOF_KEY_RE = /^[A-Za-z0-9+/=_-]{32,512}$/;
+/** The only --db-url query parameters accepted; any other key could retarget pgx (see classifyDbUrl). */
+const DB_URL_QUERY = Object.freeze({
+  sslmode: value => ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full'].includes(value),
+  connect_timeout: value => /^\d{1,4}$/.test(value),
+});
 
 /** First match wins. `--flag=value` is accepted for value flags. */
 const GLOBAL_FLAGS = Object.freeze({
@@ -111,7 +119,9 @@ Usage: npm run supabase -- <subcommand> [flags]
 Allowed subcommands. A database target is required and must be --local, a loopback --db-url,
 or a --db-url for the staging project in wrangler.staging.jsonc (session pooler form
 postgresql://postgres.<staging-ref>:<password>@aws-0-eu-west-2.pooler.supabase.com:5432/postgres?sslmode=require
-or the direct db.<staging-ref>.supabase.co host on an IPv6 network):
+or the direct db.<staging-ref>.supabase.co host on an IPv6 network). A --db-url names one host
+and takes only the query keys sslmode and connect_timeout: the CLI lets keys such as host=,
+port= or user= override the URL, so every other key is refused.
   migration list | migration repair <version...> --status applied|reverted
   db push [--dry-run] [--up-to <version>] | db lint | db dump
   db reset, migration up        (--local or a loopback --db-url only)
@@ -175,8 +185,17 @@ function readCliEnvFiles(rootDir) {
   return found;
 }
 
+/** True when the production ref appears in the value as written or after percent-decoding (any depth). */
 function hasProdRef(value, prodRef) {
-  return typeof value === 'string' && value.toLowerCase().includes(prodRef);
+  if (typeof value !== 'string') return false;
+  let current = value;
+  for (let depth = 0; depth < 6; depth++) {
+    if (current.toLowerCase().includes(prodRef)) return true;
+    const next = current.replace(/%([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    if (next === current) return false;
+    current = next;
+  }
+  return true; // still changing after six rounds of decoding: treat as hostile
 }
 
 /** Splits argv into { command, flags: Map<flag, value|true>, positionals } using the spec's flag table. */
@@ -234,13 +253,34 @@ export function parseSupabaseArgs(args) {
   return { command, flags, positionals, spec };
 }
 
-/** Classifies a --db-url: loopback, or the staging project (direct host or pooler username). Throws otherwise. */
+/**
+ * Classifies a --db-url: loopback, or the staging project (direct host or pooler username). Throws otherwise.
+ *
+ * The Supabase CLI hands --db-url to pgx, which parses it differently from WHATWG URL in ways that
+ * matter here: query parameters (host, hostaddr, port, user, dbname, service, ...) override the
+ * authority, a host list (a,b) is several targets, and a string that does not start with the
+ * lower-case scheme is read as key=value settings instead. So only the plain form both parsers read
+ * the same way is accepted: one host, no fragment, no whitespace, and query keys from DB_URL_QUERY.
+ */
 export function classifyDbUrl(rawUrl, { prodRef, stagingRef }) {
   if (hasProdRef(rawUrl, prodRef)) refuse('--db-url targets the production project in wrangler.jsonc.');
+  if (typeof rawUrl !== 'string' || !/^postgres(?:ql)?:\/\//.test(rawUrl)) {
+    refuse('--db-url must start with postgresql:// or postgres:// (lower case).');
+  }
+  if (/[\x00-\x20\x7f-\x9f#]/.test(rawUrl)) refuse('--db-url must not contain whitespace, control characters or a # fragment.');
   let url;
   try { url = new URL(rawUrl); } catch { refuse('--db-url is not a valid postgresql:// URL.'); }
   if (!['postgres:', 'postgresql:'].includes(url.protocol)) refuse('--db-url must use postgres:// or postgresql://.');
+  const seenKeys = new Set();
+  for (const [key, value] of url.searchParams) {
+    const valid = DB_URL_QUERY[key];
+    if (!valid) refuse(`--db-url query parameter ${JSON.stringify(key)} is not allowed (only ${Object.keys(DB_URL_QUERY).join(', ')}): the CLI would let it override the host, port, user or database.`);
+    if (seenKeys.has(key)) refuse(`--db-url gives ${key} more than once.`);
+    seenKeys.add(key);
+    if (!valid(value)) refuse(`--db-url ${key} has an invalid value.`);
+  }
   const host = url.hostname.toLowerCase();
+  if (!host || /[%,]/.test(host)) refuse('--db-url must name one plain host (no host list, no percent-encoding).');
   if (LOOPBACK_HOSTS.has(host)) return { kind: 'loopback-db-url' };
   const hostRef = host.match(/^db\.([a-z0-9]{20})\.supabase\.co$/)?.[1] ?? null;
   const isPooler = /^[a-z0-9-]+\.pooler\.supabase\.com$/.test(host);

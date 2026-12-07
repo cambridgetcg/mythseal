@@ -161,6 +161,61 @@ test('staging --db-url must be the wrangler.staging.jsonc project; loopback and 
   assert.throws(() => check(['db', 'push', '--db-url', `https://${STAGING}.supabase.co`]), /postgres/);
 });
 
+test('M3/M8: --db-url query parameters, host lists and other parse differences cannot retarget the CLI', () => {
+  // pgx (inside the Supabase CLI) lets query parameters override the URL authority, so a loopback or
+  // staging URL with ?host= or ?user= used to pass the wrapper and connect elsewhere.
+  const pct = value => [...value].map(c => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`).join('');
+  const retarget = [
+    `host=db.${OTHER}.supabase.co`, 'hostaddr=203.0.113.9', 'port=6543', `user=postgres.${OTHER}`, 'dbname=other',
+    'service=prod', 'servicefile=/tmp/x', 'passfile=/tmp/x', 'target_session_attrs=any', 'options=-csearch_path%3Dx',
+    `HOST=db.${OTHER}.supabase.co`, `h%6Fst=db.${OTHER}.supabase.co`, 'host', `sslmode=require&host=db.${OTHER}.supabase.co`,
+  ];
+  for (const query of retarget) {
+    for (const [args, url] of [
+      [['db', 'reset'], `${loopback}?${query}`],
+      [['migration', 'up'], `${loopback}?${query}`],
+      [['migration', 'list'], `${loopback}?${query}`],
+      [['db', 'push'], `${stagingDirect}?${query}`],
+      [['db', 'push'], `${stagingPooler}&${query}`],
+      [['migration', 'repair', '20260922210000', '--status', 'applied'], `${stagingPooler}&${query}`],
+      [['vault-rpc-proof-key'], `${stagingDirect}?${query}`],
+    ]) {
+      assert.throws(() => check([...args, '--db-url', url]), /query parameter|more than once/, `${args.join(' ')} ${url}`);
+    }
+  }
+  // The production ref hidden by percent-encoding (once or twice) is still the production project.
+  for (const url of [
+    `${stagingDirect}?host=${pct(`db.${PROD}.supabase.co`)}`,
+    `${stagingPooler}&user=postgres.${pct(PROD)}`,
+    `postgresql://postgres.${pct(PROD)}:pw@aws-0-eu-west-2.pooler.supabase.com:5432/postgres`,
+    `postgresql://postgres.${pct(PROD).replace(/%/g, '%25')}:pw@aws-0-eu-west-2.pooler.supabase.com:5432/postgres`,
+  ]) {
+    assert.throws(() => check(['db', 'push', '--db-url', url]), /production/, url);
+    assert.throws(() => check(['db', 'reset', `--db-url=${url}`]), /production/, url);
+  }
+  for (const [url, pattern] of [
+    [`${stagingPooler}&sslmode=disable`, /sslmode more than once/],
+    [`${loopback}?sslmode=require;host=db.${OTHER}.supabase.co`, /sslmode has an invalid value/],
+    [`${loopback}?sslmode=require%26host%3Ddb.${OTHER}.supabase.co`, /sslmode has an invalid value/],
+    [`${loopback}?connect_timeout=5s`, /connect_timeout has an invalid value/],
+    [`postgresql://postgres:pw@127.0.0.1,db.${OTHER}.supabase.co:5432/postgres`, /one plain host/],
+    [`postgresql://postgres:pw@127.0.0.1:5432,db.${OTHER}.supabase.co:5432/postgres`, /not a valid postgresql/],
+    [`postgresql://postgres:pw@db.%61${STAGING.slice(1)}.supabase.co:5432/postgres`, /one plain host/],
+    [` ${loopback}`, /must start with postgresql:\/\//],
+    [loopback.replace('postgresql', 'POSTGRESQL'), /must start with postgresql:\/\//],
+    ['host=127.0.0.1 user=postgres dbname=postgres', /must start with postgresql:\/\//],
+    [`${loopback}#host=db.${OTHER}.supabase.co`, /fragment/],
+    [loopback.replace('127.0.0.1', '127.0.0.1\t'), /whitespace/],
+    ['postgresql:///postgres', /one plain host/],
+  ]) {
+    assert.throws(() => check(['db', 'reset', '--db-url', url]), pattern, url);
+  }
+  // The plain forms still pass, with the two harmless query keys.
+  assert.equal(check(['db', 'push', '--db-url', `${stagingPooler}&connect_timeout=10`]).targetRef, STAGING);
+  assert.equal(check(['db', 'push', '--db-url', `${stagingDirect}?sslmode=verify-full`]).targetRef, STAGING);
+  assert.equal(check(['db', 'reset', '--db-url', `${loopback}?sslmode=disable`]).targetKind, 'loopback-db-url');
+});
+
 test('O3: db push --up-to pushes only files up to the named version from a temporary workdir', async () => {
   const calls = [];
   const logs = [];
