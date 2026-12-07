@@ -40,6 +40,53 @@ export const AUTH_GUARD_DEFAULTS = Object.freeze({
   stepUpReserveRatio: 0.2,
 });
 
+/** sha256(uid) entries in the ERASURE_LIST KV namespace live 10 days (§4.7, §5.5a). */
+export const ERASURE_LIST_TTL_SECONDS = 10 * 24 * 60 * 60;
+
+/**
+ * Owner alert counters kept in the `global` object (§5.5, §6.6). Each kind recorded through
+ * `/global/record-alert` maps to one counter; the two budget trips are counted by
+ * consume-send itself. A watcher reads them through MythsealOps.counters() and acknowledges
+ * what it has reported with ackAlerts(seen), which subtracts, so events that land between the
+ * read and the ack are kept. Counters expire 48 h after the last change.
+ */
+export const ALERT_KINDS = Object.freeze({
+  address_lockout: 'addressLockouts',
+  review_sign_in: 'reviewSignIns',
+  review_code_failure: 'reviewCodeFailures',
+  step_up_mail_failed: 'stepUpMailFailures',
+  erasure_write_failed: 'erasureWriteFailures',
+  deletion_proof_rejected: 'deletionProofRejected',
+  deletion_rpc_refused: 'deletionRpcRefused',
+  deletion_recovered: 'deletionsRecovered',
+});
+
+const ALERT_COUNTERS = Object.freeze([
+  'globalBudgetTrips',
+  'ipBudgetTrips',
+  ...Object.values(ALERT_KINDS),
+]);
+
+function emptyAlerts() {
+  return Object.fromEntries(ALERT_COUNTERS.map(name => [name, 0]));
+}
+
+function readAlerts(stored) {
+  const alerts = emptyAlerts();
+  if (stored && typeof stored === 'object') {
+    for (const name of ALERT_COUNTERS) {
+      const value = stored[name];
+      if (Number.isSafeInteger(value) && value > 0) alerts[name] = value;
+    }
+  }
+  return alerts;
+}
+
+// Open deletion intents are indexed in the `global` object as `intent:<reqHash>` rows so a
+// watcher can find the ones still open after 7 days (§5.5a); the range below selects them.
+const INTENT_INDEX_PREFIX = 'intent:';
+const INTENT_INDEX_END = 'intent;';
+
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -132,6 +179,14 @@ export class AuthGuard {
   deleteEntry(key) {
     this.ensureSchema();
     this.state.storage.sql.exec('DELETE FROM kv_entries WHERE k = ?', key);
+  }
+
+  readRange(fromKey, toKey, nowMs) {
+    this.ensureSchema();
+    return this.state.storage.sql
+      .exec('SELECT k, v, expires_at FROM kv_entries WHERE k >= ? AND k < ? AND expires_at > ?', fromKey, toKey, nowMs)
+      .toArray()
+      .map(row => ({ key: row.k, value: JSON.parse(row.v), expiresAt: row.expires_at }));
   }
 
   async syncAlarm(nowMs) {
@@ -333,6 +388,30 @@ export class AuthGuard {
     return jsonResponse({ verified: true, purpose: active.purpose });
   }
 
+  // A code whose email was never delivered gives its daily slot back and stops being valid.
+  // The 60 s resend cooldown stays, so a failing mailer is not hammered.
+  async handleStepUpRefund(body, nowMs) {
+    const { codeHmac } = body;
+    if (typeof codeHmac !== 'string' || !isValidHex64(codeHmac)) {
+      return jsonResponse({ refunded: false, status: 400, code: 'invalid_request' }, 400);
+    }
+    const activeEntry = this.readEntry('stepup:active', nowMs);
+    if (!activeEntry || !safeEqual(activeEntry.value.codeHmac, codeHmac)) {
+      return jsonResponse({ refunded: false });
+    }
+    const issuedAt = activeEntry.value.issuedAt;
+    this.deleteEntry('stepup:active');
+    const bucket = this.readEntry('stepup:bucket', nowMs);
+    if (bucket) {
+      const sends = pruneTimestamps(bucket.value.sends, nowMs - DAY_MS);
+      const index = sends.lastIndexOf(issuedAt);
+      if (index >= 0) sends.splice(index, 1);
+      this.writeEntry('stepup:bucket', { ...bucket.value, sends }, bucket.expiresAt);
+    }
+    await this.syncAlarm(nowMs);
+    return jsonResponse({ refunded: true });
+  }
+
   // ---- Global send budget & alert counters ----
 
   async handleGlobalConsumeSend(body, nowMs) {
@@ -342,12 +421,7 @@ export class AuthGuard {
     const ttl = nowMs + AUTH_GUARD_DEFAULTS.globalCounterTtlMs;
 
     const state = this.readEntry('global:sends', nowMs)?.value ?? { all: [], signin: [], stepup: [] };
-    const alerts = this.readEntry('global:alerts', nowMs)?.value ?? {
-      globalBudgetTrips: 0,
-      ipBudgetTrips: 0,
-      addressLockouts: 0,
-      reviewSignIns: 0,
-    };
+    const alerts = readAlerts(this.readEntry('global:alerts', nowMs)?.value);
 
     const allDay = pruneTimestamps(state.all, nowMs - DAY_MS);
     const allHour = pruneTimestamps(allDay, nowMs - HOUR_MS);
@@ -385,43 +459,122 @@ export class AuthGuard {
 
     this.writeEntry('global:sends', { all: allDay, signin: signInDay, stepup: stepUpDay }, ttl);
     await this.syncAlarm(nowMs);
-    return jsonResponse({ allowed: true });
+    return jsonResponse({ allowed: true, at: nowMs });
+  }
+
+  // Gives back one send consumed at `at` when its email was never delivered. The per-IP
+  // count is left alone: only step-up sends are refunded, and they have no per-IP share.
+  async handleGlobalRefundSend(body, nowMs) {
+    const kind = body.kind === 'stepup' ? 'stepup' : body.kind === 'signin' ? 'signin' : null;
+    const at = body.at;
+    if (!kind || !Number.isSafeInteger(at)) {
+      return jsonResponse({ refunded: false, status: 400, code: 'invalid_request' }, 400);
+    }
+    const entry = this.readEntry('global:sends', nowMs);
+    if (!entry) return jsonResponse({ refunded: false });
+    const remove = list => {
+      const kept = Array.isArray(list) ? [...list] : [];
+      const index = kept.lastIndexOf(at);
+      if (index < 0) return { kept, removed: false };
+      kept.splice(index, 1);
+      return { kept, removed: true };
+    };
+    const all = remove(entry.value.all);
+    const ofKind = remove(entry.value[kind]);
+    if (!all.removed || !ofKind.removed) return jsonResponse({ refunded: false });
+    this.writeEntry('global:sends', { ...entry.value, all: all.kept, [kind]: ofKind.kept }, entry.expiresAt);
+    await this.syncAlarm(nowMs);
+    return jsonResponse({ refunded: true });
   }
 
   async handleGlobalRecordAlert(body, nowMs) {
+    const counter = Object.prototype.hasOwnProperty.call(ALERT_KINDS, body.kind) ? ALERT_KINDS[body.kind] : null;
+    if (!counter) return jsonResponse({ ok: false, status: 400, code: 'invalid_request' }, 400);
     const ttl = nowMs + AUTH_GUARD_DEFAULTS.globalCounterTtlMs;
-    const alerts = this.readEntry('global:alerts', nowMs)?.value ?? {
-      globalBudgetTrips: 0,
-      ipBudgetTrips: 0,
-      addressLockouts: 0,
-      reviewSignIns: 0,
-    };
-    if (body.kind === 'address_lockout') alerts.addressLockouts += 1;
-    if (body.kind === 'review_sign_in') alerts.reviewSignIns += 1;
+    const alerts = readAlerts(this.readEntry('global:alerts', nowMs)?.value);
+    alerts[counter] += 1;
     this.writeEntry('global:alerts', alerts, ttl);
     await this.syncAlarm(nowMs);
     return jsonResponse({ ok: true });
   }
 
+  // Subtracts what the reader has already reported; never goes below zero.
+  async handleGlobalAckAlerts(body, nowMs) {
+    const seen = body.seen && typeof body.seen === 'object' && !Array.isArray(body.seen) ? body.seen : null;
+    if (!seen) return jsonResponse({ ok: false, status: 400, code: 'invalid_request' }, 400);
+    const entry = this.readEntry('global:alerts', nowMs);
+    const alerts = readAlerts(entry?.value);
+    for (const name of ALERT_COUNTERS) {
+      const reported = seen[name];
+      if (Number.isSafeInteger(reported) && reported > 0) alerts[name] = Math.max(0, alerts[name] - reported);
+    }
+    if (entry) {
+      this.writeEntry('global:alerts', alerts, entry.expiresAt);
+      await this.syncAlarm(nowMs);
+    }
+    return jsonResponse({ ok: true, alerts });
+  }
+
+  intentIndex(nowMs) {
+    return this.readRange(INTENT_INDEX_PREFIX, INTENT_INDEX_END, nowMs)
+      .map(row => ({ reqHash: row.key.slice(INTENT_INDEX_PREFIX.length), openedAt: row.value?.openedAt }))
+      .filter(row => isValidHex64(row.reqHash) && Number.isSafeInteger(row.openedAt));
+  }
+
   async handleGlobalCounters(nowMs) {
     const state = this.readEntry('global:sends', nowMs)?.value ?? { all: [], signin: [], stepup: [] };
-    const alerts = this.readEntry('global:alerts', nowMs)?.value ?? {
-      globalBudgetTrips: 0,
-      ipBudgetTrips: 0,
-      addressLockouts: 0,
-      reviewSignIns: 0,
-    };
+    const alerts = readAlerts(this.readEntry('global:alerts', nowMs)?.value);
     const allDay = pruneTimestamps(state.all, nowMs - DAY_MS);
     const allHour = pruneTimestamps(allDay, nowMs - HOUR_MS);
     const signInDay = pruneTimestamps(state.signin, nowMs - DAY_MS);
     const stepUpDay = pruneTimestamps(state.stepup, nowMs - DAY_MS);
+    const intents = this.intentIndex(nowMs);
     return jsonResponse({
       sendsLastHour: allHour.length,
       sendsLastDay: allDay.length,
       signInLastDay: signInDay.length,
       stepUpLastDay: stepUpDay.length,
       alerts,
+      deletionIntents: {
+        open: intents.length,
+        stale: intents.filter(row => nowMs - row.openedAt >= AUTH_GUARD_DEFAULTS.intentAlertAgeMs).length,
+      },
     });
+  }
+
+  // ---- Index of open deletion intents (in `global`) ----
+
+  async handleIntentTrack(body, nowMs) {
+    const { reqHash, openedAt } = body;
+    if (!isValidHex64(reqHash) || !Number.isSafeInteger(openedAt) || openedAt > nowMs) {
+      return jsonResponse({ ok: false, status: 400, code: 'invalid_request' }, 400);
+    }
+    const expiresAt = openedAt + AUTH_GUARD_DEFAULTS.intentMaxAgeMs;
+    if (expiresAt <= nowMs) return jsonResponse({ ok: true });
+    this.writeEntry(`${INTENT_INDEX_PREFIX}${reqHash}`, { openedAt }, expiresAt);
+    await this.syncAlarm(nowMs);
+    return jsonResponse({ ok: true });
+  }
+
+  async handleIntentUntrack(body, nowMs) {
+    if (!isValidHex64(body.reqHash)) {
+      return jsonResponse({ ok: false, status: 400, code: 'invalid_request' }, 400);
+    }
+    this.deleteEntry(`${INTENT_INDEX_PREFIX}${body.reqHash}`);
+    await this.syncAlarm(nowMs);
+    return jsonResponse({ ok: true });
+  }
+
+  async handleIntentStale(nowMs) {
+    const stale = this.intentIndex(nowMs)
+      .filter(row => nowMs - row.openedAt >= AUTH_GUARD_DEFAULTS.intentAlertAgeMs)
+      .sort((a, b) => a.openedAt - b.openedAt)
+      .map(row => ({
+        reqHash: row.reqHash,
+        openedAt: new Date(row.openedAt).toISOString(),
+        ageDays: Math.floor((nowMs - row.openedAt) / DAY_MS),
+      }));
+    return jsonResponse({ intents: stale });
   }
 
   // ---- Deletion intents (`i:<sha256(d)>`) ----
@@ -496,9 +649,15 @@ export class AuthGuard {
       case '/address/verify-success': return this.handleAddressVerifySuccess(body, nowMs);
       case '/stepup/issue': return this.handleStepUpIssue(body, nowMs);
       case '/stepup/verify': return this.handleStepUpVerify(body, nowMs);
+      case '/stepup/refund': return this.handleStepUpRefund(body, nowMs);
       case '/global/consume-send': return this.handleGlobalConsumeSend(body, nowMs);
+      case '/global/refund-send': return this.handleGlobalRefundSend(body, nowMs);
       case '/global/record-alert': return this.handleGlobalRecordAlert(body, nowMs);
+      case '/global/ack-alerts': return this.handleGlobalAckAlerts(body, nowMs);
       case '/global/counters': return this.handleGlobalCounters(nowMs);
+      case '/global/intent-track': return this.handleIntentTrack(body, nowMs);
+      case '/global/intent-untrack': return this.handleIntentUntrack(body, nowMs);
+      case '/global/intent-stale': return this.handleIntentStale(nowMs);
       case '/intent/open': return this.handleIntentOpen(body, nowMs);
       case '/intent/release': return this.handleIntentRelease(nowMs);
       case '/intent/status': return this.handleIntentStatus(nowMs);
@@ -583,18 +742,45 @@ export function createAuthGuardClient(env, { timeoutMs = AUTH_GUARD_DEFAULTS.tim
       const key = await hmacUidKey(requireHmacKey(), uid);
       return callObject(key, '/stepup/verify', 'POST', { purpose, codeHmac });
     },
+    async refundStepUpCode(uid, codeHmac) {
+      const key = await hmacUidKey(requireHmacKey(), uid);
+      return callObject(key, '/stepup/refund', 'POST', { codeHmac });
+    },
     async consumeGlobalSend(kind, ipBucket) {
       return callObject('global', '/global/consume-send', 'POST', { kind, ipBucket });
+    },
+    async refundGlobalSend(kind, at) {
+      return callObject('global', '/global/refund-send', 'POST', { kind, at });
     },
     async recordAlert(kind) {
       return callObject('global', '/global/record-alert', 'POST', { kind });
     },
+    async ackAlerts(seen) {
+      return callObject('global', '/global/ack-alerts', 'POST', { seen });
+    },
     async counters() {
       return callObject('global', '/global/counters', 'GET');
     },
+    async staleDeletionIntents() {
+      return callObject('global', '/global/intent-stale', 'GET');
+    },
+    // Opens (or resumes) the intent, then indexes it in `global` so a watcher can see it
+    // still open after 7 days. If the index cannot be written, the intent is released and
+    // the call fails closed: a deletion must not run without its 7-day safety net.
     async openDeletionIntent({ uid, reqHash, platform, method }) {
       const key = await deletionIntentKey(reqHash, { isHash: true });
-      return callObject(key, '/intent/open', 'POST', { uid, reqHash, platform, method });
+      const opened = await callObject(key, '/intent/open', 'POST', { uid, reqHash, platform, method });
+      if (!opened?.ok) return opened;
+      const openedAt = Number.isSafeInteger(opened.intent?.createdAt) ? opened.intent.createdAt : null;
+      try {
+        if (openedAt === null) throw new AuthGuardUnavailableError();
+        const tracked = await callObject('global', '/global/intent-track', 'POST', { reqHash, openedAt });
+        if (!tracked?.ok) throw new AuthGuardUnavailableError();
+      } catch (error) {
+        await callObject(key, '/intent/release', 'POST', {}).catch(() => {});
+        throw error instanceof AuthGuardUnavailableError ? error : new AuthGuardUnavailableError();
+      }
+      return opened;
     },
     async releaseDeletionIntent(reqHash) {
       const key = await deletionIntentKey(reqHash, { isHash: true });
@@ -606,30 +792,77 @@ export function createAuthGuardClient(env, { timeoutMs = AUTH_GUARD_DEFAULTS.tim
     },
     async closeDeletionIntent(reqHash) {
       const key = await deletionIntentKey(reqHash, { isHash: true });
-      return callObject(key, '/intent/close', 'POST', {});
+      const closed = await callObject(key, '/intent/close', 'POST', {});
+      await callObject('global', '/global/intent-untrack', 'POST', { reqHash });
+      return closed;
+    },
+    async untrackDeletionIntent(reqHash) {
+      return callObject('global', '/global/intent-untrack', 'POST', { reqHash });
     },
   };
 }
 
 /**
- * Operational surface for mythseal-watch and mythseal-account-deleter (§5.5a):
- * exposes ONLY counters(), diskUsage(), intent(reqHash), and closeIntent(reqHash).
- * Never mounted on any public HTTP route.
+ * Finishes the erasure half of a deletion whose receipt is already written (§4.7, §5.5a):
+ * writes sha256(uid) from the still-open intent to ERASURE_LIST, then closes the intent.
+ * Callers must have seen a completed receipt for this reqHash first. When ERASURE_LIST is
+ * not bound, or the write fails, the intent stays open, so its uid is kept for the next
+ * attempt and the 7-day stale-intent alert still fires.
+ *
+ * Returns { state }: 'recovered' | 'not_open' | 'erasure_unavailable' | 'erasure_failed'.
  */
-export function createMythsealOps(env, { createClient } = {}) {
+export async function completeErasureFromIntent({ guard, env, reqHash, nowMs = Date.now() }) {
+  if (!isValidHex64(reqHash)) throw new Error('Invalid request hash');
+  const status = await guard.getDeletionIntent(reqHash);
+  const uid = status?.open ? status.intent?.uid : null;
+  if (typeof uid !== 'string' || !uid) return { state: 'not_open' };
+  if (typeof env?.ERASURE_LIST?.put !== 'function') return { state: 'erasure_unavailable' };
+  try {
+    await env.ERASURE_LIST.put(await sha256Hex(uid), new Date(nowMs).toISOString().slice(0, 10), {
+      expirationTtl: ERASURE_LIST_TTL_SECONDS,
+    });
+  } catch {
+    await guard.recordAlert('erasure_write_failed').catch(() => {});
+    return { state: 'erasure_failed' };
+  }
+  await guard.closeDeletionIntent(reqHash);
+  await guard.recordAlert('deletion_recovered').catch(() => {});
+  return { state: 'recovered' };
+}
+
+/**
+ * Operational surface behind the apex's `MythsealOps` WorkerEntrypoint (server/account-api.mjs)
+ * for mythseal-watch, an owner tool bound to it, and mythseal-account-deleter (§5.5a, §6.6).
+ * Never mounted on any public HTTP route. Methods:
+ * - counters(): send counts, alert counters and { deletionIntents: { open, stale } }.
+ * - ackAlerts(seen): subtracts the alert counts a reader has already reported.
+ * - staleIntents(): { intents: [{ reqHash, openedAt, ageDays }] } still open after 7 days.
+ * - recoverIntent(reqHash): if the deletion receipt exists, writes the erasure entry from the
+ *   intent and closes it; otherwise reports 'pending' and leaves the intent alone.
+ * - diskUsage(), intent(reqHash), closeIntent(reqHash).
+ */
+export function createMythsealOps(env, { createClient, now = () => Date.now() } = {}) {
   const guard = createAuthGuardClient(env);
+  const publicClient = () => {
+    if (!env?.SUPABASE_URL || !env?.SUPABASE_PUBLISHABLE_KEY || typeof createClient !== 'function') {
+      throw new Error('Supabase client is not configured');
+    }
+    return createClient(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+  };
   return {
     async counters() {
       return guard.counters();
     },
+    async ackAlerts(seen) {
+      return guard.ackAlerts(seen);
+    },
+    async staleIntents() {
+      return guard.staleDeletionIntents();
+    },
     async diskUsage() {
-      if (!env?.SUPABASE_URL || !env?.SUPABASE_PUBLISHABLE_KEY || typeof createClient !== 'function') {
-        throw new Error('Supabase client is not configured');
-      }
-      const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY, {
-        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-      });
-      const result = await supabase.rpc('mythseal_db_usage');
+      const result = await publicClient().rpc('mythseal_db_usage');
       if (result.error || typeof result.data?.percent !== 'number') {
         throw new Error('Could not read database disk usage');
       }
@@ -642,6 +875,20 @@ export function createMythsealOps(env, { createClient } = {}) {
     async closeIntent(reqHash) {
       if (!isValidHex64(reqHash)) throw new Error('Invalid request hash');
       return guard.closeDeletionIntent(reqHash);
+    },
+    async recoverIntent(reqHash) {
+      if (!isValidHex64(reqHash)) throw new Error('Invalid request hash');
+      const result = await publicClient().rpc('mythseal_deletion_status', { p_request_hash: reqHash });
+      if (result.error) throw new Error('Could not read the deletion receipt');
+      if (result.data?.completed !== true) {
+        const intent = await guard.getDeletionIntent(reqHash);
+        if (intent?.open) return { state: 'pending' };
+        await guard.untrackDeletionIntent(reqHash);
+        return { state: 'not_open' };
+      }
+      const outcome = await completeErasureFromIntent({ guard, env, reqHash, nowMs: now() });
+      if (outcome.state === 'not_open') await guard.untrackDeletionIntent(reqHash);
+      return outcome;
     },
   };
 }
@@ -683,6 +930,14 @@ export function createInMemoryAuthGuardNamespace(env = {}, { now = () => Date.no
             if (row.expires_at <= cutoff) table.delete(k);
           }
           return { toArray: () => [] };
+        }
+        if (normalized === 'SELECT k, v, expires_at FROM kv_entries WHERE k >= ? AND k < ? AND expires_at > ?') {
+          const [from, to, nowMs] = params;
+          const rows = [...table.entries()]
+            .filter(([k, row]) => k >= from && k < to && row.expires_at > nowMs)
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .map(([k, row]) => ({ k, v: row.v, expires_at: row.expires_at }));
+          return { toArray: () => rows };
         }
         if (normalized === 'SELECT MIN(expires_at) AS next_expiry, COUNT(*) AS total FROM kv_entries') {
           let min = null;
