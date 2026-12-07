@@ -3,12 +3,14 @@
 **Status:** `proposal · 2026-12-07`. An ordered list of the owner's steps to resume the
 production Supabase project, take a copy of the player data, and turn cloud backup back on
 for web players (review finding L1). Nothing here has been run. Every step is the owner's:
-agents hold no production credential (design OD13, OD13b (a)).
+by design agents hold no production credential (OD13, OD13b (a)). Copies they could still
+read today, the database password and the Resend SMTP key in the original checkout, are
+closed in steps A2 and B6.
 
 **Sources.** The Supabase configuration check of 2026-12-04 ("What the owner must do", and
 findings A1, A2, U1 and M11 with the skeptics' corrections), the account code review of
 2026-12-04 (L1), and the design of record, [PLATFORM-AUTH-DESIGN-2026-12.md](PLATFORM-AUTH-DESIGN-2026-12.md)
-(§6.4, §6.7, §8, OD13). Both research reports are kept outside the repo; this runbook carries
+(§6.4, §6.7, §8, §9, OD13). Both research reports are kept outside the repo; this runbook carries
 what the owner needs from them.
 
 ## Where things stand (2026-12-07 16:21Z)
@@ -33,8 +35,36 @@ what the owner needs from them.
    back to v0.5.1 (`f254ef87`) either: it also removes the privacy page.
 3. The flag that turns v3 on is a separate, reviewed change made **after** the migrations
    are verified. Until then `wrangler.jsonc` states `"JOURNEY_V3_ENABLED": "false"`.
+   Because C4 is also the first production deploy of the whole PR set (account server,
+   client, privacy page), it is two deploys: C4a ships the merged code with every flag off,
+   C4b changes only the V3 flag. A fault in either is undone with `wrangler rollback` (C6).
+4. **Departures from the design, for you to accept or refuse.** Design §9 puts M3 and M4
+   (v2, v3, the V3 flag) in Phase 2, after staging's G1 gate. This runbook fixes L1 before
+   any G-gate has run, because web players cannot back up today and both migrations already
+   run on staging; following Part C is your acceptance. If you would rather wait, do the
+   [staging runbook](STAGING-RUNBOOK.md) first. Design M3 also adds the health file
+   `20261210000000`; here it waits for staging with the rest (decision 1). The design's
+   other checks are kept: Pro's first daily backup (M1, G0) and a T0 manifest (§8) gate
+   Part C.
 
 Steps marked **(blocks L1)** must be done before Part C. The others can follow.
+
+## Entering the production password
+
+`psql` and `pg_dump` ask for the password when the URL has none (the `$PROD_DB` of B3).
+The Supabase CLI takes it inside `--db-url`. Wherever a step passes a production URL to the
+CLI, read the whole URL with input hidden, use the variable, then clear it:
+
+```sh
+printf 'Production DB URL (session pooler, with password): '; stty -echo; IFS= read -r PROD_DB_URL; stty echo; echo
+npx --no-install supabase migration list --db-url "$PROD_DB_URL"
+unset PROD_DB_URL
+```
+
+Never type the password into a command line: it stays in shell history, which any process
+running as your user (agents included) can read. This POSIX form works the same in zsh and
+bash (zsh's `read -p` does something else). If you stop it with Ctrl-C, type `stty echo` to
+see your typing again. Run it with no agent session open.
 
 ## Part A · Before the resume
 
@@ -151,7 +181,9 @@ psql "$PROD_DB" -X -c "select count(*) from private_backup.journeys"        # af
   v3 `applied`, every later migration `absent`, and no failing `check` row. (On a database
   without hosted auto-exposure, such as this local one, `20261213000000` may read `applied`:
   that row checks default privileges, not history.)
-- Later, once Pro is active, confirm that the dashboard lists a daily backup.
+- Once Pro is active, wait until the dashboard (Database > Backups) lists its first daily
+  backup (design M1, G0). Part C waits for it (C1): your dumps are one copy on one machine,
+  and the provider backup is the second, restorable without you.
 
 **B5 · Check that it works (A1, S3). (blocks L1)** Sign in on mythseal.com with your own
 account, open 旅程閣 and read your cloud copy. `npm run verify:hosting` cannot prove this: its
@@ -171,10 +203,43 @@ exist. Then write the database and Auth versions (dashboard, or `select version(
   out of the Resend CLI.
 - The admin keys and the legacy JWT secret are in step D1.
 
-## Part C · Fix L1: apply v2 and v3 only, then turn v3 on
+## Part C · Fix L1: apply v2 and v3 only, deploy, then turn v3 on
 
-**C1 · Preconditions.** All of A2, A4, A5, B1–B5 done; Workers Paid confirmed "yes"; the
-dumps read back with matching counts; this PR set merged into `main`.
+**C1 · Preconditions, then the T0 manifest.** All of A2, A4, A5, B1–B5 done; Workers Paid
+confirmed "yes"; the dumps read back with matching counts; the dashboard lists Pro's first
+daily backup (B4; design M1, G0); this PR set merged into `main`, and nothing merged since
+`e04e740` changes where the game keeps its local save (true of this PR set, whose client
+adds only a pending-deletion key; the C6 rollback depends on it).
+
+Then, just before C2, take the **T0 manifest** (design §8): each backup row's user id,
+revision, `updated_at` and a hash of its snapshot, and the `auth.users` id list. Players
+keep playing through Part C, so the later checks let a row move forward, never back or away.
+The files hold user ids: keep them with the dumps, outside git, and destroy them with the
+dumps (design §6.4).
+
+```sh
+MANIFEST="<private folder outside git, next to the dumps>"
+psql "$PROD_DB" -X -v ON_ERROR_STOP=1 -c "\copy (select user_id, revision, updated_at, md5(snapshot::text) from private_backup.journeys order by user_id) to '$MANIFEST/t0-journeys.csv' with (format csv)"
+psql "$PROD_DB" -X -v ON_ERROR_STOP=1 -c "\copy (select id from auth.users order by id) to '$MANIFEST/t0-users.csv' with (format csv)"
+```
+
+**Checking that the T0 manifest holds** (C3 and C5). Run the same two commands with `t0-`
+changed to `now-`, then compare the four files in the local read-back database of B4, so
+production is only read:
+
+```sh
+psql "<local read-back URL>" -X -v ON_ERROR_STOP=1 \
+  -c "create temp table t0 (user_id uuid, revision bigint, updated_at timestamptz, snapshot_md5 text); create temp table t1 (like t0); create temp table u0 (id uuid); create temp table u1 (like u0)" \
+  -c "\copy t0 from '$MANIFEST/t0-journeys.csv' with (format csv)" \
+  -c "\copy t1 from '$MANIFEST/now-journeys.csv' with (format csv)" \
+  -c "\copy u0 from '$MANIFEST/t0-users.csv' with (format csv)" \
+  -c "\copy u1 from '$MANIFEST/now-users.csv' with (format csv)" \
+  -c "select count(*) as t0_rows, count(*) filter (where t1.user_id is null) as rows_gone, count(*) filter (where t1.user_id is not null and (t1.revision, t1.updated_at, t1.snapshot_md5) is distinct from (t0.revision, t0.updated_at, t0.snapshot_md5) and not (t1.revision > t0.revision and t1.updated_at > t0.updated_at)) as rows_broken, (select count(*) from u0 where not exists (select 1 from u1 where u1.id = u0.id)) as users_gone from t0 left join t1 using (user_id)"
+```
+
+It holds when `rows_gone`, `rows_broken` and `users_gone` are all 0; the only exception is
+an account you deleted yourself and recorded (design M6). Otherwise stop and compare with
+the dumps before going on.
 
 **C2 · Apply exactly v2 and v3 (M2, review O3).** `supabase db push` applies every pending
 file and has no stop-at-version flag, so use the wrapper's owner route. From the clean
@@ -197,9 +262,11 @@ empty URL, and applies nothing until its check passes and you type `yes`.
 - **Route b** (`--route b`, if the CLI push cannot be used) checks that the migration history
   ends at `20260921210100`, applies each file with
   `psql -X -v ON_ERROR_STOP=1 --single-transaction`, then records exactly those versions with
-  `npx --no-install supabase migration repair --db-url … --status applied`. If the second file
-  fails, the first is applied but not recorded: record exactly that version with
-  `migration repair` before anything else.
+  `migration repair --status applied`. If the second file fails, the first is applied but not
+  recorded, and the script stops. Before anything else, read the URL as in
+  [Entering the production password](#entering-the-production-password) and record exactly
+  that version: `npx --no-install supabase migration repair --db-url "$PROD_DB_URL" --status
+  applied 20260922210000`, then `unset PROD_DB_URL`.
 - Both routes end with `migration list`. Delete the script file afterwards.
 - `20261210000000`, `20261211000000`, `20261212000000` and `20261213000000`–`20261213000500`
   stay pending on purpose. Never use `--include-all` on production.
@@ -211,43 +278,91 @@ empty URL, and applies nothing until its check passes and you type `yes`.
   `journeys_v2` and `journeys_v3`.
 - Anonymous `GET https://mythseal.com/api/v1/account` still reports `journeyVersions: [1]`,
   and a v1 restore of your own account still works.
+- The T0 manifest holds (C1).
 
-**C4 · Turn v3 on (the L1 fix).** A one-line reviewed change to `wrangler.jsonc`:
-`"JOURNEY_V3_ENABLED": "true"`, keeping `"JOURNEY_V2_ENABLED": "false"` and every other flag
-`"false"`. Merge it, then from a clean checkout of that commit:
+**C4a · Deploy the merged code with every flag off.** This is the first production deploy
+of the whole PR set: the account server, the client and the privacy page, none of it yet
+run against real Supabase Auth (no staging gate has run). `main`'s `wrangler.jsonc` keeps
+`"JOURNEY_V3_ENABLED": "false"` and every other account flag `"false"`, so players see
+today's behaviour on new code. The merged privacy page reads 生效日期 Effective 2026-12-07:
+change it to the deploy date in a reviewed commit first. Then, from a clean checkout of
+`main`:
 
 ```sh
 npx wrangler login
-npm run deploy -- --require-supabase   # stops if Supabase does not answer
+npx wrangler deployments list --config wrangler.jsonc   # write down the live version id: the C6 rollback target
+npm run deploy -- --require-supabase                    # stops if Supabase does not answer
+```
+
+The version you wrote down is `6b9c134f-491e-4b70-89bb-16dbca641a60` (`e04e740`) if nothing
+was deployed after 2026-12-04. Check before going on:
+- Email sign-in works for your own account, and a v1 restore of it still works.
+- Anonymous `GET /api/v1/account` reports `journeyVersions: [1]` and `accountFeatures`
+  (new in this PR set) with all four features `false`.
+- `npm run verify:hosting` passes.
+
+If anything fails, use C6 now. Otherwise go on to C4b, or `npx wrangler logout` and come
+back to it.
+
+**C4b · Turn v3 on (the L1 fix).** A one-line reviewed change to `wrangler.jsonc`:
+`"JOURNEY_V3_ENABLED": "true"`, nothing else. Merge it, then from a clean checkout of that
+commit (`npx wrangler login` first if you logged out):
+
+```sh
+npx wrangler deployments list --config wrangler.jsonc   # the C4a version, for C6
+npm run deploy -- --require-supabase
 npx wrangler logout
 ```
 
-- Never set a flag before its migration is applied (M1). `ACCOUNT_CONTROLS_ENABLED`,
-  `SESSION_REGISTRY_ENABLED`, `ACCOUNT_PURGE_ENABLED` and `NATIVE_ENABLED` stay off.
-- If this is the first deploy of the client branch's privacy page, set its effective date to
-  the deploy date first.
+- Never set a flag before its migration is applied (M1). `JOURNEY_V2_ENABLED`,
+  `ACCOUNT_CONTROLS_ENABLED`, `SESSION_REGISTRY_ENABLED`, `ACCOUNT_PURGE_ENABLED` and
+  `NATIVE_ENABLED` stay off.
 
 **C5 · Verify the fix.**
-- Anonymous `GET /api/v1/account` reports `journeyVersions: [1,3]`. `accountFeatures` (new
-  in this PR set) reports all four features `false`, so the game hides deletion, the device
-  list, export and the shelf.
+- Anonymous `GET /api/v1/account` reports `journeyVersions: [1,3]`, and `accountFeatures`
+  still reports all four features `false`, so the game hides deletion, the device list,
+  export and the shelf.
 - In the game, signed in as yourself: **備份此裝置** uploads (one v3 upload), the v1 copy
   stays available as 較早的雲端備份, restoring it works, and the cloud-backup delete button is
   enabled again. The privacy page's line 你可隨時在遊戲內刪除雲端備份 is true again.
+- The T0 manifest holds (C1). v3 uploads go to a new table, so they do not change it.
 - `npm run verify:hosting` from a build of the deployed commit passes.
-- Record the deploy (commit, Worker version id, time, checks) in [HOSTING.md](HOSTING.md).
+- Record both deploys (commit, Worker version id, time, checks) in [HOSTING.md](HOSTING.md).
+- Design G2's other production checks follow: a restore on a second physical device, a
+  write on a throttled network near the 15 s limit, and 24 hours within §6.10's thresholds.
 
 **C6 · If something goes wrong.**
-- *v3 errors after C4:* deploy the same commit with `"JOURNEY_V3_ENABLED": "false"` and check
-  `journeyVersions: [1]` (design §6.7). Players can restore v1 but not upload, as today.
+- *Anything wrong after C4a or C4b* (sign-in, the account panel, a broken page, v3 errors):
+  roll the apex Worker back to the version you wrote down in C4a, then fix forward:
+  ```sh
+  npx wrangler login
+  npx wrangler rollback <version id from C4a> --config wrangler.jsonc   # 6b9c134f-491e-4b70-89bb-16dbca641a60 if C4a was the first deploy after e04e740
+  npx wrangler logout
+  ```
+  The usual target, `6b9c134f-…`, is `e04e740`: a fenced `main` build on the same save slot
+  (design §6.7, [HOSTING.md](HOSTING.md#verification-and-rollback)). It offers
+  `journeyVersions: [1]`, today's L1 state: players restore v1 but cannot upload, and v3
+  rows written since C4b stay stored, unseen until V3 is back. Check `journeyVersions: [1]`
+  and a v1 restore. If Wrangler warns that a secret has changed since that version (step D1
+  may change `SUPABASE_PUBLISHABLE_KEY`), stop and check which value that version would run
+  with before you confirm. `main` still holds the new code, so the next deploy from it brings
+  that code back: deploy again only once the fault is fixed there.
+- *v3 errors only, with C4a's build otherwise fine:* `wrangler rollback` to the version C4a
+  created (listed before C4b's deploy), or merge and deploy a commit that sets
+  `"JOURNEY_V3_ENABLED": "false"` (removing the key is not enough: the deploy helper keeps
+  old variables). Then check `journeyVersions: [1]`. After a rollback, also revert the C4b
+  commit on `main`, or the next deploy turns v3 back on.
 - *The migrations must come out:* only while `journeys_v2` and `journeys_v3` are empty, and
   with V3 off. Run `supabase/rollback/20260923000000_campaign_journey_v3.down.sql` then
   `supabase/rollback/20260922210000_wx01_journey_v2.down.sql` in one
-  `psql --single-transaction` call, then `migration repair --db-url … --status reverted
-  20260923000000 20260922210000`. The full procedure is
+  `psql "$PROD_DB" --single-transaction` call (password at the prompt), then read the URL as
+  in [Entering the production password](#entering-the-production-password) and run
+  `npx --no-install supabase migration repair --db-url "$PROD_DB_URL" --status reverted
+  20260923000000 20260922210000`, then `unset PROD_DB_URL`. The full procedure is
   [supabase/rollback/README.md](../supabase/rollback/README.md). After the first v3 write,
   fix forward only.
-- *Never* roll the Worker back to v0.5.2 or v0.5.1 (decision 2 above).
+- *Never* roll the Worker back to v0.5.2 or v0.5.1 (decision 2 above), or to any version
+  older than `e04e740`.
 
 ## Part D · After L1 (not needed for it)
 

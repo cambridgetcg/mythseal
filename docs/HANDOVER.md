@@ -71,8 +71,10 @@ staging smoke, `mythseal-watch`) and this documentation branch. Open PR #82
 **What the owner does next**
 - [PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2026-12.md): close agent
   access, Pro, resume, raise the 2-an-hour Auth email limit, take and read back
-  dumps, then apply **only v2 and v3** and turn `JOURNEY_V3_ENABLED` on to fix
-  L1. Never roll back to v0.5.2.
+  dumps, wait for Pro's first daily backup, take a T0 manifest, apply **only v2
+  and v3**, deploy the merged code with every flag off, then turn
+  `JOURNEY_V3_ENABLED` on to fix L1. The rollback floor is `e04e740` (apex
+  version `6b9c134f-…`); never roll back to v0.5.2.
 - [STAGING-RUNBOOK.md](STAGING-RUNBOOK.md): OD3b, the allowlist hook, Auth
   settings, Resend domain, the new migrations, deploys and the smokes.
 
