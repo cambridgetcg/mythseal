@@ -720,7 +720,8 @@ test('production today: email sign-in, v1 restore offer and v3 backup work with 
   assert.equal(await controller.verifyCode('123456'), true);
   assert(worker.jar.size > 0, 'signed in with cookies');
   let state = controller.getState();
-  assert.equal(state.accountFeatures, null);
+  // main's Worker sends no accountFeatures; a contract-aware Worker with production's bindings sends all false.
+  assert(state.accountFeatures === null || Object.values(state.accountFeatures).every(flag => flag === false), JSON.stringify(state.accountFeatures));
   assert.equal(state.backupVersion, 1, 'the v1 copy is offered');
   assert.equal(state.chooser, null);
   assert.equal(await controller.upload(), true);
@@ -731,7 +732,11 @@ test('production today: email sign-in, v1 restore offer and v3 backup work with 
   assert.equal(await controller.upload(), true, 'a second backup from the same session');
   assert.equal(worker.rows.get(3).revision, 2);
   assert.deepEqual([...new Set(worker.rpcs)].sort(), ['mythseal_backup_read', 'mythseal_backup_v3_read', 'mythseal_backup_v3_write']);
-  assert(worker.sent.every(r => r.client === null || (r.url === '/api/v1/account' && r.method === 'GET')), 'only GET account announces to this Worker');
+  if (state.accountFeatures === null) {
+    assert(worker.sent.every(r => r.client === null || (r.url === '/api/v1/account' && r.method === 'GET')), 'only GET account announces to this Worker');
+  } else {
+    assert(worker.sent.filter(r => r.url.endsWith('/journey')).every(r => r.client === null), 'shelf off: journey calls never announce');
+  }
   const html = accountMarkup(state, local);
   assert.doesNotMatch(html, /account-load-sessions|account-load-shelf|account-export|account-confirm-delete-account/);
 });
@@ -810,7 +815,7 @@ function phase4Worker({ writerSession }) {
   };
   const handle = createAccountHandler({ createClient: () => ({ auth, rpc }), now: () => Date.parse(now) });
   const env = {
-    APP_ORIGIN: ORIGIN, SUPABASE_URL: 'https://example.supabase.co', OTP_ENABLED: 'true', JOURNEY_V3_ENABLED: 'true',
+    APP_ORIGIN: ORIGIN, SUPABASE_URL: 'https://example.supabase.co', OTP_ENABLED: 'true', JOURNEY_V3_ENABLED: 'true', ACCOUNT_CONTROLS_ENABLED: 'true',
     SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
     AUTH_RATE_LIMIT: { limit: async () => ({ success: true }) },
     BACKUP_RATE_LIMIT: { limit: async () => ({ success: true }) },
