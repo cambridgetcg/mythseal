@@ -97,6 +97,95 @@ end $$;""")
 vector_blocks.append("rollback;")
 require_success(sql("\n".join(vector_blocks)), 'auth-proof-vectors.json SQL contract check')
 
+# Guarded down-migrations (supabase/rollback) and the read-only catalogue probe
+# (supabase/probes). Every run below rolls back: the probe ends with its own rollback,
+# and refusals abort their transaction.
+probe_sql = (root / 'supabase/probes/account_catalogue.sql').read_text()
+downs = {path.name.split('_', 1)[0]: path.read_text()
+         for path in (root / 'supabase/rollback').glob('*.down.sql')}
+migration_versions = sorted(path.name.split('_', 1)[0]
+                            for path in (root / 'supabase/migrations').glob('*.sql'))
+if sorted(downs) != [v for v in migration_versions if v >= '20260922210000']:
+    sys.exit('supabase/rollback must hold one .down.sql per migration from 20260922210000 on.')
+
+def downs_from(version):
+    """Down files for every migration >= version, newest first."""
+    return '\n'.join(downs[v] for v in sorted(downs, reverse=True) if v >= version)
+
+def probe(prefix, stage):
+    result = subprocess.run(command + ['-A', '-t', '-F', '\x1f'], input=prefix + '\n' + probe_sql,
+                            env=env, text=True, capture_output=True, timeout=60)
+    require_success(result, stage)
+    rows = [line.split('\x1f') for line in result.stdout.splitlines() if line.count('\x1f') == 4]
+    failed = [row[2] for row in rows if row[0] == 'check' and row[4] != 't']
+    if failed:
+        sys.exit(f'{stage}: probe checks failed: {failed}')
+    return {row[1]: row[3] for row in rows if row[0] == 'migration'}
+
+def expect_status(status, applied_below, stage):
+    wrong = {v: s for v, s in status.items() if s != ('applied' if v < applied_below else 'absent')}
+    if wrong or sorted(status) != migration_versions:
+        sys.exit(f'{stage}: unexpected migration status {wrong or status}')
+
+def expect_refusal(text, needle, stage):
+    result = sql(text)
+    if result.returncode == 0 or needle not in result.stderr:
+        print(f'{stage}: expected a refusal containing {needle!r}', file=sys.stderr)
+        print(result.stderr[:6000], file=sys.stderr)
+        raise SystemExit(1)
+
+expect_status(probe('', 'probe after all migrations'), '99999999999999', 'probe after all migrations')
+expect_status(probe('begin;\n' + downs_from('20261213000000'), 'probe after 20261213 rollback'),
+              '20261213000000', 'probe after 20261213 rollback')
+expect_status(probe('begin;\n' + downs_from('20260922210000'), 'probe after full rollback'),
+              '20260922210000', 'probe after full rollback')
+
+fixture_user = "insert into auth.users (id) values ('de73b050-00b6-4f47-966c-abcd00000071');"
+v3_row = ("insert into private_backup.journeys_v3 (user_id, snapshot, revision) values "
+          "('de73b050-00b6-4f47-966c-abcd00000071', '{\"format\":\"mythseal.offline-journey\",\"version\":3,"
+          "\"profile\":{\"version\":5,\"collectionVersion\":2,\"collectionExpansion\":2,\"wx01\":{},"
+          "\"expansion\":{\"version\":1,\"fireMountain\":{\"run\":null}},\"pending\":null}}', 1);")
+v1_snapshot = '{"format":"mythseal.offline-journey","version":1,"profile":{"version":3,"pending":null}}'
+expect_refusal(downs['20260922210000'], 'inside one transaction', 'rollback outside a transaction')
+expect_refusal('begin;\n' + downs['20261212000000'], 'roll back the 20261213 migrations', 'controls rollback before newer')
+expect_refusal('begin;\n' + downs['20261210000000'], 'roll back 20261213000300', 'health rollback before db_usage')
+expect_refusal('begin;\n' + downs_from('20261213000500') + '\ninsert into private_account.purge_state values (true, now(), \'owner\', \'{}\');\n'
+               + downs['20261213000400'], 'purge_state is not empty', 'purge rollback with state')
+expect_refusal('begin;\n' + downs_from('20261213000400') + '\ninsert into private_account.db_usage_limit (disk_bytes) values (524288000);\n'
+               + downs['20261213000300'], 'db_usage_limit is not empty', 'db_usage rollback with setting')
+expect_refusal('begin;\n' + downs_from('20261213000000') + fixture_user
+               + f"\ninsert into private_backup.journey_shelf (user_id, format, snapshot, bytes, reason) values ('de73b050-00b6-4f47-966c-abcd00000071', 1, '{v1_snapshot}', 90, 'chooser');\n"
+               + downs['20261212000000'], 'journey_shelf is not empty', 'controls rollback with a shelf copy')
+expect_refusal('begin;\n' + downs_from('20261213000000') + fixture_user
+               + "\ninsert into private_account.sessions (session_id, user_id, display_platform, device_code) values (gen_random_uuid(), 'de73b050-00b6-4f47-966c-abcd00000071', 'web', 'web');\n"
+               + downs['20261212000000'], 'sessions is not empty', 'controls rollback with a registry row')
+expect_refusal('begin;\n' + downs_from('20261213000000') + fixture_user + v3_row
+               + "\nupdate private_backup.journeys_v3 set writer_session = gen_random_uuid();\n"
+               + downs['20261212000000'], 'writer sessions or labels', 'controls rollback with writer-labelled v3')
+expect_refusal('begin;\n' + downs_from('20261212000000')
+               + "\ninsert into private_account.deletion_receipts (request_hash, display_platform, step_up) values (repeat('c', 64), 'web', 'email_code');\n"
+               + downs['20261211000000'], 'deletion_receipts is not empty', 'deletion rollback with a receipt')
+expect_refusal('begin;\n' + downs_from('20261210000000') + fixture_user + v3_row + downs['20260923000000'],
+               'journeys_v3 is not empty', 'v3 rollback with a row')
+expect_refusal('begin;\n' + downs_from('20260923000000') + fixture_user
+               + "\ninsert into private_backup.journeys_v2 (user_id, snapshot, revision) values ('de73b050-00b6-4f47-966c-abcd00000071', null, 1);\n"
+               + downs['20260922210000'], 'journeys_v2 is not empty', 'v2 rollback with a row')
+# Legacy v3 rows (no writer session) do not block the Phase 4 rollback, survive it, and the
+# restored v3 write path works for an older Worker.
+require_success(sql('begin;\n' + downs_from('20261213000000') + fixture_user + v3_row + downs['20261212000000'] + """
+do $$ begin
+  if (select count(*) from private_backup.journeys_v3) <> 1 then raise exception 'legacy v3 row lost'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'de73b050-00b6-4f47-966c-abcd00000071', true);
+do $$ begin
+  if (public.mythseal_backup_v3_read() ->> 'revision') <> '1' then raise exception 'restored v3 read failed'; end if;
+  if (public.mythseal_backup_v3_write(1, (public.mythseal_backup_v3_read() -> 'snapshot')) ->> 'revision') <> '2' then
+    raise exception 'restored v3 write failed';
+  end if;
+end $$;
+rollback;"""), 'controls rollback with a legacy v3 row')
+
 # Two genuinely independent database connections race their first insert and
 # then an update. Exactly one succeeds; the other must observe a CAS conflict.
 actor = 'de73b050-00b6-4f47-966c-abcd00000003'
