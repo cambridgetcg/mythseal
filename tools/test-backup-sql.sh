@@ -48,6 +48,10 @@ def require_success(result, stage):
         print(result.stderr[:12000], file=sys.stderr)
         raise SystemExit(1)
 
+# File-only check: supabase/config.toml declares the intended hosted Auth values.
+require_success(subprocess.run([sys.executable, str(root / 'supabase/tests/config_toml_check.py'), str(root)],
+                               text=True, capture_output=True, timeout=30), 'config_toml_check.py')
+
 for path in [root / 'supabase/tests/bootstrap.sql',
              *sorted((root / 'supabase/migrations').glob('*.sql')),
              root / 'supabase/tests/private_journey_backups.sql',

@@ -1,3 +1,22 @@
+# Mythseal Supabase configuration.
+#
+# Read before running `supabase config push` (Supabase configuration check 2026-12-04, M9):
+# - The [auth] values below are the INTENDED HOSTED values for production (origin
+#   https://mythseal.com), so a push to production cannot silently move its site URL,
+#   redirects, codes, templates or limits. Production is deliberately not named here
+#   (the production ref may appear only in wrangler.jsonc); a push to any project without
+#   a [remotes] entry gets these values.
+# - [remotes.staging] overlays the staging project's values (its own origin, JWT expiry
+#   900 s, the staging-only allowlist hook). Production must never get that hook.
+# - A push still changes these hosted settings, each an owner decision (design OD8):
+#   secure password change on (OD8b, currently off in both projects), TOTP MFA off (U7,
+#   currently on in both), storage analytics/Iceberg off (unused). Read the diff first.
+# - Not pushed by the CLI: SMTP (undeclared, so hosted SMTP and its send limit are left
+#   alone), auto_expose_new_tables (local only; see migration 20261213000000), Vault.
+# - Local development: `supabase start` uses these same values. Email sign-in uses
+#   six-digit codes, so the hosted site URL does not affect it; only link-based emails
+#   (unused by the game) would point at the hosted origin.
+#
 # For detailed configuration reference documentation, visit:
 # https://supabase.com/docs/guides/local-development/cli/config
 # A string used to distinguish different Supabase projects on the same host. Defaults to the
@@ -154,12 +173,13 @@ max_indexes = 5
 [auth]
 enabled = true
 # The base URL of your website. Used as an allow-list for redirects and for constructing URLs used
-# in emails.
-site_url = "http://127.0.0.1:4177"
+# in emails. Production's origin (wrangler.jsonc APP_ORIGIN); staging overrides it below.
+site_url = "https://mythseal.com"
 # The public URL that Auth serves on. Defaults to the API external URL with `/auth/v1` appended.
 # external_url = ""
 # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
-additional_redirect_urls = ["http://127.0.0.1:4177"]
+# Exactly the origin, no wildcard and no loopback address.
+additional_redirect_urls = ["https://mythseal.com"]
 # How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
 jwt_expiry = 3600
 # JWT issuer URL. If not set, defaults to auth.external_url.
@@ -195,7 +215,10 @@ password_requirements = ""
 
 [auth.rate_limit]
 # Number of emails that can be sent per hour. Requires auth.email.smtp to be enabled.
-email_sent = 2
+# Intended hosted value at least 30 (config check U1; 200 before iOS v0.7.0, design OD8d).
+# The CLI pushes it only together with a declared [auth.email.smtp], which this file never
+# declares, so the owner sets the hosted value in the dashboard and reads it back.
+email_sent = 30
 # Number of SMS messages that can be sent per hour. Requires auth.sms to be enabled.
 sms_sent = 30
 # Number of anonymous sign-ins that can be made per hour per IP address. Requires enable_anonymous_sign_ins = true.
@@ -205,6 +228,7 @@ token_refresh = 150
 # Number of sign up and sign-in requests that can be made in a 5 minute interval per IP address (excludes anonymous users).
 sign_in_sign_ups = 30
 # Number of OTP / Magic link verifications that can be made in a 5 minute interval per IP address.
+# Design OD12(b) proposes 60; it stays 30 until the owner decides.
 token_verifications = 30
 # Number of Web3 logins that can be made in a 5 minute interval per IP address.
 web3 = 30
@@ -224,7 +248,9 @@ double_confirm_changes = true
 # If enabled, users need to confirm their email address before signing in.
 enable_confirmations = true
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
-secure_password_change = false
+# Design OD8b (config check U6): on. Players never use passwords; this narrows the window in
+# which a stolen session could add a password login directly at Supabase.
+secure_password_change = true
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
 max_frequency = "60s"
 # Number of characters used in the email OTP.
@@ -421,3 +447,20 @@ enabled = true
 # formatted with uppercase keywords, indent 2, max width 180, trailing commas,
 # and column/key alignment. Set to "null" to emit raw, unformatted SQL.
 # format_options = "{\"keywordCase\":\"upper\",\"indent\":2,\"maxWidth\":180,\"commaStyle\":\"trailing\"}"
+
+# Staging project (wrangler.staging.jsonc SUPABASE_URL). Applied only when a command
+# targets this project ref; merged over the values above. The allowlist hook function is
+# created by supabase/staging/before-user-created.sql (staging only). Owner order (config
+# check U3/U5): the hook and tester rows first, then custom SMTP, then templates.
+[remotes.staging]
+project_id = "rhmteqszqzufendlqxtu"
+
+[remotes.staging.auth]
+site_url = "https://staging.mythseal.com"
+additional_redirect_urls = ["https://staging.mythseal.com"]
+# Above the Worker's 300 s refresh margin (config check U4); two rotations in 45 minutes.
+jwt_expiry = 900
+
+[remotes.staging.auth.hook.before_user_created]
+enabled = true
+uri = "pg-functions://postgres/staging_gate/before_user_created"
