@@ -120,7 +120,7 @@ export function buildPhaseTMigration({ root = DEFAULT_ROOT, timestamp = null } =
     `-- Generated deterministically by tools/export-phase-t-migration.mjs from supabase/ledger-migrations/*.sql`,
     `-- Includes LG1 (pseudonymous player_id key + trader-safe auth delete), LG2 (opaque public_id),`,
     `-- LG5 (game_api_worker LOGIN role), LG11 (Apple 1.2 ugc_reports + blocked_traders), and G-T`,
-    `-- (monotonic review_sandbox flag).`,
+    `-- (monotonic review_sandbox flag + owner-only operator_grant_card_copy).`,
     ...manifest.map(item => `--   * ${item.name} (${item.sha256.slice(0, 12)})`),
     '',
   ].join('\n');

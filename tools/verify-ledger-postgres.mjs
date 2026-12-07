@@ -157,7 +157,25 @@ async function run() {
     const trainedXp = settlement.awardedAssets.find(a => a.id === earned.assetId)?.xp ?? 0;
     assert.ok(trainedXp > 0, 'Expected trained XP > 0 after Postgres-settled battle');
 
-    // 3. Concurrent dual-buyer race on the SAME P2P listing via 5%-fee Market v2 (LG2 + LG4)!
+    // 3. Review T4: a server-validated deck edit decides which cards the market may take.
+    const trainedDeck = await ledger.setActiveDeck({ actorId: sellerId, assetIds: sellerDeck, idempotencyKey: 'deck-trained' });
+    assert.deepEqual(trainedDeck.activeDeckAssetIds, sellerDeck);
+    await assert.rejects(
+      () => market.createListing({ actorId: sellerId, assetId: earned.assetId, priceCoins: 250, platform: 'web', idempotencyKey: 'pg-list-in-deck' }),
+      err => err.code === 'ASSET_IN_ACTIVE_DECK' && err.status === 409,
+    );
+    await assert.rejects(
+      () => ledger.setActiveDeck({ actorId: sellerId, assetIds: [s1.activeDeckAssetIds[0], ...sellerDeck.slice(0, 7)], idempotencyKey: 'deck-dup' }),
+      err => err.code === 'INVALID_DECK',
+    );
+    await assert.rejects(
+      () => ledger.setActiveDeck({ actorId: buyer1Id, assetIds: s1.activeDeckAssetIds, idempotencyKey: 'deck-not-mine' }),
+      err => err.code === 'ASSET_NOT_OWNED' && err.status === 403,
+    );
+    // Swapping the starter copy back in frees the trained earned copy for the Trading Post.
+    await ledger.setActiveDeck({ actorId: sellerId, assetIds: s1.activeDeckAssetIds, idempotencyKey: 'deck-starter' });
+
+    // 4. Concurrent dual-buyer race on the SAME P2P listing via 5%-fee Market v2 (LG2 + LG4)!
     const listing = await market.createListing({
       actorId: sellerId,
       assetId: earned.assetId,
@@ -199,7 +217,7 @@ async function run() {
       'Total earned coins + 5% burned sink must be strictly conserved across race',
     );
 
-    // 4. Real cryptographic SIWE linking + concurrent edition seal cap=1 race!
+    // 5. Real cryptographic SIWE linking + concurrent edition seal cap=1 race!
     const w1 = privateKeyToAccount('0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d');
     const w2 = privateKeyToAccount('0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a');
     for (const [acctId, wallet] of [

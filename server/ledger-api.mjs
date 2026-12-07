@@ -398,6 +398,18 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
         return publicReply(res, 201);
       }
 
+      // Review T4: a validated deck edit is how a player frees a card for the Trading Post, which refuses
+      // every card in the active deck.
+      if (method === 'POST' && path === '/api/v1/ledger/deck') {
+        const idempotencyKey = requireIdempotencyKey(request);
+        const body = await readJsonObject(request);
+        if (typeof ledger.setActiveDeck !== 'function') {
+          throw new LedgerError('DECK_EDIT_UNAVAILABLE', 'This ledger cannot edit the active deck.', 503);
+        }
+        const res = await ledger.setActiveDeck({ actorId, assetIds: body.assetIds, idempotencyKey });
+        return publicReply(res, 200);
+      }
+
       if (method === 'POST' && path === '/api/v1/ledger/matches') {
         const idempotencyKey = requireIdempotencyKey(request);
         const body = await readJsonObject(request);

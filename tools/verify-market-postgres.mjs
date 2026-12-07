@@ -841,7 +841,39 @@ async function run() {
     assert.equal(postDelPassport.digestValid, true);
 
     // -------------------------------------------------------------------------
-    // 10. REVIEW T2: LG2 UUID SCAN OVER THE HTTP API ON POSTGRES
+    // 10. REVIEW T4 / G-T: OWNER-TO-OWNER TRADE OF A STARTER CARD ON POSTGRES
+    // -------------------------------------------------------------------------
+    // The starter roster fills the active deck, so the owner-run grant mints one more copy outside it.
+    const androidStarter = await ledger.getAccountSnapshot(uAndroid);
+    const sourceAssetId = androidStarter.activeDeckAssetIds[0];
+    const grantedCopy = (
+      await pool.query("SELECT game_ledger.operator_grant_card_copy($1, $2, 'g-t') AS asset_id", [uAndroid, sourceAssetId])
+    ).rows[0].asset_id;
+    const copyRow = (await pool.query('SELECT owner_id, origin, custody FROM game_ledger.card_assets WHERE asset_id = $1', [grantedCopy])).rows[0];
+    assert.deepEqual(copyRow, { owner_id: pid[uAndroid], origin: 'operator:g-t', custody: 'owned' });
+    // The deck edit swaps the copy in, which frees the original starter card for the Trading Post.
+    await assert.rejects(
+      () => market.createListing({ actorId: uAndroid, assetId: sourceAssetId, priceCoins: 120, platform: 'android', idempotencyKey: 'gt-list-in-deck' }),
+      err => err.code === 'ASSET_IN_ACTIVE_DECK',
+    );
+    const swappedDeck = [grantedCopy, ...androidStarter.activeDeckAssetIds.slice(1)];
+    await ledger.setActiveDeck({ actorId: uAndroid, assetIds: swappedDeck, idempotencyKey: 'gt-deck-swap' });
+    const gtListing = await market.createListing({
+      actorId: uAndroid,
+      assetId: sourceAssetId,
+      priceCoins: 120,
+      platform: 'android',
+      idempotencyKey: 'gt-list-starter',
+    });
+    const gtSale = await market.buyListing({ actorId: uIos, listingId: gtListing.listingId, buyerPlatform: 'ios', idempotencyKey: 'gt-buy-starter' });
+    assert.equal(gtSale.priceCoins, 120);
+    assert.equal(
+      (await pool.query('SELECT owner_id FROM game_ledger.card_assets WHERE asset_id = $1', [sourceAssetId])).rows[0].owner_id,
+      pid[uIos],
+    );
+
+    // -------------------------------------------------------------------------
+    // 11. REVIEW T2: LG2 UUID SCAN OVER THE HTTP API ON POSTGRES
     // -------------------------------------------------------------------------
     const handle = createLedgerHandler({
       ledger,
@@ -859,7 +891,7 @@ async function run() {
     };
     const seenTexts = [
       await httpGet('/api/v1/ledger/market/overview', uIos),
-      await httpGet(`/api/v1/ledger/market/assets/${wkIos.assetId}/passport`, uSteam),
+      await httpGet(`/api/v1/ledger/market/assets/${sourceAssetId}/passport`, uSteam),
       await httpGet(`/api/v1/ledger/market/assets/${expAsset1.assetId}/passport`, uIos),
       await httpGet('/api/v1/ledger/market/notifications', uAndroid),
       await httpGet('/api/v1/ledger/market/notifications', uSteam),

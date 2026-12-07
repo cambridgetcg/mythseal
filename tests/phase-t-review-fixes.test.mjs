@@ -6,6 +6,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { defaultDeckIds } from '../engine.mjs';
 import { CrossPlatformMarket } from '../market-core.mjs';
 import { AuthoritativeLedger } from '../server/authoritative-ledger.mjs';
 import { createLedgerHandler, stripInternalIds } from '../server/ledger-api.mjs';
@@ -289,13 +290,59 @@ test('T2: stripInternalIds drops id keys and any UUID-bearing string but keeps p
   });
 });
 
+test('T4: a validated deck edit frees a starter card for the Trading Post', async () => {
+  const ledger = new AuthoritativeLedger();
+  const handle = createLedgerHandler({
+    ledger,
+    authenticate: async request => {
+      const id = request.headers.get('x-test-actor');
+      return id ? { id } : null;
+    },
+  });
+  const env = { LEDGER_ENABLED: 'true', APP_ORIGIN: ORIGIN, REVIEW_TRADING_SANDBOX: 'off' };
+  const post = (path, actor, key, body) => handle(makeReq(path, { method: 'POST', actor, key, body }), env);
+
+  assert.equal((await post('/api/v1/ledger/starter', REVIEWER, 'deck-st', {})).status, 201);
+  assert.equal((await post('/api/v1/ledger/starter', BYSTANDER, 'deck-st-b', {})).status, 201);
+  const starter = ledger.getAccountSnapshot(REVIEWER);
+  assert.equal(starter.activeDeckAssetIds.length, 8);
+  const copy = ledger.grantEarnedAsset({ actorId: REVIEWER, templateId: defaultDeckIds[0], origin: 'operator-grant', idempotencyKey: 'deck-copy' });
+  const swapped = [copy.assetId, ...starter.activeDeckAssetIds.slice(1)];
+
+  // Shape, ownership and deck-rule checks.
+  assert.equal((await post('/api/v1/ledger/deck', REVIEWER, null, { assetIds: swapped })).status, 400, 'Idempotency-Key required');
+  for (const [assetIds, code, status] of [
+    [swapped.slice(0, 7), 'INVALID_DECK', 400],
+    [[...swapped.slice(0, 7), 'card-000001'], 'LOCAL_UID_REJECTED', 400],
+    [[swapped[0], ...swapped.slice(0, 7)], 'INVALID_DECK', 400],
+    [[...swapped.slice(0, 7), ledger.getAccountSnapshot(BYSTANDER).activeDeckAssetIds[7]], 'ASSET_NOT_OWNED', 403],
+    [[copy.assetId, ...starter.activeDeckAssetIds.slice(0, 7)], 'INVALID_DECK', 400],
+  ]) {
+    const res = await post('/api/v1/ledger/deck', REVIEWER, `deck-bad-${code}-${assetIds.length}-${assetIds[0]}`, { assetIds });
+    assert.equal(res.status, status, code);
+    assert.equal((await res.json()).error.code, code);
+  }
+
+  const ok = await post('/api/v1/ledger/deck', REVIEWER, 'deck-ok', { assetIds: swapped });
+  assert.equal(ok.status, 200);
+  assert.deepEqual((await ok.json()).activeDeckAssetIds, swapped);
+  assert.deepEqual(ledger.getAccountSnapshot(REVIEWER).activeDeckAssetIds, swapped);
+  // Replaying the same key returns the stored result; a different deck under it is refused.
+  assert.equal((await post('/api/v1/ledger/deck', REVIEWER, 'deck-ok', { assetIds: swapped })).status, 200);
+  assert.equal((await post('/api/v1/ledger/deck', REVIEWER, 'deck-ok', { assetIds: starter.activeDeckAssetIds })).status, 409);
+  assert.equal(ledger.getAccountSnapshot(REVIEWER).activeDeckAssetIds.includes(starter.activeDeckAssetIds[0]), false);
+
+  // Disabled ledgers still fail closed before any deck logic.
+  assert.equal((await handle(makeReq('/api/v1/ledger/deck', { method: 'POST', actor: REVIEWER, key: 'deck-off', body: { assetIds: swapped } }), { APP_ORIGIN: ORIGIN })).status, 503);
+});
+
 test('T1 / LG10: the consolidated migration refuses ledger SQL keyed on the auth id', () => {
   const root = mkdtempSync(join(tmpdir(), 'mythseal-lg1-'));
   try {
     const repo = new URL('..', import.meta.url);
     cpSync(new URL('supabase/migrations', repo), join(root, 'supabase/migrations'), { recursive: true });
     cpSync(new URL('supabase/ledger-migrations', repo), join(root, 'supabase/ledger-migrations'), { recursive: true });
-    assert.ok(buildPhaseTMigration({ root, timestamp: '20261220000000' }).sql.includes('review_sandbox'));
+    assert.ok(buildPhaseTMigration({ root, timestamp: '20261220000000' }).sql.includes('operator_grant_card_copy'));
 
     const v1 = join(root, 'supabase/ledger-migrations/20261201220000_authoritative_ledger_v1.sql');
     const keyedOnAuth = readFileSync(v1, 'utf8').replace(

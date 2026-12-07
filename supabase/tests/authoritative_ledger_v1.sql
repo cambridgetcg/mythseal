@@ -14,6 +14,7 @@ declare
   rec record;
   hits bigint;
   holders text[];
+  granted text;
 begin
   insert into auth.users(id, email) values (u1, 'u1@example.test'), (u2, 'u2@example.test');
 
@@ -234,7 +235,49 @@ begin
   end;
   if not denied then raise exception 'LG1: an active account was left without its auth link'; end if;
 
+  -- 12. T4 / G-T: the operator card grant is not executable by the API role.
+  denied := false;
+  begin
+    perform game_ledger.operator_grant_card_copy(u1, 'ms-asset-000001', 'g-t');
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then raise exception 'game_api was allowed to execute operator_grant_card_copy'; end if;
+
   execute 'reset role';
+  execute 'set local role game_api_worker';
+  denied := false;
+  begin
+    perform game_ledger.operator_grant_card_copy(u1, 'ms-asset-000001', 'g-t');
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then raise exception 'game_api_worker was allowed to execute operator_grant_card_copy'; end if;
+
+  -- The owner (SQL editor) can grant one more copy of a card the account holds; it lands outside the deck.
+  execute 'reset role';
+  update game_ledger.accounts set active_deck_asset_ids = array['ms-asset-000001'] where player_id = p1;
+  -- The fixtures above use hand-written asset ids; real mints all draw from the sequence.
+  perform pg_catalog.setval('game_ledger.asset_serial_seq', 100);
+  granted := game_ledger.operator_grant_card_copy(u1, 'ms-asset-000001', 'g-t');
+  if granted !~ '^ms-asset-[0-9]{6,}$' then raise exception 'operator grant returned a malformed asset id: %', granted; end if;
+  if not exists (
+    select 1 from game_ledger.card_assets
+    where asset_id = granted and owner_id = p1 and custody = 'owned' and template_id = 'wukong'
+      and printing_id = 'wukong-base' and origin = 'operator:g-t' and original_owner_id = p1
+  ) then
+    raise exception 'operator grant did not mint an owned copy for the same player';
+  end if;
+  if (select granted = any(active_deck_asset_ids) from game_ledger.accounts where player_id = p1) then
+    raise exception 'operator grant placed the new copy in the active deck';
+  end if;
+  denied := false;
+  begin
+    perform game_ledger.operator_grant_card_copy(u1, 'ms-asset-000002', 'g-t');
+  exception when sqlstate 'P0002' then
+    denied := sqlerrm like 'OPERATOR_GRANT_SOURCE_NOT_OWNED%';
+  end;
+  if not denied then raise exception 'operator grant copied a card owned by another account'; end if;
 
   -- Positive control for the LG1 scan below: before deletion the auth UUID sits only in accounts.user_id.
   holders := '{}';

@@ -297,6 +297,73 @@ create trigger game_ledger_pseudonymize_deleted_trader
   execute function game_ledger.pseudonymize_deleted_trader();
 
 -- ---------------------------------------------------------------------------
+-- 3b. G-T: owner-run grant of one more copy of a card the player already holds
+-- ---------------------------------------------------------------------------
+-- The only mint a client can reach is the 8-card starter roster, and all 8 start in the active deck, which no
+-- trade may touch. Until server-settled card rewards are decided, G-T's owner-to-owner trade needs one card
+-- outside the deck. This copies the template and printing of a card the same account already owns (both were
+-- validated by the server when that card was minted) into one new card outside the deck, with an 'operator'
+-- origin in its provenance. It is for the owner's SQL editor only: no API or client role may execute it.
+create or replace function game_ledger.operator_grant_card_copy(
+  p_user_id uuid,
+  p_source_asset_id text,
+  p_origin text default 'grant'
+)
+returns text
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_player uuid;
+  v_template text;
+  v_printing text;
+  v_serial text;
+  v_asset text;
+  v_origin text := left('operator:' || coalesce(nullif(pg_catalog.btrim(p_origin), ''), 'grant'), 80);
+begin
+  select player_id into v_player
+  from game_ledger.accounts
+  where user_id = p_user_id and status = 'active'
+  for update;
+  if v_player is null then
+    raise exception 'OPERATOR_GRANT_UNKNOWN_ACCOUNT: no active ledger account for that user.'
+      using errcode = 'P0002';
+  end if;
+
+  select template_id, printing_id into v_template, v_printing
+  from game_ledger.card_assets
+  where asset_id = p_source_asset_id and owner_id = v_player;
+  if v_template is null then
+    raise exception 'OPERATOR_GRANT_SOURCE_NOT_OWNED: the source card must belong to the same account.'
+      using errcode = 'P0002';
+  end if;
+
+  v_serial := pg_catalog.nextval('game_ledger.asset_serial_seq')::text;
+  v_asset := 'ms-asset-' || repeat('0', greatest(0, 6 - length(v_serial))) || v_serial;
+  insert into game_ledger.card_assets (asset_id, template_id, printing_id, owner_id, custody, origin, provenance)
+  values (
+    v_asset, v_template, v_printing, v_player, 'owned', v_origin,
+    pg_catalog.jsonb_build_array(
+      pg_catalog.jsonb_build_object('type', 'mint', 'origin', v_origin, 'at', pg_catalog.now())
+    )
+  );
+  return v_asset;
+end;
+$$;
+
+revoke all on function game_ledger.operator_grant_card_copy(uuid, text, text) from public;
+do $$
+declare
+  r text;
+begin
+  foreach r in array array['anon', 'authenticated', 'service_role', 'game_api', 'game_api_worker'] loop
+    if exists (select 1 from pg_catalog.pg_roles where rolname = r) then
+      execute format('revoke all on function game_ledger.operator_grant_card_copy(uuid, text, text) from %I', r);
+    end if;
+  end loop;
+end $$;
+
+-- ---------------------------------------------------------------------------
 -- 4. LG5: Least-Privilege LOGIN Role Granted game_api
 -- ---------------------------------------------------------------------------
 do $$

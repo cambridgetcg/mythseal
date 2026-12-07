@@ -14,6 +14,7 @@ import {
 import { getInstanceLevel, MAX_CARD_XP } from '../collection.mjs';
 import { defaultPrintId, getPrintForCard } from '../printing-catalogue.mjs';
 import {
+  assertDeckAssetIds,
   assertNotUntrustedClientSave,
   BATTLE_COINS_DRAW,
   BATTLE_COINS_LOSS,
@@ -334,6 +335,47 @@ export class PostgresAuthoritativeLedger {
           provenance: r.provenance,
         },
       }));
+    });
+  }
+
+  /**
+   * Replaces the player's active 8-card deck with server-validated cards they own (review T4).
+   * The Trading Post refuses every card in the active deck, so this is how a player frees a card
+   * to trade once they hold more than the 8-card starter roster.
+   */
+  async setActiveDeck({ actorId, assetIds, idempotencyKey }) {
+    const deckIds = assertDeckAssetIds(assetIds);
+    return this._executeIdempotent(actorId, idempotencyKey, { op: 'setActiveDeck', assetIds: deckIds }, async (client, actor) => {
+      // Canonical lock order shared with the market engine: card_assets(id) before accounts.
+      const assetRows = await client.query(
+        `SELECT asset_id, template_id, owner_id, custody
+         FROM game_ledger.card_assets
+         WHERE asset_id = ANY($1::text[])
+         ORDER BY asset_id
+         FOR UPDATE`,
+        [[...deckIds].sort()],
+      );
+      const byId = new Map(assetRows.rows.map(r => [r.asset_id, r]));
+      const templateIds = [];
+      for (const id of deckIds) {
+        const row = byId.get(id);
+        if (!row || row.owner_id !== actor) {
+          throw new LedgerError('ASSET_NOT_OWNED', `This account does not own asset ${id}.`, 403);
+        }
+        if (row.custody !== 'owned') {
+          throw new LedgerError('ASSET_UNAVAILABLE', `Asset ${id} cannot join the deck while "${row.custody}".`, 409);
+        }
+        templateIds.push(row.template_id);
+      }
+      const deckCheck = validateDeck(templateIds);
+      if (!deckCheck.valid) throw new LedgerError('INVALID_DECK', deckCheck.errors.join(' '));
+      await client.query(
+        `UPDATE game_ledger.accounts
+         SET active_deck_asset_ids = $2, revision = revision + 1, updated_at = pg_catalog.now()
+         WHERE player_id = $1`,
+        [actor, deckIds],
+      );
+      return { activeDeckAssetIds: [...deckIds] };
     });
   }
 

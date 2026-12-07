@@ -68,6 +68,25 @@ export function assertNotUntrustedClientSave(payload) {
 }
 
 /** Reorg-safe on-chain ownership index separating provisional vs finalized state. */
+/** Shape checks shared by both ledgers' setActiveDeck (review T4); ownership is checked under lock. */
+export function assertDeckAssetIds(assetIds) {
+  if (!Array.isArray(assetIds) || assetIds.length !== 8) {
+    throw new LedgerError('INVALID_DECK', 'Active deck must contain exactly 8 asset IDs.');
+  }
+  for (const id of assetIds) {
+    if (typeof id === 'string' && /^card-\d+$/i.test(id)) {
+      throw new LedgerError('LOCAL_UID_REJECTED', 'Local offline UIDs cannot enter the online deck.');
+    }
+    if (typeof id !== 'string' || !/^ms-asset-[0-9]{6,}$/.test(id)) {
+      throw new LedgerError('INVALID_DECK', 'Active deck asset IDs must be server card ids.');
+    }
+  }
+  if (new Set(assetIds).size !== assetIds.length) {
+    throw new LedgerError('INVALID_DECK', 'Active deck cards must be distinct copies.');
+  }
+  return [...assetIds];
+}
+
 export class ChainOwnershipIndex {
   constructor({ chainId, contractAddress, deploymentBlock = 0 }) {
     this.chainId = Number(chainId);
@@ -370,6 +389,30 @@ export class AuthoritativeLedger {
       assets,
       linkedWallets,
     };
+  }
+
+  /** Replaces the active 8-card deck with validated owned cards (review T4; mirrors PostgresAuthoritativeLedger). */
+  setActiveDeck({ actorId, assetIds, idempotencyKey }) {
+    const deckIds = assertDeckAssetIds(assetIds);
+    return this._executeIdempotent(actorId, idempotencyKey, { op: 'setActiveDeck', assetIds: deckIds }, () => {
+      const account = this._requireAccount(actorId);
+      const templateIds = [];
+      for (const id of deckIds) {
+        const asset = this.assets.get(id);
+        if (!asset || asset.ownerId !== actorId) {
+          throw new LedgerError('ASSET_NOT_OWNED', `This account does not own asset ${id}.`, 403);
+        }
+        if (asset.custody !== 'owned') {
+          throw new LedgerError('ASSET_UNAVAILABLE', `Asset ${id} cannot join the deck while "${asset.custody}".`, 409);
+        }
+        templateIds.push(asset.templateId);
+      }
+      const deckCheck = validateDeck(templateIds);
+      if (!deckCheck.valid) throw new LedgerError('INVALID_DECK', deckCheck.errors.join(' '));
+      account.activeDeckAssetIds = [...deckIds];
+      account.revision += 1;
+      return { activeDeckAssetIds: [...deckIds] };
+    });
   }
 
   /** Verifies that actorId currently holds finalized on-chain ownership of a sealed collectible. */

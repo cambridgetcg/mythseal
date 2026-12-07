@@ -856,8 +856,9 @@ test('LG9 & LG10: Workers-compatible gateway imports, hosting/PITR ADR, and mono
     assert.doesNotMatch(res.sql, /references game_ledger\.accounts\(user_id\)/i);
     assert.match(res.sql, /user_id = null,/i);
     assert.match(res.sql, /accounts_user_link_matches_status/);
-    // G-T: the review flag travels with the consolidated migration.
+    // G-T: the review flag and the owner-only card grant travel with the consolidated migration.
     assert.match(res.sql, /review_sandbox boolean not null default false/i);
+    assert.match(res.sql, /create or replace function game_ledger\.operator_grant_card_copy/i);
     assert.match(res.sql, /accounts_public_id_key/);
     assert.match(res.sql, /create role game_api_worker login/i);
     assert.match(res.sql, /game_ledger\.ugc_reports/);
