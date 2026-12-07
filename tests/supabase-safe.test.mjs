@@ -11,6 +11,7 @@ import {
   buildApplyPlan,
   buildVaultRpcProofKeySql,
   listMigrations,
+  refuseSplitM10,
   runSafeSupabase,
   SUPABASE_SAFE_HELP,
   validateSupabaseCliCommand,
@@ -373,6 +374,14 @@ test('O3: apply-plan writes one owner route per call to a private file and runs 
   assert.throws(() => check(['apply-plan', '--applied', '20260923000000', '--up-to', '20260922210000', '--route', 'a']), /later than --applied/);
   assert.throws(() => check(['apply-plan', '--applied', APPLY.applied, '--up-to', APPLY.upTo]), /--route a/);
   assert.throws(() => check(['apply-plan', '--applied', APPLY.applied, '--up-to', APPLY.upTo, '--route', 'ab']), /--route a/);
+  // M10: 20261212000000 never goes in without 20261213000200 (checked on the rule itself, so the
+  // test holds before and after the 20261213 files exist in this checkout).
+  assert.throws(() => refuseSplitM10('20261212000000', '20260923000000'), /M10/);
+  assert.throws(() => refuseSplitM10('20261213000100', '20260923000000'), /M10/);
+  assert.throws(() => refuseSplitM10('20261212000000'), /M10/);
+  assert.doesNotThrow(() => refuseSplitM10('20261213000200', '20260923000000'));
+  assert.doesNotThrow(() => refuseSplitM10('20260923000000', '20260921210100'));
+  assert.doesNotThrow(() => refuseSplitM10('20261213000100', '20261212000000'));
   assert.throws(() => buildApplyPlan({ ...APPLY }), /--route must be a or b/);
   assert.match(SUPABASE_SAFE_HELP, /migration repair --db-url "\$DB_URL" --status applied/);
   assert.match(SUPABASE_SAFE_HELP, /--up-to 20260923000000 --route a applies v2 and v3 only/);

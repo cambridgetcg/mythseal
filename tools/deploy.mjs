@@ -81,7 +81,8 @@ export function configWarnings(settings, { staging = false, secretNames = [] } =
   const migrationNotes = [
     ['JOURNEY_V2_ENABLED', ['20260922210000']],
     ['JOURNEY_V3_ENABLED', ['20260923000000']],
-    ['ACCOUNT_CONTROLS_ENABLED', ['20261212000000']],
+    // M10: 20261212000000 goes in only together with 20261213000200 (shelf_known_writer_only).
+    ['ACCOUNT_CONTROLS_ENABLED', ['20261212000000', '20261213000200']],
     // 20261213000500 adds mythseal_session_end, which sign-out calls best effort.
     ['SESSION_REGISTRY_ENABLED', ['20261212000000', '20261213000500']],
     // The purge is best effort: without its migration the call fails quietly after the reply.

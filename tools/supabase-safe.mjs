@@ -164,6 +164,17 @@ has no stop-at-version flag, so:
 class SafeSupabaseError extends Error {}
 const refuse = message => { throw new SafeSupabaseError(`Refusing supabase command: ${message}`); };
 
+// Design M10 / runbook D3: 20261212000000 alone changes mutate_journey_v3 for every v3 write and
+// shelves each writer-less v3 row as 'replaced', so it must go in with 20261213000200
+// (shelf_known_writer_only) in the same run. A range that ends between the two is refused.
+const M10_FIRST = '20261212000000';
+const M10_PAIR = '20261213000200';
+export function refuseSplitM10(upTo, applied = '00000000000000') {
+  if (applied < M10_FIRST && upTo >= M10_FIRST && upTo < M10_PAIR) {
+    refuse(`M10: ${M10_FIRST} must be applied in the same run as ${M10_PAIR}_shelf_known_writer_only; use --up-to ${M10_PAIR} or later, or stop before ${M10_FIRST}.`);
+  }
+}
+
 function readLinkedProjectRef(rootDir) {
   const refPath = join(rootDir, 'supabase/.temp/project-ref');
   if (!existsSync(refPath)) return null;
@@ -371,6 +382,7 @@ export function validateSupabaseCliCommand(
     requireKnownVersion(flags.get('--applied'), migrations, '--applied');
     requireKnownVersion(flags.get('--up-to'), migrations, '--up-to');
     if (flags.get('--up-to') <= flags.get('--applied')) refuse('--up-to must be later than --applied.');
+    refuseSplitM10(flags.get('--up-to'), flags.get('--applied'));
     if (!APPLY_ROUTES.includes(flags.get('--route'))) {
       refuse('apply-plan needs --route a (db push from an owner-only directory) or --route b (psql per file, then migration repair); it writes one route per call.');
     }
@@ -378,6 +390,7 @@ export function validateSupabaseCliCommand(
   }
   if (flags.has('--up-to')) {
     requireKnownVersion(flags.get('--up-to'), listMigrations(rootDir), '--up-to');
+    refuseSplitM10(flags.get('--up-to'));
     result.upTo = flags.get('--up-to');
   }
   if (spec.target === 'none') return result;
@@ -414,6 +427,7 @@ export function buildApplyPlan({ rootDir = DEFAULT_ROOT, applied, upTo, route })
   requireKnownVersion(applied, migrations, '--applied');
   requireKnownVersion(upTo, migrations, '--up-to');
   if (upTo <= applied) refuse('--up-to must be later than --applied.');
+  refuseSplitM10(upTo, applied);
   const subset = migrations.filter(m => m.version > applied && m.version <= upTo);
   const earlier = migrations.filter(m => m.version <= applied).map(m => m.version);
   const later = migrations.filter(m => m.version > upTo).map(m => m.version);

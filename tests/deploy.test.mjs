@@ -151,7 +151,7 @@ test('O2: production config today needs only the publishable key, so the current
   const stagingWarnings = configWarnings(staging, { staging: true });
   assert.ok(stagingWarnings.some(w => /ERASURE_LIST is not/.test(w)));
   assert.ok(!stagingWarnings.some(w => /confirm migration/.test(w)));
-  assert.ok(configWarnings({ vars: { ACCOUNT_CONTROLS_ENABLED: 'true' } }).some(w => /20261212000000/.test(w)));
+  assert.ok(configWarnings({ vars: { ACCOUNT_CONTROLS_ENABLED: 'true' } }).includes('ACCOUNT_CONTROLS_ENABLED is "true": confirm migrations 20261212000000 and 20261213000200 are applied in production before this deploy.'));
 });
 
 test('review D2, C5, C6, S1: deploy warnings name what the account Worker now does', () => {
