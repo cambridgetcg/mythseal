@@ -1,6 +1,17 @@
 # Mythseal hosting
 
-Site: [mythseal.com](https://mythseal.com). Source: [private cambridgetcg/mythseal](https://github.com/cambridgetcg/mythseal). **v0.5.1 is deployed with email login enabled**, following verified Resend/Supabase setup and the owner's successful mailbox/local-browser test. Deployment receipts below distinguish actual live versions from source changes. The proposed next release (v0.6.0, not yet deployed or migrated) is planned in [RELEASE-NEXT.md](RELEASE-NEXT.md).
+Site: [mythseal.com](https://mythseal.com). Source: [cambridgetcg/mythseal](https://github.com/cambridgetcg/mythseal), which GitHub lists as **public**. Deployment receipts below distinguish actual live versions from source changes.
+
+## Current state · 2026-12-07
+
+- **Live:** `main` at `e04e740`, clientVersion `0.6.1`, deployed **2026-12-04 11:48Z** by an agent with the owner's approval (the owner confirmed it on 2026-12-04; recorded in PR #83). `/release.json` still showed `0.6.1` / `e04e740` on 2026-12-07. Receipts: [2026-12 deployments](#deployment-records--2026-12-01-and-2026-12-04).
+- **Account side down:** the production Supabase project `mythseal-dev` was found **paused** (INACTIVE, hostname not resolving) on the Free plan at 2026-12-04 21:23Z, and was still paused at 2026-12-07 16:21Z. Email sign-in and every cloud account feature fail; the game and on-device saves work.
+- **L1 is still live:** `GET /api/v1/account` returns `journeyVersions: [1]`, while the web client writes format 3, so web cloud backup and cloud delete stay off.
+- **No backup you hold:** the organization is still on Free (the Pro upgrade approved on 2026-12-03, OD2a, is not done), so production has no daily backups and no PITR.
+- **Owner steps** to resume, take a copy of the data and fix L1: [PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2026-12.md). Do **not** roll the apex back to v0.5.2 or v0.5.1 ([rollback](#verification-and-rollback)).
+- Staging (`mythseal-staging`, created 2026-12-04) has no deployed Worker yet; see [STAGING-RUNBOOK.md](STAGING-RUNBOOK.md).
+
+The v0.6.0 plan in [RELEASE-NEXT.md](RELEASE-NEXT.md) predates these events; its B3 migration step now points at the owner route used by the restore runbook.
 
 ## Topology and public boundary
 
@@ -99,7 +110,7 @@ Wrangler uses local OAuth. No OAuth token, API token or account secret is stored
 
 After deployment, check HTTPS, the correct title, JS MIME type, CSP, all images, `www` redirect, desktop/mobile browser navigation and a battle. Compare `/release.json` to the committed build. Confirm `/README.md`, `/docs/BACKEND-STACK.md`, `/.git/config`, `/package.json`, `/wrangler.jsonc` and `/_headers` return 404.
 
-`npm run verify:hosting` checks the live manifest against local `dist/release.json`, hashes every public asset, checks security headers/JS MIME, probes 13 private paths, checks both `www` and HTTP-to-HTTPS redirects, and verifies anonymous account JSON and CSRF rejection. Browser flow remains a separate check: run `tools/smoke.mjs` with `GAME_URL=https://mythseal.com` and a configured Playwright installation. `tools/account-smoke.mjs` exercises UI flows with intercepted API fixtures; it does not prove real email delivery.
+`npm run verify:hosting` checks the live manifest against local `dist/release.json`, hashes every public asset, checks security headers/JS MIME, probes 13 private paths, checks both `www` and HTTP-to-HTTPS redirects, and verifies anonymous account JSON and CSRF rejection. **The anonymous account check never touches Supabase**: it passed throughout the 2026-12-04 pause and still reports `emailEnabled: true`, so it does not prove account readiness. `npm run verify:hosting -- --health` adds `GET /api/v1/health`, which must answer 200 `{ok:true}`; it is the only check that proves the Worker reaches the database, and it answers 503 until migration `20261210000000` is applied and `PUBLIC_IP` is bound. `npm run verify:hosting -- --health-only` runs just that check, with no local build. Browser flow remains a separate check: run `tools/smoke.mjs` with `GAME_URL=https://mythseal.com` and a configured Playwright installation. `tools/account-smoke.mjs` exercises UI flows with intercepted API fixtures; it does not prove real email delivery.
 
 The manifest comparison includes Git SHA. After documentation-only commits,
 verify the unchanged live site from a separate worktree of its deployed tag;
@@ -110,7 +121,114 @@ the website.
 
 To roll back, use Cloudflare deployment history for the affected Worker and restore its last known-good version. Keep apex and redirect version records separate; version IDs are not Git SHAs. `wrangler deployments list` and `wrangler rollback <version-id>` accept the applicable `--config` file. The first deployment has no earlier production version. Before a later rollback, check that the old client can read the existing save schema. [Cloudflare rollback](https://developers.cloudflare.com/workers/configuration/versions-and-deployments/rollbacks/).
 
+**Since 2026-12-04 there is no safe rollback target older than `e04e740`.** v0.5.2 (`ae106786-…`) reads the older `shanhai.profile.v3` save slot and lacks the Q1 fence `7a7d03e`, so play since the 2026-12-04 deploy would vanish from view until a roll-forward; v0.5.1 (`f254ef87-…`) also removes the privacy page (design §6.7). Fix forward instead: a flag-only deploy (for v3 problems, `"JOURNEY_V3_ENABLED": "false"`, then check `journeyVersions: [1]`), or a forward redeploy of a fenced `main` build. `wrangler.jsonc` states every account flag explicitly, because the helper's `--keep-vars` keeps any dashboard variable the config omits.
+
 Local progress belongs to the browser origin. The old `shanhai.*` keys remain intact, but `localhost`, apex and other hosts do not share them. Export remains available; the new journey archive provides explicit cloud backup/restore after email login is enabled. It creates a local recovery copy before replacing progress. No valuable ownership is inferred from local saves.
+
+## Deploy checks, health and monitoring
+
+These arrive with the 2026-12-07 PR set (ops branch); none has run against a hosted service yet.
+
+- **`npm run deploy -- --require-supabase`** (also `deploy:staging`): a real deploy now runs a small probe that resolves the `SUPABASE_URL` host and requests `/auth/v1/health`, printing only whether it resolved, the status and whether a key was sent. An unresolved host, a failed request or an unexpected status is a **warning**; `--require-supabase` turns it into a stop before build or deploy. Dry runs stay offline. Without `SUPABASE_PUBLISHABLE_KEY` in the deploy environment a 401/403 counts as reachable, so set it for a definite answer.
+- **Deploy preflight:** besides `SUPABASE_PUBLISHABLE_KEY`, a bound `AUTH_GUARD` needs `EMAIL_HMAC_KEY`, `STEPUP_KEY` and `RPC_PROOF_KEY`; a bound `MAILER` needs `STEPUP_KEY`; `NATIVE_ENABLED: "true"` needs `NATIVE_SESSION_KEYS` and its KID/ORIGINS vars; the review set `REVIEW_EMAIL`, `REVIEW_CODE_HMAC`, `REVIEW_PASSWORD` must be complete, with `EMAIL_HMAC_KEY`. Gaps that fail closed are warnings: `AUTH_GUARD` without `ERASURE_LIST`, `ACCOUNT_SENSITIVE` or `MAILER`; no `PUBLIC_IP`; a production journey or controls flag set to `"true"` (confirm its migration first). Production's current config still needs only the publishable key.
+- **`npm run connections:check -- --live`** now reports `services.supabase.projects.production` and `.staging` as `{found, projectStatus, active}` (for example `INACTIVE` or `ACTIVE_HEALTHY`), plus `projectStatus` and `projectActive` for the selected project.
+- **`node tools/erasure-reapply.mjs`** always lists the **remote** `ERASURE_LIST`, requires a 32-hex namespace id, prints the key count before deleting, and refuses an empty list unless `--allow-empty` is given (review D3).
+- **`MythsealOps`** is a named entrypoint on the apex Worker (no route reaches it): `configCheck()` reports what is missing for email sign-in and each account feature and lists `problems`, and needs no binding; `counters()`, `ackAlerts()` and the deletion-intent methods expose AuthGuard's alert counters and need `AUTH_GUARD`, which production does not bind. Nothing calls it yet: the watcher below does not bind it. See [ACCOUNTS.md](ACCOUNTS.md#account-changes-in-the-2026-12-07-fix-set).
+
+## mythseal-watch
+
+A route-less cron Worker (`server/watch-worker.mjs`, `wrangler.watch.jsonc`, every 5 minutes). It probes each `WATCH_SITES` origin's `/release.json` and `/api/v1/health` and the production Supabase `/auth/v1/health`, confirms a change over 2 runs (`WATCH_CONFIRM_RUNS`), keeps state in a SQLite Durable Object (`WatchState`), and emails the owner through Resend from `watch@auth.mythseal.com` **only when a state changes**; a failed send keeps the old state and retries. It does not yet read the `MythsealOps` counters, disk usage or Resend bounces (design §6.6), and probes no staging origin by default. Until `PUBLIC_IP` is bound in production, its first confirmed run reports mythseal.com's health as down.
+
+**Owner deploy** (agents never deploy it):
+
+```sh
+npx wrangler login
+printf '%s' "$VALUE" | npx wrangler secret put WATCH_RESEND_KEY  --config wrangler.watch.jsonc   # a Resend sending-only key for auth.mythseal.com
+printf '%s' "$VALUE" | npx wrangler secret put WATCH_ALERT_TO    --config wrangler.watch.jsonc   # your address
+printf '%s' "$VALUE" | npx wrangler secret put WATCH_SUPABASE_URL --config wrangler.watch.jsonc  # production SUPABASE_URL from wrangler.jsonc
+printf '%s' "$VALUE" | npx wrangler secret put WATCH_SUPABASE_KEY --config wrangler.watch.jsonc  # optional: the publishable key
+npx wrangler deploy --config wrangler.watch.jsonc
+npx wrangler logout
+```
+
+Without its secrets or Durable Object it sends nothing and logs a fixed code (`watch_mail_unconfigured`, `watch_state_unbound`). Add `https://staging.mythseal.com` to `WATCH_SITES` once the staging Worker is live. Its probes also count as database activity, which likely keeps a Free project awake. Separately, confirm which mailbox receives Supabase's own pause and usage emails for the Mythseal organization.
+
+## Production settings record
+
+What production is configured to do, as last read, and what the owner still sets. Read on **2026-12-04** through the Management API while the project was paused (Supabase configuration check); "owner" rows wait for the steps in [PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2026-12.md). Record each new reading with its date.
+
+| Setting | Production (`mythseal-dev`) | Staging (`mythseal-staging`) | Notes |
+| --- | --- | --- | --- |
+| Supabase plan | Free (organization Mythseal) | same organization | Pro approved 2026-12-03 (OD2a), not done. Staging's home is OD3b |
+| Workers plan | **unknown**; record "Workers Paid active: yes/no, date" | same account | Needed before v3 is on in production (config A6) |
+| Postgres | 17.6.1.166 before the pause; **record after the resume** (expected about 17.12) | 17.12.0.002 | config S3 |
+| Auth (GoTrue) version | not readable while paused; record after the resume | v2.199.0 | |
+| Backups / PITR | none / off | none (Free) | Pro keeps 7 daily backups (A2, A7) |
+| Auth emails sent per hour | **2** for the whole project; raise to at least 30, then 200 before iOS v0.7.0 (OD8d), and record here | 2 | config U1. `config.toml` declares 30, but the CLI never pushes it, so set it in the dashboard |
+| Per-IP Auth limits (sign-in / verify / token, per 5 min) | 30 / 30 / 150 | same | Every Auth call comes from the Worker, so all players likely share one bucket. After OD12, before iOS v0.7.0: verify 60, sign-in 30, token 150 in both projects; watch for Supabase 429s (config U8) |
+| Email codes | 6 digits, 600 s, 60 s resend; both sign-in templates = `otp.html`, zh-Hant subject | 8 digits, 3600 s, default templates (owner fixes, staging runbook §3) | |
+| Other Auth mail templates | email change, recovery and invite are Supabase's English link defaults | same | Unused by the game; zh-Hant recovery and email-change templates are still to write (config U10) |
+| Site URL / redirects | `https://mythseal.com` / exactly that | `http://localhost:3000` / empty | |
+| JWT expiry | 3600 s | 3600 s; set 900 (U4) | |
+| Secure email change | on | on | |
+| Secure password change | **off**; owner turns on after OD8 (U6) | off; on now | A push of `config.toml` would also turn it on |
+| TOTP MFA enrol/verify | **on** (Supabase default); turn off (U7) | on; turn off | The game never uses it |
+| Password policy | minimum 6, no leaked-password check | same | Only the App Review account has a password: generate 32+ random characters; set the minimum to 16; leaked-password protection after Pro (U9) |
+| Server-side session lifetime | time-box 0, inactivity 0: sessions never expire on the server | same | Pro-only settings. The web cookie lasts 30 days but the Supabase session and refresh token live on. After Pro: inactivity timeout 30 days in both (U11) |
+| Enforce SSL / network restrictions | unknown / open to all addresses | off / open | Turn on Enforce SSL; restrict addresses only with a lock-out plan (D4). Owner sessions use the session pooler with `sslmode=require` |
+| Legacy `anon` / `service_role` keys, legacy HS256 secret | legacy keys not listed while paused (disabled or not: unknown); HS256 still trusted | legacy keys listed; HS256 still trusted | Rotation steps under [Credentials](#credentials-and-rotation) (W3) |
+| Auth hooks | none (correct) | Before User Created allowlist, **off** until the owner enables it | |
+| Disk-usage basis (`mythseal_db_usage`) | n/a until `20261210000000`; then 8 GiB default | 8 GiB default; set 500 MB while on Free | See [retention purge and disk basis](#retention-purge-and-disk-basis) (config D1) |
+| Worker placement | none (runs near the player) | none | See [Worker placement](#worker-placement) (config X2) |
+
+## Credentials and rotation
+
+The design's OD13 steps, plus the credentials the 2026-12-04 configuration check added (W3, W4). Agents run as the owner's macOS user and could read any file the owner's account can, so anything that sat in a checkout is rotated.
+
+| Credential | Status on 2026-12-07 | Owner step |
+| --- | --- | --- |
+| Supabase CLI login on the agents' Mac | logged out 2026-12-07 | Revoke the token in the dashboard (Account > Access Tokens); logout deletes only the local copy |
+| Wrangler OAuth on the agents' Mac | logged out 2026-12-07 | Log out again after every owner session (OD13b) |
+| Original checkout's CLI link to production | not confirmed removed | `supabase unlink` there, or delete its `supabase/.temp` (OD13 step 1) |
+| Production database password | in that checkout's ignored `.env.local` | Move to the password manager, then rotate after the resume (OD13 step 3) |
+| Production Resend SMTP key (`sending_access`, `auth.mythseal.com`) | a copy sits in that checkout's ignored `.runtime/` | New restricted key → set as the SMTP password in production Auth → revoke the old key in Resend → delete the local file → log out of the Resend CLI (W4) |
+| Production secret API key (created 2026-09-21), legacy `anon` and `service_role` keys, legacy HS256 JWT secret | never rotated | After the resume: confirm the Worker uses an `sb_publishable_` key; disable the legacy keys; create a new secret key and delete the old one; revoke HS256. Revoking HS256 does not sign players out: live tokens are ES256 and last an hour (W3) |
+| Staging Vault `mythseal_rpc_proof_key` | agent-created on 2026-12-04 | Replace with your own key and set the same bytes as the staging Worker's `RPC_PROOF_KEY` (W1; staging runbook §3) |
+| Staging database password, staging keys | created with the project on 2026-12-04 | Keep in the password manager; same legacy-key steps once the staging tools use `reveal=true` keys (W5) |
+
+**Phase 3 deletion keys in production (not now; config W1).** When deletion is enabled in production (after `20261211000000` and the Phase 3 bindings): generate a new production-only key on your own machine; in one owner session set it in production's Vault (`select vault.create_secret('<key>', 'mythseal_rpc_proof_key', 'Production deletion RPC proof key');` in an unsaved SQL-editor query, or `vault.update_secret` if the row exists; the wrapper's `vault-rpc-proof-key` verb refuses production) and as the Worker secret (`printf '%s' "$KEY" | npx wrangler secret put RPC_PROOF_KEY`); then delete a throwaway account on an owner-owned mailbox in the game and check that the status route reports `completed`. A mismatch answers `503 deletion_unavailable` and counts `deletionProofRejected`.
+
+**App Review sign-in (OD9 b; config W6, review S1).** Before App Review on production: bind `AUTH_GUARD` (the review path refuses to run without it), create the review user in Supabase with its email confirmed and a 32+ character random password, then set `REVIEW_EMAIL`, `REVIEW_PASSWORD` and `REVIEW_CODE_HMAC` in the `<hmac>.<keycheck>` form (owner tool `tools/review-code-hmac.mjs`, not built yet). Re-derive `REVIEW_CODE_HMAC` whenever `EMAIL_HMAC_KEY` rotates, and rotate the review code if the review window locks (8 wrong codes in 24 hours).
+
+## Retention purge and disk basis
+
+Migration `20261213000400_account_purge` (this PR set; applied nowhere hosted) adds a global purge of expired shelf copies (30 days), session rows idle more than 90 days and deletion receipts older than 2 years, as design §6.9 and the privacy page promise. Until one of these runs on a project, retention is enforced only per player:
+
+1. **Worker:** set `"ACCOUNT_PURGE_ENABLED": "true"` together with `"ACCOUNT_CONTROLS_ENABLED": "true"` on that environment's Worker, only after `20261213000400` (and `20261212000000`) are applied there, staging first. A signed-in `GET /api/v1/account` then asks the database at most once per 15 minutes per isolate, and the database runs the purge at most once an hour.
+2. **pg_cron:** available on staging but not enabled (config D6). Enable it (Dashboard > Integrations > Cron, or `create extension pg_cron with schema pg_catalog; grant usage on schema cron to postgres; grant all privileges on all tables in schema cron to postgres;`), then `select private_account.schedule_account_purge();` schedules `mythseal-account-purge` daily at `17 3 * * *`. A cron job runs only while the project is active.
+3. **By hand, monthly:** `select private_account.purge_expired_rows('owner');`.
+
+`private_account.purge_state` and the probe (`supabase/probes/account_catalogue.sql`) show the last run. Production sets neither flag until `20261212000000` and `20261213000400` are applied there. Before rolling back `20261213000400`, turn `ACCOUNT_PURGE_ENABLED` off and delete the `purge_state` row ([supabase/rollback/README.md](../supabase/rollback/README.md)).
+
+**Disk basis.** `mythseal_db_usage()` (from `20261210000000`) divides the database size by 8 GiB, Pro's disk. On Free the planned 50% alert could never fire (config D1). After `20261213000300`, the basis is the owner setting `private_account.db_usage_limit`: on any project that stays on Free, run `insert into private_account.db_usage_limit (disk_bytes, note) values (524288000, 'Free plan: 500 MB database-size quota') on conflict (id) do update set disk_bytes = excluded.disk_bytes, note = excluded.note, updated_at = now();`; on Pro, `delete from private_account.db_usage_limit;` returns to 8 GiB. Record the basis per environment in the settings table.
+
+## Worker placement
+
+Neither `wrangler.jsonc` nor `wrangler.staging.jsonc` sets `placement`, so the Workers run near the player and call Supabase in London one request after another: two Auth calls for `GET /api/v1/account`, three or four for a journey read (config X2). Players may be in Asia; where they are is not recorded. **Not changed on 2026-12-07**, because Cloudflare's Smart Placement (`"placement": {"mode": "smart"}`) needs steady traffic from several locations before it moves a Worker, which beta and staging traffic may never reach, and a fixed `{"mode": "targeted", "region": …}` would also send signed-out checks, which never call Supabase, on a long trip. The next step is a measured trial on staging from an Asian vantage point before any production change; the cleaner design is an edge Worker plus a backend Worker joined by a service binding. Pinned Wrangler 4.136.1 accepts `mode` `smart` (with an optional `hint`) or `targeted` with `region`, `host` or `hostname`.
+
+## Deployment records · 2026-12-01 and 2026-12-04
+
+From the apex Worker's deployment history, read through the owner's Wrangler login on 2026-12-04 during the Supabase configuration check. These are receipts of what was deployed, not `verify:hosting` runs.
+
+| Deployed (UTC) | Source | Apex Worker version |
+| --- | --- | --- |
+| 2026-12-01 15:11:45 | v0.5.2 `ae33a79` (`release/v0.5.2-privacy`, privacy page) | `ae106786-9462-4c46-8d44-0d9cf3d5371f` |
+| 2026-12-04 11:39:42 | 0.6.1 `45ba180` | `02f94f9e-e01c-4b70-9465-24edccb6d860` |
+| 2026-12-04 11:48:41 | 0.6.1 `e04e740` (`main`, PR #75 merge) | `6b9c134f-491e-4b70-89bb-16dbca641a60` |
+
+- The `e04e740` deploy was made by an agent; the owner confirmed approval on 2026-12-04 (design header, PR #83). Who ran the `45ba180` deploy nine minutes earlier is not recorded here. Bindings: `ASSETS`, `AUTH_RATE_LIMIT`, `BACKUP_RATE_LIMIT`; one secret, `SUPABASE_PUBLISHABLE_KEY`. No `PUBLIC_IP`, `ACCOUNT_SENSITIVE`, `AUTH_GUARD`, `MAILER` or `ERASURE_LIST`, so the Phase 3/4 routes answer 503 by design, and the health route answers 503.
+- `wrangler.jsonc` at `e04e740` set no journey flag, so production offers `journeyVersions: [1]` and the format-3 web client cannot back up (L1). Whether the Supabase project was already paused at 11:48Z is unknown.
+- `e04e740` is the rollback floor: see [verification and rollback](#verification-and-rollback).
 
 ## v0.5.1 email-login deployment record
 
