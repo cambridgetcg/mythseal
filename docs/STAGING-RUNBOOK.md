@@ -383,8 +383,12 @@ shows only the lints in `ACCEPTED_STAGING_ADVISOR_LINTS`
 `auth.users`, `auth.sessions` and `vault.decrypted_secrets`; a session revoke
 round trip that must return `pending: false` and remove the `auth.sessions`
 row (config M7); with the step-up key, a deletion through the Worker whose
-status reads `completed` with the same receipt (a 403 means the Worker and Vault
-proof keys differ); Web v3 upload/reread/`409` conflict, shelf put/list/delete,
+status reads `completed` with the same receipt (it stops at
+`deletion_feature_off_on_worker` while the Worker reports deletion off, for
+example before `ERASURE_LIST` is bound; with deletion on,
+`deletion_refused_check_rpc_proof_key_and_vault` (503 `deletion_unavailable`)
+means the Worker and Vault proof keys differ); Web v3 upload/reread/`409`
+conflict, shelf put/list/delete,
 sessions list, account export, native `ms1.` envelope read, strict `I1` carrier
 separation (cookies ignored on native; bearer ignored on web), and zero
 synthetic users remaining.
