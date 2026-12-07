@@ -1,7 +1,6 @@
-import { createSnapshot, validateSnapshot, fingerprintProfile, backupProfile, SNAPSHOT_VERSION } from './cloud-save.mjs';
+import { createSnapshot, validateSnapshot, fingerprintProfile, backupProfile, snapshotSummary, SNAPSHOT_VERSION } from './cloud-save.mjs';
 
-/** Authoritative zh-Hant error message table covering every server error code
- * in server/account-api.mjs and PLATFORM-AUTH-DESIGN-2026-12.md §5.4a. */
+/** zh-Hant text for every server error code (§5.4a); a test checks coverage. */
 export const ACCOUNT_ERROR_MESSAGES = Object.freeze({
   unauthorized: '登入已失效，請重新登入。此裝置的旅程仍然保留。',
   unauthenticated: '登入已失效，請重新登入。此裝置的旅程仍然保留。',
@@ -15,7 +14,9 @@ export const ACCOUNT_ERROR_MESSAGES = Object.freeze({
   invalid_response: '暫時未能讀取旅程資料。此裝置的旅程不受影響。',
   network_error: '暫時連不上旅程閣。請檢查連線後再試。',
   sign_in_required: '登入已失效，請重新登入。此裝置的旅程仍然保留。',
-  email_unavailable: '登入暫未開放，你仍可繼續此裝置的旅程。',
+  email_unavailable: '暫時未能寄出驗證電郵。此裝置的旅程仍然保留，請稍後再試。',
+  auth_service_unavailable: '登入服務暫時未能連線。此裝置的旅程仍然保留，請稍後再試。',
+  account_service_unavailable: '雲端旅程閣暫時未能連線。此裝置的旅程仍然保留，請稍後再試。',
   invalid_email: '請輸入有效的電郵地址。',
   invalid_code: '驗證碼不正確或已過期，請檢查後再試。',
   cloud_unavailable: '暫時連不上雲端備份。此裝置的旅程不受影響。',
@@ -24,7 +25,6 @@ export const ACCOUNT_ERROR_MESSAGES = Object.freeze({
   request_too_large: '這份旅程暫時超出備份容量，請保留此裝置的進度。',
   account_changed: '登入帳戶已在另一頁改變，請重新登入並確認旅程。此裝置的進度仍然保留。',
   journey_version_unsupported: '新版旅程的雲端備份尚未開放。你仍可下載本機備份，或讀取及恢復舊版雲端旅程。',
-  // Phase 2-5 route & §5.4a contract codes
   client_upgrade_required: '請更新遊戲至最新版本才可備份。你仍可讀取及恢復雲端旅程。',
   native_unavailable: '帳戶服務暫停。此裝置的旅程不受影響，可繼續離線遊玩。',
   guard_unavailable: '暫時未能處理此要求，請稍後再試。此裝置的旅程不受影響，可繼續離線遊玩。',
@@ -58,6 +58,34 @@ function failure(code, status = 0) {
 
 const supportedVersions = value => [1, 2, 3].filter(version => version === 1 || Array.isArray(value.journeyVersions) && value.journeyVersions.includes(version));
 const capability = value => { const journeyVersions = supportedVersions(value); return { journeyVersions, journeyVersion: journeyVersions.at(-1) }; };
+
+// Announced as Mythseal-Client web/<version>; tests pin it to package.json.
+export const WEB_CLIENT_VERSION = '0.6.1';
+
+export const ACCOUNT_FEATURES = Object.freeze(['deletion', 'sessions', 'export', 'shelf']);
+
+export function readAccountFeatures(value) {
+  const features = value?.accountFeatures;
+  if (!features || typeof features !== 'object' || Array.isArray(features)) return null;
+  return Object.fromEntries(ACCOUNT_FEATURES.map(name => [name, features[name] === true]));
+}
+
+// §4.7 deletion pending d, kept until settled (at most 30 days).
+export const PENDING_DELETION_KEY = 'mythseal.account.pending-deletion.v1';
+const PENDING_DELETION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+// Refused before any intent opened; other failures leave the outcome in doubt.
+const DELETION_REFUSALS = new Set(['invalid_request', 'json_required', 'origin_rejected', 'step_up_required', 'step_up_budget', 'rate_limited', 'request_cancelled']);
+// Shelf refusals a restore goes on after (the recovery copy is still made).
+const SHELF_REFUSED = new Set([400, 413, 426, 429, 503]);
+
+function readPendingDeletion(storage, nowMs) {
+  let r = null;
+  try { r = JSON.parse(storage?.getItem(PENDING_DELETION_KEY) ?? 'null'); } catch { r = 0; }
+  if (r?.v === 1 && /^[\w-]{16,64}$/.test(r.d) && typeof r.accountId === 'string' && r.accountId
+      && Math.abs(nowMs - r.savedAt) < PENDING_DELETION_MAX_AGE_MS) return { v: 1, d: r.d, accountId: r.accountId, savedAt: r.savedAt, eraseLocal: false };
+  if (r !== null) { try { storage.removeItem(PENDING_DELETION_KEY); } catch {} }
+  return null;
+}
 
 function randomRequestId() {
   const bytes = new Uint8Array(16);
@@ -110,7 +138,7 @@ function browserSessionLock(operation, { signal } = {}) {
 }
 
 /** Cookie-only (web) or envelope-transport (native) account controller;
- * never reads or writes browser storage directly. */
+ * its only storage is the injected pending-deletion record. */
 export function createAccountController({
   getLocalProfile,
   restoreLocalProfile,
@@ -121,9 +149,13 @@ export function createAccountController({
   withSessionLock = browserSessionLock,
   clientVersion = null,
   platform = 'web',
+  storage = null,
+  now = () => Date.now(),
 } = {}) {
   let generation = 0;
   let activeController = null;
+  const announcedVersion = clientVersion ?? (platform === 'web' ? WEB_CLIENT_VERSION : null);
+  let pendingDeletion = readPendingDeletion(storage, now());
   let state = {
     account: null, initialized: false, backendAvailable: null, emailEnabled: false,
     busy: null, error: '', status: '', emailDraft: '', tokenDraft: '', codeSent: false,
@@ -133,13 +165,20 @@ export function createAccountController({
     formatsWithData: [], newerFormat: false, upgradeRequired: false, minClient: null,
     sessions: null, shelf: null, shelfUsed: 0, shelfMax: 8388608,
     stepUpRequired: false, stepUpCodeSent: false, stepUpDraft: '',
-    pendingDeletionId: null, deletedReceipt: null, eraseLocalOnDelete: false,
+    pendingDeletionId: pendingDeletion?.d ?? null, deletedReceipt: null, eraseLocalOnDelete: false,
+    accountFeatures: null, olderBackups: [], chooser: null, deletionInDoubt: Boolean(pendingDeletion),
   };
 
+  // §5.2/G4: one shelf key per content until its action succeeds; a retry adds no row.
+  const shelfKeys = new Map();
+  const shelfKey = id => shelfKeys.get(id) ?? shelfKeys.set(id, randomUuid()).get(id);
+  const settleShelf = key => shelfKeys.forEach((value, id) => value === key && shelfKeys.delete(id));
   const getState = () => structuredClone(state);
   const publish = patch => { state = { ...state, ...patch }; onChange(getState()); };
   const current = scope => scope.generation === generation && !scope.controller.signal.aborted && scope.accountId === (state.account?.id ?? null);
   const announce = message => { publish({ status: message }); notify(message); };
+  const feature = name => state.accountFeatures?.[name] === true;
+  const localPlayed = () => { try { return Math.max(0, Number(getLocalProfile()?.stats?.played) || 0); } catch { return 0; } };
   const localDiffers = backup => {
     if (!backup) return true;
     // The local command ledger never enters a backup, so a ledger-only difference is not a change.
@@ -147,13 +186,31 @@ export function createAccountController({
     catch { return true; } // Cloud size/format limits must never interrupt a committed offline action.
   };
 
+  function savePendingDeletion(record) {
+    pendingDeletion = record;
+    if (!storage) return;
+    try {
+      if (record) storage.setItem(PENDING_DELETION_KEY, JSON.stringify({ v: 1, d: record.d, accountId: record.accountId, savedAt: record.savedAt }));
+      else storage.removeItem(PENDING_DELETION_KEY);
+    } catch {}
+  }
+
+  // Web: an announced v3 PUT needs the account-controls migration, so journey calls wait for shelf.
+  function announces(path, method) {
+    if (!announcedVersion) return false;
+    if (platform !== 'web') return true;
+    if (path === 'account' && method === 'GET') return true;
+    if (state.accountFeatures === null) return false;
+    return path === 'journey' ? feature('shelf') : true;
+  }
+
   async function performFetch(scope, path, { method = 'GET', body, version = path === 'journey' ? state.journeyVersion : 1, extraHeaders = {} } = {}) {
     const response = await fetchImpl(`/api/v${version}/${path}`, {
       method, credentials: 'same-origin', cache: 'no-store', signal: scope.controller.signal,
       headers: {
         Accept: 'application/json',
         ...(path === 'journey' && scope.accountId ? { 'X-Mythseal-Account': scope.accountId } : {}),
-        ...(clientVersion ? { 'Mythseal-Client': `${platform}/${clientVersion}` } : {}),
+        ...(announces(path, method) ? { 'Mythseal-Client': `${platform}/${announcedVersion}` } : {}),
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...extraHeaders,
       },
@@ -172,8 +229,7 @@ export function createAccountController({
         const timeout = setTimeout(() => scope.controller.abort(), 15000);
         try {
           let { response, value } = await performFetch(scope, path, options);
-          // §4.5 Refresh margin: silently refresh via GET /api/v1/account and retry once
-          // inside the same session lock when a mutating call gets 401 session_refresh_required.
+          // §4.5: a write refused with session_refresh_required refreshes (GET account) and retries once.
           if (method !== 'GET' && response.status === 401 && value?.error?.code === 'session_refresh_required') {
             const refreshed = await performFetch(scope, 'account', { method: 'GET', version: 1 });
             if (!refreshed.response.ok || !refreshed.value?.authenticated) {
@@ -202,19 +258,31 @@ export function createAccountController({
     return { formatsWithData: formats, newerFormat };
   }
 
-  function acceptCloud(value, version = state.journeyVersion, writeRevision = value.revision) {
+  function acceptCloud(value, version = state.journeyVersion, writeRevision = value.revision, olderBackups = []) {
     const cloud = cloudResponse(value, version);
     const skew = detectNewerFormat(value);
     publish({
       ...cloud,
       backupVersion: version,
       writeRevision,
+      olderBackups,
       cloudLoaded: true,
       localChanged: localDiffers(cloud.backup),
       ...skew,
       ...(skew.newerFormat ? { error: messages.newer_format } : {}),
     });
     return cloud;
+  }
+
+  function olderEntry(version, parsed) {
+    const { backup } = parsed;
+    let summary;
+    try { summary = snapshotSummary(backup.snapshot); } catch { throw failure('invalid_response'); }
+    return {
+      version, revision: backup.revision, updatedAt: backup.updatedAt, summary,
+      ...(backup.writerPlatform ? { writerPlatform: backup.writerPlatform } : {}),
+      ...(backup.writerCode ? { writerCode: backup.writerCode } : {}),
+    };
   }
 
   async function readCloud(scope) {
@@ -224,18 +292,26 @@ export function createAccountController({
     if (skew.newerFormat) {
       publish({ ...skew, cloudLoaded: true, error: messages.newer_format });
     }
-    // Preserve old namespaces for restoration, while retaining the newest
-    // namespace's independent CAS revision for future writes.
-    if (cloudResponse(value, state.journeyVersion).backup === null) {
-      for (const version of state.journeyVersions.filter(version => version < state.journeyVersion).reverse()) {
-        const legacy = await request(scope, 'journey', { version });
-        if (!current(scope)) return null;
-        if (cloudResponse(legacy, version).backup) {
-          return acceptCloud({ ...legacy, ...(Array.isArray(value.formatsWithData) ? { formatsWithData: value.formatsWithData } : {}) }, version, value.revision);
-        }
-      }
+    // §5.2: older copies stay restorable; writes keep the newest namespace's revision.
+    const newest = cloudResponse(value, state.journeyVersion);
+    const older = [];
+    for (const version of state.journeyVersions.filter(version => version < state.journeyVersion).reverse()) {
+      const legacy = await request(scope, 'journey', { version });
+      if (!current(scope)) return null;
+      const parsed = cloudResponse(legacy, version);
+      if (parsed.backup) older.push({ version, legacy, parsed });
     }
-    return acceptCloud(value);
+    if (newest.backup === null && older.length) {
+      const [shown, ...rest] = older;
+      return acceptCloud({ ...shown.legacy, ...(Array.isArray(value.formatsWithData) ? { formatsWithData: value.formatsWithData } : {}) },
+        shown.version, value.revision, rest.map(item => olderEntry(item.version, item.parsed)));
+    }
+    return acceptCloud(value, state.journeyVersion, value.revision, older.map(item => olderEntry(item.version, item.parsed)));
+  }
+
+  function chooserFor(reason) {
+    if (!feature('shelf') || !state.cloudLoaded || state.conflict || state.newerFormat || !state.backup || !state.localChanged) return null;
+    return { reason };
   }
 
   function clearSession(message = '', extra = {}) {
@@ -248,7 +324,7 @@ export function createAccountController({
       confirmation: null, codeSent: false, emailDraft: '', tokenDraft: '', error: message, status: '',
       localChanged: false, formatsWithData: [], newerFormat: false, upgradeRequired: false,
       sessions: null, shelf: null, shelfUsed: 0, stepUpRequired: false, stepUpCodeSent: false,
-      stepUpDraft: '', eraseLocalOnDelete: false,
+      stepUpDraft: '', eraseLocalOnDelete: false, olderBackups: [], chooser: null,
       ...extra,
     });
   }
@@ -294,6 +370,8 @@ export function createAccountController({
     }
   }
 
+  const shelve = (scope, body) => request(scope, 'shelf', { method: 'POST', version: 3, body });
+
   function needsReview() {
     if (!state.cloudLoaded || state.conflict) {
       publish({ error: state.conflict ? messages.revision_conflict : '請先重新讀取雲端旅程，再決定是否備份。' });
@@ -315,6 +393,7 @@ export function createAccountController({
         scope.accountId = account?.id ?? null;
         publish({
           account, initialized: true, backendAvailable: true, emailEnabled: value.emailEnabled,
+          accountFeatures: readAccountFeatures(value),
           ...(value.minClient && typeof value.minClient === 'object' ? { minClient: value.minClient } : {}),
           ...capability(value),
         });
@@ -346,12 +425,14 @@ export function createAccountController({
         publish({
           account: { id: value.user.id, email: value.user.email },
           codeSent: false, emailDraft: '', initialized: true, backendAvailable: true,
-          deletedReceipt: null, pendingDeletionId: null,
+          deletedReceipt: null, accountFeatures: readAccountFeatures(value),
           ...(value.minClient && typeof value.minClient === 'object' ? { minClient: value.minClient } : {}),
           ...capability(value),
         });
         await readCloud(scope);
-        if (current(scope)) announce('已登入。兩份旅程會保持原樣，請自行選擇備份或恢復。');
+        if (!current(scope)) return false;
+        publish({ chooser: chooserFor('first_sign_in') });
+        announce('已登入。兩份旅程會保持原樣，請自行選擇備份或恢復。');
       });
     },
     async refreshCloud() {
@@ -371,14 +452,25 @@ export function createAccountController({
         const snapshot = createSnapshot(getLocalProfile());
         if (snapshot.version !== SNAPSHOT_VERSION) throw failure('journey_version_unsupported');
         const expectedRevision = state.writeRevision;
+        // §5.2: the chooser shelves the account copy (the server shelves only known writers).
+        let key = null;
+        if (state.chooser && feature('shelf') && state.backup && state.backupVersion === state.journeyVersion && localDiffers(state.backup)) {
+          key = shelfKey(`${scope.accountId}:${state.backupVersion}:${state.revision}`);
+          await shelve(scope, { format: SNAPSHOT_VERSION, snapshot: state.backup.snapshot, clientKey: key, reason: state.chooser.reason });
+          if (!current(scope)) return false;
+        }
         const value = await request(scope, 'journey', { method: 'PUT', body: { expectedRevision, snapshot } });
         if (!current(scope)) return false;
-        acceptCloud(value);
-        publish({ conflict: false, confirmation: null });
+        settleShelf(key);
+        // A copy that stood in for an empty newest namespace becomes an older backup.
+        const older = state.backup && state.backupVersion !== state.journeyVersion
+          ? [olderEntry(state.backupVersion, { backup: state.backup }), ...state.olderBackups] : state.olderBackups;
+        acceptCloud(value, state.journeyVersion, value.revision, older);
+        publish({ conflict: false, confirmation: null, chooser: null });
         announce('此裝置的旅程已備份。');
       }, { authenticated: true });
     },
-    setConfirmation(action) {
+    setConfirmation(action, { version = null } = {}) {
       if (state.busy || !state.account) return false;
       if (action === 'delete-account') {
         publish({
@@ -393,34 +485,72 @@ export function createAccountController({
         return true;
       }
       if (state.newerFormat) { publish({ error: messages.newer_format }); return false; }
-      if (!state.backup || needsReview() || !['restore', 'delete'].includes(action)) return false;
+      if (needsReview() || !['restore', 'delete'].includes(action)) return false;
       if (action === 'delete' && (state.journeyVersion !== SNAPSHOT_VERSION || state.backupVersion !== SNAPSHOT_VERSION)) { publish({ error: messages.journey_version_unsupported }); return false; }
+      const asked = action === 'restore' && version !== null && Number(version) !== state.backupVersion;
+      const older = asked ? state.olderBackups.find(entry => entry.version === Number(version)) : null;
+      if (asked ? !older : !state.backup) return false;
       try {
         if (action === 'restore') createSnapshot(getLocalProfile());
-        publish({ confirmation: { action, revision: state.revision, snapshotVersion: state.backupVersion, localFingerprint: action === 'restore' ? fingerprintProfile(getLocalProfile()) : null }, error: '', status: '' });
+        const differs = older ? true : localDiffers(state.backup);
+        const localFingerprint = action === 'restore' ? fingerprintProfile(getLocalProfile()) : null;
+        const shelve = action === 'restore' && feature('shelf') && !state.upgradeRequired && differs && localPlayed() > 0
+          ? { clientKey: shelfKey(`${state.account.id}:${localFingerprint}`), reason: state.chooser?.reason === 'first_sign_in' ? 'first_sign_in' : 'chooser' } : null;
+        publish({ confirmation: {
+          action,
+          revision: older ? older.revision : state.revision,
+          snapshotVersion: older ? older.version : state.backupVersion,
+          localFingerprint,
+          ...(older ? { older: true, updatedAt: older.updatedAt } : {}),
+          ...(shelve ? { shelve } : {}),
+        }, error: '', status: '' });
         return true;
       } catch (error) { publish({ error: error.message }); return false; }
     },
     cancelConfirmation() {
-      if (!state.busy) publish({ confirmation: null, stepUpRequired: false, stepUpCodeSent: false, stepUpDraft: '', eraseLocalOnDelete: false });
+      if (!state.busy) publish({ confirmation: null, chooser: null, stepUpRequired: false, stepUpCodeSent: false, stepUpDraft: '', eraseLocalOnDelete: false });
     },
     async restore() {
       if (state.newerFormat) { publish({ error: messages.newer_format }); return false; }
       const confirmation = state.confirmation;
       if (confirmation?.action !== 'restore') { publish({ error: '請先確認要恢復的雲端旅程。' }); return false; }
       return run('restore', async scope => {
+        const changed = '此裝置的旅程已有變動，請重新比較後再恢復。';
         const expectedFingerprint = confirmation.localFingerprint;
-        if (fingerprintProfile(getLocalProfile()) !== expectedFingerprint) throw new Error('此裝置的旅程已有變動，請重新比較後再恢復。');
-        const latest = await readCloud(scope);
-        if (!current(scope)) return false;
-        if (state.newerFormat) throw failure('newer_format');
+        if (fingerprintProfile(getLocalProfile()) !== expectedFingerprint) throw new Error(changed);
+        let latest;
+        if (confirmation.older) {
+          const value = await request(scope, 'journey', { version: confirmation.snapshotVersion });
+          if (!current(scope)) return false;
+          latest = cloudResponse(value, confirmation.snapshotVersion);
+        } else {
+          latest = await readCloud(scope);
+          if (!current(scope)) return false;
+          if (state.newerFormat) throw failure('newer_format');
+        }
         if (!latest?.backup || latest.revision !== confirmation.revision || latest.backup.snapshot.version !== confirmation.snapshotVersion) throw failure('revision_conflict', 409);
-        if (fingerprintProfile(getLocalProfile()) !== expectedFingerprint) throw new Error('此裝置的旅程已有變動，請重新比較後再恢復。');
+        const { shelve: plan } = confirmation;
+        let shelved = plan ? false : null;
+        if (plan && !state.upgradeRequired) {
+          const local = getLocalProfile();
+          if (fingerprintProfile(local) !== expectedFingerprint) throw new Error(changed);
+          try {
+            await shelve(scope, { format: SNAPSHOT_VERSION, snapshot: createSnapshot(local), clientKey: plan.clientKey, reason: plan.reason });
+            shelved = true;
+          } catch (error) {
+            // A lost reply stops (the key is kept), as does a full shelf behind the chooser.
+            if (!SHELF_REFUSED.has(error?.status) && !(error?.code === 'shelf_full' && plan.reason !== 'first_sign_in')) throw error;
+            if (error.status === 426) publish({ upgradeRequired: true });
+          }
+          if (!current(scope)) return false;
+        }
+        if (fingerprintProfile(getLocalProfile()) !== expectedFingerprint) throw new Error(changed);
         const restored = await restoreLocalProfile(structuredClone(latest.backup.snapshot), expectedFingerprint, { isCurrent: () => current(scope) });
         if (!current(scope)) return false;
         if (restored === false) throw new Error('旅程未有更改。請重新比較後再恢復。');
-        publish({ confirmation: null, localChanged: localDiffers(latest.backup) });
-        announce('已恢復雲端旅程；原本的裝置旅程已留作回復副本。');
+        settleShelf(plan?.clientKey);
+        publish({ confirmation: null, chooser: null, localChanged: localDiffers(state.backup) });
+        announce(`已恢復雲端旅程；${shelved ? '原本的裝置旅程已收入 30 日暫存架，並留作本機' : shelved === false ? '暫存架暫時未能使用，原本的裝置旅程只留作本機' : '原本的裝置旅程已留作'}回復副本。`);
       }, { authenticated: true });
     },
     async deleteBackup() {
@@ -432,8 +562,8 @@ export function createAccountController({
       return run('delete', async scope => {
         const value = await request(scope, 'journey', { method: 'DELETE', body: { expectedRevision: confirmation.revision } });
         if (!current(scope)) return false;
-        acceptCloud(value);
-        publish({ confirmation: null });
+        acceptCloud(value, state.journeyVersion, value.revision, state.olderBackups);
+        publish({ confirmation: null, chooser: null });
         announce('雲端備份已刪除。此裝置的旅程仍然保留。');
       }, { authenticated: true });
     },
@@ -442,6 +572,17 @@ export function createAccountController({
         return run('logout-others', async scope => {
           await request(scope, 'auth/logout', { method: 'POST', version: 1, body: { scope: 'others' } });
           if (!current(scope)) return false;
+          if (Array.isArray(state.sessions)) {
+            let sessions = null;
+            if (feature('sessions')) {
+              try {
+                const value = await request(scope, 'account/sessions', { method: 'GET', version: 1 });
+                if (Array.isArray(value.sessions)) sessions = value.sessions;
+              } catch {}
+              if (!current(scope)) return false;
+            }
+            publish({ sessions });
+          }
           announce('已登出所有其他裝置。此裝置保持登入狀態。');
         }, { authenticated: true });
       }
@@ -466,7 +607,7 @@ export function createAccountController({
         announce(logoutScope === 'all' ? '已登出所有裝置。此裝置的旅程仍然保留。' : '已登出。此裝置的旅程仍然保留。');
       });
     },
-    // ---- Phase 3: Step-up & Account Deletion (§4.7, §5.4a) ----
+    // Phase 3: step-up and deletion (§4.7)
     setEraseLocalOnDelete(enabled) {
       if (!state.busy) publish({ eraseLocalOnDelete: Boolean(enabled) });
     },
@@ -493,19 +634,36 @@ export function createAccountController({
         publish({ error: '請先確認刪除帳戶。' });
         return false;
       }
-      const d = state.pendingDeletionId || randomRequestId();
+      if (!state.account || state.busy) return false;
+      const accountId = state.account.id;
+      const reuse = pendingDeletion?.accountId === accountId && state.pendingDeletionId === pendingDeletion.d;
+      const d = reuse ? pendingDeletion.d : randomRequestId();
       const eraseLocal = Boolean(state.eraseLocalOnDelete);
+      savePendingDeletion({ v: 1, d, accountId, eraseLocal, savedAt: now() });
       publish({ pendingDeletionId: d });
       let completed = false;
       const ok = await run('delete-account', async scope => {
-        const value = await request(scope, 'account/delete', {
-          method: 'POST',
-          version: 1,
-          body: { d, confirm: 'delete-account' },
-          extraHeaders: skipPresence ? { 'X-Mythseal-Skip-Presence': 'true' } : {},
-        });
+        let value;
+        try {
+          value = await request(scope, 'account/delete', {
+            method: 'POST',
+            version: 1,
+            body: { d, confirm: 'delete-account' },
+            extraHeaders: skipPresence ? { 'X-Mythseal-Skip-Presence': 'true' } : {},
+          });
+        } catch (error) {
+          if (DELETION_REFUSALS.has(error?.code)) {
+            savePendingDeletion(null);
+            pendingDeletion = { v: 1, d, accountId, eraseLocal, savedAt: now() };
+            publish({ deletionInDoubt: false });
+          } else {
+            publish({ deletionInDoubt: true });
+          }
+          throw error;
+        }
         if (!current(scope)) return false;
         if (!value?.deleted || typeof value.receipt !== 'string') throw failure('invalid_response');
+        savePendingDeletion(null);
         if (eraseLocal && typeof eraseLocalProfile === 'function') {
           await eraseLocalProfile();
         }
@@ -515,6 +673,7 @@ export function createAccountController({
           backendAvailable: true,
           emailEnabled: state.emailEnabled,
           pendingDeletionId: null,
+          deletionInDoubt: false,
           deletedReceipt: value.receipt,
           status: eraseLocal
             ? '帳戶與雲端備份已刪除，並已清除本機旅程。你仍可隨時以訪客身分重新展開旅程。'
@@ -526,43 +685,59 @@ export function createAccountController({
     },
     async pollDeletionStatus(requestId = state.pendingDeletionId) {
       if (!requestId) return false;
-      const eraseLocal = Boolean(state.eraseLocalOnDelete);
+      const record = pendingDeletion?.d === requestId ? pendingDeletion : null;
+      // The opt-in erase lives in memory: after a reload the device journey may have moved on.
+      const eraseLocal = record ? record.eraseLocal : Boolean(state.eraseLocalOnDelete);
+      const otherAccount = Boolean(state.account && record && record.accountId !== state.account.id);
       let completed = false;
       const ok = await run('delete-status', async scope => {
         const value = await request(scope, `account/delete/status?d=${encodeURIComponent(requestId)}`, { method: 'GET', version: 1 });
         if (scope.generation !== generation) return false;
-        if (value.state === 'completed' && typeof value.receipt === 'string') {
-          if (eraseLocal && typeof eraseLocalProfile === 'function') {
-            await eraseLocalProfile();
-          }
-          completed = true;
-          clearSession('', {
-            initialized: true,
-            backendAvailable: true,
-            emailEnabled: state.emailEnabled,
-            pendingDeletionId: null,
-            deletedReceipt: value.receipt,
-            status: '已確認帳戶刪除完成。此裝置的旅程可繼續以訪客身分遊玩。',
-          });
-          notify('已確認帳戶刪除完成。');
-          return true;
-        }
         if (value.state === 'pending') {
           publish({ status: messages.deletion_pending });
           return true;
         }
-        publish({ status: '未找到此刪除紀錄，請重試或確認登入狀態。' });
+        if (pendingDeletion?.d === requestId) savePendingDeletion(null);
+        const done = value.state === 'completed' && typeof value.receipt === 'string';
+        if (!done || otherAccount) {
+          publish({
+            pendingDeletionId: null, deletionInDoubt: false,
+            status: done ? `已確認先前的帳戶刪除已完成（收據編號：${value.receipt}）。目前登入的帳戶不受影響。` : '未找到此刪除要求的紀錄：帳戶未有因這次要求而刪除。',
+          });
+          return true;
+        }
+        if (eraseLocal && typeof eraseLocalProfile === 'function') {
+          await eraseLocalProfile();
+        }
+        completed = true;
+        clearSession('', {
+          initialized: true,
+          backendAvailable: true,
+          emailEnabled: state.emailEnabled,
+          pendingDeletionId: null,
+          deletionInDoubt: false,
+          deletedReceipt: value.receipt,
+          status: eraseLocal
+            ? '已確認帳戶刪除完成，並已清除本機旅程。你仍可隨時以訪客身分重新展開旅程。'
+            : '已確認帳戶刪除完成。此裝置的旅程可繼續以訪客身分遊玩。',
+        });
+        notify('已確認帳戶刪除完成。');
         return true;
       });
       return completed || ok;
     },
-    // ---- Phase 4: Sessions, Shelf & Account Data Export (§5.4a) ----
+    // Phase 4: sessions, shelf, export
     async loadSessions() {
       return run('sessions', async scope => {
-        const value = await request(scope, 'account/sessions', { method: 'GET', version: 1 });
-        if (!current(scope)) return false;
-        if (!Array.isArray(value.sessions)) throw failure('invalid_response');
-        publish({ sessions: value.sessions });
+        try {
+          const value = await request(scope, 'account/sessions', { method: 'GET', version: 1 });
+          if (!current(scope)) return false;
+          if (!Array.isArray(value.sessions)) throw failure('invalid_response');
+          publish({ sessions: value.sessions });
+        } catch (error) {
+          if (current(scope)) publish({ sessions: null });
+          throw error;
+        }
       }, { authenticated: true });
     },
     async revokeSession(sessionId) {
@@ -570,9 +745,13 @@ export function createAccountController({
       return run('session-revoke', async scope => {
         const res = await request(scope, 'account/sessions/revoke', { method: 'POST', version: 1, body: { sessionId } });
         if (!current(scope)) return false;
-        const refreshed = await request(scope, 'account/sessions', { method: 'GET', version: 1 });
+        let sessions = null;
+        try {
+          const refreshed = await request(scope, 'account/sessions', { method: 'GET', version: 1 });
+          if (Array.isArray(refreshed.sessions)) sessions = refreshed.sessions;
+        } catch {}
         if (!current(scope)) return false;
-        publish({ sessions: Array.isArray(refreshed.sessions) ? refreshed.sessions : state.sessions });
+        publish({ sessions });
         announce(res.pending ? '已要求登出該裝置，將於下次驗證時生效。' : '已登出該裝置。');
       }, { authenticated: true });
     },
@@ -587,12 +766,7 @@ export function createAccountController({
     async putShelf({ format = SNAPSHOT_VERSION, snapshot, clientKey = randomUuid(), reason = 'chooser' } = {}) {
       if (state.upgradeRequired) { publish({ error: messages.client_upgrade_required }); return false; }
       return run('shelf-put', async scope => {
-        const snap = snapshot ?? createSnapshot(getLocalProfile());
-        const res = await request(scope, 'shelf', {
-          method: 'POST',
-          version: 3,
-          body: { format, snapshot: snap, clientKey, reason },
-        });
+        const res = await shelve(scope, { format, snapshot: snapshot ?? createSnapshot(getLocalProfile()), clientKey, reason });
         if (!current(scope)) return false;
         announce('已將旅程備份收入 30 日暫存架。');
         return res;

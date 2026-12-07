@@ -57,3 +57,39 @@ test('PR0.4 & §6.9: privacy page covers UK complaints route, ICO right to compl
   assert.match(page, /Plain-language summary for younger players/, 'OD15 younger players summary (EN)');
   assert.match(page, /給年青玩家的簡明說明/, 'OD15 younger players summary (zh-Hant)');
 });
+
+test('§6.9 retention list (review P1) and the shelf as the system runs it (review C5), in both languages', () => {
+  const page = read('privacy.html');
+  const [zh, en] = page.split('<h2>The iOS and Android apps</h2>');
+  // Web device cookie, 1 year, outliving account deletion.
+  assert.match(zh, /__Host-mythseal-device[^<]*1 年[^<]*帳戶刪除後仍留在瀏覽器/);
+  assert.match(en, /__Host-mythseal-device[^<]*1 year[^<]*after account deletion/);
+  // AuthGuard: keyed counters 24-48 h; known-device records 400 days after last use; intents 30 days.
+  assert.match(zh, /24 至 48 小時/);
+  assert.match(en, /24 to 48 hours/);
+  assert.match(zh, /最後使用後 400 日/);
+  assert.match(en, /400 days after last use/);
+  assert.match(zh, /未完成的刪除要求最多保留 30 日/);
+  assert.match(en, /unfinished deletion request is kept for at most 30 days/);
+  // Idle session rows 90 days; erasure list 10 days; receipts 2 years; backups and owner dumps 7 days; vendor logs.
+  assert.match(zh, /閒置 90 日/);
+  assert.match(en, /90 days without use/);
+  assert.match(zh, /保留 10 日/);
+  assert.match(en, /for 10 days/);
+  assert.match(zh, /刪除收據保留 2 年/);
+  assert.match(en, /receipt for 2 years/);
+  assert.match(zh, /最多保留 7 日/);
+  assert.match(en, /at most 7 days/);
+  assert.match(zh, /Supabase 的登入及 API 紀錄、Resend 的寄件紀錄/);
+  assert.match(en, /Supabase sign-in and API logs and Resend send logs/);
+  // The pending-deletion record this device keeps (account-client.mjs PENDING_DELETION_KEY).
+  assert.match(zh, /此裝置會保存該刪除要求的隨機編號及帳戶內部編號/);
+  assert.match(en, /this device keeps the request's random id and the account's internal id/);
+  // C5: shelf copies are offered for 30 days and then removed by a scheduled clean-up, not "kept 30 days" exactly.
+  assert.match(zh, /30 日內可在遊戲內恢復；期滿後不再提供，並由至少每月執行一次的定期清理刪除/);
+  assert.match(en, /restorable in the game for 30 days; after that they are no longer offered and are deleted by a scheduled clean-up that runs at least once a month/);
+  assert.doesNotMatch(page, /跨裝置取代時自動保留 30 日|replaced cross-device copy kept on your 30-day shelf/);
+  // Phase 3/4 controls show only where the Worker offers them (review L2), so the page says how to ask otherwise.
+  assert.match(zh, /這些功能在旅程閣開放後才會在遊戲內顯示/);
+  assert.match(en, /These controls appear in the game once the Journey Archive offers them/);
+});
