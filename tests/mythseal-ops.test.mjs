@@ -12,7 +12,7 @@ import { KEYS, USER, createAccountHarness } from './support/account-harness.mjs'
 
 test('S2: MythsealOps is a named entrypoint whose counters and acks cover lockouts, budget trips and review sign-ins', async () => {
   assert.equal(typeof MythsealOps, 'function');
-  for (const method of ['counters', 'ackAlerts', 'staleIntents', 'recoverIntent', 'diskUsage', 'intent', 'closeIntent']) {
+  for (const method of ['counters', 'ackAlerts', 'staleIntents', 'recoverIntent', 'diskUsage', 'intent', 'closeIntent', 'configCheck']) {
     assert.equal(typeof MythsealOps.prototype[method], 'function', method);
   }
 

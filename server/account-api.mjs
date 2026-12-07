@@ -6,7 +6,6 @@ import {
   computeStepUpCodeHmac,
   decodeJwtPayload,
   hmacSha256Hex,
-  isConfiguredReviewEmail,
   isValidRequestId,
   isValidUuid,
   matchesReviewCredentials,
@@ -15,6 +14,7 @@ import {
   normalizeIpBucket,
   randomBase64Url,
   randomSixDigitCode,
+  safeEqual,
   sha256Hex,
   verifyStepUpProof,
 } from './auth-proofs.mjs';
@@ -25,6 +25,8 @@ import {
   completeErasureFromIntent,
   createAuthGuardClient,
   createMythsealOps,
+  reviewPathConfig,
+  reviewWindowKey,
 } from './auth-guard.mjs';
 import {
   accountControlsMigrated,
@@ -72,8 +74,8 @@ try {
  * MythsealOps (§5.5a, §6.6): the owner-side read/ack surface, reachable ONLY through a
  * service binding `{ binding, service: "<apex worker>", entrypoint: "MythsealOps" }` from
  * another Worker on the owner's account (mythseal-watch, an owner tool, or
- * mythseal-account-deleter). No HTTP route reaches it. Every method needs AUTH_GUARD and
- * rejects when it is missing; diskUsage and recoverIntent also need SUPABASE_URL and
+ * mythseal-account-deleter). No HTTP route reaches it. Every method but configCheck needs
+ * AUTH_GUARD and rejects when it is missing; diskUsage and recoverIntent also need SUPABASE_URL and
  * SUPABASE_PUBLISHABLE_KEY; recoverIntent needs ERASURE_LIST to finish an erasure.
  *
  *   counters()          -> { sendsLastHour, sendsLastDay, signInLastDay, stepUpLastDay,
@@ -89,6 +91,13 @@ try {
  *   diskUsage()         -> { percent }
  *   intent(h)           -> { open, alertOverdue?, intent? }   (holds the uid; deleter only)
  *   closeIntent(h)      -> { closed: true }
+ *   configCheck()       -> { emailSignIn, accountFeatures, featureGaps, review: { state, window? },
+ *                            problems: [string] }   needs no binding; never returns a secret.
+ *                            A non-empty `problems` is something the owner must fix, e.g.
+ *                            review_code_stale after EMAIL_HMAC_KEY rotated (config W6).
+ *
+ * Alert counters also include reviewLockouts (the review code reached its wrong-code limit)
+ * and reviewConfigInvalid (a sign-in for REVIEW_EMAIL met a misconfigured review path).
  */
 export class MythsealOps extends WorkerEntrypointBase {
   #ops() {
@@ -108,6 +117,8 @@ export class MythsealOps extends WorkerEntrypointBase {
   async intent(reqHash) { return this.#ops().intent(reqHash); }
 
   async closeIntent(reqHash) { return this.#ops().closeIntent(reqHash); }
+
+  async configCheck() { return this.#ops().configCheck(); }
 }
 
 const AUTH_BODY_LIMIT = 4096;
@@ -896,35 +907,19 @@ export function createAccountHandler({
           return await finalizeAndReply({ authenticated: true, user, emailEnabled, journeyVersions }, 200);
         };
 
-        // OD9(b) fixed App Review sign-in path: restricted strictly to REVIEW_EMAIL.
-        if (isConfiguredReviewEmail(env, email)) {
-          if (isOtp) return await finalizeAndReply({ sent: true }, 200);
-          if (typeof body.token !== 'string' || !/^\d{6}$/.test(body.token)) {
-            failure(400, 'invalid_code', 'Enter the six-digit email code.');
+        // OD9(b) fixed App Review sign-in path, restricted strictly to REVIEW_EMAIL. A review
+        // address whose secrets are incomplete, malformed or stale (EMAIL_HMAC_KEY rotated
+        // without re-deriving REVIEW_CODE_HMAC) fails closed and alerts the owner, rather than
+        // rejecting every code or falling through to real OTP mail (config check W6). The
+        // path needs AuthGuard, which counts wrong codes across every IP (review S1).
+        const review = await reviewPathConfig(env);
+        const isReviewAddress = review.email !== null && safeEqual(email, review.email);
+        if (isReviewAddress) {
+          if (review.state !== 'ready' && review.state !== 'unverified') {
+            if (guard.isConfigured()) await guard.recordAlert('review_config_invalid').catch(() => {});
+            failure(503, 'email_unavailable', 'Email sign-in is not available for this address right now.');
           }
-          const matched = await matchesReviewCredentials(env, email, body.token);
-          if (!matched) {
-            if (guard.isConfigured()) await guard.recordAlert('review_code_failure').catch(() => {});
-            failure(400, 'invalid_code', 'That code is invalid or expired. Request another code.');
-          }
-          const supabase = client();
-          const result = await supabase.auth.signInWithPassword({ email, password: env.REVIEW_PASSWORD });
-          if (result.error) {
-            if (result.error.status >= 500 || !result.error.status) failure(503, 'account_unavailable', 'Sign-in could not be checked. Please retry.');
-            failure(400, 'invalid_code', 'That code is invalid or expired. Request another code.');
-          }
-          const user = safeUser(result.data?.user);
-          if (!result.data?.session) failure(502, 'account_unavailable', 'The sign-in session could not be created.');
-          if (guard.isConfigured()) await guard.recordAlert('review_sign_in').catch(() => {});
-          const dk = isNative && isValidP256PublicKeyEncoding(body.dk) ? body.dk : null;
-          const bk = isNative && isValidP256PublicKeyEncoding(body.bk) ? body.bk : null;
-          return await finishVerifiedSession({
-            user,
-            session: result.data.session,
-            verifiedBk: bk,
-            dk,
-            deviceCode: sanitizeDeviceCode(body.deviceCode, deviceCodeFallback),
-          });
+          if (!guard.isConfigured()) throw new AuthGuardUnavailableError();
         }
 
         // Derive known-device bucket key: web uses HttpOnly device cookie; native requires
@@ -954,6 +949,66 @@ export function createAccountHandler({
           } else {
             deviceKey = existingWebDeviceToken ? await hmacSha256Hex(env.EMAIL_HMAC_KEY, existingWebDeviceToken) : null;
           }
+        }
+
+        if (isReviewAddress) {
+          if (isOtp) {
+            // No email is sent, but the address gets the same cooldown and daily cap as any
+            // other, so repeating the request does not single it out (review S1).
+            const addr = await guard.checkAddressSend(email, deviceKey);
+            if (!addr.allowed) {
+              failure(addr.status || 429, addr.code || 'rate_limited', 'Please wait before requesting another code.');
+            }
+            return await finalizeAndReply({ sent: true }, 200);
+          }
+          if (typeof body.token !== 'string' || !/^\d{6}$/.test(body.token)) {
+            failure(400, 'invalid_code', 'Enter the six-digit email code.');
+          }
+          const windowKey = await reviewWindowKey(review.codeHmac);
+          const slot = await guard.reserveReviewAttempt(windowKey);
+          if (!slot.allowed) {
+            failure(429, 'code_window_closed', 'Too many wrong attempts. Please request a new code.');
+          }
+          const matched = await matchesReviewCredentials({
+            REVIEW_EMAIL: review.email,
+            REVIEW_CODE_HMAC: review.codeHmac,
+            REVIEW_PASSWORD: env.REVIEW_PASSWORD,
+            EMAIL_HMAC_KEY: env.EMAIL_HMAC_KEY,
+          }, email, body.token);
+          if (!matched) {
+            await guard.recordAlert('review_code_failure').catch(() => {});
+            if (slot.remaining === 0) {
+              await guard.recordAlert('review_lockout').catch(() => {});
+              failure(429, 'code_window_closed', 'Too many wrong attempts. Please request a new code.');
+            }
+            failure(400, 'invalid_code', 'That code is invalid or expired. Request another code.');
+          }
+          await guard.refundReviewAttempt(windowKey, slot.at).catch(() => {});
+          const reviewClient = client();
+          const result = await withAuthDeadline(
+            reviewClient.auth.signInWithPassword({ email, password: env.REVIEW_PASSWORD }),
+            authServiceDown,
+          );
+          if (result.error) {
+            if (result.error.status === 429) failure(429, 'rate_limited', 'Please wait before trying another code.');
+            if (authUpstreamDown(result.error) || !result.error.status) authServiceDown();
+            // The code was right, so a refusal here means REVIEW_PASSWORD or the review
+            // user does not match (config check W6): the owner must fix it.
+            await guard.recordAlert('review_config_invalid').catch(() => {});
+            failure(503, 'email_unavailable', 'Email sign-in is not available for this address right now.');
+          }
+          const user = safeUser(result.data?.user);
+          if (!result.data?.session) failure(502, 'account_unavailable', 'The sign-in session could not be created.');
+          await guard.recordAlert('review_sign_in').catch(() => {});
+          const reviewDk = isNative && isValidP256PublicKeyEncoding(body.dk) ? body.dk : null;
+          const reviewBk = isNative && isValidP256PublicKeyEncoding(body.bk) ? body.bk : null;
+          return await finishVerifiedSession({
+            user,
+            session: result.data.session,
+            verifiedBk: reviewBk,
+            dk: reviewDk,
+            deviceCode: sanitizeDeviceCode(body.deviceCode, deviceCodeFallback),
+          });
         }
 
         const supabase = client();

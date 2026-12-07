@@ -5,13 +5,21 @@
 // Cloudflare Workers (new_sqlite_classes: ["AuthGuard"]) and in zero-socket Node tests.
 
 import {
+  computeReviewCodeHmac,
   hmacEmailKey,
+  hmacSha256Hex,
   hmacUidKey,
   deletionIntentKey,
   safeEqual,
   sha256Hex,
   isValidHex64,
 } from './auth-proofs.mjs';
+import {
+  accountFeatureGaps,
+  accountFeatures,
+  authGuardConfigured,
+  emailSignInGaps,
+} from './capabilities.mjs';
 
 const SECOND_MS = 1000;
 const MINUTE_MS = 60 * SECOND_MS;
@@ -38,6 +46,10 @@ export const AUTH_GUARD_DEFAULTS = Object.freeze({
   proHourlyLimit: 150,
   proDailyLimit: 1200,
   stepUpReserveRatio: 0.2,
+  // OD9(b) fixed App Review code (account review S1): wrong codes for the review address,
+  // counted across every IP, close the review path once this many land within the window.
+  reviewMaxWrongCodes: 8,
+  reviewWindowMs: 24 * HOUR_MS,
 });
 
 /** sha256(uid) entries in the ERASURE_LIST KV namespace live 10 days (§4.7, §5.5a). */
@@ -54,6 +66,8 @@ export const ALERT_KINDS = Object.freeze({
   address_lockout: 'addressLockouts',
   review_sign_in: 'reviewSignIns',
   review_code_failure: 'reviewCodeFailures',
+  review_lockout: 'reviewLockouts',
+  review_config_invalid: 'reviewConfigInvalid',
   step_up_mail_failed: 'stepUpMailFailures',
   erasure_write_failed: 'erasureWriteFailures',
   deletion_proof_rejected: 'deletionProofRejected',
@@ -126,11 +140,12 @@ function pruneTimestamps(list, cutoffMs) {
 }
 
 /**
- * Single SQLite-backed Durable Object class handling four instance namespaces:
+ * Single SQLite-backed Durable Object class handling five instance namespaces:
  * - `a:<hmac(email)>` — per-address & per-known-device sign-in counters
  * - `u:<hmac(uid)>` — per-user Worker-issued step-up codes & 5/day budget
  * - `i:<sha256(d)>` — deletion intent tracking
  * - `global` — global + per-IP/64 send budgets and alert counters
+ * - `review` — the OD9(b) review code's attempt window, keyed by the code it guards
  */
 export class AuthGuard {
   constructor(state, env = {}, { now = () => Date.now() } = {}) {
@@ -412,6 +427,58 @@ export class AuthGuard {
     return jsonResponse({ refunded: true });
   }
 
+  // ---- OD9(b) review code attempt window (`review`, account review S1) ----
+  //
+  // Every verify attempt for the review address reserves a slot before the code is compared;
+  // a correct code gives its slot back, a wrong one keeps it. Once reviewMaxWrongCodes slots
+  // are held within reviewWindowMs, every IP gets 429 code_window_closed until the oldest
+  // ages out or the owner rotates the code (a new code has a new `codeKey`). Requesting a new
+  // email code never reopens it.
+
+  reviewAttempts(codeKey, nowMs) {
+    const entry = this.readEntry(`review:${codeKey}`, nowMs);
+    return pruneTimestamps(entry?.value?.attempts, nowMs - AUTH_GUARD_DEFAULTS.reviewWindowMs);
+  }
+
+  async handleReviewAttempt(body, nowMs) {
+    const codeKey = typeof body.codeKey === 'string' && /^[0-9a-f]{32}$/.test(body.codeKey) ? body.codeKey : null;
+    if (!codeKey) return jsonResponse({ allowed: false, status: 400, code: 'invalid_request' }, 400);
+    const attempts = this.reviewAttempts(codeKey, nowMs);
+    const max = AUTH_GUARD_DEFAULTS.reviewMaxWrongCodes;
+    if (attempts.length >= max) {
+      const retryAfter = Math.max(1, Math.ceil((Math.min(...attempts) + AUTH_GUARD_DEFAULTS.reviewWindowMs - nowMs) / SECOND_MS));
+      return jsonResponse({ allowed: false, status: 429, code: 'code_window_closed', retryAfter, remaining: 0 });
+    }
+    // Two attempts in the same millisecond still need distinct slots to refund.
+    let at = nowMs;
+    while (attempts.includes(at)) at += 1;
+    attempts.push(at);
+    this.writeEntry(`review:${codeKey}`, { attempts }, nowMs + AUTH_GUARD_DEFAULTS.reviewWindowMs);
+    await this.syncAlarm(nowMs);
+    return jsonResponse({ allowed: true, at, remaining: max - attempts.length });
+  }
+
+  async handleReviewRefund(body, nowMs) {
+    const codeKey = typeof body.codeKey === 'string' && /^[0-9a-f]{32}$/.test(body.codeKey) ? body.codeKey : null;
+    if (!codeKey || !Number.isSafeInteger(body.at)) return jsonResponse({ refunded: false, status: 400, code: 'invalid_request' }, 400);
+    const entry = this.readEntry(`review:${codeKey}`, nowMs);
+    const attempts = this.reviewAttempts(codeKey, nowMs);
+    const index = attempts.indexOf(body.at);
+    if (!entry || index < 0) return jsonResponse({ refunded: false });
+    attempts.splice(index, 1);
+    this.writeEntry(`review:${codeKey}`, { attempts }, entry.expiresAt);
+    await this.syncAlarm(nowMs);
+    return jsonResponse({ refunded: true });
+  }
+
+  async handleReviewStatus(body, nowMs) {
+    const codeKey = typeof body.codeKey === 'string' && /^[0-9a-f]{32}$/.test(body.codeKey) ? body.codeKey : null;
+    if (!codeKey) return jsonResponse({ status: 400, code: 'invalid_request' }, 400);
+    const held = this.reviewAttempts(codeKey, nowMs).length;
+    const max = AUTH_GUARD_DEFAULTS.reviewMaxWrongCodes;
+    return jsonResponse({ closed: held >= max, wrongCodes: held, remaining: Math.max(0, max - held) });
+  }
+
   // ---- Global send budget & alert counters ----
 
   async handleGlobalConsumeSend(body, nowMs) {
@@ -662,6 +729,9 @@ export class AuthGuard {
       case '/intent/release': return this.handleIntentRelease(nowMs);
       case '/intent/status': return this.handleIntentStatus(nowMs);
       case '/intent/close': return this.handleIntentClose(nowMs);
+      case '/review/attempt': return this.handleReviewAttempt(body, nowMs);
+      case '/review/refund': return this.handleReviewRefund(body, nowMs);
+      case '/review/status': return this.handleReviewStatus(body, nowMs);
       default: return jsonResponse({ error: 'not_found' }, 404);
     }
   }
@@ -799,6 +869,15 @@ export function createAuthGuardClient(env, { timeoutMs = AUTH_GUARD_DEFAULTS.tim
     async untrackDeletionIntent(reqHash) {
       return callObject('global', '/global/intent-untrack', 'POST', { reqHash });
     },
+    async reserveReviewAttempt(codeKey) {
+      return callObject('review', '/review/attempt', 'POST', { codeKey });
+    },
+    async refundReviewAttempt(codeKey, at) {
+      return callObject('review', '/review/refund', 'POST', { codeKey, at });
+    },
+    async reviewWindowStatus(codeKey) {
+      return callObject('review', '/review/status', 'POST', { codeKey });
+    },
   };
 }
 
@@ -830,6 +909,105 @@ export async function completeErasureFromIntent({ guard, env, reqHash, nowMs = D
   return { state: 'recovered' };
 }
 
+// ---- OD9(b) review path configuration (Supabase configuration check W6) ----
+//
+// REVIEW_CODE_HMAC is HMAC(EMAIL_HMAC_KEY, 'mythseal-review-v1:<email>:<code>'). If
+// EMAIL_HMAC_KEY rotates and the value is not re-derived, every review code is "wrong" and the
+// review account is locked out with nothing to say why. The value may therefore carry a key
+// check: `<64-hex hmac>.<16-hex key check>`, where the key check is the first 16 hex of
+// HMAC(EMAIL_HMAC_KEY, REVIEW_KEY_CHECK_LABEL). With it the Worker can tell a stale value
+// from a wrong code; a bare 64-hex value (the older form) still works but cannot be checked.
+export const REVIEW_KEY_CHECK_LABEL = 'mythseal-review-key-check-v1';
+const REVIEW_SECRET_RE = /^([0-9a-f]{64})(?:\.([0-9a-f]{16}))?$/;
+const REVIEW_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export async function computeReviewKeyCheck(emailHmacKey) {
+  return (await hmacSha256Hex(emailHmacKey, REVIEW_KEY_CHECK_LABEL)).slice(0, 16);
+}
+
+/** The REVIEW_CODE_HMAC value an owner tool should set: `<hmac>.<key check>`. */
+export async function formatReviewCodeSecret(emailHmacKey, email, code) {
+  return `${await computeReviewCodeHmac(emailHmacKey, email, code)}.${await computeReviewKeyCheck(emailHmacKey)}`;
+}
+
+/**
+ * Reads the review path's secrets without exposing them. `state` is one of:
+ * - 'off'        none of REVIEW_EMAIL, REVIEW_CODE_HMAC, REVIEW_PASSWORD is set;
+ * - 'incomplete' some are set but not all, or EMAIL_HMAC_KEY is missing;
+ * - 'malformed'  REVIEW_EMAIL is not an address, or REVIEW_CODE_HMAC is not `<64 hex>[.<16 hex>]`;
+ * - 'stale'      the key check does not match EMAIL_HMAC_KEY: re-derive REVIEW_CODE_HMAC;
+ * - 'unverified' a bare 64-hex value: it works only if it was derived under today's key;
+ * - 'ready'      the key check matches.
+ * `email` is the normalized REVIEW_EMAIL whenever it is a valid address (so a misconfigured
+ * review address can fail closed instead of falling through to real OTP mail); `codeHmac`
+ * is set only for 'ready' and 'unverified'.
+ */
+export async function reviewPathConfig(env = {}) {
+  const present = name => typeof env[name] === 'string' && env[name].trim() !== '';
+  const set = ['REVIEW_EMAIL', 'REVIEW_CODE_HMAC', 'REVIEW_PASSWORD'].filter(present);
+  if (set.length === 0) return { state: 'off', email: null, codeHmac: null };
+  const rawEmail = present('REVIEW_EMAIL') ? env.REVIEW_EMAIL.trim().toLowerCase() : null;
+  const email = rawEmail && rawEmail.length <= 254 && REVIEW_EMAIL_RE.test(rawEmail) ? rawEmail : null;
+  if (set.length < 3 || !present('EMAIL_HMAC_KEY')) return { state: 'incomplete', email, codeHmac: null };
+  const parsed = REVIEW_SECRET_RE.exec(env.REVIEW_CODE_HMAC.trim().toLowerCase());
+  if (!email || !parsed) return { state: 'malformed', email, codeHmac: null };
+  if (!parsed[2]) return { state: 'unverified', email, codeHmac: parsed[1] };
+  const expected = await computeReviewKeyCheck(env.EMAIL_HMAC_KEY);
+  if (!safeEqual(parsed[2], expected)) return { state: 'stale', email, codeHmac: null };
+  return { state: 'ready', email, codeHmac: parsed[1] };
+}
+
+/** The review attempt window's key: a new code (or a re-derived one) starts a fresh window. */
+export async function reviewWindowKey(codeHmac) {
+  return (await sha256Hex(`mythseal-review-window-v1:${codeHmac}`)).slice(0, 32);
+}
+
+const REVIEW_PROBLEMS = Object.freeze({
+  incomplete: 'review_config_incomplete: set REVIEW_EMAIL, REVIEW_CODE_HMAC and REVIEW_PASSWORD together, with EMAIL_HMAC_KEY',
+  malformed: 'review_config_malformed: REVIEW_EMAIL must be an address and REVIEW_CODE_HMAC `<64 hex>.<16 hex>`',
+  stale: 'review_code_stale: REVIEW_CODE_HMAC was derived under another EMAIL_HMAC_KEY; re-derive it',
+  unverified: 'review_code_unverified: REVIEW_CODE_HMAC has no key check, so a rotated EMAIL_HMAC_KEY cannot be detected; re-derive it with the key check',
+});
+
+/**
+ * Read-only configuration check for the owner (MythsealOps.configCheck). It reads bindings,
+ * vars and secrets by presence only and never returns a secret value. `problems` lists what
+ * stops a feature or the review path from working; an empty list means nothing was found.
+ * The review window is read only when AuthGuard is bound.
+ */
+export async function accountConfigCheck(env = {}, { guard = createAuthGuardClient(env) } = {}) {
+  const emailGaps = emailSignInGaps(env);
+  const featureGaps = accountFeatureGaps(env, 'web');
+  const review = await reviewPathConfig(env);
+  const problems = [];
+  if (emailGaps.length) problems.push(`email_sign_in_off: missing ${emailGaps.join(', ')}`);
+  for (const [feature, gaps] of Object.entries(featureGaps)) {
+    if (gaps.length) problems.push(`${feature}_off: missing ${gaps.join(', ')}`);
+  }
+  if (REVIEW_PROBLEMS[review.state]) problems.push(REVIEW_PROBLEMS[review.state]);
+  const reviewReport = { state: review.state };
+  if (review.codeHmac) {
+    if (!authGuardConfigured(env)) {
+      problems.push('review_unguarded: the review path needs AUTH_GUARD and refuses sign-in without it');
+    } else {
+      try {
+        const window = await guard.reviewWindowStatus(await reviewWindowKey(review.codeHmac));
+        reviewReport.window = { closed: Boolean(window.closed), wrongCodes: window.wrongCodes ?? 0, remaining: window.remaining ?? 0 };
+        if (window.closed) problems.push('review_locked: the review code reached its wrong-code limit; rotate the code or wait for the window');
+      } catch {
+        problems.push('review_window_unreadable: AuthGuard did not answer');
+      }
+    }
+  }
+  return {
+    emailSignIn: { enabled: emailGaps.length === 0, missing: emailGaps },
+    accountFeatures: accountFeatures(env, 'web'),
+    featureGaps,
+    review: reviewReport,
+    problems,
+  };
+}
+
 /**
  * Operational surface behind the apex's `MythsealOps` WorkerEntrypoint (server/account-api.mjs)
  * for mythseal-watch, an owner tool bound to it, and mythseal-account-deleter (§5.5a, §6.6).
@@ -840,6 +1018,8 @@ export async function completeErasureFromIntent({ guard, env, reqHash, nowMs = D
  * - recoverIntent(reqHash): if the deletion receipt exists, writes the erasure entry from the
  *   intent and closes it; otherwise reports 'pending' and leaves the intent alone.
  * - diskUsage(), intent(reqHash), closeIntent(reqHash).
+ * - configCheck(): accountConfigCheck(env); works without AuthGuard, since it exists to say
+ *   what is missing.
  */
 export function createMythsealOps(env, { createClient, now = () => Date.now() } = {}) {
   const guard = createAuthGuardClient(env);
@@ -852,6 +1032,9 @@ export function createMythsealOps(env, { createClient, now = () => Date.now() } 
     });
   };
   return {
+    async configCheck() {
+      return accountConfigCheck(env ?? {}, { guard });
+    },
     async counters() {
       return guard.counters();
     },
