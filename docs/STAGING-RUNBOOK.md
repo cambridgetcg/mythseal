@@ -249,10 +249,20 @@ vault.secrets where name = 'mythseal_rpc_proof_key'), '<key>');`.) The Worker's
    password (§3 row 1) and one for the mailer's `RESEND_SEND_KEY` (below).
    Resend's Free plan allows 3 domains (`auth.mythseal.com` already uses one)
    and shares its 100-a-day quota with production.
-2. **Erasure list (review D2).** Create a staging KV namespace
-   (`npx wrangler kv namespace create ERASURE_LIST`) and send its id in a PR
-   that adds `"kv_namespaces": [{ "binding": "ERASURE_LIST", "id": "<id>" }]`
-   to `wrangler.staging.jsonc`. Until it is bound, staging account deletion
+2. **Erasure list (review D2).** Create a staging KV namespace with a name
+   that says it is staging, pointing Wrangler at the staging config:
+
+   ```bash
+   npx wrangler kv namespace create mythseal-staging-erasure-list --config wrangler.staging.jsonc --no-update-config
+   ```
+
+   Never run it without `--config`: from the repo root Wrangler would read
+   production's `wrangler.jsonc` and offer to add the binding there (default
+   yes). `--no-update-config` writes no file; `--binding ERASURE_LIST` instead
+   would write the given config without asking and reformat it. Send the
+   printed id in a PR that adds
+   `"kv_namespaces": [{ "binding": "ERASURE_LIST", "id": "<id>" }]` to
+   `wrangler.staging.jsonc`. Until it is bound, staging account deletion
    answers `503 deletion_unavailable` on purpose, and `npm run deploy:staging`
    warns about it.
 3. **Mailer.** `wrangler.staging.jsonc` binds `env.MAILER` to the route-less
