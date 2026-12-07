@@ -639,11 +639,12 @@ export function createMarketBetaGateway({
 
       // Authenticated per-account Server-Sent Events stream (works in Workers, Node HTTP, and zero-socket tests).
       if (method === 'GET' && normalizedPath === '/api/v1/ledger/market/stream') {
+        // Resolve ids before taking a slot, so a failed lookup cannot leak one.
+        const publicId = typeof market.getPublicId === 'function' ? await market.getPublicId(user.id) : null;
+        const streamKey = await resolveEventRecipientKey(market, user.id);
         if (!acquireSseSlot(user.id)) {
           return jsonError(429, 'SSE_LIMIT_EXCEEDED', 'Too many active alert streams for this account.', rotatedCookies, sessionHeaders, nativeOrigin);
         }
-        const publicId = typeof market.getPublicId === 'function' ? await market.getPublicId(user.id) : null;
-        const streamKey = await resolveEventRecipientKey(market, user.id);
         let streamRec = null;
         let released = false;
         const cleanup = () => {
@@ -834,6 +835,15 @@ export async function startMarketBetaServer({
           res.end(JSON.stringify({ error: { code, message: msg } }));
           return;
         }
+        // Resolve ids before the slot is taken, so everything after it runs synchronously and the
+        // close handler is always registered.
+        const connectedPublicId =
+          typeof market.getPublicId === 'function'
+            ? await Promise.resolve()
+                .then(() => market.getPublicId(verified.user.id))
+                .catch(() => null)
+            : null;
+        const recipientKey = await resolveEventRecipientKey(market, verified.user.id);
         if (!gateway.acquireSseSlot(verified.user.id)) {
           res.writeHead(429, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private' });
           res.end(JSON.stringify({ error: { code: 'SSE_LIMIT_EXCEEDED', message: 'Too many active alert streams.' } }));
@@ -847,16 +857,10 @@ export async function startMarketBetaServer({
         };
         if (verified.rotatedCookies.length) sseHeaders['Set-Cookie'] = verified.rotatedCookies;
         res.writeHead(200, sseHeaders);
-        const connectedPublicId =
-          typeof market.getPublicId === 'function'
-            ? await Promise.resolve()
-                .then(() => market.getPublicId(verified.user.id))
-                .catch(() => null)
-            : null;
         res.write(
           `event: connected\ndata: ${JSON.stringify({ ...(connectedPublicId ? { publicId: connectedPublicId } : {}), ring: 'ring-2-web-beta' })}\n\n`,
         );
-        const client = { accountId: await resolveEventRecipientKey(market, verified.user.id), res };
+        const client = { accountId: recipientKey, res };
         sseClients.add(client);
         req.on('close', () => {
           sseClients.delete(client);
