@@ -46,6 +46,63 @@ import {
 
 export { AuthGuard, createMythsealOps };
 
+// WorkerEntrypoint exists only inside workerd. Node (tests, tools) cannot load
+// `cloudflare:workers`, so it gets a plain base with the same constructor shape.
+let WorkerEntrypointBase = class {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+};
+try {
+  const workers = await import('cloudflare:workers');
+  if (typeof workers.WorkerEntrypoint === 'function') WorkerEntrypointBase = workers.WorkerEntrypoint;
+} catch {
+  // Not running in workerd.
+}
+
+/**
+ * MythsealOps (§5.5a, §6.6): the owner-side read/ack surface, reachable ONLY through a
+ * service binding `{ binding, service: "<apex worker>", entrypoint: "MythsealOps" }` from
+ * another Worker on the owner's account (mythseal-watch, an owner tool, or
+ * mythseal-account-deleter). No HTTP route reaches it. Every method needs AUTH_GUARD and
+ * rejects when it is missing; diskUsage and recoverIntent also need SUPABASE_URL and
+ * SUPABASE_PUBLISHABLE_KEY; recoverIntent needs ERASURE_LIST to finish an erasure.
+ *
+ *   counters()          -> { sendsLastHour, sendsLastDay, signInLastDay, stepUpLastDay,
+ *                            alerts: { globalBudgetTrips, ipBudgetTrips, addressLockouts,
+ *                              reviewSignIns, reviewCodeFailures, stepUpMailFailures,
+ *                              erasureWriteFailures, deletionProofRejected,
+ *                              deletionRpcRefused, deletionsRecovered },
+ *                            deletionIntents: { open, stale } }
+ *   ackAlerts(seen)     -> { ok, alerts }   subtracts the counts already reported
+ *   staleIntents()      -> { intents: [{ reqHash, openedAt, ageDays }] }   open >= 7 days
+ *   recoverIntent(h)    -> { state: 'recovered' | 'pending' | 'not_open' |
+ *                            'erasure_unavailable' | 'erasure_failed' }
+ *   diskUsage()         -> { percent }
+ *   intent(h)           -> { open, alertOverdue?, intent? }   (holds the uid; deleter only)
+ *   closeIntent(h)      -> { closed: true }
+ */
+export class MythsealOps extends WorkerEntrypointBase {
+  #ops() {
+    return createMythsealOps(this.env, { createClient: createSupabaseClient });
+  }
+
+  async counters() { return this.#ops().counters(); }
+
+  async ackAlerts(seen) { return this.#ops().ackAlerts(seen); }
+
+  async staleIntents() { return this.#ops().staleIntents(); }
+
+  async recoverIntent(reqHash) { return this.#ops().recoverIntent(reqHash); }
+
+  async diskUsage() { return this.#ops().diskUsage(); }
+
+  async intent(reqHash) { return this.#ops().intent(reqHash); }
+
+  async closeIntent(reqHash) { return this.#ops().closeIntent(reqHash); }
+}
+
 const AUTH_BODY_LIMIT = 4096;
 const BACKUP_BODY_LIMIT = 530 * 1024;
 const BACKUP_CURRENT_BODY_LIMIT = MAX_SNAPSHOT_BYTES + 16 * 1024;
@@ -722,7 +779,10 @@ export function createAccountHandler({
             failure(400, 'invalid_code', 'Enter the six-digit email code.');
           }
           const matched = await matchesReviewCredentials(env, email, body.token);
-          if (!matched) failure(400, 'invalid_code', 'That code is invalid or expired. Request another code.');
+          if (!matched) {
+            if (guard.isConfigured()) await guard.recordAlert('review_code_failure').catch(() => {});
+            failure(400, 'invalid_code', 'That code is invalid or expired. Request another code.');
+          }
           const supabase = client();
           const result = await supabase.auth.signInWithPassword({ email, password: env.REVIEW_PASSWORD });
           if (result.error) {
