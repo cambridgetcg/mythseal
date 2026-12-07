@@ -21,6 +21,8 @@ import {
 import {
   AuthGuard,
   AuthGuardUnavailableError,
+  ERASURE_LIST_TTL_SECONDS,
+  completeErasureFromIntent,
   createAuthGuardClient,
   createMythsealOps,
 } from './auth-guard.mjs';
@@ -51,7 +53,6 @@ const NEW_ACCOUNT_SNAPSHOT_LIMIT = 1024 * 1024;
 const NEW_ACCOUNT_AGE_MS = 24 * 60 * 60 * 1000;
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const DEVICE_COOKIE_SECONDS = 365 * 24 * 60 * 60;
-const ERASURE_LIST_TTL_SECONDS = 10 * 24 * 60 * 60;
 const REFRESH_MARGIN_SECONDS = 5 * 60;
 const TEXT_ENCODER = new TextEncoder();
 
@@ -415,6 +416,13 @@ export function createAccountHandler({
         const result = await supabase.rpc('mythseal_deletion_status', { p_request_hash: reqHash });
         if (result.error) failure(503, 'account_unavailable', 'Deletion status could not be checked right now.');
         if (result.data?.completed === true && typeof result.data?.receipt === 'string') {
+          // A lost reply or a failed erasure write can leave the intent open after the receipt
+          // committed (§4.7, §5.5a). Finish the erasure from the intent's uid now. Best effort:
+          // the player's answer does not depend on it, and an intent left open still raises
+          // the 7-day stale-intent alert.
+          if (guardBindingPresent) {
+            await completeErasureFromIntent({ guard, env, reqHash, nowMs: now() }).catch(() => {});
+          }
           return await finalizeAndReply({ state: 'completed', receipt: result.data.receipt }, 200);
         }
         if (guardBindingPresent) {
@@ -927,7 +935,9 @@ export function createAccountHandler({
         const account = await authenticate({ rawBodyBytes: rawBytes });
         await rateLimit(env.ACCOUNT_SENSITIVE, `sensitive:${account.user.id}`);
         if (!guard.isConfigured()) throw new AuthGuardUnavailableError();
-        if (!env.RPC_PROOF_KEY) {
+        // The erasure list is written before the intent closes (§5.5a); without it a restore
+        // would bring the account back, so deletion refuses to start (fails closed).
+        if (!env.RPC_PROOF_KEY || typeof env.ERASURE_LIST?.put !== 'function') {
           failure(503, 'deletion_unavailable', 'Account deletion is temporarily unavailable. Please retry later.');
         }
 
@@ -988,37 +998,67 @@ export function createAccountHandler({
           nowSeconds,
         });
 
-        const result = await account.supabase.rpc('mythseal_account_delete', {
-          p_proof: rpcProof,
-          p_request_hash: reqHash,
-        });
-        if (result.error || result.data?.deleted !== true || typeof result.data?.receipt !== 'string') {
-          await guard.releaseDeletionIntent(reqHash).catch(() => {});
+        let result;
+        try {
+          result = await account.supabase.rpc('mythseal_account_delete', {
+            p_proof: rpcProof,
+            p_request_hash: reqHash,
+          });
+        } catch (error) {
+          result = { data: null, error: { message: String(error?.message ?? error) } };
+        }
+        let receipt = result.data?.deleted === true && typeof result.data?.receipt === 'string' ? result.data.receipt : null;
+        if (!receipt) {
+          // The step-up was checked above and the Worker minted the RPC proof itself, so the
+          // RPC refusing it (SQLSTATE 42501) is never something the player can fix by
+          // confirming again: it is a Worker/Vault key mismatch, a missing Vault key, clock
+          // skew or a privilege fault. Answer 503 (keep d, retry later) and alert the owner.
           if (result.error?.code === '42501') {
-            failure(403, 'step_up_required', 'Please confirm your identity before deleting your account.');
+            await guard.releaseDeletionIntent(reqHash).catch(() => {});
+            const kind = /step-up proof/i.test(String(result.error.message ?? '')) ? 'deletion_proof_rejected' : 'deletion_rpc_refused';
+            await guard.recordAlert(kind).catch(() => {});
+            failure(503, 'deletion_unavailable', 'Account deletion is temporarily unavailable. Please retry later.');
           }
-          failure(503, 'deletion_unavailable', 'Account deletion could not be completed. Please retry with the same request.');
+          // Any other failure may be a lost reply after the transaction committed: the
+          // receipt is the truth, so ask for it before giving up.
+          let status;
+          try {
+            status = await account.supabase.rpc('mythseal_deletion_status', { p_request_hash: reqHash });
+          } catch {
+            status = null;
+          }
+          if (!status?.error && status?.data?.completed === true && typeof status.data.receipt === 'string') {
+            receipt = status.data.receipt;
+          } else {
+            await guard.releaseDeletionIntent(reqHash).catch(() => {});
+            failure(503, 'deletion_unavailable', 'Account deletion could not be completed. Please retry with the same request.');
+          }
         }
 
         // Write sha256(uid) to ERASURE_LIST KV (10-day TTL) BEFORE closing intent (§5.5a).
-        let erasureRecorded = true;
-        if (typeof env.ERASURE_LIST?.put === 'function') {
-          try {
-            const uidHash = await sha256Hex(account.user.id);
-            const dateLabel = new Date(nowMs).toISOString().slice(0, 10);
-            await env.ERASURE_LIST.put(uidHash, dateLabel, { expirationTtl: ERASURE_LIST_TTL_SECONDS });
-          } catch {
-            erasureRecorded = false;
-          }
+        // If the write fails, the account is still gone, so the player gets the receipt; the
+        // intent keeps the uid for the status route or MythsealOps.recoverIntent to finish,
+        // and the owner is alerted now and again once the intent is 7 days old.
+        let erasureRecorded = false;
+        try {
+          const uidHash = await sha256Hex(account.user.id);
+          const dateLabel = new Date(nowMs).toISOString().slice(0, 10);
+          await env.ERASURE_LIST.put(uidHash, dateLabel, { expirationTtl: ERASURE_LIST_TTL_SECONDS });
+          erasureRecorded = true;
+        } catch {
+          erasureRecorded = false;
         }
         if (erasureRecorded) {
           await guard.closeDeletionIntent(reqHash).catch(() => {});
+        } else {
+          await guard.releaseDeletionIntent(reqHash).catch(() => {});
+          await guard.recordAlert('erasure_write_failed').catch(() => {});
         }
 
         sessionContext = null;
         if (isNative) nativeSessionHeader = 'cleared';
         else cookies = [...sessionCookies(config), stepUpCookie(config, null)];
-        return await finalizeAndReply({ deleted: true, receipt: result.data.receipt }, 200);
+        return await finalizeAndReply({ deleted: true, receipt }, 200);
       }
 
       // ---- Phase 4: Sessions list & revoke (§5.4a) ----
