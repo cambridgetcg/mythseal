@@ -44,3 +44,9 @@ $$;
 grant usage on schema auth to authenticated;
 grant execute on function auth.uid() to authenticated;
 grant execute on function auth.jwt() to authenticated;
+-- Model hosted Supabase's default privileges (config check D2, staging pg_default_acl):
+-- objects the migration owner creates in public are granted to anon and authenticated
+-- automatically. Migrations must still end with no client rights they did not grant.
+alter default privileges in schema public grant all on tables to anon, authenticated;
+alter default privileges in schema public grant all on sequences to anon, authenticated;
+alter default privileges in schema public grant execute on functions to anon, authenticated;

@@ -6,7 +6,6 @@ import {
   computeStepUpCodeHmac,
   decodeJwtPayload,
   hmacSha256Hex,
-  isConfiguredReviewEmail,
   isValidRequestId,
   isValidUuid,
   matchesReviewCredentials,
@@ -15,34 +14,114 @@ import {
   normalizeIpBucket,
   randomBase64Url,
   randomSixDigitCode,
+  safeEqual,
   sha256Hex,
   verifyStepUpProof,
 } from './auth-proofs.mjs';
 import {
   AuthGuard,
   AuthGuardUnavailableError,
+  ERASURE_LIST_TTL_SECONDS,
+  completeErasureFromIntent,
   createAuthGuardClient,
   createMythsealOps,
+  reviewPathConfig,
+  reviewWindowKey,
 } from './auth-guard.mjs';
 import {
+  accountControlsMigrated,
+  accountFeatures,
+  accountPurgeActive,
+  deletionConfigured,
+  emailSignInGaps,
   isWriteUpgradeRequired,
   resolveMinClientPolicy,
   sanitizeDeviceCode,
+  sessionRegistryActive,
 } from './capabilities.mjs';
 import {
   applyNativeCorsHeaders,
+  accessTokenRefreshDue,
   checkNativeOrigin,
   extractNativeEnvelope,
   handleNativePreflight,
   isValidP256PublicKeyEncoding,
   parseNativeSessionKeys,
   platformFromNativeRequest,
+  refreshMayRotate,
   sealNativeEnvelope,
   unsealNativeEnvelope,
   verifyDeviceSignature,
 } from './native-carrier.mjs';
 
 export { AuthGuard, createMythsealOps };
+
+// WorkerEntrypoint exists only inside workerd. Node (tests, tools) cannot load
+// `cloudflare:workers`, so it gets a plain base with the same constructor shape.
+let WorkerEntrypointBase = class {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+};
+try {
+  const workers = await import('cloudflare:workers');
+  if (typeof workers.WorkerEntrypoint === 'function') WorkerEntrypointBase = workers.WorkerEntrypoint;
+} catch {
+  // Not running in workerd.
+}
+
+/**
+ * MythsealOps (§5.5a, §6.6): the owner-side read/ack surface, reachable ONLY through a
+ * service binding `{ binding, service: "<apex worker>", entrypoint: "MythsealOps" }` from
+ * another Worker on the owner's account (mythseal-watch, an owner tool, or
+ * mythseal-account-deleter). No HTTP route reaches it. Every method but configCheck needs
+ * AUTH_GUARD and rejects when it is missing; diskUsage and recoverIntent also need SUPABASE_URL and
+ * SUPABASE_PUBLISHABLE_KEY; recoverIntent needs ERASURE_LIST to finish an erasure.
+ *
+ *   counters()          -> { sendsLastHour, sendsLastDay, signInLastDay, stepUpLastDay,
+ *                            alerts: { globalBudgetTrips, ipBudgetTrips, addressLockouts,
+ *                              reviewSignIns, reviewCodeFailures, stepUpMailFailures,
+ *                              erasureWriteFailures, deletionProofRejected,
+ *                              deletionRpcRefused, deletionsRecovered },
+ *                            deletionIntents: { open, stale } }
+ *   ackAlerts(seen)     -> { ok, alerts }   subtracts the counts already reported
+ *   staleIntents()      -> { intents: [{ reqHash, openedAt, ageDays }] }   open >= 7 days
+ *   recoverIntent(h)    -> { state: 'recovered' | 'pending' | 'not_open' |
+ *                            'erasure_unavailable' | 'erasure_failed' }
+ *   diskUsage()         -> { percent }
+ *   intent(h)           -> { open, alertOverdue?, intent? }   (holds the uid; deleter only)
+ *   closeIntent(h)      -> { closed: true }
+ *   configCheck()       -> { emailSignIn, accountFeatures, featureGaps, review: { state, window? },
+ *                            retentionPurge: { fromWorker }, problems: [string] }
+ *                            needs no binding; never returns a secret.
+ *                            A non-empty `problems` is something the owner must fix, e.g.
+ *                            review_code_stale after EMAIL_HMAC_KEY rotated (config W6).
+ *
+ * Alert counters also include reviewLockouts (the review code reached its wrong-code limit)
+ * and reviewConfigInvalid (a sign-in for REVIEW_EMAIL met a misconfigured review path).
+ */
+export class MythsealOps extends WorkerEntrypointBase {
+  #ops() {
+    return createMythsealOps(this.env, { createClient: createSupabaseClient });
+  }
+
+  async counters() { return this.#ops().counters(); }
+
+  async ackAlerts(seen) { return this.#ops().ackAlerts(seen); }
+
+  async staleIntents() { return this.#ops().staleIntents(); }
+
+  async recoverIntent(reqHash) { return this.#ops().recoverIntent(reqHash); }
+
+  async diskUsage() { return this.#ops().diskUsage(); }
+
+  async intent(reqHash) { return this.#ops().intent(reqHash); }
+
+  async closeIntent(reqHash) { return this.#ops().closeIntent(reqHash); }
+
+  async configCheck() { return this.#ops().configCheck(); }
+}
 
 const AUTH_BODY_LIMIT = 4096;
 const BACKUP_BODY_LIMIT = 530 * 1024;
@@ -51,8 +130,10 @@ const NEW_ACCOUNT_SNAPSHOT_LIMIT = 1024 * 1024;
 const NEW_ACCOUNT_AGE_MS = 24 * 60 * 60 * 1000;
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const DEVICE_COOKIE_SECONDS = 365 * 24 * 60 * 60;
-const ERASURE_LIST_TTL_SECONDS = 10 * 24 * 60 * 60;
-const REFRESH_MARGIN_SECONDS = 5 * 60;
+const AUTH_UPSTREAM_TIMEOUT_MS = 12000;
+// The Worker-triggered retention purge (review C5, config check D6) is asked for at most once
+// per this interval per isolate; the database runs it at most once an hour whoever asks.
+const PURGE_ATTEMPT_INTERVAL_MS = 15 * 60 * 1000;
 const TEXT_ENCODER = new TextEncoder();
 
 const WEB_ROUTES = new Map([
@@ -117,10 +198,35 @@ const failure = (status, code, message) => { throw new ApiError(status, code, me
 // alongside explicit 401/403/invalid-session codes (§4.5).
 const invalidSession = error => [401, 403].includes(error?.status)
   || error?.name === 'AuthSessionMissingError'
+  || error?.name === 'AuthInvalidJwtError'
   || [
     'refresh_token_not_found', 'refresh_token_already_used', 'session_not_found',
     'user_not_found', 'bad_jwt', 'invalid_jwt', 'session_expired',
   ].includes(error?.code);
+
+// Supabase itself cannot be reached (Supabase configuration check A1): a network or DNS
+// failure or timeout (supabase-js AuthRetryableFetchError, status 0), a 5xx or Cloudflare
+// 52x/540 reply such as a paused project's, or a reply that is not Supabase's JSON
+// (AuthUnknownError). A bad session is never an outage, and an outage never clears the
+// player's cookies or envelope.
+const authUpstreamDown = error => !invalidSession(error) && (
+  error?.name === 'AuthRetryableFetchError'
+  || error?.name === 'AuthUnknownError'
+  || error?.status === 0
+  || (Number.isInteger(error?.status) && error.status >= 500)
+);
+
+// postgrest-js reports a failed fetch (network, DNS, timeout) as status 0, and Supabase or
+// PostgREST trouble as a 5xx.
+const rpcUpstreamDown = result => Boolean(result?.error)
+  && (result.status === 0 || (Number.isInteger(result?.status) && result.status >= 500));
+
+// Sign-in routes answer auth_service_unavailable and signed-in account routes
+// account_service_unavailable while Supabase is unreachable; email_unavailable stays for a
+// Worker whose email sign-in is switched off by configuration.
+const authServiceDown = () => failure(503, 'auth_service_unavailable', 'Sign-in cannot reach the account service right now. This device keeps its journey; try again later.');
+const accountServiceDown = () => failure(503, 'account_service_unavailable', 'The account service cannot be reached right now. This device keeps its journey; try again later.');
+const failIfRpcDown = result => { if (rpcUpstreamDown(result)) accountServiceDown(); };
 
 const validEmail = email => typeof email === 'string' && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
@@ -236,11 +342,6 @@ function clientIpBucket(request, config) {
   return bucket;
 }
 
-function jwtExpiringWithin(token, marginSeconds, nowSeconds) {
-  const payload = decodeJwtPayload(token);
-  return Number.isFinite(payload?.exp) && payload.exp <= nowSeconds + marginSeconds;
-}
-
 function jwtSessionId(token) {
   const payload = decodeJwtPayload(token);
   if (typeof payload?.session_id === 'string' && payload.session_id) return payload.session_id;
@@ -254,39 +355,68 @@ function safeUser(user) {
   return { id: user.id, email: user.email };
 }
 
+// The mailer is called only through fetch (server/mailer-worker.mjs states the contract).
+// Never feature-detect an RPC method on a service binding: every property of a binding
+// stub reports `typeof === 'function'`, and calling one the target does not implement throws.
+const STEP_UP_MAIL_URL = 'https://mythseal-mailer.internal/step-up';
+
 async function deliverStepUpMail(env, { to, purpose, code }) {
   const mailer = env?.MAILER;
-  if (!mailer) failure(503, 'email_unavailable', 'Verification email service is temporarily unavailable.');
+  if (typeof mailer?.fetch !== 'function') {
+    failure(503, 'email_unavailable', 'Verification email service is temporarily unavailable.');
+  }
+  let res;
   try {
-    if (typeof mailer.sendStepUpCode === 'function') {
-      const result = await mailer.sendStepUpCode({
-        to,
-        purpose,
-        code,
-        subject: 'Mythseal 萬象契 · 帳戶操作確認碼',
-      });
-      if (result?.ok === false) failure(503, 'email_unavailable', 'The confirmation email could not be sent.');
-      return;
-    }
-    if (typeof mailer.fetch === 'function') {
-      const res = await mailer.fetch(new Request('https://mythseal-mailer.internal/step-up', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to,
-          purpose,
-          code,
-          subject: 'Mythseal 萬象契 · 帳戶操作確認碼',
-        }),
-      }));
-      if (!res.ok) failure(503, 'email_unavailable', 'The confirmation email could not be sent.');
-      return;
-    }
-  } catch (error) {
-    if (error instanceof ApiError) throw error;
+    res = await mailer.fetch(new Request(STEP_UP_MAIL_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ to, purpose, code }),
+    }));
+  } catch {
     failure(503, 'email_unavailable', 'The confirmation email could not be sent.');
   }
-  failure(503, 'email_unavailable', 'Verification email service is temporarily unavailable.');
+  if (!res?.ok) failure(503, 'email_unavailable', 'The confirmation email could not be sent.');
+}
+
+// PostgREST answers PGRST202 for an RPC its schema cache does not have; Postgres itself
+// says 42883 (undefined_function).
+function rpcFunctionMissing(result) {
+  return ['PGRST202', '42883'].includes(result?.error?.code);
+}
+
+// Shelved journeys are the player's own data, so the export carries each copy's snapshot
+// (mythseal_shelf_list returns metadata only). Reads run a few at a time, and at most
+// EXPORT_SHELF_SNAPSHOT_LIMIT copies are fetched, which keeps the request inside the Workers
+// Free plan's 50 subrequests; any copy past that keeps its metadata with
+// `snapshot: null, snapshotOmitted: true` and can still be opened from the shelf.
+// A copy that expired between list and get is left out.
+const EXPORT_SHELF_SNAPSHOT_LIMIT = 32;
+const EXPORT_SHELF_CONCURRENCY = 4;
+
+async function exportShelfItems(supabase, items) {
+  const fetched = new Array(Math.min(items.length, EXPORT_SHELF_SNAPSHOT_LIMIT));
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && next < fetched.length) {
+      const index = next;
+      next += 1;
+      const item = items[index];
+      const res = await supabase.rpc('mythseal_shelf_get', { p_id: item?.id });
+      if (res.error?.code === 'PT404') { fetched[index] = null; continue; }
+      if (res.error || !res.data || typeof res.data !== 'object' || !('snapshot' in res.data)) {
+        failed = true;
+        failIfRpcDown(res);
+        failure(503, 'account_unavailable', 'Your account export could not be assembled right now.');
+      }
+      fetched[index] = { ...item, ...res.data };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(EXPORT_SHELF_CONCURRENCY, fetched.length) }, worker));
+  return [
+    ...fetched.filter(Boolean),
+    ...items.slice(fetched.length).map(item => ({ ...item, snapshot: null, snapshotOmitted: true })),
+  ];
 }
 
 async function touchSessionRegistry(supabase, { platform, deviceCode }) {
@@ -309,8 +439,27 @@ export function createAccountHandler({
   validateSnapshot = validateJourneySnapshot,
   now = () => Date.now(),
   authGuardTimeoutMs = 2000,
+  authUpstreamTimeoutMs = AUTH_UPSTREAM_TIMEOUT_MS,
+  purgeAttemptIntervalMs = PURGE_ATTEMPT_INTERVAL_MS,
 } = {}) {
-  return async function handleAccount(request, env) {
+  // Per-isolate throttle for the best-effort retention purge; see GET account.
+  let lastPurgeAttemptMs = null;
+
+  // supabase-js retries a failed refresh with backoff for up to 30 s, longer than the
+  // client's 15 s abort. Bound each Supabase Auth call so the player gets a clear 503
+  // instead of a dropped request (config check A1).
+  // `onTimeout` either throws (the request answers 503) or returns the value to use instead.
+  const withAuthDeadline = (promise, onTimeout) => {
+    let timer;
+    const deadline = new Promise((resolve, reject) => {
+      timer = setTimeout(() => {
+        try { resolve(onTimeout()); } catch (error) { reject(error); }
+      }, authUpstreamTimeoutMs);
+    });
+    return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+  };
+
+  return async function handleAccount(request, env, ctx) {
     let cookies = [];
     let sessionContext = null;
     let unsubscribe = () => {};
@@ -386,7 +535,12 @@ export function createAccountHandler({
       const deviceCodeFallback = isNative
         ? (displayPlatform === 'ios' ? 'iphone' : displayPlatform === 'android' ? 'android-device' : 'desktop-app')
         : 'web-browser';
-      const controlsActive = isNative || Boolean(clientVersionHeader) || env.ACCOUNT_CONTROLS_ENABLED === 'true';
+      // Phase 4 RPCs (20261212000000) are called only when the owner declares that migration
+      // applied (ACCOUNT_CONTROLS_ENABLED), never because a client announces itself in
+      // Mythseal-Client: the web sends that header too (review C2), and production lacks M5b.
+      const controlsActive = accountControlsMigrated(env);
+      const registryActive = sessionRegistryActive(env);
+      const features = accountFeatures(env, displayPlatform);
 
       const guard = createAuthGuardClient(env, { timeoutMs: authGuardTimeoutMs });
       const guardBindingPresent = Boolean(env.AUTH_GUARD);
@@ -396,6 +550,17 @@ export function createAccountHandler({
       const client = () => {
         if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) failure(503, 'account_unavailable', 'Account service is not configured.');
         return createClient(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY, {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+          global: { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10000) }) },
+        });
+      };
+      // A client that carries only the player's current access token. It holds no session,
+      // so supabase-js can never refresh and spend the refresh token on its behalf: for work
+      // after the reply, when a rotated pair could no longer reach the player.
+      const tokenOnlyClient = accessToken => {
+        if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) failure(503, 'account_unavailable', 'Account service is not configured.');
+        return createClient(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY, {
+          accessToken: async () => accessToken,
           auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
           global: { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10000) }) },
         });
@@ -425,8 +590,18 @@ export function createAccountHandler({
         const reqHash = await sha256Hex(requestId);
         const supabase = client();
         const result = await supabase.rpc('mythseal_deletion_status', { p_request_hash: reqHash });
-        if (result.error) failure(503, 'account_unavailable', 'Deletion status could not be checked right now.');
+        if (result.error) {
+          failIfRpcDown(result);
+          failure(503, 'account_unavailable', 'Deletion status could not be checked right now.');
+        }
         if (result.data?.completed === true && typeof result.data?.receipt === 'string') {
+          // A lost reply or a failed erasure write can leave the intent open after the receipt
+          // committed (§4.7, §5.5a). Finish the erasure from the intent's uid now. Best effort:
+          // the player's answer does not depend on it, and an intent left open still raises
+          // the 7-day stale-intent alert.
+          if (guardBindingPresent) {
+            await completeErasureFromIntent({ guard, env, reqHash, nowMs: now() }).catch(() => {});
+          }
           return await finalizeAndReply({ state: 'completed', receipt: result.data.receipt }, 200);
         }
         if (guardBindingPresent) {
@@ -439,10 +614,7 @@ export function createAccountHandler({
       const journeyVersions = [1, ...(env.JOURNEY_V2_ENABLED === 'true' ? [2] : []), ...(env.JOURNEY_V3_ENABLED === 'true' ? [3] : [])];
       const otpLimiter = env.AUTH_OTP_IP ?? env.AUTH_RATE_LIMIT;
       const verifyLimiter = env.AUTH_VERIFY_IP ?? env.AUTH_RATE_LIMIT;
-      const emailEnabled = env.OTP_ENABLED === 'true'
-        && typeof otpLimiter?.limit === 'function'
-        && typeof verifyLimiter?.limit === 'function'
-        && Boolean(env.SUPABASE_URL && env.SUPABASE_PUBLISHABLE_KEY);
+      const emailEnabled = emailSignInGaps(env).length === 0;
 
       // ---- Unified two-carrier authenticate() (§4.1, §4.3, §4.5) ----
       const authenticate = async ({ optional = false, refreshAhead = false, rawBodyBytes = new Uint8Array(0) } = {}) => {
@@ -481,28 +653,31 @@ export function createAccountHandler({
             platform: unsealed.payload.p,
             dk: unsealed.payload.dk ?? null,
             bk: unsealed.payload.bk ?? null,
+            bindingVerified: false,
           };
 
-          // Refresh binding (§4.3): when access JWT is expired (or refreshing ahead) and bk is bound,
-          // require a valid X-Mythseal-Binding signature within 60s before touching refresh token.
-          const payload = decodeJwtPayload(access);
-          const willRefresh = Boolean(payload?.exp && payload.exp <= nowSeconds)
-            || (refreshAhead && jwtExpiringWithin(access, REFRESH_MARGIN_SECONDS, nowSeconds));
-          if (willRefresh && nativeMeta.bk) {
-            const bindingCheck = await verifyDeviceSignature(
-              nativeMeta.bk,
-              request.headers.get('x-mythseal-binding'),
-              {
+          // Refresh binding (§4.3, account review N1). Any route may refresh: the Worker does
+          // when the token has expired or on GET account's refresh-ahead, and supabase-js does
+          // on its own inside getUser() in the token's last 90 s. So whenever a refresh is
+          // possible on this request and bk is bound, a valid X-Mythseal-Binding signature
+          // (60 s window) is required before the refresh token is touched. A signature that
+          // is sent when none is required is checked too, so a later rotation can be trusted.
+          if (nativeMeta.bk) {
+            const bindingHeader = request.headers.get('x-mythseal-binding');
+            const mustBind = refreshMayRotate(access, nowSeconds);
+            if (bindingHeader || mustBind) {
+              const bindingCheck = await verifyDeviceSignature(nativeMeta.bk, bindingHeader, {
                 kind: 'binding',
                 method: request.method,
                 pathAndQuery,
                 bodyBytes: rawBodyBytes,
                 envelope: rawEnvelope,
                 nowSeconds,
-              },
-            );
-            if (!bindingCheck.valid) {
-              failure(401, 'sign_in_required', 'Device binding signature is required to refresh this session.');
+              });
+              nativeMeta.bindingVerified = bindingCheck.valid;
+              if (mustBind && !bindingCheck.valid) {
+                failure(401, 'sign_in_required', 'Device binding signature is required to refresh this session.');
+              }
             }
           }
         } else {
@@ -540,29 +715,38 @@ export function createAccountHandler({
         });
         unsubscribe = () => listener.subscription.unsubscribe();
 
-        const restored = await supabase.auth.setSession({ access_token: access, refresh_token: refresh });
+        const restored = await withAuthDeadline(
+          supabase.auth.setSession({ access_token: access, refresh_token: refresh }),
+          accountServiceDown,
+        );
         if (restored.error) {
           if (invalidSession(restored.error)) return clearCarrierAndExit({ emitClear: true });
+          if (authUpstreamDown(restored.error)) accountServiceDown();
           failure(503, 'account_unavailable', 'Your account could not be checked. Please retry.');
         }
         if (
           refreshAhead
           && restored.data?.session?.access_token === access
-          && jwtExpiringWithin(access, REFRESH_MARGIN_SECONDS, nowSeconds)
+          && accessTokenRefreshDue(access, nowSeconds)
           && typeof supabase.auth.refreshSession === 'function'
         ) {
-          const refreshed = await supabase.auth.refreshSession({ refresh_token: refresh });
+          const refreshed = await withAuthDeadline(
+            supabase.auth.refreshSession({ refresh_token: refresh }),
+            accountServiceDown,
+          );
           if (refreshed.error) {
             if (invalidSession(refreshed.error)) return clearCarrierAndExit({ emitClear: true });
+            if (authUpstreamDown(refreshed.error)) accountServiceDown();
             failure(503, 'account_unavailable', 'Your account session could not be refreshed. Please retry.');
           }
           if (refreshed.data?.session) {
             context.latest = refreshed.data.session;
           }
         }
-        const verified = await supabase.auth.getUser();
+        const verified = await withAuthDeadline(supabase.auth.getUser(), accountServiceDown);
         if (verified.error) {
           if (invalidSession(verified.error)) return clearCarrierAndExit({ emitClear: true });
+          if (authUpstreamDown(verified.error)) accountServiceDown();
           failure(503, 'account_unavailable', 'Your account could not be checked. Please retry.');
         }
         const rawUser = verified.data?.user;
@@ -576,9 +760,17 @@ export function createAccountHandler({
         context.latest ??= restored.data.session;
         context.verified = true;
 
-        // On token rotation, touch session registry (if active) and honor §4.6 fallback revocation.
         const rotated = context.latest.access_token !== access || context.latest.refresh_token !== refresh;
-        if (rotated && controlsActive && env.SESSION_REGISTRY_ENABLED === 'true') {
+        // Fail closed (N1): tokens of a bk-bound envelope rotated on a request that did not
+        // prove the binding. The rotated pair is never resealed; the session is ended, since
+        // the old refresh token is already spent.
+        if (isNative && rotated && nativeMeta.bk && !nativeMeta.bindingVerified) {
+          await withAuthDeadline(supabase.auth.signOut({ scope: 'local' }), () => ({ error: null })).catch(() => {});
+          return clearCarrierAndExit({ emitClear: true });
+        }
+
+        // On token rotation, touch session registry (if active) and honor §4.6 fallback revocation.
+        if (rotated && registryActive) {
           const touch = await touchSessionRegistry(supabase, {
             platform: isNative ? nativeMeta.platform : 'web',
             deviceCode: deviceCodeFallback,
@@ -596,6 +788,8 @@ export function createAccountHandler({
           createdAt: typeof rawUser?.created_at === 'string' ? rawUser.created_at : null,
           lastSignInAt: typeof rawUser?.last_sign_in_at === 'string' ? rawUser.last_sign_in_at : null,
           sessionId: jwtSessionId(context.latest?.access_token ?? access),
+          // Never serialized into a reply; only for tokenOnlyClient.
+          accessToken: context.latest?.access_token ?? access,
           platform: isNative ? nativeMeta.platform : 'web',
           dk: isNative ? nativeMeta.dk : null,
           bk: isNative ? nativeMeta.bk : null,
@@ -606,11 +800,34 @@ export function createAccountHandler({
       // ---- GET account ----
       if (route.action === 'account') {
         const account = await authenticate({ optional: true, refreshAhead: isNative || Boolean(clientVersionHeader) });
+        // Global retention purge (review C5, config check D6; migration 20261213000400): with
+        // ACCOUNT_PURGE_ENABLED the signed-in player's access token asks the database, after
+        // the reply, to purge expired shelf copies, idle registry rows and old receipts for
+        // every player. Best effort; the database runs it at most once an hour. Without the
+        // flag a database that lacks the migration is never asked. It uses a token-only
+        // client: the session client could rotate the tokens after the cookies were sent.
+        if (
+          account
+          && accountPurgeActive(env)
+          && typeof ctx?.waitUntil === 'function'
+          && (lastPurgeAttemptMs === null || nowMs - lastPurgeAttemptMs >= purgeAttemptIntervalMs)
+        ) {
+          lastPurgeAttemptMs = nowMs;
+          const accessToken = account.accessToken;
+          ctx.waitUntil(
+            Promise.resolve()
+              .then(() => tokenOnlyClient(accessToken).rpc('mythseal_purge_expired', {}))
+              .catch(() => {}),
+          );
+        }
         const payload = {
           authenticated: Boolean(account),
           user: account?.user ?? null,
           emailEnabled,
           journeyVersions,
+          // Which account controls this Worker's configuration lets work (review L2); the
+          // client shows a control only when its flag is true.
+          accountFeatures: features,
           ...(isNative || Boolean(clientVersionHeader) ? { minClient: resolveMinClientPolicy(env) } : {}),
         };
         return await finalizeAndReply(payload, 200);
@@ -624,6 +841,20 @@ export function createAccountHandler({
           failure(400, 'invalid_request', 'Invalid sign-out scope.');
         }
         const supabaseScope = requestedScope === 'all' ? 'global' : requestedScope === 'others' ? 'others' : 'local';
+        // Drop the matching device-list rows (review C6; migration 20261213000500). Best
+        // effort; the list also drops rows whose Supabase session is gone. 'others' ends the
+        // rows only AFTER signOut succeeds, so a failed signOut never hides a session that is
+        // still signed in (supabase-js keeps the current session for that scope, so the token
+        // can still call the RPC). 'this' and 'all' end them BEFORE signOut: afterwards the
+        // token can no longer call it.
+        const endRegistryRows = async supabase => {
+          if (!registryActive) return;
+          try {
+            await supabase.rpc('mythseal_session_end', { p_scope: requestedScope });
+          } catch {
+            // Never blocks the sign-out.
+          }
+        };
 
         if (requestedScope === 'others') {
           const account = await authenticate({ optional: false, rawBodyBytes: rawBytes });
@@ -631,6 +862,7 @@ export function createAccountHandler({
           if (result.error && !invalidSession(result.error)) {
             failure(503, 'sign_out_incomplete', 'Other sessions could not be signed out right now.');
           }
+          if (!result.error) await endRegistryRows(account.supabase);
           return await finalizeAndReply({ signedOut: 'others' }, 200);
         }
 
@@ -642,6 +874,7 @@ export function createAccountHandler({
         try {
           const account = await authenticate({ optional: true, rawBodyBytes: rawBytes });
           if (account) {
+            await endRegistryRows(account.supabase);
             const result = await account.supabase.auth.signOut({ scope: supabaseScope });
             if (result.error && !invalidSession(result.error)) {
               failure(503, 'sign_out_incomplete', 'This device was signed out; remote session revocation could not be confirmed.');
@@ -671,7 +904,7 @@ export function createAccountHandler({
         await rateLimit(isOtp ? otpLimiter : verifyLimiter, `auth:${ipBucket}`);
 
         const finishVerifiedSession = async ({ user, session, verifiedBk = null, dk = null, deviceCode = deviceCodeFallback }) => {
-          if (controlsActive && env.SESSION_REGISTRY_ENABLED === 'true') {
+          if (registryActive) {
             const supabase = client();
             await supabase.auth.setSession({ access_token: session.access_token, refresh_token: session.refresh_token }).catch(() => {});
             await touchSessionRegistry(supabase, { platform: displayPlatform, deviceCode });
@@ -719,32 +952,19 @@ export function createAccountHandler({
           return await finalizeAndReply({ authenticated: true, user, emailEnabled, journeyVersions }, 200);
         };
 
-        // OD9(b) fixed App Review sign-in path: restricted strictly to REVIEW_EMAIL.
-        if (isConfiguredReviewEmail(env, email)) {
-          if (isOtp) return await finalizeAndReply({ sent: true }, 200);
-          if (typeof body.token !== 'string' || !/^\d{6}$/.test(body.token)) {
-            failure(400, 'invalid_code', 'Enter the six-digit email code.');
+        // OD9(b) fixed App Review sign-in path, restricted strictly to REVIEW_EMAIL. A review
+        // address whose secrets are incomplete, malformed or stale (EMAIL_HMAC_KEY rotated
+        // without re-deriving REVIEW_CODE_HMAC) fails closed and alerts the owner, rather than
+        // rejecting every code or falling through to real OTP mail (config check W6). The
+        // path needs AuthGuard, which counts wrong codes across every IP (review S1).
+        const review = await reviewPathConfig(env);
+        const isReviewAddress = review.email !== null && safeEqual(email, review.email);
+        if (isReviewAddress) {
+          if (review.state !== 'ready' && review.state !== 'unverified') {
+            if (guard.isConfigured()) await guard.recordAlert('review_config_invalid').catch(() => {});
+            failure(503, 'email_unavailable', 'Email sign-in is not available for this address right now.');
           }
-          const matched = await matchesReviewCredentials(env, email, body.token);
-          if (!matched) failure(400, 'invalid_code', 'That code is invalid or expired. Request another code.');
-          const supabase = client();
-          const result = await supabase.auth.signInWithPassword({ email, password: env.REVIEW_PASSWORD });
-          if (result.error) {
-            if (result.error.status >= 500 || !result.error.status) failure(503, 'account_unavailable', 'Sign-in could not be checked. Please retry.');
-            failure(400, 'invalid_code', 'That code is invalid or expired. Request another code.');
-          }
-          const user = safeUser(result.data?.user);
-          if (!result.data?.session) failure(502, 'account_unavailable', 'The sign-in session could not be created.');
-          if (guard.isConfigured()) await guard.recordAlert('review_sign_in').catch(() => {});
-          const dk = isNative && isValidP256PublicKeyEncoding(body.dk) ? body.dk : null;
-          const bk = isNative && isValidP256PublicKeyEncoding(body.bk) ? body.bk : null;
-          return await finishVerifiedSession({
-            user,
-            session: result.data.session,
-            verifiedBk: bk,
-            dk,
-            deviceCode: sanitizeDeviceCode(body.deviceCode, deviceCodeFallback),
-          });
+          if (!guard.isConfigured()) throw new AuthGuardUnavailableError();
         }
 
         // Derive known-device bucket key: web uses HttpOnly device cookie; native requires
@@ -776,6 +996,66 @@ export function createAccountHandler({
           }
         }
 
+        if (isReviewAddress) {
+          if (isOtp) {
+            // No email is sent, but the address gets the same cooldown and daily cap as any
+            // other, so repeating the request does not single it out (review S1).
+            const addr = await guard.checkAddressSend(email, deviceKey);
+            if (!addr.allowed) {
+              failure(addr.status || 429, addr.code || 'rate_limited', 'Please wait before requesting another code.');
+            }
+            return await finalizeAndReply({ sent: true }, 200);
+          }
+          if (typeof body.token !== 'string' || !/^\d{6}$/.test(body.token)) {
+            failure(400, 'invalid_code', 'Enter the six-digit email code.');
+          }
+          const windowKey = await reviewWindowKey(review.codeHmac);
+          const slot = await guard.reserveReviewAttempt(windowKey);
+          if (!slot.allowed) {
+            failure(429, 'code_window_closed', 'Too many wrong attempts. Please request a new code.');
+          }
+          const matched = await matchesReviewCredentials({
+            REVIEW_EMAIL: review.email,
+            REVIEW_CODE_HMAC: review.codeHmac,
+            REVIEW_PASSWORD: env.REVIEW_PASSWORD,
+            EMAIL_HMAC_KEY: env.EMAIL_HMAC_KEY,
+          }, email, body.token);
+          if (!matched) {
+            await guard.recordAlert('review_code_failure').catch(() => {});
+            if (slot.remaining === 0) {
+              await guard.recordAlert('review_lockout').catch(() => {});
+              failure(429, 'code_window_closed', 'Too many wrong attempts. Please request a new code.');
+            }
+            failure(400, 'invalid_code', 'That code is invalid or expired. Request another code.');
+          }
+          await guard.refundReviewAttempt(windowKey, slot.at).catch(() => {});
+          const reviewClient = client();
+          const result = await withAuthDeadline(
+            reviewClient.auth.signInWithPassword({ email, password: env.REVIEW_PASSWORD }),
+            authServiceDown,
+          );
+          if (result.error) {
+            if (result.error.status === 429) failure(429, 'rate_limited', 'Please wait before trying another code.');
+            if (authUpstreamDown(result.error) || !result.error.status) authServiceDown();
+            // The code was right, so a refusal here means REVIEW_PASSWORD or the review
+            // user does not match (config check W6): the owner must fix it.
+            await guard.recordAlert('review_config_invalid').catch(() => {});
+            failure(503, 'email_unavailable', 'Email sign-in is not available for this address right now.');
+          }
+          const user = safeUser(result.data?.user);
+          if (!result.data?.session) failure(502, 'account_unavailable', 'The sign-in session could not be created.');
+          await guard.recordAlert('review_sign_in').catch(() => {});
+          const reviewDk = isNative && isValidP256PublicKeyEncoding(body.dk) ? body.dk : null;
+          const reviewBk = isNative && isValidP256PublicKeyEncoding(body.bk) ? body.bk : null;
+          return await finishVerifiedSession({
+            user,
+            session: result.data.session,
+            verifiedBk: reviewBk,
+            dk: reviewDk,
+            deviceCode: sanitizeDeviceCode(body.deviceCode, deviceCodeFallback),
+          });
+        }
+
         const supabase = client();
         if (isOtp) {
           if (guardBindingPresent) {
@@ -788,9 +1068,13 @@ export function createAccountHandler({
               failure(503, 'email_unavailable', 'Email sign-in is temporarily unavailable. Your local journey is still available.');
             }
           }
-          const result = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+          const result = await withAuthDeadline(
+            supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: true } }),
+            authServiceDown,
+          );
           if (result.error) {
             if (result.error.status === 429) failure(429, 'rate_limited', 'Please wait before requesting another code.');
+            if (authUpstreamDown(result.error)) authServiceDown();
             failure(503, 'email_unavailable', 'The sign-in email could not be requested. Please retry later.');
           }
           return await finalizeAndReply({ sent: true }, 200);
@@ -805,10 +1089,13 @@ export function createAccountHandler({
             failure(check.status || 429, check.code || 'code_window_closed', 'Too many wrong attempts. Please request a new code.');
           }
         }
-        const result = await supabase.auth.verifyOtp({ email, token: body.token, type: 'email' });
+        const result = await withAuthDeadline(
+          supabase.auth.verifyOtp({ email, token: body.token, type: 'email' }),
+          authServiceDown,
+        );
         if (result.error) {
           if (result.error.status === 429) failure(429, 'rate_limited', 'Please wait before trying another code.');
-          if (result.error.status >= 500 || !result.error.status) failure(503, 'account_unavailable', 'Sign-in could not be checked. Please retry.');
+          if (authUpstreamDown(result.error) || !result.error.status) authServiceDown();
           if (guardBindingPresent) {
             const fail = await guard.recordAddressVerifyFailure(email, deviceKey);
             if (fail.windowClosed && !fail.knownDevice) {
@@ -864,18 +1151,36 @@ export function createAccountHandler({
         if (!guard.isConfigured()) throw new AuthGuardUnavailableError();
         if (!env.STEPUP_KEY || !env.MAILER) failure(503, 'email_unavailable', 'Verification email service is temporarily unavailable.');
 
+        const ipBucket = clientIpBucket(request, config);
         const code = randomSixDigitCode();
         const codeHmac = await computeStepUpCodeHmac(env.STEPUP_KEY, account.user.id, body.purpose, code);
         const issued = await guard.issueStepUpCode(account.user.id, body.purpose, codeHmac);
         if (!issued.allowed) {
           failure(issued.status || 429, issued.code || 'step_up_budget', 'Please wait before requesting another confirmation code.');
         }
-        const ipBucket = clientIpBucket(request, config);
-        const glob = await guard.consumeGlobalSend('stepup', ipBucket);
+        // A code counts against the player's 5/day and the global budget only once its email
+        // is handed to the mailer; every failure below gives both back (§5.5).
+        let glob;
+        try {
+          glob = await guard.consumeGlobalSend('stepup', ipBucket);
+        } catch (error) {
+          await guard.refundStepUpCode(account.user.id, codeHmac).catch(() => {});
+          throw error;
+        }
         if (!glob.allowed) {
+          await guard.refundStepUpCode(account.user.id, codeHmac).catch(() => {});
           failure(503, 'email_unavailable', 'Confirmation emails are temporarily unavailable. Please retry later.');
         }
-        await deliverStepUpMail(env, { to: account.user.email, purpose: body.purpose, code });
+        try {
+          await deliverStepUpMail(env, { to: account.user.email, purpose: body.purpose, code });
+        } catch (error) {
+          await Promise.allSettled([
+            guard.refundStepUpCode(account.user.id, codeHmac),
+            Number.isSafeInteger(glob.at) ? guard.refundGlobalSend('stepup', glob.at) : Promise.resolve(),
+            guard.recordAlert('step_up_mail_failed'),
+          ]);
+          throw error;
+        }
         return await finalizeAndReply({ sent: true, retryAfter: issued.retryAfter ?? 60 }, 200);
       }
 
@@ -921,7 +1226,10 @@ export function createAccountHandler({
         const account = await authenticate({ rawBodyBytes: rawBytes });
         await rateLimit(env.ACCOUNT_SENSITIVE, `sensitive:${account.user.id}`);
         if (!guard.isConfigured()) throw new AuthGuardUnavailableError();
-        if (!env.RPC_PROOF_KEY) {
+        // The erasure list is written before the intent closes (§5.5a); without it a restore
+        // would bring the account back, so deletion refuses to start (fails closed). The
+        // CAP_OFF_ACCOUNT_DELETION kill switch (§7.1) also stops it here.
+        if (!deletionConfigured(env)) {
           failure(503, 'deletion_unavailable', 'Account deletion is temporarily unavailable. Please retry later.');
         }
 
@@ -982,45 +1290,94 @@ export function createAccountHandler({
           nowSeconds,
         });
 
-        const result = await account.supabase.rpc('mythseal_account_delete', {
-          p_proof: rpcProof,
-          p_request_hash: reqHash,
-        });
-        if (result.error || result.data?.deleted !== true || typeof result.data?.receipt !== 'string') {
-          await guard.releaseDeletionIntent(reqHash).catch(() => {});
+        let result;
+        try {
+          result = await account.supabase.rpc('mythseal_account_delete', {
+            p_proof: rpcProof,
+            p_request_hash: reqHash,
+          });
+        } catch (error) {
+          result = { data: null, error: { message: String(error?.message ?? error) } };
+        }
+        let receipt = result.data?.deleted === true && typeof result.data?.receipt === 'string' ? result.data.receipt : null;
+        if (!receipt) {
+          // The step-up was checked above and the Worker minted the RPC proof itself, so the
+          // RPC refusing it (SQLSTATE 42501) is never something the player can fix by
+          // confirming again: it is a Worker/Vault key mismatch, a missing Vault key, clock
+          // skew or a privilege fault. Answer 503 (keep d, retry later) and alert the owner.
           if (result.error?.code === '42501') {
-            failure(403, 'step_up_required', 'Please confirm your identity before deleting your account.');
+            await guard.releaseDeletionIntent(reqHash).catch(() => {});
+            const kind = /step-up proof/i.test(String(result.error.message ?? '')) ? 'deletion_proof_rejected' : 'deletion_rpc_refused';
+            await guard.recordAlert(kind).catch(() => {});
+            failure(503, 'deletion_unavailable', 'Account deletion is temporarily unavailable. Please retry later.');
           }
-          failure(503, 'deletion_unavailable', 'Account deletion could not be completed. Please retry with the same request.');
+          // Any other failure may be a lost reply after the transaction committed: the
+          // receipt is the truth, so ask for it before giving up.
+          let status;
+          try {
+            status = await account.supabase.rpc('mythseal_deletion_status', { p_request_hash: reqHash });
+          } catch {
+            status = null;
+          }
+          if (!status?.error && status?.data?.completed === true && typeof status.data.receipt === 'string') {
+            receipt = status.data.receipt;
+          } else {
+            await guard.releaseDeletionIntent(reqHash).catch(() => {});
+            failure(503, 'deletion_unavailable', 'Account deletion could not be completed. Please retry with the same request.');
+          }
         }
 
         // Write sha256(uid) to ERASURE_LIST KV (10-day TTL) BEFORE closing intent (§5.5a).
-        let erasureRecorded = true;
-        if (typeof env.ERASURE_LIST?.put === 'function') {
-          try {
-            const uidHash = await sha256Hex(account.user.id);
-            const dateLabel = new Date(nowMs).toISOString().slice(0, 10);
-            await env.ERASURE_LIST.put(uidHash, dateLabel, { expirationTtl: ERASURE_LIST_TTL_SECONDS });
-          } catch {
-            erasureRecorded = false;
-          }
+        // If the write fails, the account is still gone, so the player gets the receipt; the
+        // intent keeps the uid for the status route or MythsealOps.recoverIntent to finish,
+        // and the owner is alerted now and again once the intent is 7 days old.
+        let erasureRecorded = false;
+        try {
+          const uidHash = await sha256Hex(account.user.id);
+          const dateLabel = new Date(nowMs).toISOString().slice(0, 10);
+          await env.ERASURE_LIST.put(uidHash, dateLabel, { expirationTtl: ERASURE_LIST_TTL_SECONDS });
+          erasureRecorded = true;
+        } catch {
+          erasureRecorded = false;
         }
         if (erasureRecorded) {
           await guard.closeDeletionIntent(reqHash).catch(() => {});
+        } else {
+          await guard.releaseDeletionIntent(reqHash).catch(() => {});
+          await guard.recordAlert('erasure_write_failed').catch(() => {});
         }
 
         sessionContext = null;
         if (isNative) nativeSessionHeader = 'cleared';
         else cookies = [...sessionCookies(config), stepUpCookie(config, null)];
-        return await finalizeAndReply({ deleted: true, receipt: result.data.receipt }, 200);
+        return await finalizeAndReply({ deleted: true, receipt }, 200);
       }
 
       // ---- Phase 4: Sessions list & revoke (§5.4a) ----
+      // Without the registry the list would always be empty, which a player would read as
+      // "no other device is signed in" (review C3), so both routes fail closed instead, with
+      // accountFeatures.sessions false so the client hides the control. The codes on these
+      // config refusals are ones the client already maps (tests/phase6-native-transport).
       if (route.action === 'sessions-list') {
+        if (!registryActive) failure(503, 'account_unavailable', 'The device list is not enabled on this server.');
         const account = await authenticate();
+        // Register this session first, so the device asking always appears even if it signed
+        // in before the registry was on, and honour a §4.6 fallback revocation.
+        const touch = await touchSessionRegistry(account.supabase, {
+          platform: account.platform,
+          deviceCode: deviceCodeFallback,
+        });
+        if (touch.revoked) {
+          await withAuthDeadline(account.supabase.auth.signOut({ scope: 'local' }), () => ({ error: null })).catch(() => {});
+          sessionContext = null;
+          if (isNative) nativeSessionHeader = 'cleared';
+          else cookies = sessionCookies(config);
+          failure(401, 'sign_in_required', 'Please sign in again.');
+        }
         const res = await account.supabase.rpc('mythseal_session_list');
         if (res.error) {
           if (res.error.code === '42501') failure(401, 'sign_in_required', 'Please sign in again.');
+          failIfRpcDown(res);
           failure(503, 'account_unavailable', 'Sessions could not be loaded right now.');
         }
         const sessions = Array.isArray(res.data?.sessions) ? res.data.sessions : [];
@@ -1032,12 +1389,14 @@ export function createAccountHandler({
         if (!isValidUuid(body.sessionId)) {
           failure(400, 'invalid_request', 'A valid session identifier is required.');
         }
+        if (!registryActive) failure(503, 'account_unavailable', 'The device list is not enabled on this server.');
         const account = await authenticate({ rawBodyBytes: rawBytes });
         await rateLimit(env.ACCOUNT_SENSITIVE, `sensitive:${account.user.id}`);
         const res = await account.supabase.rpc('mythseal_session_revoke', { p_session_id: body.sessionId });
         if (res.error) {
           if (res.error.code === 'PT404') failure(404, 'not_found', 'Session not found.');
           if (res.error.code === '42501') failure(401, 'sign_in_required', 'Please sign in again.');
+          failIfRpcDown(res);
           failure(503, 'account_unavailable', 'The session could not be revoked right now.');
         }
         return await finalizeAndReply({
@@ -1048,17 +1407,26 @@ export function createAccountHandler({
 
       // ---- Phase 4: Account data export (§5.3, §5.4a) ----
       if (route.action === 'account-export') {
+        // Shelf and session RPCs come from the controls migration (20261212000000).
+        if (!controlsActive) failure(503, 'account_unavailable', 'Account export is not enabled on this server.');
         const account = await authenticate();
         await rateLimit(env.ACCOUNT_SENSITIVE, `sensitive:${account.user.id}`);
-        const [v1Res, v3Res, shelfRes, sessionsRes] = await Promise.all([
+        // v3 is read whenever its RPC exists, not only while V3 writes are on: a rollback
+        // with JOURNEY_V3_ENABLED off must still export a v3 backup the player already has.
+        const [v1Res, v3Raw, shelfRes, sessionsRes] = await Promise.all([
           account.supabase.rpc('mythseal_backup_read', {}),
-          journeyVersions.includes(3) ? account.supabase.rpc('mythseal_backup_v3_read', {}) : Promise.resolve({ data: null, error: null }),
+          account.supabase.rpc('mythseal_backup_v3_read', {}),
           account.supabase.rpc('mythseal_shelf_list', {}),
           account.supabase.rpc('mythseal_session_list', {}),
         ]);
+        const v3Res = v3Raw.error && !journeyVersions.includes(3) && rpcFunctionMissing(v3Raw)
+          ? { data: null, error: null }
+          : v3Raw;
         if (v1Res.error || v3Res.error || shelfRes.error || sessionsRes.error) {
+          for (const res of [v1Res, v3Res, shelfRes, sessionsRes]) failIfRpcDown(res);
           failure(503, 'account_unavailable', 'Your account export could not be assembled right now.');
         }
+        const shelf = await exportShelfItems(account.supabase, Array.isArray(shelfRes.data?.items) ? shelfRes.data.items : []);
         const exportedAt = new Date(nowMs).toISOString();
         const ymd = exportedAt.slice(0, 10).replace(/-/g, '');
         extraHeaders = {
@@ -1078,17 +1446,24 @@ export function createAccountHandler({
             1: v1Res.data ?? null,
             3: v3Res.data ?? null,
           },
-          shelf: Array.isArray(shelfRes.data?.items) ? shelfRes.data.items : [],
+          shelf,
           sessions: Array.isArray(sessionsRes.data?.sessions) ? sessionsRes.data.sessions : [],
         }, 200);
       }
 
       // ---- Phase 4: Journey Shelf (v3/shelf on web, shelf on native) ----
+      // Every shelf RPC comes from the controls migration (20261212000000).
+      if ((route.action === 'shelf-collection' || route.action === 'shelf-item') && !controlsActive) {
+        failure(503, 'cloud_unavailable', 'The journey shelf is not enabled on this server.');
+      }
       if (route.action === 'shelf-collection') {
         if (request.method === 'GET') {
           const account = await authenticate();
           const res = await account.supabase.rpc('mythseal_shelf_list');
-          if (res.error) failure(503, 'cloud_unavailable', 'Your journey shelf is temporarily unavailable.');
+          if (res.error) {
+            failIfRpcDown(res);
+            failure(503, 'cloud_unavailable', 'Your journey shelf is temporarily unavailable.');
+          }
           return await finalizeAndReply({
             items: Array.isArray(res.data?.items) ? res.data.items : [],
             used: Number(res.data?.used ?? 0),
@@ -1122,6 +1497,7 @@ export function createAccountHandler({
           if (res.error.code === 'MS409') failure(409, 'shelf_full', 'Your journey shelf is full. Restore or discard a shelved copy first.');
           if (res.error.code === '22023') failure(400, 'invalid_snapshot', 'The journey snapshot is invalid or too large.');
           if (res.error.code === '42501') failure(401, 'sign_in_required', 'Please sign in again.');
+          failIfRpcDown(res);
           failure(503, 'cloud_unavailable', 'Your journey shelf is temporarily unavailable.');
         }
         return await finalizeAndReply({ id: res.data.id, expiresAt: res.data.expiresAt }, 200);
@@ -1133,6 +1509,7 @@ export function createAccountHandler({
           const res = await account.supabase.rpc('mythseal_shelf_get', { p_id: route.shelfId });
           if (res.error) {
             if (res.error.code === 'PT404') failure(404, 'not_found', 'Shelved journey not found.');
+            failIfRpcDown(res);
             failure(503, 'cloud_unavailable', 'Your journey shelf is temporarily unavailable.');
           }
           return await finalizeAndReply(res.data, 200);
@@ -1155,6 +1532,7 @@ export function createAccountHandler({
         const res = await account.supabase.rpc('mythseal_shelf_delete', { p_id: route.shelfId });
         if (res.error) {
           if (res.error.code === 'PT404') failure(404, 'not_found', 'Shelved journey not found.');
+          failIfRpcDown(res);
           failure(503, 'cloud_unavailable', 'Your journey shelf is temporarily unavailable.');
         }
         return await finalizeAndReply({ deleted: true }, 200);
@@ -1197,6 +1575,7 @@ export function createAccountHandler({
         }
         // Refresh margin (§4.5): for clients announcing Mythseal-Client (both web and native),
         // request a refresh before writing so a slow upload cannot lose a rotated token pair.
+        // The margin scales with the token's lifetime (config check U4).
         if (clientVersionHeader) {
           let accessForMargin = null;
           if (isNative) {
@@ -1208,7 +1587,7 @@ export function createAccountHandler({
           } else {
             accessForMargin = cookieValue(request, `${config.prefix}access`);
           }
-          if (accessForMargin && jwtExpiringWithin(accessForMargin, REFRESH_MARGIN_SECONDS, nowSeconds)) {
+          if (accessForMargin && accessTokenRefreshDue(accessForMargin, nowSeconds)) {
             failure(401, 'session_refresh_required', 'Refresh the session before retrying this backup write.');
           }
         }
@@ -1253,10 +1632,12 @@ export function createAccountHandler({
 
       const result = await account.supabase.rpc(rpcName, parameters);
       if (result.error) {
+        // Mapped SQLSTATEs first: PostgREST answers 40001 (serialization failure) with a 500.
         if (result.error.code === 'MS409') failure(409, 'shelf_full', 'Your journey shelf is full. Restore or discard a shelved copy first.');
         if (result.error.code === 'PT409' || result.error.code === '40001') failure(409, 'revision_conflict', 'Your cloud journey changed. Load its current version before saving again.');
         if (result.error.code === '22023') failure(400, 'invalid_snapshot', 'The journey snapshot is invalid or too large.');
         if (result.error.code === '42501') failure(401, 'sign_in_required', 'Please sign in again.');
+        failIfRpcDown(result);
         failure(503, 'cloud_unavailable', 'Your cloud journey is temporarily unavailable.');
       }
       const backup = result.data;
@@ -1302,8 +1683,8 @@ export function createAccountHandler({
 
 const handleAccount = createAccountHandler();
 export default {
-  async fetch(request, env) {
-    if (new URL(request.url).pathname.startsWith('/api/')) return handleAccount(request, env);
+  async fetch(request, env, ctx) {
+    if (new URL(request.url).pathname.startsWith('/api/')) return handleAccount(request, env, ctx);
     return env.ASSETS.fetch(request);
   },
 };

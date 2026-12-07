@@ -4,6 +4,15 @@
 // Holds a sending-only `RESEND_SEND_KEY` scoped to the code-mail domain and sends
 // strictly one fixed bilingual step-up template per allowlisted purpose. Never accepts
 // caller-supplied HTML/from addresses and never returns raw emails, codes, or provider bodies.
+//
+// Contract with the apex: the binding is called ONLY as
+//   env.MAILER.fetch(new Request('https://mythseal-mailer.internal/step-up',
+//     { method: 'POST', headers: { 'Content-Type': 'application/json' },
+//       body: JSON.stringify({ to, purpose, code }) }))
+// and answers 200 {ok:true}, or 4xx/5xx {ok:false, error:{code}}. The default export is a
+// plain handler object, not a WorkerEntrypoint, so it has no JS-RPC methods: on a service
+// binding every property name looks callable, and calling anything but fetch throws
+// "The RPC receiver does not implement the method". Keep the apex on fetch.
 
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
 const EMAIL_RE = /^[^\s@<>()[\]\\,;:"\r\n]+@[^\s@<>()[\]\\,;:"\r\n]+\.[^\s@<>()[\]\\,;:"\r\n]+$/;
@@ -80,7 +89,10 @@ export function renderStepUpEmail({ purpose, code, environment = 'production' })
   return { subject, text };
 }
 
-export function createMailerHandler({ fetchImpl = globalThis.fetch } = {}) {
+export function createMailerHandler({ fetchImpl = null } = {}) {
+  // Resolve fetch per call, not at module load, so the default export uses the runtime's fetch.
+  const upstreamFetch = (...args) => (fetchImpl ?? globalThis.fetch)(...args);
+
   async function sendStepUp(payload, env = {}) {
     const checked = validateStepUpPayload(payload);
     if (!checked.ok) {
@@ -100,7 +112,7 @@ export function createMailerHandler({ fetchImpl = globalThis.fetch } = {}) {
     });
 
     try {
-      const response = await fetchImpl(RESEND_EMAILS_URL, {
+      const response = await upstreamFetch(RESEND_EMAILS_URL, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,

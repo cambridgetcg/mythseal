@@ -21,6 +21,7 @@ import { ALLOWED_APEX_SECRETS, RELEASE_FENCE_COMMIT, runDeploy } from '../tools/
 import { buildErasureSql, parseErasureKeys, runErasureReapply } from '../tools/erasure-reapply.mjs';
 import { createSnapshot } from '../cloud-save.mjs';
 import { createProfile } from '../progression.mjs';
+import { createMailerBinding } from './support/mailer-binding.mjs';
 
 const ORIGIN = 'https://mythseal.com';
 const USER = {
@@ -60,7 +61,8 @@ function createHarness({ nowMs = Date.UTC(2026, 11, 3, 18, 0, 0), envOverrides =
   const advanceMs = delta => { clock += delta; };
 
   const calls = [];
-  const mailSent = [];
+  const mailer = createMailerBinding();
+  const mailSent = mailer.sent;
   const erasureKv = new Map();
   const guardEnv = { AUTH_GUARD_PLAN: 'free', ...envOverrides };
   const authGuard = createInMemoryAuthGuardNamespace(guardEnv, { now });
@@ -114,12 +116,7 @@ function createHarness({ nowMs = Date.UTC(2026, 11, 3, 18, 0, 0), envOverrides =
     ACCOUNT_SENSITIVE: { limit: async v => { calls.push(['limit:sensitive', v]); return { success: true }; } },
     PUBLIC_IP: { limit: async v => { calls.push(['limit:public', v]); return { success: true }; } },
     AUTH_GUARD: authGuard,
-    MAILER: {
-      async sendStepUpCode(payload) {
-        mailSent.push(payload);
-        return { ok: true };
-      },
-    },
+    MAILER: mailer.binding,
     ERASURE_LIST: {
       async put(key, value, opts) {
         erasureKv.set(key, { value, opts });
@@ -143,7 +140,7 @@ function createHarness({ nowMs = Date.UTC(2026, 11, 3, 18, 0, 0), envOverrides =
     env,
   );
 
-  return { send, env, calls, mailSent, erasureKv, authGuard, advanceMs, now, defaultAccess };
+  return { send, env, calls, mailSent, mailer, erasureKv, authGuard, advanceMs, now, defaultAccess };
 }
 
 test('contract vectors: tests/contracts/auth-proof-vectors.json match Worker verifiers and IP bucketing', async () => {

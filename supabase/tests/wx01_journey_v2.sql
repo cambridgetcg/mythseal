@@ -1,6 +1,11 @@
 -- TEST ONLY: run against an isolated disposable local database after both migrations.
 -- Never point this fixture at hosted Supabase. Synthetic users roll back.
 begin;
+-- 20261213000100 revokes the v2 write/delete RPCs from clients (config check D3).
+-- Re-grant inside this rolled-back transaction so the CAS, size and isolation
+-- rules of the retained functions stay covered; retire_v2_writes.sql checks the revoke.
+grant execute on function public.mythseal_backup_v2_write(bigint, jsonb) to authenticated;
+grant execute on function public.mythseal_backup_v2_delete(bigint) to authenticated;
 insert into auth.users (id, aud, role, email, created_at, updated_at)
 values
   ('de73b050-00b6-4f47-966c-abcd00000001', 'authenticated', 'authenticated', 'mythseal-sql-test-a@example.invalid', now(), now()),

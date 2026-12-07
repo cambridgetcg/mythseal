@@ -7,6 +7,7 @@ import {
   DISPLAY_PLATFORMS,
   base64UrlDecodeBytes,
   base64UrlEncode,
+  decodeJwtPayload,
   isValidUuid,
   sha256Hex,
 } from './auth-proofs.mjs';
@@ -15,6 +16,53 @@ export const NATIVE_ENVELOPE_TTL_SECONDS = 30 * 24 * 60 * 60;
 export const MAX_ENVELOPE_BYTES = 8 * 1024;
 export const PRESENCE_WINDOW_SECONDS = 120;
 export const BINDING_WINDOW_SECONDS = 60;
+
+// ---- Refresh margin and refresh binding window (§4.3, §4.5), shared by both carriers ----
+//
+// The Worker refreshes ahead, and refuses writes with 401 session_refresh_required, once the
+// access token is inside the refresh margin. The margin is 5 minutes, but never more than half
+// the token's own lifetime (exp - iat): with a 5-minute JWT expiry a fixed 5-minute margin
+// would make every fresh token "expiring" at once, so every write would refresh and fail
+// again (Supabase configuration check U4). server/market-beta-gateway.mjs should use the same
+// helper for its mutation margin.
+export const DEFAULT_REFRESH_MARGIN_SECONDS = 5 * 60;
+
+// @supabase/auth-js refreshes on its own inside getUser() when the session expires within
+// EXPIRY_MARGIN_MS (90 s in 2.116.0, lib/constants.js), and inside setSession() when the access
+// token has no `exp` or has expired. A native request must prove the refresh binding (bk)
+// whenever the SDK might refresh, so the binding window covers that margin plus slack for the
+// time the request spends upstream (account review N1).
+export const SDK_REFRESH_MARGIN_SECONDS = 90;
+export const REFRESH_BINDING_SLACK_SECONDS = 30;
+
+export function refreshMarginSeconds(accessToken) {
+  const payload = decodeJwtPayload(accessToken);
+  const exp = payload?.exp;
+  const iat = payload?.iat;
+  if (Number.isFinite(exp) && Number.isFinite(iat) && exp > iat) {
+    return Math.max(1, Math.min(DEFAULT_REFRESH_MARGIN_SECONDS, Math.floor((exp - iat) / 2)));
+  }
+  return DEFAULT_REFRESH_MARGIN_SECONDS;
+}
+
+/** True when the access token expires within its refresh margin (or carries no usable exp). */
+export function accessTokenRefreshDue(accessToken, nowSeconds) {
+  const exp = decodeJwtPayload(accessToken)?.exp;
+  if (!Number.isFinite(exp)) return false;
+  return exp <= nowSeconds + refreshMarginSeconds(accessToken);
+}
+
+/**
+ * True when a request carrying this access token might refresh it: no readable `exp` (the SDK
+ * then refreshes in setSession), or `exp` within the larger of the refresh margin and the SDK's
+ * own margin plus slack.
+ */
+export function refreshMayRotate(accessToken, nowSeconds) {
+  const exp = decodeJwtPayload(accessToken)?.exp;
+  if (!Number.isFinite(exp)) return true;
+  const window = Math.max(refreshMarginSeconds(accessToken), SDK_REFRESH_MARGIN_SECONDS + REFRESH_BINDING_SLACK_SECONDS);
+  return exp - nowSeconds <= window;
+}
 
 export const NATIVE_CORS_ALLOW_METHODS = 'GET, POST, PUT, DELETE';
 export const NATIVE_CORS_ALLOW_HEADERS = [

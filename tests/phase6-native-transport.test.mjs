@@ -19,6 +19,7 @@ import { createAccountHandler } from '../server/account-api.mjs';
 import { createInMemoryAuthGuardNamespace } from '../server/auth-guard.mjs';
 import { base64UrlEncode, sha256Hex } from '../server/auth-proofs.mjs';
 import { signDeviceSignature } from '../server/native-carrier.mjs';
+import { createMailerBinding } from './support/mailer-binding.mjs';
 
 const API_ORIGIN = 'https://staging.mythseal.com';
 const IOS_ORIGIN = 'capacitor://localhost';
@@ -165,7 +166,8 @@ function createServerHarness({
   const advanceMs = delta => { clock += delta; };
 
   const calls = [];
-  const mailSent = [];
+  const mailer = createMailerBinding();
+  const mailSent = mailer.sent;
   const erasureKv = new Map();
   const authGuard = createInMemoryAuthGuardNamespace({ AUTH_GUARD_PLAN: 'pro' }, { now });
 
@@ -305,7 +307,7 @@ function createServerHarness({
     ACCOUNT_SENSITIVE: { limit: async () => ({ success: true }) },
     PUBLIC_IP: { limit: async () => ({ success: true }) },
     AUTH_GUARD: authGuard,
-    MAILER: { async sendStepUpCode(p) { mailSent.push(p); return { ok: true }; } },
+    MAILER: mailer.binding,
     ERASURE_LIST: { async put(k, v, o) { erasureKv.set(k, { v, o }); } },
     ...KEYS,
     ...envOverrides,
