@@ -326,7 +326,7 @@ path now refuses to run without `AUTH_GUARD` (bound on staging). To rehearse it:
    into `dist/_headers` and provisions `staging.mythseal.com` custom domain):
 
 ```bash
-npm run deploy:staging            # add --require-supabase to stop if Supabase does not answer
+npm run deploy:staging -- --require-supabase   # stops if Supabase does not answer; without "-- --require-supabase" it only warns
 ```
 
 4. **Immediately clear owner CLI sessions (`OD13` / `OD13b`):**
