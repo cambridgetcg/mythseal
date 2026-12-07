@@ -1,5 +1,13 @@
 # Next release plan · v0.6.0 (proposed)
 
+**Overtaken, 2026-12-07.** Production has run `main` at `e04e740` (client
+0.6.1) since 2026-12-04, without this plan's migration step, so web cloud
+backup is off (review finding L1), and the production Supabase project has been
+paused since at least 2026-12-04. The owner's current steps are
+[PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2026-12.md); it applies only
+v2 and v3, through the B3 owner route updated below. The rest of this plan is
+kept as the dated record it is.
+
 **Status: plan only.** Written 2026-10-11 from `main` **`8afbabc`** on branch
 `docs/release-next-plan`. Nothing in this document has been deployed, migrated
 or provisioned. The last recorded public release is still **v0.5.1**
@@ -469,6 +477,12 @@ RPCs and tables, guarded by "tables are empty". Keep it **outside**
 apply any file in that folder as a new forward migration. The file locks both
 tables, raises an error unless both are empty, then drops the objects, all in
 one transaction. How to run it and repair the migration history is in §8.
+*Built 2026-12-07 (account fix branch):* (b) is
+[`supabase/probes/account_catalogue.sql`](../supabase/probes/README.md), which
+covers every account migration, and (c) is one guarded
+`supabase/rollback/<version>_<name>.down.sql` per migration from v2 on
+([README](../supabase/rollback/README.md)). Both are tested on local PostgreSQL
+only.
 (d) **Only if A0 chose S1:** give `tools/deploy.mjs`,
 `tools/live-account-check.mjs` and `tools/verify-hosting.mjs` an explicit
 target, `production` or `staging`, read from one allowlist that names the
@@ -686,11 +700,15 @@ no staging exists, record an explicit acceptance of the risk and continue.
 
 **B3 · OWNER · Apply the v2+v3 migrations to `mythseal-dev` (real players).**
 
-1. Confirm the target: `supabase/.temp/project-ref` must be
-   `puiuevggytoxyyearkcq` ([supabase/README.md:5](../supabase/README.md)).
-   Run `npx --no-install supabase migration list --linked`. Expect remote
-   `20260921210000` and `20260921210100`, and **local-only** `20260922210000`
-   and `20260923000000`. Stop on any other difference.
+1. Confirm the target **without a CLI link** (design OD13: no checkout is
+   linked to production; corrected 2026-12-07, review O1, config M4). From a
+   clean owner-only checkout, read the history read-only through the
+   session-mode pooler, typing the password at the prompt:
+   `psql "postgresql://postgres.puiuevggytoxyyearkcq@aws-0-eu-west-2.pooler.supabase.com:5432/postgres?sslmode=require" -X -c "select version from supabase_migrations.schema_migrations order by version"`
+   ([PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2026-12.md) step B3).
+   Expect exactly `20260921210000` and `20260921210100`. `main` now holds more
+   local-only files than v2 and v3 (`20261210000000` onward); they stay pending
+   on purpose. Stop on any other difference.
 2. **Back up — corrected 2026-10-15. This is a hard gate: do not start step 3
    until separate schema and `private_backup` data dumps have been restored
    into a disposable verification database and its `private_backup.journeys`
@@ -705,7 +723,14 @@ no staging exists, record an explicit acceptance of the risk and continue.
    server's major version ([cmd] inspection of the CLI binary's
    `legacy.db.dump` path, which ends in `error running container: exit N`).
    This Mac has no Docker, Colima or Podman ([cmd] `which docker colima
-   podman`, exit 1; §6). Use one of these methods:
+   podman`, exit 1; §6). **Corrected 2026-12-07 (config M8):** no checkout is
+   linked any more, so wherever (a) or (b) below say `--linked`, use
+   `--db-url` with the session-mode pooler URL
+   (`postgres.<ref>@aws-0-eu-west-2.pooler.supabase.com:5432`, `sslmode=require`);
+   for (c), copy the dashboard's **session pooler** string, not the direct
+   `db.<ref>.supabase.co` one, which needs IPv6. Method (c) with `pg_dump` 17 is
+   the one [PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2026-12.md) step B4
+   spells out. Use one of these methods:
    - (a) The owner installs a container runtime, then runs `npx --no-install
      supabase db dump --linked --schema private_backup,public -f <schema-file>`
      for the schema, **and separately** `npx --no-install supabase db dump
@@ -771,10 +796,21 @@ no staging exists, record an explicit acceptance of the risk and continue.
    v1 rows. The data dump guards the v1 backups against operator error, not
    against the migration. **UNVERIFIED:** whether the Free plan includes provider-side
    backups or point-in-time recovery.
-3. Run `npx --no-install supabase db push --linked --dry-run`. It must list
-   exactly the two files above. Then run `npx --no-install supabase db push --linked`.
+3. Run `npm run supabase -- apply-plan --applied 20260921210100 --up-to 20260923000000 --route a`
+   (use `--route b`, psql per file then `migration repair`, if the CLI push
+   cannot be used). It writes a POSIX sh script to a new private temporary
+   file, prints its path and runs nothing. Read it, then run `sh <path>` from
+   any shell; do not paste it into a terminal. It asks for the database URL
+   with input hidden, stops on an empty URL, and applies nothing until its
+   check passes (route a: the dry run lists exactly `20260922210000` and
+   `20260923000000` and no earlier file; route b: the migration history ends at
+   `20260921210100`) and you type yes. Delete the file afterwards. *(Corrected
+   2026-12-07, review O3: `db push` applies every pending file and has no
+   stop-at-version flag, and `main` now has more pending files than v2 and v3.)*
 
-*Verify:* `migration list` shows four applied. The read-only probe from A4(b)
+*Verify:* `migration list` shows four applied, and `20261210000000`,
+`20261211000000`, `20261212000000` and `20261213000000`–`20261213000500` as
+local only (pending on purpose). The read-only probe from A4(b)
 passes: no `USAGE` on `private_backup` for `authenticated`; `anon` cannot
 execute the v2/v3 RPCs; RLS is on for `journeys_v2` and `journeys_v3`; both
 tables have 0 rows. **The live site is unaffected:** from a worktree of tag
@@ -1129,6 +1165,10 @@ CI link, or the accepted local CI record and the owner's written acceptance
 
 ## 7. Proposed staging (not created)
 
+*2026-12-07:* superseded by design OD3b and [STAGING-RUNBOOK.md](STAGING-RUNBOOK.md).
+`mythseal-staging` was created on 2026-12-04, in the Mythseal organization, with
+`OTP_ENABLED` `"true"`, not as S1 below describes.
+
 | Option | What it is | Cost estimate | Gives us |
 | --- | --- | --- | --- |
 | **S1 (recommended)** | A second Supabase project `mythseal-staging` in the existing **Free** "Mythseal" organization, plus a Worker `mythseal-staging` on `staging.mythseal.com` with its own rate-limit namespaces and `OTP_ENABLED=false` (synthetic generated-code sessions only, as the checker already does), optionally behind Cloudflare Access | **$0** if the Free organization may hold a second active project and the Workers usage fits the current plan. **UNVERIFIED:** Supabase's current free-project limit and inactivity pausing, Cloudflare Access free-seat terms | Rehearses B3–C3 end to end: migration push, deploy helper, v1→v3, near-limit CPU, rollback commands |
@@ -1159,21 +1199,25 @@ are empty):
 1. Make sure no deployed Worker has V3 or V2 on: either the flag-only rollback
    is verified (`journeyVersions: [1]`), or the apex is rolled back.
    Otherwise every v3 call returns 503 once the RPCs are gone.
-2. Run the reviewed file from A4(c) in one transaction, entering the password
-   at the prompt: `psql "<dashboard connection string without password>" -X
-   -v ON_ERROR_STOP=1 --single-transaction -f supabase/rollback/<file>.sql`.
-   The file has no `begin`/`commit` of its own; `--single-transaction`
-   supplies them. Its emptiness check aborts the whole transaction if either
-   table has rows.
-3. Repair the history: `npx --no-install supabase migration repair --linked
-   --status reverted 20260923000000 20260922210000`. Without this,
+2. Run the reviewed files from A4(c), **newest first**, in one transaction,
+   entering the password at the prompt (session-mode pooler, corrected
+   2026-12-07): `psql "postgresql://postgres.<ref>@aws-0-eu-west-2.pooler.supabase.com:5432/postgres?sslmode=require" -X
+   -v ON_ERROR_STOP=1 --single-transaction
+   -f supabase/rollback/20260923000000_campaign_journey_v3.down.sql
+   -f supabase/rollback/20260922210000_wx01_journey_v2.down.sql`.
+   The files have no `begin`/`commit` of their own; `--single-transaction`
+   supplies them. Their emptiness checks abort the whole transaction if either
+   table has rows ([supabase/rollback/README.md](../supabase/rollback/README.md)).
+3. Repair the history: `npx --no-install supabase migration repair --db-url
+   "<same address, with the password>" --status reverted 20260923000000
+   20260922210000` (never `--linked`; OD13). Without this,
    `supabase_migrations.schema_migrations` still records both as applied, so
    a later `db push` would not recreate them. A later V3 enable would then
    return 503 `cloud_unavailable` for every v3 call
    (`server/account-api.mjs:240-245`).
-4. Verify: `npx --no-install supabase migration list --linked` shows both
-   files as local-only again. A read-only catalog query, the A4(b) probe
-   adapted to expect absence, shows the v2/v3 tables and RPCs gone. Anonymous
+4. Verify: `npx --no-install supabase migration list --db-url "<same address>"`
+   shows both files as local-only again. The A4(b) probe
+   (`supabase/probes/account_catalogue.sql`) shows both migrations `absent`. Anonymous
    `/api/v1/account` still answers.
 
 ## 9. Payload problem and proposed derivative pipeline
