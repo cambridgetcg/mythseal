@@ -1,7 +1,7 @@
 /** tools/supabase-safe.mjs: deny-by-default wrapper (review O1, O3; config M3, M8, M9, W1). No network. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, copyFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -250,27 +250,199 @@ test('O3: db push --up-to pushes only files up to the named version from a tempo
   assert.throws(() => check(['db', 'push', '--up-to', 'latest', '--db-url', stagingPooler]), /14-digit/);
 });
 
-test('O3: apply-plan prints the owner-only route for production v2+v3 and runs nothing', async () => {
-  const plan = buildApplyPlan({ rootDir: ROOT, applied: '20260921210100', upTo: '20260923000000' });
-  assert.match(plan, /Applies, in order, only: 20260922210000_wx01_journey_v2\.sql, 20260923000000_campaign_journey_v3\.sql/);
-  assert.match(plan, /Leaves pending on purpose: 20261210000000, 20261211000000, 20261212000000/);
-  assert.match(plan, /psql "\$DB_URL" -X -v ON_ERROR_STOP=1 --single-transaction -f supabase\/migrations\/20260922210000_wx01_journey_v2\.sql/);
-  assert.match(plan, /migration repair --db-url "\$DB_URL" --status applied 20260922210000 20260923000000\n/);
-  assert.match(plan, /db push --workdir "\$OWNER_DIR" --dry-run/);
-  assert.doesNotMatch(plan, /20261211000000_account_deletion\.sql/);
-  assert.doesNotMatch(plan, new RegExp(PROD));
-  assert.ok(plan.indexOf('20260922210000_wx01') < plan.indexOf('20260923000000_campaign'));
+const APPLY = { rootDir: ROOT, applied: '20260921210100', upTo: '20260923000000' };
+const V2 = '20260922210000_wx01_journey_v2.sql';
+const V3 = '20260923000000_campaign_journey_v3.sql';
+const STUB_DRY_OK = `Would push these migrations:\n • ${V2}\n • ${V3}\n`;
+const shellAvailable = shell => { try { execFileSync(shell, ['-c', ':'], { stdio: 'ignore' }); return true; } catch { return false; } };
+const SHELLS = ['sh', 'bash', 'zsh'].filter(shellAvailable);
 
-  let spawned = 0;
-  const logs = [];
-  await runSafeSupabase(['apply-plan', '--applied', '20260921210100', '--up-to', '20260923000000'], {
-    rootDir: ROOT, env: {}, spawn: () => { spawned++; }, log: message => logs.push(message),
-  });
-  assert.equal(spawned, 0);
-  assert.equal(logs[0], plan);
-  assert.throws(() => check(['apply-plan', '--applied', '20260923000000', '--up-to', '20260922210000']), /later than --applied/);
+/** Runs a written plan under `shell` with stub npx/psql on PATH; returns { status, stderr, calls }. */
+function runPlan(plan, { shell = 'sh', input, dry = STUB_DRY_OK, historyEnd = '20260921210100' }) {
+  const dir = mkdtempSync(join(tmpdir(), 'mythseal-plan-run-'));
+  try {
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    const log = join(dir, 'calls.log');
+    const history = join(dir, 'history');
+    writeFileSync(log, '');
+    writeFileSync(history, `${historyEnd}\n`);
+    // npx: log argv; on db push list the --workdir migrations; print the dry run; repair moves the history end.
+    writeFileSync(join(bin, 'npx'), `#!/bin/sh
+printf 'npx' >> "$STUB_LOG"; for a in "$@"; do printf ' %s' "$a" >> "$STUB_LOG"; done; printf '\\n' >> "$STUB_LOG"
+prev=
+for a in "$@"; do
+  if [ "$prev" = --workdir ]; then printf 'workdir-files' >> "$STUB_LOG"; for f in "$a"/supabase/migrations/*; do printf ' %s' "\${f##*/}" >> "$STUB_LOG"; done; printf '\\n' >> "$STUB_LOG"; fi
+  prev=$a
+done
+case " $* " in *" --dry-run "*) printf '%s' "$STUB_DRY" ;; esac
+case " $* " in *" migration repair "*) printf '%s\\n' "$STUB_UP_TO" > "$STUB_HISTORY" ;; esac
+exit 0
+`, { mode: 0o755 });
+    writeFileSync(join(bin, 'psql'), `#!/bin/sh
+printf 'psql' >> "$STUB_LOG"; for a in "$@"; do printf ' %s' "$a" >> "$STUB_LOG"; done; printf '\\n' >> "$STUB_LOG"
+case "$*" in *"max(version)"*) cat "$STUB_HISTORY" ;; esac
+exit 0
+`, { mode: 0o755 });
+    const file = join(dir, 'plan.sh');
+    writeFileSync(file, plan);
+    const tmp = join(dir, 'tmp');
+    mkdirSync(tmp);
+    let status = 0;
+    let stderr = '';
+    try {
+      execFileSync(shell, [file], {
+        input,
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: {
+          PATH: `${bin}:/usr/bin:/bin`, HOME: dir, TMPDIR: tmp, STUB_LOG: log, STUB_DRY: dry, STUB_HISTORY: history,
+          STUB_UP_TO: APPLY.upTo, SUPABASE_WORKDIR: '/elsewhere',
+        },
+      });
+    } catch (error) {
+      status = error.status ?? 1;
+      stderr = String(error.stderr ?? '');
+    }
+    return { status, stderr, calls: readFileSync(log, 'utf8').trim().split('\n').filter(Boolean), leftovers: readdirSync(tmp) };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('O3: apply-plan writes one owner route per call to a private file and runs nothing', async () => {
+  const planA = buildApplyPlan({ ...APPLY, route: 'a' });
+  const planB = buildApplyPlan({ ...APPLY, route: 'b' });
+  for (const plan of [planA, planB]) {
+    assert.match(plan, new RegExp(`Applies, in order, only: ${V2.replace(/\./g, '\\.')}, ${V3.replace(/\./g, '\\.')}`));
+    assert.match(plan, /Leaves pending on purpose: 20261210000000, 20261211000000, 20261212000000/);
+    assert.doesNotMatch(plan, /20261211000000_account_deletion\.sql/);
+    assert.doesNotMatch(plan, new RegExp(PROD));
+    assert.match(plan, /^#!\/bin\/sh\n/);
+    assert.match(plan, /\nset -eu\n/);
+  }
+  // One route per file.
+  assert.match(planA, /db push --workdir "\$OWNER_DIR" --dry-run/);
+  assert.doesNotMatch(planA, /psql "\$DB_URL" -X -v ON_ERROR_STOP=1 --single-transaction/);
+  assert.doesNotMatch(planA, /migration repair/);
+  assert.match(planB, new RegExp(`psql "\\$DB_URL" -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/migrations/${V2.replace(/\./g, '\\.')}`));
+  assert.match(planB, /migration repair --db-url "\$DB_URL" --status applied 20260922210000 20260923000000\n/);
+  assert.doesNotMatch(planB, /db push/);
+  assert.ok(planB.indexOf(V2) < planB.indexOf(V3));
+
+  // No bash-only syntax: the review found `read -r -s -p`, which zsh reads as "from the coprocess".
+  for (const plan of [planA, planB]) {
+    assert.doesNotMatch(plan, /\bread\b[^\n]*\s-[a-zA-Z]*[psnetua]/, 'read takes only -r');
+    for (const bashism of [/\[\[/, /<<</, /pipefail/, /^\s*function\s/m, /^\s*local\s/m, /\$'/, /^\s*source\s/m, /&>/, /\becho -[ne]/]) {
+      assert.doesNotMatch(plan, bashism, String(bashism));
+    }
+    // An empty URL stops before anything else runs; the URL is never in argv of the script.
+    assert.match(plan, /case \$DB_URL in\n  ''\) echo 'The database URL is empty; stopped, nothing was run\.' >&2; exit 1 ;;/);
+  }
+  assert.ok(SHELLS.includes('sh'));
+  for (const shell of SHELLS) {
+    for (const plan of [planA, planB]) {
+      const dir = mkdtempSync(join(tmpdir(), 'mythseal-plan-syntax-'));
+      try {
+        writeFileSync(join(dir, 'plan.sh'), plan);
+        execFileSync(shell, ['-n', join(dir, 'plan.sh')], { stdio: 'pipe' });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  }
+
+  const tmpRoot = mkdtempSync(join(tmpdir(), 'mythseal-plan-out-'));
+  try {
+    let spawned = 0;
+    const logs = [];
+    await runSafeSupabase(['apply-plan', '--applied', APPLY.applied, '--up-to', APPLY.upTo, '--route', 'a'], {
+      rootDir: ROOT, env: {}, tmpRoot, spawn: () => { spawned++; }, log: message => logs.push(message),
+    });
+    assert.equal(spawned, 0);
+    const [written] = readdirSync(tmpRoot);
+    const file = join(tmpRoot, written, 'apply-20260921210100-to-20260923000000-route-a.sh');
+    assert.equal(readFileSync(file, 'utf8'), planA);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.equal(statSync(join(tmpRoot, written)).mode & 0o777, 0o700);
+    assert.ok(logs[0].includes(file) && /sh '/.test(logs[0]) && /do not paste/.test(logs[0]));
+    assert.doesNotMatch(logs[0], /npx|psql|DB_URL/, 'the terminal output holds nothing to paste');
+  } finally {
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
+  assert.throws(() => check(['apply-plan', '--applied', '20260923000000', '--up-to', '20260922210000', '--route', 'a']), /later than --applied/);
+  assert.throws(() => check(['apply-plan', '--applied', APPLY.applied, '--up-to', APPLY.upTo]), /--route a/);
+  assert.throws(() => check(['apply-plan', '--applied', APPLY.applied, '--up-to', APPLY.upTo, '--route', 'ab']), /--route a/);
+  assert.throws(() => buildApplyPlan({ ...APPLY }), /--route must be a or b/);
   assert.match(SUPABASE_SAFE_HELP, /migration repair --db-url "\$DB_URL" --status applied/);
-  assert.match(SUPABASE_SAFE_HELP, /--up-to 20260923000000 applies v2 and v3 only/);
+  assert.match(SUPABASE_SAFE_HELP, /--up-to 20260923000000 --route a applies v2 and v3 only/);
+});
+
+test('O3: route A runs under every available shell, stops on an empty URL, a bad dry run or no "yes"', () => {
+  const plan = buildApplyPlan({ ...APPLY, route: 'a' });
+  const url = 'postgresql://postgres:pw@127.0.0.1:1/postgres';
+  const upToFiles = listMigrations(ROOT).filter(m => m.version <= APPLY.upTo).map(m => m.file).join(' ');
+  for (const shell of SHELLS) {
+    const ok = runPlan(plan, { shell, input: `${url}\nyes\n` });
+    assert.equal(ok.status, 0, `${shell}: ${ok.stderr}`);
+    const pushes = ok.calls.filter(line => line.startsWith('npx --no-install supabase db push'));
+    assert.equal(pushes.length, 2, shell);
+    assert.match(pushes[0], /--dry-run --db-url postgresql:\/\/postgres:pw@127\.0\.0\.1:1\/postgres$/);
+    assert.doesNotMatch(pushes[1], /--dry-run/);
+    assert.ok(ok.calls.indexOf(pushes[0]) < ok.calls.indexOf(pushes[1]));
+    assert.deepEqual(ok.calls.filter(line => line.startsWith('workdir-files')), [`workdir-files ${upToFiles}`, `workdir-files ${upToFiles}`]);
+    assert.match(ok.calls.at(-1), /^npx --no-install supabase migration list --db-url postgresql:/);
+    assert.deepEqual(ok.leftovers, [], `${shell}: owner directory removed`);
+  }
+  // Empty URL (the zsh failure mode the review found): nothing runs at all.
+  for (const input of ['\n', '', 'https://example.invalid\n', 'host=127.0.0.1\n']) {
+    const stopped = runPlan(plan, { input });
+    assert.notEqual(stopped.status, 0, JSON.stringify(input));
+    assert.deepEqual(stopped.calls, [], JSON.stringify(input));
+    assert.match(stopped.stderr, /stopped, nothing was run/);
+  }
+  // No "yes": the dry run ran, the push did not.
+  for (const answer of ['no', 'y', 'YES', '']) {
+    const declined = runPlan(plan, { input: `${url}\n${answer}\n` });
+    assert.notEqual(declined.status, 0);
+    assert.equal(declined.calls.filter(line => /db push/.test(line) && !/--dry-run/.test(line)).length, 0, answer);
+    assert.match(declined.stderr, /Stopped; nothing was applied/);
+    assert.deepEqual(declined.leftovers, []);
+  }
+  // A dry run that lists an already-applied file, misses a new one, or fails stops before the prompt.
+  for (const [dry, pattern] of [
+    [`${STUB_DRY_OK} • 20260921210100_backup_conflict_http_status.sql\n`, /lists 20260921210100/],
+    [`Would push these migrations:\n • ${V2}\n`, /does not list 20260923000000/],
+    ['Remote database is up to date.\n', /does not list 20260922210000/],
+  ]) {
+    const stopped = runPlan(plan, { input: `${url}\nyes\n`, dry });
+    assert.notEqual(stopped.status, 0);
+    assert.match(stopped.stderr, pattern);
+    assert.equal(stopped.calls.filter(line => /db push/.test(line) && !/--dry-run/.test(line)).length, 0);
+  }
+});
+
+test('O3: route B checks the history end before and after, and applies nothing without "yes"', () => {
+  const plan = buildApplyPlan({ ...APPLY, route: 'b' });
+  const url = 'postgresql://postgres:pw@127.0.0.1:1/postgres';
+  for (const shell of SHELLS) {
+    const ok = runPlan(plan, { shell, input: `${url}\nyes\n` });
+    assert.equal(ok.status, 0, `${shell}: ${ok.stderr}`);
+    const applied = ok.calls.filter(line => / -f supabase\/migrations\//.test(line)).map(line => line.split('/').at(-1));
+    assert.deepEqual(applied, [V2, V3], shell);
+    assert.ok(ok.calls.some(line => line === `npx --no-install supabase migration repair --db-url ${url} --status applied 20260922210000 20260923000000`));
+    assert.equal(ok.calls.filter(line => /max\(version\)/.test(line)).length, 2);
+  }
+  const wrongStart = runPlan(plan, { input: `${url}\nyes\n`, historyEnd: '20260922210000' });
+  assert.notEqual(wrongStart.status, 0);
+  assert.match(wrongStart.stderr, /ends at 20260922210000, not 20260921210100/);
+  assert.equal(wrongStart.calls.filter(line => / -f /.test(line) || /migration repair/.test(line)).length, 0);
+  const declined = runPlan(plan, { input: `${url}\nnope\n` });
+  assert.notEqual(declined.status, 0);
+  assert.equal(declined.calls.filter(line => / -f /.test(line) || /migration repair/.test(line)).length, 0);
+  const empty = runPlan(plan, { input: '\n' });
+  assert.notEqual(empty.status, 0);
+  assert.deepEqual(empty.calls, []);
 });
 
 test('W1: vault-rpc-proof-key builds an idempotent create-or-update and never prints the key', async () => {

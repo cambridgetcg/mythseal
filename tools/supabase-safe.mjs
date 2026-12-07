@@ -17,15 +17,15 @@
  *
  * Wrapper-native verbs (no Supabase CLI involved):
  *   db push --up-to <version>   push only the files up to <version> (staging rehearsal, O3)
- *   apply-plan --applied <v> --up-to <v>
- *                               print the owner-only route that applies an ordered subset to a
- *                               database the wrapper refuses (production), with psql + repair
+ *   apply-plan --applied <v> --up-to <v> --route a|b
+ *                               write (not run) a POSIX sh script for the owner that applies an
+ *                               ordered subset to a database the wrapper refuses (production)
  *   vault-rpc-proof-key --db-url <staging>
  *                               create or update Vault's mythseal_rpc_proof_key from stdin (W1)
  *
  * Run `npm run supabase -- help` for the full text. */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -43,6 +43,7 @@ const DB_URL_QUERY = Object.freeze({
   sslmode: value => ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full'].includes(value),
   connect_timeout: value => /^\d{1,4}$/.test(value),
 });
+const APPLY_ROUTES = Object.freeze(['a', 'b']);
 
 /** First match wins. `--flag=value` is accepted for value flags. */
 const GLOBAL_FLAGS = Object.freeze({
@@ -93,7 +94,7 @@ export const COMMANDS = Object.freeze({
   unlink: { target: 'none', flags: {} },
   logout: { target: 'none', flags: {} },
   'vault-rpc-proof-key': { target: 'remote', native: true, flags: { '--db-url': 'value' } },
-  'apply-plan': { target: 'none', native: true, flags: { '--applied': 'value', '--up-to': 'value' } },
+  'apply-plan': { target: 'none', native: true, flags: { '--applied': 'value', '--up-to': 'value', '--route': 'value' } },
 });
 
 const GROUPS = new Set(['db', 'migration', 'config', 'projects', 'orgs', 'secrets', 'functions', 'storage', 'branches',
@@ -128,7 +129,7 @@ port= or user= override the URL, so every other key is refused.
   start | stop | status | unlink | logout
   vault-rpc-proof-key --db-url <staging>   (reads the key on stdin; creates or updates
                                             vault mythseal_rpc_proof_key, prints no secret)
-  apply-plan --applied <version> --up-to <version>
+  apply-plan --applied <version> --up-to <version> --route a|b
   help
 
 Refused: the production project in any form, --linked, --workdir, --profile, --project-ref,
@@ -144,15 +145,20 @@ has no stop-at-version flag, so:
     then the same without --dry-run. The wrapper pushes from a temporary directory holding only
     the files up to <version>.
   - On production (owner only; this wrapper refuses it): npm run supabase -- apply-plan
-    --applied <last applied version> --up-to <version> prints the owner route. Either copy
-    config.toml and the files up to <version> (none later) into an owner-only directory and run
-    db push --workdir <that directory> (its dry run must list exactly the new files), or apply
-    each new file with
-      psql "$DB_URL" -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/migrations/<file>
-    in order and then record exactly those versions with
-      npx --no-install supabase migration repair --db-url "$DB_URL" --status applied <versions...>
-    and confirm with migration list. Example for production today: --applied 20260921210100
-    --up-to 20260923000000 applies v2 and v3 only.
+    --applied <last applied version> --up-to <version> --route a|b writes a POSIX sh script to
+    a new private temporary file and prints its path; it runs nothing. The owner reads it and
+    runs it with sh <file> from any shell (sh, bash and zsh alike; never paste it). It asks for
+    the URL with input hidden and stops on an empty one, then:
+      route a: copies config.toml and the files up to <version> (none later) into an owner-only
+               directory, runs db push --workdir <that directory> --dry-run, stops unless the
+               dry run lists every new version and no earlier one, asks for "yes", then pushes;
+      route b: stops unless the history (supabase_migrations.schema_migrations) ends at
+               --applied, asks for "yes", applies each new file with
+                 psql "$DB_URL" -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/migrations/<file>
+               and records exactly those versions with
+                 npx --no-install supabase migration repair --db-url "$DB_URL" --status applied <versions...>
+    and both end with migration list. Example for production today: --applied 20260921210100
+    --up-to 20260923000000 --route a applies v2 and v3 only.
 `;
 
 class SafeSupabaseError extends Error {}
@@ -365,7 +371,10 @@ export function validateSupabaseCliCommand(
     requireKnownVersion(flags.get('--applied'), migrations, '--applied');
     requireKnownVersion(flags.get('--up-to'), migrations, '--up-to');
     if (flags.get('--up-to') <= flags.get('--applied')) refuse('--up-to must be later than --applied.');
-    return { ...result, applied: flags.get('--applied'), upTo: flags.get('--up-to') };
+    if (!APPLY_ROUTES.includes(flags.get('--route'))) {
+      refuse('apply-plan needs --route a (db push from an owner-only directory) or --route b (psql per file, then migration repair); it writes one route per call.');
+    }
+    return { ...result, applied: flags.get('--applied'), upTo: flags.get('--up-to'), route: flags.get('--route') };
   }
   if (flags.has('--up-to')) {
     requireKnownVersion(flags.get('--up-to'), listMigrations(rootDir), '--up-to');
@@ -390,44 +399,125 @@ export function validateSupabaseCliCommand(
   return { ...result, targetKind: target.kind, ...(target.ref ? { targetRef: target.ref } : {}) };
 }
 
-/** Owner route for applying (applied, upTo] to a database this wrapper refuses (review O3). */
-export function buildApplyPlan({ rootDir = DEFAULT_ROOT, applied, upTo }) {
+const shQuote = value => `'${String(value).replace(/'/g, `'\\''`)}'`;
+
+/**
+ * Owner route for applying (applied, upTo] to a database this wrapper refuses (review O3), as a
+ * POSIX sh script for one route ('a' or 'b'). It is meant to be saved and run with `sh <file>`,
+ * never pasted: it uses no bash-only builtins (so sh, dash, bash and zsh all run it the same way),
+ * reads the URL with stty -echo + read -r, stops on an empty or non-postgres URL, and applies
+ * nothing until a mechanical check of the target passes and the owner types yes.
+ */
+export function buildApplyPlan({ rootDir = DEFAULT_ROOT, applied, upTo, route }) {
+  if (!APPLY_ROUTES.includes(route)) refuse('--route must be a or b.');
   const migrations = listMigrations(rootDir);
   requireKnownVersion(applied, migrations, '--applied');
   requireKnownVersion(upTo, migrations, '--up-to');
+  if (upTo <= applied) refuse('--up-to must be later than --applied.');
   const subset = migrations.filter(m => m.version > applied && m.version <= upTo);
-  if (!subset.length) refuse('no migration files lie after --applied and up to --up-to.');
+  const earlier = migrations.filter(m => m.version <= applied).map(m => m.version);
   const later = migrations.filter(m => m.version > upTo).map(m => m.version);
   const versions = subset.map(m => m.version).join(' ');
-  return [
-    '# Owner only. Do not run this from an agent session or from a checkout linked to any project.',
+  const neededFiles = migrations.filter(m => m.version <= upTo).map(m => m.file);
+  const stop = message => `echo ${shQuote(`${message}`)} >&2; exit 1`;
+  const confirm = prompt => [
+    `printf '%s' ${shQuote(prompt)}`,
+    'ANSWER=',
+    'IFS= read -r ANSWER || :',
+    `if [ "$ANSWER" != yes ]; then ${stop('Stopped; nothing was applied.')}; fi`,
+  ];
+
+  const preamble = [
+    '#!/bin/sh',
+    `# Mythseal owner route ${route.toUpperCase()}, written by: npm run supabase -- apply-plan --applied ${applied} --up-to ${upTo} --route ${route}`,
+    '# Owner only; never from an agent session. Save it, read it, then run it from any shell with: sh <this file>',
+    '# (POSIX sh: sh, bash and zsh run it the same way; do not paste it into a terminal).',
     `# Applies, in order, only: ${subset.map(m => m.file).join(', ')}`,
     `# to a database whose migration history ends at ${applied}.`,
     later.length ? `# Leaves pending on purpose: ${later.join(', ')}.` : '# No later files exist.',
-    '# Take and read back the dumps first (docs/RELEASE-NEXT.md B3). Type the URL at the prompt;',
-    '# use the session pooler (postgres.<ref>@...pooler.supabase.com:5432, sslmode=require) on IPv4-only networks.',
-    "read -r -s -p 'Database URL: ' DB_URL; echo",
-    '',
-    '# Route A: an owner-only directory holding the files up to --up-to and nothing later, so db push',
-    '# cannot reach later ones. Run from the repository root (npx finds the pinned CLI there).',
-    'OWNER_DIR="$(mktemp -d)"; mkdir -p "$OWNER_DIR/supabase/migrations"',
-    'cp -R supabase/config.toml supabase/templates "$OWNER_DIR/supabase/"',
-    ...migrations.filter(m => m.version <= upTo).map(m => `cp supabase/migrations/${m.file} "$OWNER_DIR/supabase/migrations/"`),
-    'npx --no-install supabase db push --workdir "$OWNER_DIR" --dry-run --db-url "$DB_URL"',
-    `# The dry run must list exactly: ${versions}. If it lists anything else, stop.`,
+    '# Take and read back the dumps first (docs/RELEASE-NEXT.md B3).',
+    'set -eu',
+    `cd -- ${shQuote(resolve(rootDir))}`,
+    '# The CLI reads these to pick a project or directory; this script names its own (M3).',
+    'unset SUPABASE_PROJECT_ID SUPABASE_WORKDIR SUPABASE_PROFILE SUPABASE_ENV SUPABASE_DB_URL',
+    `for f in ${neededFiles.join(' ')}; do`,
+    '  if [ ! -f "supabase/migrations/$f" ]; then echo "supabase/migrations/$f is missing; stopped, nothing was run." >&2; exit 1; fi',
+    'done',
+    'OWNER_DIR=',
+    'cleanup() {',
+    '  if [ -t 0 ]; then stty echo 2>/dev/null || :; fi',
+    '  if [ -n "$OWNER_DIR" ]; then rm -rf -- "$OWNER_DIR"; fi',
+    '}',
+    'trap cleanup EXIT',
+    "trap 'cleanup; exit 130' INT TERM",
+    "printf '%s' 'Database URL (input hidden; on an IPv4-only network use the session pooler, port 5432, sslmode=require): '",
+    'if [ -t 0 ]; then stty -echo; fi',
+    'DB_URL=',
+    'IFS= read -r DB_URL || :',
+    'if [ -t 0 ]; then stty echo; fi',
+    "printf '\\n'",
+    'case $DB_URL in',
+    `  '') ${stop('The database URL is empty; stopped, nothing was run.')} ;;`,
+    '  postgres://?*|postgresql://?*) ;;',
+    `  *) ${stop('The database URL must start with postgresql://; stopped, nothing was run.')} ;;`,
+    'esac',
+  ];
+
+  const routeA = [
+    '# Route A: db push from an owner-only directory holding the files up to --up-to and nothing',
+    '# later, so it cannot reach later ones. npx finds the pinned CLI in this checkout.',
+    'OWNER_DIR=$(mktemp -d "${TMPDIR:-/tmp}/mythseal-owner-push.XXXXXX")',
+    'mkdir -p "$OWNER_DIR/supabase/migrations"',
+    'cp supabase/config.toml "$OWNER_DIR/supabase/"',
+    'if [ -d supabase/templates ]; then cp -R supabase/templates "$OWNER_DIR/supabase/"; fi',
+    `for f in ${neededFiles.join(' ')}; do cp "supabase/migrations/$f" "$OWNER_DIR/supabase/migrations/"; done`,
+    "echo '== Dry run'",
+    'if ! DRY=$(npx --no-install supabase db push --workdir "$OWNER_DIR" --dry-run --db-url "$DB_URL" 2>&1); then',
+    `  printf '%s\\n' "$DRY"; ${stop('The dry run failed; stopped, nothing was applied.')}`,
+    'fi',
+    "printf '%s\\n' \"$DRY\"",
+    `for v in ${versions}; do`,
+    `  case $DRY in *"$v"*) ;; *) echo "The dry run does not list $v; stopped, nothing was applied." >&2; exit 1 ;; esac`,
+    'done',
+    `for v in ${earlier.join(' ')}; do`,
+    `  case $DRY in *"$v"*) echo "The dry run lists $v, which the database should already hold; stopped, nothing was applied." >&2; exit 1 ;; esac`,
+    'done',
+    ...confirm(`The dry run lists exactly ${versions}. Type yes to apply them, anything else to stop: `),
+    '# The CLI asks once more before it pushes.',
     'npx --no-install supabase db push --workdir "$OWNER_DIR" --db-url "$DB_URL"',
-    'rm -rf "$OWNER_DIR"',
-    '',
-    '# Route B (instead of A): psql per file, then record exactly these versions.',
+  ];
+
+  const historyEnd = "psql \"$DB_URL\" -X -q -A -t -v ON_ERROR_STOP=1 -c \"select coalesce(max(version), 'none') from supabase_migrations.schema_migrations\"";
+  const routeB = [
+    '# Route B: psql per file in one transaction each, then record exactly these versions.',
+    '# If a file fails, the files before it are applied but not recorded: record exactly those with',
+    '# migration repair --status applied before anything else.',
+    `END=$(${historyEnd})`,
+    `if [ "$END" != ${applied} ]; then echo "The migration history ends at $END, not ${applied}; stopped, nothing was applied." >&2; exit 1; fi`,
     'npx --no-install supabase migration list --db-url "$DB_URL"',
+    ...confirm(`The history ends at ${applied}. Type yes to apply ${versions} with psql and record them, anything else to stop: `),
     ...subset.map(m => `psql "$DB_URL" -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/migrations/${m.file}`),
     `npx --no-install supabase migration repair --db-url "$DB_URL" --status applied ${versions}`,
-    '',
-    `# Either route: migration list must now end at ${upTo}${later.length ? ` and still show ${later.join(', ')} as local only` : ''}.`,
+    `END=$(${historyEnd})`,
+    `if [ "$END" != ${upTo} ]; then echo "The migration history ends at $END, not ${upTo}; read migration list before anything else." >&2; exit 1; fi`,
+  ];
+
+  return [
+    ...preamble,
+    ...(route === 'a' ? routeA : routeB),
+    `echo ${shQuote(`== Migration history now: it must end at ${upTo}${later.length ? ` and still show ${later.join(', ')} as local only` : ''}.`)}`,
     'npx --no-install supabase migration list --db-url "$DB_URL"',
-    'unset DB_URL',
     '',
   ].join('\n');
+}
+
+/** Writes the owner route to a new private file and returns its path; nothing is run. */
+export function writeApplyPlan({ rootDir = DEFAULT_ROOT, applied, upTo, route, tmpRoot = tmpdir() }) {
+  const plan = buildApplyPlan({ rootDir, applied, upTo, route });
+  const dir = mkdtempSync(join(tmpRoot, 'mythseal-apply-plan-'));
+  const file = join(dir, `apply-${applied}-to-${upTo}-route-${route}.sh`);
+  writeFileSync(file, plan, { mode: 0o600, flag: 'wx' });
+  return { file, plan };
 }
 
 /** Copies config.toml, templates and the files up to `upTo` into a fresh temporary workdir. */
@@ -519,7 +609,15 @@ export async function runSafeSupabase(args = process.argv.slice(2), {
   }
   const { flags } = parseSupabaseArgs(args);
   if (checked.subcommand === 'apply-plan') {
-    log(buildApplyPlan({ rootDir, applied: checked.applied, upTo: checked.upTo }));
+    const { file } = writeApplyPlan({ rootDir, applied: checked.applied, upTo: checked.upTo, route: checked.route, tmpRoot });
+    log([
+      `Wrote owner route ${checked.route.toUpperCase()} (nothing was run) to:`,
+      `  ${file}`,
+      'Read it, then run it yourself from any shell (it is POSIX sh; do not paste it):',
+      `  sh ${shQuote(file)}`,
+      'It asks for the database URL (hidden), stops on an empty URL, checks the target before',
+      'applying, and applies nothing until you type yes. Delete the file afterwards.',
+    ].join('\n'));
     return 0;
   }
   if (checked.subcommand === 'vault-rpc-proof-key') {
