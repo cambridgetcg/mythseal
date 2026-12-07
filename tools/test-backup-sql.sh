@@ -56,7 +56,8 @@ for path in [root / 'supabase/tests/bootstrap.sql',
              root / 'supabase/tests/account_deletion.sql',
              root / 'supabase/tests/account_controls.sql',
              root / 'supabase/tests/default_privileges.sql',
-             root / 'supabase/tests/retire_v2_writes.sql']:
+             root / 'supabase/tests/retire_v2_writes.sql',
+             root / 'supabase/tests/shelf_known_writer_only.sql']:
     require_success(sql(path.read_text()), path.name)
 
 # Verify shared cross-language RPC proof vectors (tests/contracts/auth-proof-vectors.json)
