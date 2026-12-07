@@ -36,7 +36,7 @@ not claim instantaneous invalidation of independently copied access tokens.
 
 | Route | Request | Success response |
 | --- | --- | --- |
-| `GET /api/v1/account` | — | `{authenticated,user,emailEnabled}` |
+| `GET /api/v1/account` | — | `{authenticated,user,emailEnabled,journeyVersions,accountFeatures,minClient?}` |
 | `POST /api/v1/auth/otp` | `{email}` | `{sent:true}` |
 | `POST /api/v1/auth/verify` | `{email,token}`; six-digit code | `{authenticated:true,user,emailEnabled}` |
 | `POST /api/v1/auth/logout` | `{}` | `{authenticated:false}` |
@@ -49,6 +49,16 @@ zero. Deletion clears the snapshot but preserves a monotonically increasing
 tombstone revision, preventing a stale device from recreating or replacing a
 newer journey. Revision conflicts return 409. All errors use
 `{error:{code,message}}`; raw provider errors are never returned.
+
+`accountFeatures` is `{deletion,sessions,export,shelf}`, computed from the
+Worker's configuration only (`server/capabilities.mjs`). Each flag is true only
+when the flags, bindings and secrets its routes need are present; those routes
+answer 503 otherwise, and the client hides their controls. When Supabase
+cannot be reached (network, DNS or timeout failure, or a 5xx), sign-in routes
+answer `503 auth_service_unavailable` and signed-in account routes
+`503 account_service_unavailable`, keeping cookies and envelopes.
+`email_unavailable` means email sign-in is switched off or refused by
+configuration.
 
 `private_backup.journeys` is inaccessible to browser roles. Only three public
 RPCs are executable by `authenticated`: `mythseal_backup_read()`,
@@ -90,11 +100,16 @@ for the LG9 hosting & PITR record):
   `X-Mythseal-Binding` proof on refresh, derives `user.platform` strictly from
   the envelope (LG3), and blocks web-only wallet/sealing routes (`/wallet/*`,
   `/seal`) with `403 STORE_FIREWALL_BLOCKED` (I3).
-- **OD9 App Review trader sandbox:** optional env-gated isolation via
-  `REVIEW_TRADER_USER_ID`, `REVIEW_TRADER_COUNTERPARTY_ID`, and
-  `REVIEW_TRADER_COIN_CAP` (default `500` coins). When set, the review account
-  sees and trades only with the owner-run counterparty under the coin cap, real
-  players never see review listings, and incomplete config fails closed (`503`).
+- **OD9 App Review trader sandbox (review T3):** the reviewer is the verified
+  session whose email matches `REVIEW_EMAIL` (`REVIEW_TRADER_USER_ID` is an
+  optional extra id). Every ledger account it touches is flagged
+  `review_sandbox` and trades only with `REVIEW_TRADER_COUNTERPARTY_ID` under
+  `REVIEW_TRADER_COIN_CAP` (default 500 coins); real players never see review
+  listings. Trade writes answer `503 REVIEW_SANDBOX_UNCONFIGURED` unless
+  `REVIEW_EMAIL` is set or the deployment declares
+  `REVIEW_TRADING_SANDBOX="off"` (loopback dev origins excepted), and
+  `503 REVIEW_SANDBOX_MISCONFIGURED` when the counterparty is missing, invalid,
+  has no ledger account or is itself flagged.
 - **LG10 migration promotion:** ledger SQL remains quarantined in
   `supabase/ledger-migrations/`. Build a consolidated, strictly-monotonic
   migration (`> supabase/migrations/`) with
