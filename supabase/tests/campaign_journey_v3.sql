@@ -123,6 +123,10 @@ begin
   if public.mythseal_backup_v3_read() <> before_v3 then raise exception 'v1 delete modified v3'; end if;
 end $$;
 reset role;
+-- 20261213000100 revokes the v2 write/delete RPCs from clients (config check D3);
+-- re-grant inside this rolled-back transaction to keep the namespace isolation check.
+grant execute on function public.mythseal_backup_v2_write(bigint, jsonb) to authenticated;
+grant execute on function public.mythseal_backup_v2_delete(bigint) to authenticated;
 set local role authenticated;
 do $$
 declare

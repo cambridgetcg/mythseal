@@ -55,7 +55,8 @@ for path in [root / 'supabase/tests/bootstrap.sql',
              root / 'supabase/tests/campaign_journey_v3.sql',
              root / 'supabase/tests/account_deletion.sql',
              root / 'supabase/tests/account_controls.sql',
-             root / 'supabase/tests/default_privileges.sql']:
+             root / 'supabase/tests/default_privileges.sql',
+             root / 'supabase/tests/retire_v2_writes.sql']:
     require_success(sql(path.read_text()), path.name)
 
 # Verify shared cross-language RPC proof vectors (tests/contracts/auth-proof-vectors.json)
@@ -101,6 +102,9 @@ try:
     v2 = '{"format":"mythseal.offline-journey","version":2,"profile":{"version":4,"collectionVersion":2,"collectionExpansion":2,"wx01":{},"pending":null}}'
     v3 = '{"format":"mythseal.offline-journey","version":3,"profile":{"version":5,"collectionVersion":2,"collectionExpansion":2,"wx01":{},"expansion":{"version":1,"fireMountain":{"run":null}},"pending":null}}'
     for rpc, snapshot in [('mythseal_backup_write', saved), ('mythseal_backup_v2_write', v2), ('mythseal_backup_v3_write', v3)]:
+        # 20261213000100 revokes v2 writes from clients; grant for this race only.
+        if rpc == 'mythseal_backup_v2_write':
+            require_success(sql('grant execute on function public.mythseal_backup_v2_write(bigint, jsonb) to authenticated;'), 'v2 race grant')
         for revision in (0, 1):
             start = threading.Barrier(2)
             def race():
@@ -118,6 +122,7 @@ try:
                     or sum('PT409' in result.stderr for result in outcomes) != 1):
                 sys.exit(f'{rpc} concurrent revision {revision} did not produce one success and one CAS conflict.')
 finally:
+    require_success(sql('revoke all on function public.mythseal_backup_v2_write(bigint, jsonb) from authenticated;'), 'v2 race revoke')
     require_success(sql(f"delete from auth.users where id = '{actor}';"), 'concurrency fixture cleanup')
 print('Backup SQL v1/v2/v3 passed: private grants, account and namespace isolation, size bounds, CAS, tombstones, and parallel first-write/update races.')
 PY
