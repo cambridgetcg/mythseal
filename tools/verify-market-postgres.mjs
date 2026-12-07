@@ -905,6 +905,22 @@ async function run() {
       httpEnv,
     );
     assert.equal(rawProfile.status, 404, 'LG2: profiles are not addressable by auth UUID');
+    // OD9: a target the SQL lookup cannot find is refused before any trade transaction runs.
+    const missingBuy = await handle(
+      new Request('https://mythseal.com/api/v1/ledger/market/listings/ms-trade-999999999/buy', {
+        method: 'POST',
+        headers: {
+          'x-verify-actor': uIos,
+          origin: 'https://mythseal.com',
+          'content-type': 'application/json',
+          'idempotency-key': 'verify-missing-target-buy',
+        },
+        body: '{}',
+      }),
+      httpEnv,
+    );
+    assert.equal(missingBuy.status, 404, 'OD9: a missing trade target fails closed');
+    assert.equal((await missingBuy.json()).error.code, 'UNKNOWN_LISTING');
 
     const audit = await market.getEconomyAudit();
     assert.equal(audit.escrowedCoinsTotal, 0, 'Zero coins may remain stuck in escrow after sweepExpired & trader auth deletion');

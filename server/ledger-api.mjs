@@ -237,11 +237,42 @@ async function assertReviewSandboxTrade({ sandbox, getReviewContext, party = nul
   }
 }
 
-async function loadTradeTarget(market, query) {
+// Same codes the market engines raise for an unknown target, so clients see one error either way.
+const UNKNOWN_TRADE_TARGET = {
+  listingId: ['UNKNOWN_LISTING', 'Unknown listing.'],
+  barterId: ['UNKNOWN_BARTER', 'Unknown barter offer.'],
+  wantOrderId: ['UNKNOWN_WANT', 'Unknown want order.'],
+  friendCode: ['UNKNOWN_CODE', 'Friend trade code not found.'],
+};
+
+/**
+ * OD9 guard for a trade on an existing listing, barter, want order or friend code. The target is read in
+ * its own transaction before the trade runs in a later one, so a target that is missing at check time is
+ * refused (404) rather than waved through: ids are sequential, and a target created in between would
+ * otherwise trade with no counterparty or coin-cap check. A target's owner, proposer, seeker or creator
+ * and its coins never change after creation, and the review flag only ever turns on, so a target that
+ * passes here still passes when the trade runs.
+ */
+async function assertTargetedTrade({ sandbox, getReviewContext, market, query, role = 'owner', coins = null }) {
+  if (sandbox.unconfigured) {
+    // Same refusal assertReviewSandboxTrade gives, before any lookup.
+    await assertReviewSandboxTrade({ sandbox, getReviewContext });
+  }
   if (typeof market.getTradeTargetMeta !== 'function') {
     throw new LedgerError('REVIEW_SANDBOX_UNAVAILABLE', 'This market engine cannot enforce the App Review sandbox.', 503);
   }
-  return market.getTradeTargetMeta(query);
+  const target = await market.getTradeTargetMeta(query);
+  if (!target) {
+    const [code, message] = UNKNOWN_TRADE_TARGET[Object.keys(query)[0]] ?? ['UNKNOWN_TARGET', 'Unknown trade target.'];
+    throw new LedgerError(code, message, 404);
+  }
+  await assertReviewSandboxTrade({
+    sandbox,
+    getReviewContext,
+    party: partyOf(target, role),
+    coins: coins ?? target.coins ?? 0,
+  });
+  return target;
 }
 
 /** Hides review-sandboxed traders' items from everyone but the counterparty; reviewers see only the counterparty. */
@@ -567,8 +598,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
         if (method === 'POST' && buyMarketListing) {
           const idempotencyKey = requireIdempotencyKey(request);
           await readJsonObject(request);
-          const target = await loadTradeTarget(market, { listingId: buyMarketListing[1] });
-          await assertReviewSandboxTrade({ sandbox, getReviewContext, party: partyOf(target), coins: target?.coins ?? 0 });
+          await assertTargetedTrade({ sandbox, getReviewContext, market, query: { listingId: buyMarketListing[1] } });
           return publicReply(
             await market.buyListing({
               actorId,
@@ -592,8 +622,16 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
         if (method === 'POST' && path === '/api/v1/ledger/barters') {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
-          const target = typeof body.listingId === 'string' ? await loadTradeTarget(market, { listingId: body.listingId }) : null;
-          await assertReviewSandboxTrade({ sandbox, getReviewContext, party: partyOf(target), coins: body.offeredCoins ?? 0 });
+          if (typeof body.listingId !== 'string' || !body.listingId) {
+            throw new LedgerError('INVALID_LISTING_ID', 'A barter names the listing it is for (listingId).', 400);
+          }
+          await assertTargetedTrade({
+            sandbox,
+            getReviewContext,
+            market,
+            query: { listingId: body.listingId },
+            coins: body.offeredCoins ?? 0,
+          });
           const note = assertPresetTradeNote(body.note ?? '');
           const res = await market.proposeBarterOnListing({
             actorId,
@@ -611,12 +649,12 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
         if (method === 'POST' && acceptBarter) {
           const idempotencyKey = requireIdempotencyKey(request);
           await readJsonObject(request);
-          const target = await loadTradeTarget(market, { barterId: acceptBarter[1] });
-          await assertReviewSandboxTrade({
+          await assertTargetedTrade({
             sandbox,
             getReviewContext,
-            party: partyOf(target, 'counterparty'),
-            coins: target?.coins ?? 0,
+            market,
+            query: { barterId: acceptBarter[1] },
+            role: 'counterparty',
           });
           return publicReply(await market.acceptBarter({ actorId, barterId: acceptBarter[1], idempotencyKey }), 200);
         }
@@ -657,8 +695,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
         if (method === 'POST' && fulfillWant) {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
-          const target = await loadTradeTarget(market, { wantOrderId: fulfillWant[1] });
-          await assertReviewSandboxTrade({ sandbox, getReviewContext, party: partyOf(target), coins: target?.coins ?? 0 });
+          await assertTargetedTrade({ sandbox, getReviewContext, market, query: { wantOrderId: fulfillWant[1] } });
           return publicReply(
             await market.fulfillWantOrder({
               actorId,
@@ -698,8 +735,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
         if (method === 'POST' && redeemCode) {
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
-          const target = await loadTradeTarget(market, { friendCode: redeemCode[1] });
-          await assertReviewSandboxTrade({ sandbox, getReviewContext, party: partyOf(target), coins: 0 });
+          await assertTargetedTrade({ sandbox, getReviewContext, market, query: { friendCode: redeemCode[1] }, coins: 0 });
           return publicReply(
             await market.redeemFriendTradeCode({
               actorId,

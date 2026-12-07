@@ -217,6 +217,100 @@ test('T3: a reviewer with no usable counterparty fails closed while other player
   assert.equal((await ghost.json()).error.code, 'REVIEW_SANDBOX_MISCONFIGURED');
 });
 
+test('T3: a trade target missing at check time is refused, not traded without the sandbox checks', async () => {
+  const { market, handle } = makeHarness();
+  const env = {
+    LEDGER_ENABLED: 'true',
+    APP_ORIGIN: ORIGIN,
+    REVIEW_EMAIL,
+    REVIEW_TRADER_COUNTERPARTY_ID: COUNTERPARTY,
+    REVIEW_TRADER_COIN_CAP: '300',
+  };
+  market.markReviewSandbox(REVIEWER);
+  const byListing = market.createListing({
+    actorId: BYSTANDER,
+    assetId: market.grantCard({ ownerId: BYSTANDER, templateId: 'tieshan' }).assetId,
+    priceCoins: 200,
+    idempotencyKey: 'mt-b-list',
+  });
+  const revListing = market.createListing({
+    actorId: REVIEWER,
+    assetId: market.grantCard({ ownerId: REVIEWER, templateId: 'wukong' }).assetId,
+    priceCoins: 200,
+    idempotencyKey: 'mt-r-list',
+  });
+  // Set up straight on the engine, past the route gates: what matters is what the routes do next.
+  const revBarter = market.proposeBarterOnListing({
+    actorId: REVIEWER,
+    listingId: byListing.listingId,
+    offeredAssetIds: [market.grantCard({ ownerId: REVIEWER, templateId: 'nezha' }).assetId],
+    idempotencyKey: 'mt-r-barter',
+  });
+  const revWant = market.postWantOrder({ actorId: REVIEWER, templateId: 'liuer', offerCoins: 100, idempotencyKey: 'mt-r-want' });
+  const byWantCard = market.grantCard({ ownerId: BYSTANDER, templateId: 'liuer' });
+  const revCode = market.createFriendTradeCode({
+    actorId: REVIEWER,
+    offeredAssetIds: [market.grantCard({ ownerId: REVIEWER, templateId: 'wukong' }).assetId],
+    idempotencyKey: 'mt-r-code',
+  });
+  const byBarterCard = market.grantCard({ ownerId: BYSTANDER, templateId: 'nezha' });
+
+  // The check-time read finds nothing: the target was committed after it, and the trade would succeed.
+  market.getTradeTargetMeta = () => null;
+  const post = (path, actor, key, body = {}) =>
+    handle(
+      makeReq(path, { method: 'POST', actor, email: actor === REVIEWER ? REVIEW_EMAIL : null, key, body }),
+      env,
+    );
+  const refusals = [
+    [await post(`/api/v1/ledger/market/listings/${byListing.listingId}/buy`, REVIEWER, 'mt-1'), 'UNKNOWN_LISTING'],
+    [await post(`/api/v1/ledger/market/listings/${revListing.listingId}/buy`, BYSTANDER, 'mt-2'), 'UNKNOWN_LISTING'],
+    [
+      await post('/api/v1/ledger/barters', BYSTANDER, 'mt-3', {
+        listingId: revListing.listingId,
+        offeredAssetIds: [byBarterCard.assetId],
+        note: 'fair-swap',
+      }),
+      'UNKNOWN_LISTING',
+    ],
+    [await post(`/api/v1/ledger/barters/${revBarter.barterId}/accept`, BYSTANDER, 'mt-4'), 'UNKNOWN_BARTER'],
+    [
+      await post(`/api/v1/ledger/wants/${revWant.wantOrderId}/fulfill`, BYSTANDER, 'mt-5', { assetId: byWantCard.assetId }),
+      'UNKNOWN_WANT',
+    ],
+    [
+      await post(`/api/v1/ledger/friend-codes/${revCode.code}/redeem`, BYSTANDER, 'mt-6', { counterAssetIds: [] }),
+      'UNKNOWN_CODE',
+    ],
+  ];
+  for (const [res, code] of refusals) {
+    assert.equal(res.status, 404);
+    assert.equal((await res.json()).error.code, code);
+  }
+  assert.equal(market.listings.get(byListing.listingId).status, 'open');
+  assert.equal(market.listings.get(revListing.listingId).status, 'open');
+  assert.equal(market.barters.get(revBarter.barterId).status, 'open');
+  assert.equal(market.wants.get(revWant.wantOrderId).status, 'open');
+  assert.equal(market.friendCodes.get(revCode.code).status, 'open');
+
+  // A barter must name its listing; with none there is no party to check.
+  const noListing = await post('/api/v1/ledger/barters', BYSTANDER, 'mt-7', {
+    listingId: 42,
+    offeredAssetIds: [byBarterCard.assetId],
+    note: 'fair-swap',
+  });
+  assert.equal(noListing.status, 400);
+  assert.equal((await noListing.json()).error.code, 'INVALID_LISTING_ID');
+
+  // An unconfigured sandbox still answers first, before any target lookup.
+  const unconfigured = await handle(
+    makeReq(`/api/v1/ledger/market/listings/${byListing.listingId}/buy`, { method: 'POST', actor: BYSTANDER, key: 'mt-8', body: {} }),
+    { LEDGER_ENABLED: 'true', APP_ORIGIN: ORIGIN },
+  );
+  assert.equal(unconfigured.status, 503);
+  assert.equal((await unconfigured.json()).error.code, 'REVIEW_SANDBOX_UNCONFIGURED');
+});
+
 test('T2: notifications, passports, snapshots, profiles and errors carry no UUIDs', async () => {
   const { ledger, market, handle } = makeHarness();
   const env = { LEDGER_ENABLED: 'true', APP_ORIGIN: ORIGIN, REVIEW_TRADING_SANDBOX: 'off' };
