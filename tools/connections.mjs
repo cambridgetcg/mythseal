@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadEnvFile } from 'node:process';
+import { readProductionSupabaseRef, readStagingConfig } from './supabase-guard.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -47,14 +48,46 @@ export function summarizeGithub(result) {
   } catch { return { status: 'unexpected_response' }; }
 }
 
-export function summarizeSupabase(result, projectRef) {
+// Supabase Management API project states. Anything else is reported as 'unrecognized', so
+// provider output never enters the report verbatim.
+const SUPABASE_PROJECT_STATES = new Set([
+  'ACTIVE_HEALTHY', 'ACTIVE_UNHEALTHY', 'COMING_UP', 'GOING_DOWN', 'INACTIVE', 'INIT_FAILED', 'PAUSING',
+  'PAUSE_FAILED', 'REMOVED', 'RESIZING', 'RESTARTING', 'RESTORE_FAILED', 'RESTORING', 'UNKNOWN', 'UPGRADING',
+]);
+
+/** Status of one listed project: found, its state, and whether it is serving (config A5). */
+export function summarizeProjectStatus(projects, ref) {
+  const project = Array.isArray(projects) && ref ? projects.find(item => item?.id === ref) : null;
+  if (!project) return { found: false };
+  const projectStatus = SUPABASE_PROJECT_STATES.has(project.status) ? project.status : 'unrecognized';
+  return { found: true, projectStatus, active: projectStatus === 'ACTIVE_HEALTHY' };
+}
+
+/** Production and staging refs read from the Wrangler configs (never hard-coded here). */
+export function knownMythsealProjects(rootDir = root) {
+  const projects = {};
+  try { projects.production = readProductionSupabaseRef(rootDir); } catch { /* Reported as not configured. */ }
+  try { const staging = readStagingConfig(rootDir); if (staging) projects.staging = staging.ref; } catch { /* Same. */ }
+  return projects;
+}
+
+export function summarizeSupabase(result, projectRef, knownProjects = {}) {
   if (result.code !== 0) return { status: classifyFailure(result) };
   try {
     const body = JSON.parse(result.stdout);
     if (!Array.isArray(body) || body.some(project => !project || typeof project.id !== 'string')) return { status: 'unexpected_response' };
-    if (!projectRef) return { status: 'authenticated_project_not_selected', projectCount: body.length };
+    const projects = Object.fromEntries(Object.entries(knownProjects).map(([label, ref]) => [label, summarizeProjectStatus(body, ref)]));
+    const extra = Object.keys(projects).length ? { projects } : {};
+    if (!projectRef) return { status: 'authenticated_project_not_selected', projectCount: body.length, ...extra };
     const projectMatched = body.some(project => project.id === projectRef);
-    return { status: projectMatched ? 'verified' : 'configured_project_not_found', projectCount: body.length, projectMatched };
+    const selected = summarizeProjectStatus(body, projectRef);
+    return {
+      status: projectMatched ? 'verified' : 'configured_project_not_found',
+      projectCount: body.length,
+      projectMatched,
+      ...(selected.found ? { projectStatus: selected.projectStatus, projectActive: selected.active } : {}),
+      ...extra,
+    };
   } catch { return { status: 'unexpected_response' }; }
 }
 
@@ -253,7 +286,7 @@ export async function auditConnections({ live = false, all = false } = {}) {
       report.services.r2 = summarizeCloudflareList(r2, 'r2');
       report.services.hyperdrive = summarizeCloudflareList(hyperdrive, 'hyperdrive');
     }),
-    run('supabase', ['projects', 'list', '--output', 'json']).then(result => { report.services.supabase = summarizeSupabase(result, env.MYTHSEAL_SUPABASE_PROJECT_REF || env.SUPABASE_PROJECT_REF); }),
+    run('supabase', ['projects', 'list', '--output', 'json']).then(result => { report.services.supabase = summarizeSupabase(result, env.MYTHSEAL_SUPABASE_PROJECT_REF || env.SUPABASE_PROJECT_REF, knownMythsealProjects()); }),
     verifyResend(executables.resend, env).then(result => { report.services.resend = result; }),
     verifyBase(env).then(result => { report.services.baseSepolia = result; }),
     verifyPinata(env).then(result => { report.services.pinata = result; }),
