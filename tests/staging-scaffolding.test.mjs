@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createAccountHandler } from '../server/account-api.mjs';
+import { createInMemoryAuthGuardNamespace } from '../server/auth-guard.mjs';
 import { base64UrlEncode } from '../server/auth-proofs.mjs';
 import {
   runDeploy,
@@ -392,17 +393,7 @@ function stagingHarness(overrides = {}) {
 
   const workerHandler = createAccountHandler({ createClient: mockSupabaseClient });
   const passLimiter = { limit: async () => ({ success: true }) };
-  const guardNamespace = {
-    idFromName: name => name,
-    get: () => ({
-      fetch: async request => {
-        const path = new URL(request.url).pathname;
-        if (path === '/intent/status') return Response.json({ open: false });
-        if (path.startsWith('/intent/')) return Response.json({ ok: true });
-        return Response.json({ ok: true, allowed: true });
-      },
-    }),
-  };
+  const guardNamespace = createInMemoryAuthGuardNamespace({ AUTH_GUARD_PLAN: 'pro' });
   const workerEnv = {
     APP_ORIGIN: STAGING_ORIGIN,
     SUPABASE_URL: `https://${STAGING_REF}.supabase.co`,
@@ -421,12 +412,15 @@ function stagingHarness(overrides = {}) {
     STEPUP_KEY,
     RPC_PROOF_KEY: '12'.repeat(32),
     ERASURE_LIST: { put: async () => {} },
+    // Staging binds the route-less mailer; the smoke mints its own step-up proof, so nothing is sent.
+    MAILER: { fetch: async () => Response.json({ ok: true }) },
     AUTH_OTP_IP: passLimiter,
     AUTH_VERIFY_IP: passLimiter,
     BACKUP_RATE_LIMIT: passLimiter,
     ACCOUNT_SENSITIVE: passLimiter,
     PUBLIC_IP: passLimiter,
   };
+  for (const name of overrides.unbind ?? []) delete workerEnv[name];
 
   const acceptedLints = Object.keys(ACCEPTED_STAGING_ADVISOR_LINTS).map(key => {
     const [name, object] = key.split(':');
@@ -477,9 +471,18 @@ function stagingHarness(overrides = {}) {
         headers: { 'Content-Type': 'application/json', 'X-Robots-Tag': 'noindex' },
       });
     }
+    // A Worker reply other than the one this checkout's Worker gives (for example the 503 a
+    // newer Worker answers to an RPC 42501), keyed `<METHOD> <path>`.
+    const injected = overrides.workerReplies?.[`${req.method} ${url.pathname}`];
+    if (injected) return Response.json(injected.body, { status: injected.status });
     const headers = new Headers(req.headers);
     if (!headers.has('cf-connecting-ip')) headers.set('cf-connecting-ip', '192.0.2.9');
-    return workerHandler(new Request(req, { headers }), workerEnv);
+    const response = await workerHandler(new Request(req, { headers }), workerEnv);
+    if (overrides.accountFeatures && url.pathname === '/api/v1/account' && req.method === 'GET') {
+      const body = JSON.stringify({ ...(await response.json()), accountFeatures: overrides.accountFeatures });
+      return new Response(body, { status: response.status, headers: response.headers });
+    }
+    return response;
   };
 
   const run = (extra = {}) => runFullStagingSmoke({
@@ -565,6 +568,8 @@ test('S2/U2/D8/M7/W5: the full smoke fails on the specific gaps the config check
     [{ privileges: { sessions_delete: false } }, 'hosted_privilege_sessions_delete'],
     [{ revokePending: true }, 'session_revoke_not_pending'],
     [{ deleteError: { code: '42501', message: 'Step-up proof required' } }, 'deletion_refused_check_rpc_proof_key_and_vault'],
+    // A Worker that reports deletion off refuses on purpose; the smoke names that, not the proof keys.
+    [{ accountFeatures: { deletion: false, sessions: true, export: true, shelf: true } }, 'deletion_feature_off_on_worker'],
     // W5: a masked secret key with no legacy fallback.
     [{ apiKeys: [{ type: 'publishable', api_key: 'sb_publishable_staging_test' }, { type: 'secret', api_key: null }] }, 'project_secret_key_masked'],
   ];
@@ -575,6 +580,40 @@ test('S2/U2/D8/M7/W5: the full smoke fails on the specific gaps the config check
   }
   const lintReport = await stagingHarness({ extraLints: [{ name: 'x_lint', metadata: { schema: 'public', name: 'mythseal_new_rpc' } }] }).run();
   assert.deepEqual(lintReport.failure.lints, ['x_lint:public.mythseal_new_rpc']);
+});
+
+test('review D2/D4: the smoke reads the Worker error code and tells a proof-key refusal from other 503s', async () => {
+  const deleteReply = (status, code) => ({ workerReplies: { 'POST /api/v1/account/delete': { status, body: { error: { code, message: 'text' } } } } });
+
+  // A newer Worker answers the RPC's 42501 with 503 deletion_unavailable, not 403.
+  const refused = await stagingHarness(deleteReply(503, 'deletion_unavailable')).run();
+  assert.equal(refused.passed, false);
+  assert.equal(refused.failure.check, 'deletion_refused_check_rpc_proof_key_and_vault', JSON.stringify(refused.failure));
+  assert.equal(refused.failure.status, 503);
+  assert.equal(refused.failure.code, 'deletion_unavailable');
+
+  // Today's Worker answers 403; the hint still applies, with no code claimed.
+  const old = await stagingHarness({ deleteError: { code: '42501', message: 'Step-up proof required' } }).run();
+  assert.equal(old.failure.check, 'deletion_refused_check_rpc_proof_key_and_vault');
+  assert.equal(old.failure.status, 403);
+
+  // Any other 503 is not blamed on the proof keys; the report names the Worker's code.
+  const guardDown = await stagingHarness(deleteReply(503, 'guard_unavailable')).run();
+  assert.equal(guardDown.failure.check, 'web_post_/api/v1/account/delete', JSON.stringify(guardDown.failure));
+  assert.equal(guardDown.failure.status, 503);
+  assert.equal(guardDown.failure.code, 'guard_unavailable');
+
+  // Only a short code is copied; anything else in the body stays out of the report.
+  const odd = await stagingHarness(deleteReply(500, 'Not A Code <script>')).run();
+  assert.equal(odd.failure.check, 'web_post_/api/v1/account/delete');
+  assert.equal(odd.failure.status, 500);
+  assert.equal(Object.hasOwn(odd.failure, 'code'), false);
+  assert.ok(!JSON.stringify(odd).includes('script'));
+
+  // A Worker that reports deletion off is named before the delete is sent.
+  const off = await stagingHarness({ accountFeatures: { deletion: false, sessions: true, export: true, shelf: true } }).run();
+  assert.equal(off.failure.check, 'deletion_feature_off_on_worker');
+  assert.deepEqual(off.failure.accountFeatures, { deletion: false, sessions: true, export: true, shelf: true });
 });
 
 test('D8: the accepted advisor list holds exactly the 29 lints seen on staging on 2026-12-04', () => {

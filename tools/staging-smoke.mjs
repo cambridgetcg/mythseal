@@ -516,7 +516,12 @@ export async function runFullStagingSmoke({
         headers,
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       }));
-      assertCheck(res.status === expectedStatus, `web_${method.toLowerCase()}_${path}`, { status: res.status, expectedStatus });
+      if (res.status !== expectedStatus) {
+        // Only the Worker's short error code goes in the report, never the rest of the body.
+        const code = await res.clone().json().then(value => value?.error?.code, () => null);
+        const safeCode = typeof code === 'string' && /^[a-z0-9_]{1,64}$/.test(code) ? code : null;
+        assertCheck(false, `web_${method.toLowerCase()}_${path}`, { status: res.status, expectedStatus, ...(safeCode ? { code: safeCode } : {}) });
+      }
       for (const cookie of res.headers.getSetCookie?.() || []) {
         const sep = cookie.indexOf('=');
         if (sep < 1) continue;
@@ -643,10 +648,15 @@ export async function runFullStagingSmoke({
     record('session_revoke_round_trip');
 
     // Phase H: deletion through the Worker (config M7, W1). Needs the staging STEPUP_KEY to mint a
-    // delete step-up proof; a 403 here means the Worker's RPC_PROOF_KEY and Vault's
-    // mythseal_rpc_proof_key differ, or the owner lacks a hosted privilege.
+    // delete step-up proof. A Worker that reports accountFeatures.deletion false (for example
+    // ERASURE_LIST unbound, review D2) refuses on purpose, so that is named first. Otherwise a
+    // refusal (503 deletion_unavailable; 403 on Workers before review D4) means the Worker's
+    // RPC_PROOF_KEY and Vault's mythseal_rpc_proof_key differ, or the owner lacks a hosted privilege.
     if (stepUpKey) {
       phase = 'deletion_round_trip';
+      if (acct.accountFeatures && acct.accountFeatures.deletion !== true) {
+        throw new SmokeCheckError('deletion_feature_off_on_worker', { accountFeatures: acct.accountFeatures });
+      }
       const sid = jwtClaims(fixture.session.access_token)?.session_id || 'web-session';
       const { proof } = await mintStepUpProof(stepUpKey, {
         uid: fixture.id, sid, purpose: 'delete', method: 'email_code', platform: 'web',
@@ -657,8 +667,12 @@ export async function runFullStagingSmoke({
       try {
         deleted = await webCall('/api/v1/account/delete', { method: 'POST', body: { confirm: 'delete-account', d: requestId } });
       } catch (error) {
-        if (error instanceof SmokeCheckError && error.details?.status === 403) {
-          throw new SmokeCheckError('deletion_refused_check_rpc_proof_key_and_vault', { status: 403 });
+        // Older Workers answered the RPC's 42501 with 403; the current Worker answers 503
+        // deletion_unavailable (keep d, retry later) and alerts the owner.
+        const refused = error instanceof SmokeCheckError
+          && (error.details?.status === 403 || (error.details?.status === 503 && error.details?.code === 'deletion_unavailable'));
+        if (refused) {
+          throw new SmokeCheckError('deletion_refused_check_rpc_proof_key_and_vault', { status: error.details.status, code: error.details.code ?? null });
         }
         throw error;
       }
