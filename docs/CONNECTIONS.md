@@ -1,5 +1,15 @@
 # Mythseal developer connections and toolkits
 
+## Current state · 2026-12-07
+
+The records below are dated September 2026; these facts supersede them where they differ.
+
+- **Production Supabase** (`mythseal-dev`, ref `puiuevggytoxyyearkcq`) holds the real players' accounts and backups, despite its name. It was found **paused** (INACTIVE) on the Free plan at 2026-12-04 21:23Z and was still paused at 2026-12-07 16:21Z. The Mythseal organization is still Free; the approved Pro upgrade (OD2a) is not done. Owner steps: [PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2026-12.md).
+- **Staging Supabase** (`mythseal-staging`, ref `rhmteqszqzufendlqxtu`, London, Postgres 17.12) was created on 2026-12-04 by an agent with the owner's approval, in the same Mythseal organization (not its own, as design Phase 1 says), with the 7 account migrations, the allowlist SQL and the Vault proof key. Its Auth is not configured yet: [STAGING-RUNBOOK.md](STAGING-RUNBOOK.md).
+- **CLI logins:** on 2026-12-07 the owner logged the Supabase CLI and Wrangler out on the Mac the agents use (design OD13 step 4). Agents hold no Supabase or Wrangler login (OD13b (a)). Revoking the old CLI token in the dashboard, unlinking the original checkout ("`mythseal-dev` is linked locally" below is history) and rotating the database password are still owner steps.
+- **`npm run connections:check -- --live`** (from the 2026-12-07 PR set) reports `services.supabase.projects.production` and `.staging` as `{found, projectStatus, active}`, for example `INACTIVE` or `ACTIVE_HEALTHY`, plus `projectStatus` and `projectActive` for the project selected by `SUPABASE_PROJECT_REF`. A successful report still needs a login, which agents no longer hold.
+- **Resend:** `auth.mythseal.com` is still the only verified sending domain on record. The step-up mailer now sends from it too (`wrangler.mailer.jsonc`); staging's `staging.mythseal.com` still has to be verified. A copy of the production SMTP key sits in an ignored local file in the original checkout and is due for rotation ([HOSTING.md](HOSTING.md#credentials-and-rotation)).
+
 **Fresh-machine follow-up:** [TOOLKIT.md](TOOLKIT.md) records the new clone's
 verified GitHub/Cloudflare/Supabase access, completed Resend Keychain OAuth,
 pinned Playwright, portable preview/release commands and local checks. The
