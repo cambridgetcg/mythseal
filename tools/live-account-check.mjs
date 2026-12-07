@@ -7,7 +7,7 @@ import { createAccountHandler } from '../server/account-api.mjs';
 import { createProfile } from '../progression.mjs';
 import { syncCollection } from '../collection.mjs';
 import { createSnapshot, fingerprintProfile } from '../cloud-save.mjs';
-import { assertNotProductionOrigin, assertNotProductionRef, isValidSupabaseRef } from './supabase-guard.mjs';
+import { assertNotProductionOrigin, assertNotProductionRef, isValidSupabaseRef, selectProjectApiKeys } from './supabase-guard.mjs';
 
 const DEFAULT_STAGING_ORIGIN = 'https://staging.mythseal.com';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -81,11 +81,12 @@ export async function runLiveAccountCheck({
     requireCheck(['local', 'hosted'].includes(mode), 'invalid_mode');
     requireCheck(typeof token === 'string' && token.length > 20 && !/[\r\n]/.test(token), 'management_token_missing');
     phase = 'project_keys';
-    const keys = await management('/api-keys');
-    requireCheck(Array.isArray(keys), 'project_keys_shape');
-    const publishable = keys.find(key => key.type === 'publishable')?.api_key ?? keys.find(key => key.name === 'anon')?.api_key;
-    const service = keys.find(key => key.name === 'service_role')?.api_key ?? keys.find(key => key.type === 'secret')?.api_key;
-    requireCheck(typeof publishable === 'string' && typeof service === 'string', 'project_keys_missing');
+    // Config W5: reveal=true returns the new sb_secret_ key (null otherwise); the legacy
+    // service_role JWT is only a fallback, so disabling legacy keys does not break this check.
+    const selectedKeys = selectProjectApiKeys(await management('/api-keys?reveal=true'));
+    requireCheck(!selectedKeys.error, selectedKeys.error || 'project_keys_missing');
+    const { publishable, secret: service } = selectedKeys;
+    report.secretKeyKind = selectedKeys.secretKind;
     admin = createClient(PROJECT_URL, service, sdkOptions);
     const localHandler = createAccountHandler({ createClient: (...args) => {
       const client = createClient(...args), rpc = client.rpc.bind(client);

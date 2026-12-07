@@ -303,3 +303,28 @@ test('package.json routes Supabase commands through the wrapper', () => {
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.scripts.supabase, 'node tools/supabase-safe.mjs');
 });
+
+test('W5: live-account-check asks for revealed keys and names a masked secret key (stubbed fetch)', async () => {
+  const { runLiveAccountCheck } = await import('../tools/live-account-check.mjs');
+  const originalFetch = globalThis.fetch;
+  const originalToken = process.env.MYTHSEAL_MANAGEMENT_TOKEN;
+  const urls = [];
+  globalThis.fetch = async input => {
+    urls.push(String(input instanceof Request ? input.url : input));
+    return new Response(JSON.stringify([
+      { type: 'publishable', api_key: 'sb_publishable_abcdefghijklmnop' },
+      { type: 'secret', api_key: null },
+    ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  process.env.MYTHSEAL_MANAGEMENT_TOKEN = 'sbp_01234567890123456789012345678901';
+  try {
+    const report = await runLiveAccountCheck({ projectRef: STAGING, origin: 'https://staging.mythseal.com' });
+    assert.equal(report.passed, false);
+    assert.equal(report.failure?.check ?? report.failure, 'project_secret_key_masked', JSON.stringify(report));
+    assert.deepEqual(urls, [`https://api.supabase.com/v1/projects/${STAGING}/api-keys?reveal=true`]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.MYTHSEAL_MANAGEMENT_TOKEN;
+    else process.env.MYTHSEAL_MANAGEMENT_TOKEN = originalToken;
+  }
+});

@@ -5,8 +5,16 @@
  * Usage:
  *   node tools/staging-smoke.mjs --origin https://staging.mythseal.com
  *   node tools/staging-smoke.mjs --mode full --origin https://staging.mythseal.com
- *     (requires env MYTHSEAL_STAGING_PROJECT_REF and MYTHSEAL_MANAGEMENT_TOKEN;
- *      optional env NATIVE_SESSION_KEYS + NATIVE_SESSION_KID for native ms1. carrier checks) */
+ *     (requires env MYTHSEAL_STAGING_PROJECT_REF and MYTHSEAL_MANAGEMENT_TOKEN, a token that may
+ *      read API key secrets (api-keys?reveal=true);
+ *      optional env NATIVE_SESSION_KEYS + NATIVE_SESSION_KID for native ms1. carrier checks;
+ *      optional env MYTHSEAL_STAGING_STEPUP_KEY (the staging Worker's STEPUP_KEY) for the deletion
+ *      round trip through the Worker, which proves RPC_PROOF_KEY matches Vault)
+ *
+ * Full mode also reads back the staging Auth settings (OTP length 6 and expiry 600 s, site URL,
+ * custom SMTP, code templates, the allowlist hook), fails on any security-advisor lint not in
+ * ACCEPTED_STAGING_ADVISOR_LINTS, checks the database owner's privileges on auth.users,
+ * auth.sessions and vault.decrypted_secrets, and revokes a second session through the Worker. */
 import { randomBytes, randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -14,10 +22,12 @@ import { createClient } from '@supabase/supabase-js';
 import { createProfile } from '../progression.mjs';
 import { createSnapshot, fingerprintProfile } from '../cloud-save.mjs';
 import { sealNativeEnvelope } from '../server/native-carrier.mjs';
+import { mintStepUpProof } from '../server/auth-proofs.mjs';
 import {
   assertNotProductionOrigin,
   assertNotProductionRef,
   isValidSupabaseRef,
+  selectProjectApiKeys,
 } from './supabase-guard.mjs';
 
 const DEFAULT_STAGING_ORIGIN = 'https://staging.mythseal.com';
@@ -26,6 +36,91 @@ const DEFAULT_IOS_ORIGIN = 'capacitor://localhost';
 const DEFAULT_ANDROID_ORIGIN = 'https://localhost';
 const EVIL_ORIGIN = 'https://evil.example';
 const DEFAULT_TIMEOUT_MS = 15_000;
+
+/** The staging Before User Created hook's own refusal (supabase/staging/before-user-created.sql). */
+export const STAGING_HOOK_URI = 'pg-functions://postgres/staging_gate/before_user_created';
+export const STAGING_HOOK_MESSAGE = 'Sign-ups on staging are restricted to allowlisted testers.';
+
+/** Auth settings staging must match (config U2, U3, U5; design §6.1a; production uses 6 / 600 s). */
+export const EXPECTED_STAGING_AUTH = Object.freeze({ otpLength: 6, otpExpirySeconds: 600 });
+
+const DEFINER_RPC = 'definer RPC that checks auth.uid() itself; execute granted to authenticated only';
+const PUBLIC_RPC = 'takes no user identity by design (design §5.3, §6.6); granted to anon for the Worker and the watcher';
+const DENY_ALL = 'deny-all table (RLS on, no policies); reached only through definer RPCs';
+/**
+ * Security-advisor lints accepted on staging, keyed `<lint>:<schema>.<object>` (config D8; all 29
+ * seen on 2026-12-04 match the design). Any other lint fails the full smoke, so a new grant or
+ * table is reviewed before it reaches production. Add a key here, with its reason, only after that
+ * review. staging_gate exists only on staging.
+ */
+export const ACCEPTED_STAGING_ADVISOR_LINTS = Object.freeze({
+  'rls_enabled_no_policy:private_account.deletion_receipts': DENY_ALL,
+  'rls_enabled_no_policy:private_account.sessions': DENY_ALL,
+  'rls_enabled_no_policy:private_backup.journey_shelf': DENY_ALL,
+  'rls_enabled_no_policy:staging_gate.allowed_emails': 'staging-only allowlist read by the Auth hook (supabase_auth_admin)',
+  'anon_security_definer_function_executable:public.mythseal_db_usage': PUBLIC_RPC,
+  'anon_security_definer_function_executable:public.mythseal_deletion_status': 'sessionless status check by request hash (design §4.7)',
+  'anon_security_definer_function_executable:public.mythseal_health': PUBLIC_RPC,
+  ...Object.fromEntries([
+    'mythseal_account_delete', 'mythseal_backup_delete', 'mythseal_backup_formats', 'mythseal_backup_read',
+    'mythseal_backup_v2_delete', 'mythseal_backup_v2_read', 'mythseal_backup_v2_write', 'mythseal_backup_v3_delete',
+    'mythseal_backup_v3_read', 'mythseal_backup_v3_replace', 'mythseal_backup_v3_write', 'mythseal_backup_write',
+    'mythseal_session_list', 'mythseal_session_revoke', 'mythseal_session_touch', 'mythseal_shelf_delete',
+    'mythseal_shelf_get', 'mythseal_shelf_list', 'mythseal_shelf_put',
+  ].map(name => [`authenticated_security_definer_function_executable:public.${name}`, DEFINER_RPC])),
+  'authenticated_security_definer_function_executable:public.mythseal_db_usage': PUBLIC_RPC,
+  'authenticated_security_definer_function_executable:public.mythseal_deletion_status': 'sessionless status check by request hash (design §4.7)',
+  'authenticated_security_definer_function_executable:public.mythseal_health': PUBLIC_RPC,
+});
+
+/** Key for one advisor lint; only lint and object names, never descriptions or cache keys. */
+export function advisorLintKey(lint) {
+  const meta = lint?.metadata ?? {};
+  const object = [meta.schema, meta.name ?? meta.entity].filter(value => typeof value === 'string' && value).join('.');
+  return `${typeof lint?.name === 'string' ? lint.name : 'unknown'}:${object}`;
+}
+
+/** Lints not on the accepted list, as sorted keys. */
+export function unexpectedAdvisorLints(lints, accepted = ACCEPTED_STAGING_ADVISOR_LINTS) {
+  if (!Array.isArray(lints)) return null;
+  return [...new Set(lints.map(advisorLintKey))].filter(key => !Object.hasOwn(accepted, key)).sort();
+}
+
+/** Problems in a GET /v1/projects/{ref}/config/auth body for staging, as fixed check names. */
+export function stagingAuthConfigProblems(auth, { origin }) {
+  const problems = [];
+  if (!auth || typeof auth !== 'object') return ['auth_config_shape'];
+  if (auth.mailer_otp_length !== EXPECTED_STAGING_AUTH.otpLength) problems.push('auth_otp_length_6');
+  if (auth.mailer_otp_exp !== EXPECTED_STAGING_AUTH.otpExpirySeconds) problems.push('auth_otp_expiry_600');
+  if (auth.site_url !== origin) problems.push('auth_site_url_staging');
+  if (!(typeof auth.smtp_host === 'string' && auth.smtp_host.trim()) || !(typeof auth.smtp_admin_email === 'string' && auth.smtp_admin_email.trim())) {
+    problems.push('auth_custom_smtp_configured');
+  }
+  for (const field of ['mailer_templates_magic_link_content', 'mailer_templates_confirmation_content']) {
+    if (typeof auth[field] !== 'string' || !/\{\{\s*\.Token\s*\}\}/.test(auth[field])) {
+      problems.push('auth_templates_send_code');
+      break;
+    }
+  }
+  if (auth.hook_before_user_created_enabled !== true || auth.hook_before_user_created_uri !== STAGING_HOOK_URI) {
+    problems.push('staging_allowlist_hook_enabled');
+  }
+  return problems;
+}
+
+/** True only for the staging hook's own 403, not for any other sign-up error (config S2). */
+export function isStagingHookRefusal(error) {
+  return Boolean(error) && error.status === 403 && typeof error.message === 'string' && error.message.includes(STAGING_HOOK_MESSAGE);
+}
+
+function jwtClaims(token) {
+  try {
+    const part = String(token).split('.')[1];
+    return JSON.parse(Buffer.from(part.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+  } catch {
+    return null;
+  }
+}
 
 class SmokeCheckError extends Error {
   constructor(check, details = {}) {
@@ -257,6 +352,7 @@ export async function runFullStagingSmoke({
   managementToken = process.env.MYTHSEAL_MANAGEMENT_TOKEN || '',
   nativeSessionKeys = process.env.NATIVE_SESSION_KEYS || '',
   nativeSessionKid = process.env.NATIVE_SESSION_KID || 'stg-1',
+  stepUpKey = process.env.MYTHSEAL_STAGING_STEPUP_KEY || '',
   allowLocal = false,
   fetchImpl = globalThis.fetch,
   createSupabaseClient = createClient,
@@ -314,13 +410,41 @@ export async function runFullStagingSmoke({
     }
     report.clientVersion = pub.clientVersion;
 
-    // Phase B: fetch staging publishable & service keys via Management API.
+    // Phase B: fetch staging publishable & secret keys via Management API (config W5: reveal=true
+    // returns the new sb_secret_ key; the legacy service_role JWT is only a fallback).
     phase = 'project_keys';
-    const keys = await management('/api-keys');
-    assertCheck(Array.isArray(keys), 'project_keys_shape');
-    const publishable = keys.find(k => k.type === 'publishable')?.api_key ?? keys.find(k => k.name === 'anon')?.api_key;
-    const service = keys.find(k => k.name === 'service_role')?.api_key ?? keys.find(k => k.type === 'secret')?.api_key;
-    assertCheck(typeof publishable === 'string' && typeof service === 'string', 'project_keys_missing');
+    const selectedKeys = selectProjectApiKeys(await management('/api-keys?reveal=true'));
+    assertCheck(!selectedKeys.error, selectedKeys.error || 'project_keys_missing');
+    const { publishable, secret: service } = selectedKeys;
+    report.secretKeyKind = selectedKeys.secretKind;
+
+    // Phase B2: Auth settings read back (config U2, U3, S2).
+    phase = 'auth_config';
+    const authProblems = stagingAuthConfigProblems(await management('/config/auth'), { origin: cleanOrigin });
+    assertCheck(authProblems.length === 0, authProblems[0], { problems: authProblems });
+    record('auth_config_read_back');
+
+    // Phase B3: security advisor lints against the accepted list (config D8).
+    phase = 'security_advisors';
+    const advisors = await management('/advisors/security');
+    const unexpected = unexpectedAdvisorLints(advisors?.lints);
+    assertCheck(Array.isArray(unexpected), 'security_advisor_shape');
+    assertCheck(unexpected.length === 0, 'security_advisor_new_lints', { lints: unexpected });
+    record('security_advisors_accepted');
+
+    // Phase B4: hosted owner privileges the deletion and revoke RPCs need (config M7, read-only).
+    phase = 'hosted_privileges';
+    const privileges = await management('/database/query', {
+      query: `select
+        pg_catalog.has_table_privilege('postgres', 'auth.users', 'DELETE') as users_delete,
+        pg_catalog.has_table_privilege('postgres', 'auth.sessions', 'DELETE') as sessions_delete,
+        pg_catalog.has_table_privilege('postgres', 'vault.decrypted_secrets', 'SELECT') as vault_select;`,
+    });
+    const privilegeRow = Array.isArray(privileges) ? privileges[0] : null;
+    for (const column of ['users_delete', 'sessions_delete', 'vault_select']) {
+      assertCheck(privilegeRow?.[column] === true, `hosted_privilege_${column}`);
+    }
+    record('hosted_owner_privileges');
 
     const projectUrl = `https://${cleanRef}.supabase.co`;
     const sdkOpts = {
@@ -337,7 +461,11 @@ export async function runFullStagingSmoke({
       email: blockedEmail,
       options: { shouldCreateUser: true },
     });
-    assertCheck(Boolean(blockedSignup.error), 'staging_allowlist_hook_blocks_unlisted');
+    // Any error is not enough: with the hook off, the default mailer, a rate limit or the .invalid
+    // domain also refuse (config S2). Require the hook's own 403 and message.
+    assertCheck(isStagingHookRefusal(blockedSignup.error), 'staging_allowlist_hook_blocks_unlisted', {
+      status: Number.isInteger(blockedSignup.error?.status) ? blockedSignup.error.status : null,
+    });
     record('staging_allowlist_hook_blocks_unlisted');
 
     // Phase D: create synthetic fixture user via Admin API (no emails sent).
@@ -359,6 +487,7 @@ export async function runFullStagingSmoke({
     assertCheck(!created.error && UUID_RE.test(created.data?.user?.id || ''), 'create_fixture_user');
     fixture.id = created.data.user.id;
 
+    fixture.password = password;
     const signedIn = await publicSdk.auth.signInWithPassword({ email: fixture.email, password });
     assertCheck(!signedIn.error && signedIn.data?.session && signedIn.data.user?.id === fixture.id, 'sign_in_fixture_user');
     fixture.session = signedIn.data.session;
@@ -490,6 +619,60 @@ export async function runFullStagingSmoke({
       report.checks.native_envelope_skipped_no_key = true;
     }
 
+    // Phase G: session revoke round trip through the Worker (config M7). pending:false proves the
+    // hosted owner may delete from auth.sessions; pending:true means the hour-long fallback.
+    phase = 'session_revoke';
+    const secondSdk = createSupabaseClient(projectUrl, publishable, sdkOpts);
+    const second = await secondSdk.auth.signInWithPassword({ email: fixture.email, password: fixture.password });
+    assertCheck(!second.error && second.data?.session?.access_token, 'sign_in_second_session');
+    const secondSessionId = jwtClaims(second.data.session.access_token)?.session_id;
+    assertCheck(UUID_RE.test(secondSessionId || ''), 'second_session_id');
+    const touched = await secondSdk.rpc('mythseal_session_touch', { p_platform: 'web', p_device_code: 'smoke-revoke' });
+    assertCheck(!touched.error, 'second_session_registered');
+    const listed = await webCall('/api/v1/account/sessions');
+    assertCheck(listed?.sessions?.some(entry => entry.id === secondSessionId), 'session_listed_before_revoke');
+    const revoked = await webCall('/api/v1/account/sessions/revoke', { method: 'POST', body: { sessionId: secondSessionId } });
+    assertCheck(revoked?.revoked === true, 'session_revoke_answer');
+    assertCheck(revoked?.pending === false, 'session_revoke_not_pending', { pending: revoked?.pending });
+    const relisted = await webCall('/api/v1/account/sessions');
+    assertCheck(!relisted?.sessions?.some(entry => entry.id === secondSessionId), 'session_gone_after_revoke');
+    const authSessions = await management('/database/query', {
+      query: `select count(*)::int as remaining from auth.sessions where id = '${secondSessionId}'::uuid;`,
+    });
+    assertCheck(Array.isArray(authSessions) && authSessions[0]?.remaining === 0, 'auth_session_row_deleted');
+    record('session_revoke_round_trip');
+
+    // Phase H: deletion through the Worker (config M7, W1). Needs the staging STEPUP_KEY to mint a
+    // delete step-up proof; a 403 here means the Worker's RPC_PROOF_KEY and Vault's
+    // mythseal_rpc_proof_key differ, or the owner lacks a hosted privilege.
+    if (stepUpKey) {
+      phase = 'deletion_round_trip';
+      const sid = jwtClaims(fixture.session.access_token)?.session_id || 'web-session';
+      const { proof } = await mintStepUpProof(stepUpKey, {
+        uid: fixture.id, sid, purpose: 'delete', method: 'email_code', platform: 'web',
+      });
+      fixture.cookies.set('__Host-mythseal-stepup', proof);
+      const requestId = `smoke-${randomUUID()}`;
+      let deleted;
+      try {
+        deleted = await webCall('/api/v1/account/delete', { method: 'POST', body: { confirm: 'delete-account', d: requestId } });
+      } catch (error) {
+        if (error instanceof SmokeCheckError && error.details?.status === 403) {
+          throw new SmokeCheckError('deletion_refused_check_rpc_proof_key_and_vault', { status: 403 });
+        }
+        throw error;
+      }
+      assertCheck(deleted?.deleted === true && UUID_RE.test(deleted?.receipt || ''), 'deletion_answer');
+      fixture.deletedViaWorker = true;
+      const status = await http(new Request(`${cleanOrigin}/api/v1/account/delete/status?d=${encodeURIComponent(requestId)}`, { method: 'GET' }));
+      assertCheck(status.status === 200, 'deletion_status_http', { status: status.status });
+      const statusJson = await status.json();
+      assertCheck(statusJson?.state === 'completed' && statusJson?.receipt === deleted.receipt, 'deletion_status_completed');
+      record('deletion_round_trip');
+    } else {
+      report.checks.deletion_round_trip_skipped_no_stepup_key = true;
+    }
+
     report.passed = true;
   } catch (error) {
     report.failure = {
@@ -501,7 +684,7 @@ export async function runFullStagingSmoke({
     if (admin && fixtures.length) {
       try {
         for (const f of fixtures) {
-          if (f.id && UUID_RE.test(f.id)) {
+          if (f.id && UUID_RE.test(f.id) && !f.deletedViaWorker) {
             const del = await admin.auth.admin.deleteUser(f.id, false);
             assertCheck(!del.error, 'cleanup_delete_user');
           }
