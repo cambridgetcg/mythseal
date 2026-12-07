@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "mythseal-watch",
+  "main": "server/watch-worker.mjs",
+  "account_id": "cf4198e651bf3009877d49f688c9d88e",
+  "compatibility_date": "2026-06-16",
+  "workers_dev": false,
+  "preview_urls": false,
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": {
+    "WATCH_SITES": "https://mythseal.com",
+    "WATCH_MAIL_FROM": "Mythseal watch <watch@auth.mythseal.com>",
+    "WATCH_CONFIRM_RUNS": "2"
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "WATCH_STATE", "class_name": "WatchState" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["WatchState"] }
+  ]
+}
