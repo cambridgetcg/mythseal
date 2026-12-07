@@ -6,6 +6,14 @@ the existing game save format and keeps gameplay available without an account.
 
 ## Current readiness
 
+**2026-12-07:** production runs `main` at `e04e740` (client 0.6.1) since
+2026-12-04, and its Supabase project is paused, so sign-in and cloud backup are
+down; web backup was already off because production offers only format 1 (L1).
+See [HOSTING.md](HOSTING.md#current-state--2026-12-07) and the owner's
+[restore runbook](PRODUCTION-RESTORE-2026-12.md). What the 2026-12-07 fix set
+changes is [at the end of this file](#account-changes-in-the-2026-12-07-fix-set).
+The table below is the v0.5.1 record of 2026-09-21.
+
 | Layer | Verified state |
 | --- | --- |
 | Browser UI and Worker adapter | Implemented; local unit/API tests and nine intercepted browser flow groups passed. |
@@ -177,3 +185,97 @@ Real-provider adapter tests already cover disposable accounts and storage
 isolation, but intercepted browser smoke cannot establish mailbox delivery.
 [CONNECTIONS.md](CONNECTIONS.md) records service evidence;
 [VALIDATION.md](VALIDATION.md) separates local, hosted SQL and browser checks.
+
+## Account changes in the 2026-12-07 fix set
+
+`proposal · 2026-12-07`: the contract that five branches bring to `main`
+together (`fix/account-server-sql`, `fix/account-client`,
+`fix/ledger-trading-gates`, `fix/ops-tools-supabase` and this documentation
+branch). They fix the agent-side findings of the 2026-12-04 account code review
+and Supabase configuration check. Nothing in them is deployed, and none of the
+new migrations is applied to a hosted project. The Worker route contract itself
+is owned by [server/README.md](../server/README.md); this section lists what
+changed so that other branches and the owner can find it.
+
+**Production with today's bindings** (one secret, `AUTH_RATE_LIMIT`,
+`BACKUP_RATE_LIMIT`; migrations v1 only, then v2 and v3 after the owner's L1
+step): email sign-in and v1/v3 backup work as before; `accountFeatures` reports
+all four features `false`, so the game hides deletion, the device list, export
+and the shelf; every Phase 3/4 route still answers 503. This is covered by
+tests, not by a deploy.
+
+### Routes, fields and error codes
+
+| Where | Change |
+| --- | --- |
+| `GET /api/v1/account`, `GET /api/native/v1/account` | New `accountFeatures: { deletion, sessions, export, shelf }`, booleans, always present (anonymous replies too), computed from configuration only (`server/capabilities.mjs`, review L2). **deletion** needs `ACCOUNT_SENSITIVE`, `AUTH_GUARD` with `EMAIL_HMAC_KEY`, `RPC_PROOF_KEY`, `ERASURE_LIST`, `STEPUP_KEY` with a `MAILER` binding, `PUBLIC_IP`, and no `CAP_OFF_ACCOUNT_DELETION`; **sessions** needs `ACCOUNT_CONTROLS_ENABLED`, `SESSION_REGISTRY_ENABLED` and `ACCOUNT_SENSITIVE`; **export** needs `ACCOUNT_CONTROLS_ENABLED` and `ACCOUNT_SENSITIVE`; **shelf** needs `ACCOUNT_CONTROLS_ENABLED`, `BACKUP_RATE_LIMIT` and no `CAP_OFF_SHELF_WRITES`. All four also need Supabase configured |
+| `POST auth/otp`, `POST auth/verify` (web and native) | `503 auth_service_unavailable` when Supabase cannot be reached: network, DNS or timeout failures, 5xx including Cloudflare 52x and a paused project's 540, and non-JSON replies (config A1). Each Auth call has a 12 s deadline |
+| Signed-in account routes and `GET account/delete/status` | `503 account_service_unavailable` for the same outages; cookies and envelopes are kept. A non-JWT cookie is a bad session (sign-out), not an outage |
+| `email_unavailable` | Now means only: email sign-in off by configuration, a GoTrue 4xx refusal, the global send budget, or a misconfigured review address |
+| `POST account/delete` | `503 deletion_unavailable` before any intent or RPC when `ERASURE_LIST` is unbound or `CAP_OFF_ACCOUNT_DELETION` is set (review D2, W7). An RPC `42501` now answers `503 deletion_unavailable` and records `deletionProofRejected` or `deletionRpcRefused`, instead of `403 step_up_required` (review D5, config W1); only the Worker's own step-up check answers 403. After any other RPC failure the Worker reads `mythseal_deletion_status`, and if the deletion committed it writes the erasure entry and answers `200 {deleted, receipt}` (review D4) |
+| `GET account/delete/status` | On `completed`, also finishes the erasure from an open intent (best effort; reply unchanged) |
+| `GET account/export` | Always reads v3 (null only when the V3 flag is off and the RPC is missing). `shelf[]` items carry `snapshot`; past 32 copies they carry `snapshot: null, snapshotOmitted: true` (review C7) |
+| Sessions list and revoke | Without `ACCOUNT_CONTROLS_ENABLED` and `SESSION_REGISTRY_ENABLED`: `503 account_unavailable` (no longer an empty list). Web sessions are registered at sign-in and rotation; `GET sessions` first touches the asking session, and a fallback revocation found there signs it out with 401 (review C3) |
+| Shelf routes | `503 cloud_unavailable` without `ACCOUNT_CONTROLS_ENABLED`. Contract the client relies on: on `POST /api/v3/shelf`, 400/413/426/429/503 mean "refused, a restore may go on without the shelf"; `409 shelf_full` means the budget is full |
+| `POST auth/logout` | With the registry active, calls `mythseal_session_end(p_scope)`: `this` and `all` before `signOut`, `others` only after `signOut` succeeds; best effort (review C6) |
+| Native carrier | `X-Mythseal-Binding` is required on every native route whenever the access token is within max(refresh margin, 120 s) of expiry or has no `exp`; a token rotation without a verified binding answers 401 with `X-Mythseal-Session: cleared` (review N1). Envelopes without `bk` (Simulator) still refresh unbound |
+| Refresh margin | `min(300 s, floor((exp − iat) / 2))`, or 300 s without `iat` (config U4), for the write refusal and `GET account`'s refresh-ahead. **Not yet** in `server/market-beta-gateway.mjs`, which keeps a fixed 300 s and the older binding rule |
+| `Mythseal-Client` header | No longer switches on the Phase 4 RPCs (`mythseal_backup_v3_replace`, `mythseal_backup_formats`, the registry); only `ACCOUNT_CONTROLS_ENABLED` does, on both carriers (review C2). The header still turns on the refresh margin, `GET account`'s refresh-ahead and `minClient` |
+| App Review sign-in (OD9 b) | Refuses to run without `AUTH_GUARD` (`503 guard_unavailable`). An AuthGuard `review` window allows 8 wrong codes per 24 hours, then `429 code_window_closed` for every IP until the code rotates. `auth/otp` for the review address gets the same cooldown and daily cap as any address and sends no email. `REVIEW_CODE_HMAC` may be `<64-hex>.<16-hex key check>` (`formatReviewCodeSecret` in `server/auth-guard.mjs`); stale, incomplete or malformed secrets fail closed with `503 email_unavailable` (review S1, config W6) |
+| Step-up mail | The apex calls only `MAILER.fetch('https://mythseal-mailer.internal/step-up')` with JSON `{to, purpose, code}` (no `subject`); the mailer has no RPC methods. A code counts against the player's 5 a day and the global budget only once it is handed over; a failure refunds both and records `stepUpMailFailures` (review D1) |
+
+### Switches
+
+| Variable | Meaning | Production |
+| --- | --- | --- |
+| `ACCOUNT_CONTROLS_ENABLED` | Declares migration `20261212000000` applied; the only switch for its RPCs | `"false"` |
+| `SESSION_REGISTRY_ENABLED` | Effective only with `ACCOUNT_CONTROLS_ENABLED` | `"false"` |
+| `ACCOUNT_PURGE_ENABLED` | Declares `20261213000400` applied; with `ACCOUNT_CONTROLS_ENABLED`, a signed-in `GET /api/v1/account` asks for the global purge after the reply, at most once per 15 minutes per isolate | unset |
+| `CAP_OFF_ACCOUNT_DELETION` | Kill switch, now enforced by the delete route | unset |
+| `JOURNEY_V2_ENABLED` | Must stay off: `20261213000100` revokes direct v2 writes, so enabling it needs `supabase/rollback/20261213000100_retire_v2_writes.down.sql` first | `"false"` |
+
+### Owner and operator interfaces
+
+- **`MythsealOps`**, a named `WorkerEntrypoint` on the apex (`services: [{ binding, service: "<apex worker>", entrypoint: "MythsealOps" }]`; no route reaches it): `counters()`, `ackAlerts(seen)` (subtracts the counts given), `staleIntents()`, `recoverIntent(reqHash)`, `diskUsage()`, `intent(reqHash)` (includes the uid), `closeIntent(reqHash)` and `configCheck()`. Every method except `configCheck()` rejects with `guard_unavailable` without `AUTH_GUARD`. `configCheck()` returns `{ emailSignIn, accountFeatures, featureGaps, review, retentionPurge, problems }` and no secret values; an empty `problems` list means nothing was found. Note: `closeIntent` takes the request hash only, where design §5.5a says `(reqHash, receipt)`.
+- **Alert counters:** `globalBudgetTrips`, `ipBudgetTrips`, `addressLockouts`, `reviewSignIns`, `reviewCodeFailures`, `reviewLockouts`, `reviewConfigInvalid`, `stepUpMailFailures`, `erasureWriteFailures`, `deletionProofRejected`, `deletionRpcRefused`, `deletionsRecovered`; `deletionIntents { open, stale }` flags intents open 7 days or more.
+- **Open-intent index:** AuthGuard's `global` object keeps `sha256(d)` and the open time of each open deletion intent, with no uid, for at most 30 days (inside the privacy page's 30-day limit for deletion intents).
+- Nothing reads these counters yet: the `mythseal-watch` Worker only probes reachability ([HOSTING.md](HOSTING.md#mythseal-watch)).
+
+### Database
+
+| Migration | Adds |
+| --- | --- |
+| `20261213000000_default_privileges` | Removes hosted Supabase's defaults that grant `anon` and `authenticated` every new object `postgres` creates in `public` (config D2, partly: the global `PUBLIC` EXECUTE revoke waits for the ledger grants). A catalogue guard in CI fails on any public function executable by `PUBLIC` or by `anon` outside `mythseal_health`, `mythseal_db_usage` and `mythseal_deletion_status` |
+| `20261213000100_retire_v2_writes` | Revokes EXECUTE on `mythseal_backup_v2_write` and `mythseal_backup_v2_delete` from clients (config D3) |
+| `20261213000200_shelf_known_writer_only` | `private_backup.mutate_journey_v3` shelves a "replaced" copy only when the stored writer session is known and differs (config M10) |
+| `20261213000300_db_usage_disk_limit` | Owner setting `private_account.db_usage_limit`; `mythseal_db_usage()` divides by it, defaulting to 8 GiB (config D1) |
+| `20261213000400_account_purge` | `private_account.purge_expired_rows(p_source)`; `public.mythseal_purge_expired()` → `{"ran": bool}`, `authenticated` only, at most once an hour; `private_account.schedule_account_purge()` for the pg_cron job `mythseal-account-purge` (`17 3 * * *`); `private_account.purge_state` (config D6, review C5) |
+| `20261213000500_session_end` | `public.mythseal_session_end(p_scope 'this'\|'others'\|'all')` → `{"ended": n}`, `authenticated` only, never deletes rows marked `revoke_requested_at`; `mythseal_session_list` also drops the caller's rows whose `auth.sessions` row is gone, when that table is visible (review C6) |
+
+Also: guarded undo files in `supabase/rollback/`, the read-only probe in
+`supabase/probes/`, and `supabase/config.toml` holding production's intended
+Auth values with a `[remotes.staging]` overlay ([supabase/README.md](../supabase/README.md)).
+How the owner applies them: [PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2026-12.md)
+(only v2 and v3 now) and [STAGING-RUNBOOK.md](STAGING-RUNBOOK.md) (staging first).
+
+### Web client
+
+- **Feature gating:** 裝置與登入紀錄, 30 日暫存架, 下載帳戶資料 and 刪除帳戶 (and their lists and dialogs) show only when the matching `accountFeatures` flag is exactly `true`; with no field every one is hidden. 登出其他裝置 stays on every Worker.
+- **`Mythseal-Client: web/<WEB_CLIENT_VERSION>`** is sent on every `GET account`; on other routes only to a Worker that sent `accountFeatures`; on journey calls only when `accountFeatures.shelf` is true. `WEB_CLIENT_VERSION` in `account-client.mjs` (`0.6.1`) must equal `package.json`'s version; a test enforces it, so bump both together.
+- **Older cloud copies** (review C1): non-empty older namespaces show as 較早的雲端備份 with a restore button; after the first v3 upload the v1 copy moves there instead of disappearing.
+- **First-sign-in chooser** (review C4, only with the shelf flag): when the cloud copy differs from the device, the player chooses; 保留此裝置的旅程 first shelves the account's v3 copy (`POST /api/v3/shelf`, reason `first_sign_in`), and a restore over a played device journey first tries to shelve the device copy (reason `chooser`). Shelf keys are reused across retries per account and content.
+- **Pending deletion** (review D7): before the delete POST the client saves `{v: 1, d, accountId, savedAt}` under the localStorage key `mythseal.account.pending-deletion.v1` (no email; at most 30 days), so 查詢刪除狀態 survives a reload.
+- **Messages:** zh-Hant text for `auth_service_unavailable` and `account_service_unavailable`, both saying this device's journey is kept.
+- **privacy.html** gains the §6.9 retention list (review P1). Its effective date reads 2026-12-07; the owner sets it to the actual deploy date.
+- **Payload:** first-screen gzip headroom is now about 8 bytes above the 120 KiB alert floor in `tests/asset-pipeline.test.mjs`. Any change that adds first-screen bytes (`app.mjs`, `index.html`, `styles.css` or the account files) will fail it until a minifying build step or lazy loading is decided.
+
+### Still open from the code branches
+
+- `server/market-beta-gateway.mjs`: the scaled refresh margin and the native binding rule (config U4, review N1 analogue).
+- `tools/review-code-hmac.mjs`, the owner tool that prints `REVIEW_CODE_HMAC` (config W6).
+- `mythseal-watch` reading `MythsealOps` (`configCheck`, counters, stale intents) and emailing on alerts (review S2, design §6.6).
+- `ACCEPTED_STAGING_ADVISOR_LINTS` entries for the new definer functions and deny-all tables, without which the full staging smoke fails after the `20261213*` push.
+- An `ERASURE_LIST` binding in `wrangler.staging.jsonc` (owner-created namespace id).
+- The global `PUBLIC` EXECUTE revoke (config D2) after the ledger SQL grants its helper functions explicitly.
+- How ordinary players earn tradable cards online (Trading Post T4; [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md)).
+- Hosted proof on staging: native refresh near expiry, the outage codes, `auth.sessions` visibility for the device list, `ALTER DEFAULT PRIVILEGES` and `cron.schedule` as `postgres`.

@@ -8,6 +8,6 @@
   "preview_urls": false,
   "vars": {
     "MAIL_ENV": "production",
-    "MAIL_FROM": "Mythseal <noreply@mythseal.com>"
+    "MAIL_FROM": "Mythseal <noreply@auth.mythseal.com>"
   }
 }
