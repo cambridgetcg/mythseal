@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { runDeploy } from '../tools/deploy.mjs';
+import {
+  classifySupabaseProbe,
+  configWarnings,
+  requiredSecretsForConfig,
+  runDeploy,
+  secretSetProblems,
+  SUPABASE_PROBE_SCRIPT,
+} from '../tools/deploy.mjs';
 
 const ACCOUNT_ID = 'cf4198e651bf3009877d49f688c9d88e';
 const release = { clientVersion: '0.5.1', gitCommit: 'a'.repeat(40) };
@@ -108,4 +120,126 @@ test('ambiguous deployment failure is not retried and stops the following Worker
   } });
   await assert.rejects(runDeploy(f.options), /Inspect provider state before retrying/);
   assert.equal(deployments(f.calls).length, 1);
+});
+
+const isProbe = call => call.command === process.execPath && call.args[0] === '--input-type=module' && call.args[1] === '-e';
+
+test('O2: Phase 3 and Phase 5 bindings and flags require their secrets', () => {
+  assert.deepEqual(requiredSecretsForConfig({}), ['SUPABASE_PUBLISHABLE_KEY']);
+  assert.deepEqual(requiredSecretsForConfig({ services: [{ binding: 'MAILER', service: 'mythseal-mailer' }] }), ['SUPABASE_PUBLISHABLE_KEY', 'STEPUP_KEY']);
+  assert.deepEqual(
+    requiredSecretsForConfig({
+      durable_objects: { bindings: [{ name: 'AUTH_GUARD', class_name: 'AuthGuard' }] },
+      services: [{ binding: 'MAILER', service: 'mythseal-mailer' }],
+      vars: { NATIVE_ENABLED: 'true' },
+    }),
+    ['SUPABASE_PUBLISHABLE_KEY', 'EMAIL_HMAC_KEY', 'STEPUP_KEY', 'RPC_PROOF_KEY', 'NATIVE_SESSION_KEYS'],
+  );
+  assert.deepEqual(requiredSecretsForConfig({ vars: { NATIVE_ENABLED: 'false' } }), ['SUPABASE_PUBLISHABLE_KEY']);
+  assert.deepEqual(secretSetProblems(['SUPABASE_PUBLISHABLE_KEY']), []);
+  assert.deepEqual(secretSetProblems(['REVIEW_EMAIL', 'REVIEW_CODE_HMAC', 'REVIEW_PASSWORD', 'EMAIL_HMAC_KEY']), []);
+  assert.match(secretSetProblems(['REVIEW_EMAIL'])[0], /missing REVIEW_CODE_HMAC, REVIEW_PASSWORD, EMAIL_HMAC_KEY/);
+});
+
+test('O2: production config today needs only the publishable key, so the current production bindings still deploy', async () => {
+  const prod = JSON.parse(await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8'));
+  assert.deepEqual(requiredSecretsForConfig(prod), ['SUPABASE_PUBLISHABLE_KEY']);
+  const warnings = configWarnings(prod);
+  assert.ok(warnings.some(w => /PUBLIC_IP is not bound/.test(w)));
+  assert.ok(!warnings.some(w => /AUTH_GUARD/.test(w)));
+  const staging = JSON.parse(await readFile(new URL('../wrangler.staging.jsonc', import.meta.url), 'utf8'));
+  const stagingWarnings = configWarnings(staging, { staging: true });
+  assert.ok(stagingWarnings.some(w => /ERASURE_LIST is not/.test(w)));
+  assert.ok(!stagingWarnings.some(w => /confirm migration/.test(w)));
+  assert.ok(configWarnings({ vars: { ACCOUNT_CONTROLS_ENABLED: 'true' } }).some(w => /20261212000000/.test(w)));
+});
+
+test('O2: an incomplete review secret set stops the deploy before any hosted mutation', async () => {
+  const f = fixture({ reply: ({ cli }) => cli[0] === 'secret'
+    ? JSON.stringify([{ name: 'SUPABASE_PUBLISHABLE_KEY', type: 'secret_text' }, { name: 'REVIEW_EMAIL', type: 'secret_text' }])
+    : undefined });
+  await assert.rejects(runDeploy(f.options), /Incomplete secret set.*REVIEW_CODE_HMAC/);
+  assert.equal(deployments(f.calls).length, 0);
+  assert.equal(f.builds, 0);
+});
+
+test('O2: a production config that binds AUTH_GUARD or MAILER stops when their secrets are missing', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'mythseal-deploy-o2-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const prod = JSON.parse(await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8'));
+  await writeFile(join(dir, 'wrangler.www.jsonc'), await readFile(new URL('../wrangler.www.jsonc', import.meta.url), 'utf8'));
+  for (const [extra, pattern] of [
+    [{ services: [{ binding: 'MAILER', service: 'mythseal-mailer' }] }, / STEPUP_KEY is missing/],
+    [{ durable_objects: { bindings: [{ name: 'AUTH_GUARD', class_name: 'AuthGuard' }] } }, /EMAIL_HMAC_KEY, STEPUP_KEY, RPC_PROOF_KEY are missing/],
+    [{ vars: { ...prod.vars, NATIVE_ENABLED: 'true', NATIVE_SESSION_KID: 'p-1', NATIVE_ORIGINS: 'capacitor://localhost' } }, /NATIVE_SESSION_KEYS is missing/],
+  ]) {
+    await writeFile(join(dir, 'wrangler.jsonc'), JSON.stringify({ ...prod, ...extra }));
+    const f = fixture();
+    await assert.rejects(runDeploy({ ...f.options, root: dir }), pattern);
+    assert.equal(deployments(f.calls).length, 0);
+    assert.equal(f.builds, 0);
+  }
+});
+
+test('A5: classifySupabaseProbe distinguishes paused, unreachable, reachable and healthy', () => {
+  assert.deepEqual(classifySupabaseProbe('{"resolved":true,"status":200}'), { state: 'healthy', ok: true, status: 200 });
+  assert.deepEqual(classifySupabaseProbe('{"resolved":true,"status":401}'), { state: 'reachable', ok: true, status: 401 });
+  assert.deepEqual(classifySupabaseProbe('{"resolved":true,"status":540}'), { state: 'unhealthy', ok: false, status: 540 });
+  assert.deepEqual(classifySupabaseProbe('{"resolved":true,"status":null}'), { state: 'unreachable', ok: false });
+  assert.deepEqual(classifySupabaseProbe('{"resolved":false,"status":null}'), { state: 'unresolved', ok: false });
+  assert.deepEqual(classifySupabaseProbe(''), { state: 'unknown', ok: false });
+  assert.deepEqual(classifySupabaseProbe('private provider body'), { state: 'unknown', ok: false });
+});
+
+test('A5: deploy warns about an unreachable Supabase and refuses only with --require-supabase', async () => {
+  const unresolved = ({ command, args }) => (isProbe({ command, args }) ? '{"resolved":false,"status":null}' : undefined);
+  const warn = fixture({ reply: unresolved });
+  await runDeploy(warn.options);
+  assert.equal(deployments(warn.calls).length, 2, 'warning only: the deploy still goes out');
+  assert.ok(warn.logs.some(line => /^WARNING: Supabase project host does not resolve/.test(line)));
+  const probe = warn.calls.find(isProbe);
+  assert.equal(probe.args[3], 'https://' + (await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8')).match(/https:\/\/([a-z0-9]{20})\.supabase\.co/)[1] + '.supabase.co');
+  assert.ok(warn.calls.indexOf(probe) > warn.calls.findIndex(({ cli }) => cli[0] === 'secret'));
+  assert.ok(warn.calls.indexOf(probe) < warn.calls.findIndex(({ cli }) => cli[0] === 'deploy'));
+
+  const strict = fixture({ reply: unresolved });
+  await assert.rejects(runDeploy({ ...strict.options, args: ['--require-supabase'] }), /does not resolve.*--require-supabase/);
+  assert.equal(deployments(strict.calls).length, 0);
+  assert.equal(strict.builds, 0);
+
+  const healthy = fixture({ reply: ({ command, args }) => (isProbe({ command, args }) ? '{"resolved":true,"status":200}' : undefined) });
+  await runDeploy({ ...healthy.options, args: ['--require-supabase'] });
+  assert.equal(deployments(healthy.calls).length, 2);
+  assert.ok(healthy.logs.includes('Supabase auth health answered 200.'));
+
+  const unknown = fixture();
+  await assert.rejects(runDeploy({ ...unknown.options, args: ['--require-supabase'] }), /could not be checked/);
+  await assert.rejects(runDeploy({ ...unknown.options, args: ['--dry-run', '--require-supabase'] }), /Usage/);
+});
+
+test('A5: the probe script reports only resolution and status (loopback server, no network)', async () => {
+  let status = 200;
+  let seenKey = null;
+  const server = createServer((req, res) => {
+    seenKey = req.headers.apikey ?? null;
+    res.writeHead(req.url === '/auth/v1/health' ? status : 404, { 'Content-Type': 'application/json' });
+    res.end('{"secret":"must-not-be-echoed"}');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const run = (url, env = {}) => new Promise((resolve, reject) => {
+    import('node:child_process').then(({ execFile }) => execFile(process.execPath, ['--input-type=module', '-e', SUPABASE_PROBE_SCRIPT, url], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' }, (error, stdout) => (error ? reject(error) : resolve(stdout))));
+  });
+  try {
+    assert.equal(await run(base), '{"resolved":true,"status":200}');
+    assert.equal(seenKey, null);
+    status = 401;
+    assert.equal(await run(base, { SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_value' }), '{"resolved":true,"status":401}');
+    assert.equal(seenKey, 'sb_publishable_test_value');
+    assert.equal(await run('http://example.invalid'), '{"resolved":false,"status":null}', 'plain http off loopback is never fetched');
+    assert.equal(await run('not a url'), '{"resolved":false,"status":null}');
+  } finally {
+    server.close();
+  }
 });

@@ -26,18 +26,101 @@ export const ALLOWED_APEX_SECRETS = Object.freeze([
   'REVIEW_PASSWORD',
 ]);
 
-/** Computes the secret bindings required before deploying a Worker config (§6.5). */
+const REVIEW_SECRETS = Object.freeze(['REVIEW_EMAIL', 'REVIEW_CODE_HMAC', 'REVIEW_PASSWORD']);
+const hasBinding = (list, name) => Array.isArray(list) && list.some(binding => (binding?.name ?? binding?.binding) === name);
+
+/** Computes the secret bindings required before deploying a Worker config (§6.5, review O2).
+ * Phase 3: a bound AUTH_GUARD makes every sign-in hash with EMAIL_HMAC_KEY and turns on step-up
+ * and deletion (STEPUP_KEY, RPC_PROOF_KEY); a bound MAILER sends step-up codes (STEPUP_KEY).
+ * Phase 5: NATIVE_ENABLED seals native sessions with NATIVE_SESSION_KEYS. Missing any of these
+ * fails sign-in or deletion closed for every player, so the deploy stops instead. */
 export function requiredSecretsForConfig(settings) {
   const required = ['SUPABASE_PUBLISHABLE_KEY'];
-  const hasAuthGuard = Array.isArray(settings?.durable_objects?.bindings)
-    && settings.durable_objects.bindings.some(binding => binding?.name === 'AUTH_GUARD');
-  if (hasAuthGuard) {
-    required.push('EMAIL_HMAC_KEY', 'STEPUP_KEY', 'RPC_PROOF_KEY');
+  const add = (...names) => { for (const name of names) if (!required.includes(name)) required.push(name); };
+  if (hasBinding(settings?.durable_objects?.bindings, 'AUTH_GUARD')) {
+    add('EMAIL_HMAC_KEY', 'STEPUP_KEY', 'RPC_PROOF_KEY');
   }
-  if (settings?.vars?.NATIVE_ENABLED === 'true') {
-    required.push('NATIVE_SESSION_KEYS');
-  }
+  if (hasBinding(settings?.services, 'MAILER')) add('STEPUP_KEY');
+  if (settings?.vars?.NATIVE_ENABLED === 'true') add('NATIVE_SESSION_KEYS');
   return required;
+}
+
+/** Secrets that must travel together, judged from the names already set on the Worker:
+ * the OD9(b) review sign-in needs all three REVIEW_* secrets plus EMAIL_HMAC_KEY. */
+export function secretSetProblems(presentNames) {
+  const present = new Set(presentNames);
+  const review = REVIEW_SECRETS.filter(name => present.has(name));
+  if (!review.length) return [];
+  const missing = [...REVIEW_SECRETS, 'EMAIL_HMAC_KEY'].filter(name => !present.has(name));
+  return missing.length ? [`review sign-in (OD9b) has ${review.join(', ')} but is missing ${missing.join(', ')}`] : [];
+}
+
+/** Non-secret configuration gaps worth a warning: they fail closed (503) rather than lock players out. */
+export function configWarnings(settings, { staging = false } = {}) {
+  const warnings = [];
+  const vars = settings?.vars ?? {};
+  const authGuard = hasBinding(settings?.durable_objects?.bindings, 'AUTH_GUARD');
+  if (authGuard && !hasBinding(settings?.kv_namespaces, 'ERASURE_LIST')) {
+    warnings.push('AUTH_GUARD is bound but ERASURE_LIST is not: completed deletions cannot be re-applied after a restore (§5.5a).');
+  }
+  if (authGuard && !hasBinding(settings?.ratelimits, 'ACCOUNT_SENSITIVE')) {
+    warnings.push('AUTH_GUARD is bound but ACCOUNT_SENSITIVE is not: step-up and deletion routes answer 503.');
+  }
+  if (authGuard && !hasBinding(settings?.services, 'MAILER')) {
+    warnings.push('AUTH_GUARD is bound but MAILER is not: step-up codes answer 503 email_unavailable.');
+  }
+  if (!hasBinding(settings?.ratelimits, 'PUBLIC_IP')) {
+    warnings.push('PUBLIC_IP is not bound: /api/v1/health and the deletion status route answer 503, so the health route cannot show a paused backend.');
+  }
+  const migrationNotes = [
+    ['JOURNEY_V2_ENABLED', '20260922210000'],
+    ['JOURNEY_V3_ENABLED', '20260923000000'],
+    ['ACCOUNT_CONTROLS_ENABLED', '20261212000000'],
+    ['SESSION_REGISTRY_ENABLED', '20261212000000'],
+  ];
+  if (!staging) {
+    for (const [flag, version] of migrationNotes) {
+      if (vars[flag] === 'true') warnings.push(`${flag} is "true": confirm migration ${version} is applied in production before this deploy.`);
+    }
+  }
+  return warnings;
+}
+
+/** Inline probe run as a child Node process through the deploy helper's `execute` seam, so tests
+ * stub it like every other hosted contact. It resolves the SUPABASE_URL host and requests
+ * /auth/v1/health (with SUPABASE_PUBLISHABLE_KEY from the environment as `apikey` when set), and
+ * prints only { resolved, status } (config A5). */
+export const SUPABASE_PROBE_SCRIPT = `
+const out = { resolved: false, status: null };
+try {
+  const url = new URL(process.argv[1]);
+  const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:')) throw new Error('scheme');
+  const { lookup } = await import('node:dns/promises');
+  await lookup(url.hostname);
+  out.resolved = true;
+  const key = process.env.SUPABASE_PUBLISHABLE_KEY;
+  const res = await fetch(new URL('/auth/v1/health', url), {
+    headers: key ? { apikey: key } : {}, redirect: 'manual', signal: AbortSignal.timeout(10000),
+  });
+  out.status = res.status;
+  await res.body?.cancel();
+} catch {}
+process.stdout.write(JSON.stringify(out));
+`;
+
+/** Classifies a probe result: healthy (200), reachable (401/403: the gateway answered but needs a
+ * key to report auth health), unresolved (no DNS: deleted or, on Free, paused), unreachable
+ * (connection failed), unhealthy (any other status), unknown (no usable result). */
+export function classifySupabaseProbe(raw) {
+  let result;
+  try { result = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return { state: 'unknown', ok: false }; }
+  if (!result || typeof result.resolved !== 'boolean') return { state: 'unknown', ok: false };
+  if (!result.resolved) return { state: 'unresolved', ok: false };
+  if (!Number.isInteger(result.status)) return { state: 'unreachable', ok: false };
+  if (result.status === 200) return { state: 'healthy', ok: true, status: 200 };
+  if (result.status === 401 || result.status === 403) return { state: 'reachable', ok: true, status: result.status };
+  return { state: 'unhealthy', ok: false, status: result.status };
 }
 export const PRODUCTION_TARGETS = Object.freeze([
   { config: 'wrangler.jsonc', name: 'mythseal', keepVars: true },
@@ -81,11 +164,13 @@ export async function runDeploy({
   buildProject = build, log = console.log,
   stampStagingHeaders = stampStagingNoIndexHeaders,
 } = {}) {
-  if (args.some(arg => !['--dry-run', '--staging'].includes(arg)) || new Set(args).size !== args.length) {
-    stop('Usage: npm run deploy -- [--dry-run] | npm run deploy:staging -- [--dry-run]');
+  if (args.some(arg => !['--dry-run', '--staging', '--require-supabase'].includes(arg)) || new Set(args).size !== args.length
+    || (args.includes('--dry-run') && args.includes('--require-supabase'))) {
+    stop('Usage: npm run deploy -- [--dry-run | --require-supabase] | npm run deploy:staging -- [--dry-run | --require-supabase]');
   }
   const dryRun = args.includes('--dry-run');
   const staging = args.includes('--staging');
+  const requireSupabase = args.includes('--require-supabase');
   const targets = staging ? STAGING_TARGETS : PRODUCTION_TARGETS;
   const primaryConfig = targets[0].config;
   root = resolve(root);
@@ -187,8 +272,36 @@ export async function runDeploy({
     if (disallowed.length > 0) {
       stop(`Unexpected privileged secret binding found on the ${staging ? 'staging' : 'apex'} Worker; remove non-allowlisted secrets before deploying.`);
     }
+    const setProblems = secretSetProblems(presentTextSecrets);
+    if (setProblems.length > 0) {
+      stop(`Incomplete secret set on the ${staging ? 'staging' : 'apex'} Worker: ${setProblems.join('; ')}. Set or remove them together before deploying.`);
+    }
     log(`Verified Mythseal account access and existing ${staging ? 'staging' : 'publishable-key'} binding metadata (${requiredSecrets.length} required secrets present).`);
+
+    // Config A5: is the target Supabase project there at all? Warn by default so an incident
+    // deploy (for example OTP_ENABLED off while the backend is down) can still go out.
+    const supabaseUrl = primarySettings?.vars?.SUPABASE_URL;
+    let probe = { state: 'unknown', ok: false };
+    if (typeof supabaseUrl === 'string' && supabaseUrl) {
+      try {
+        probe = classifySupabaseProbe(execute(process.execPath, ['--input-type=module', '-e', SUPABASE_PROBE_SCRIPT, supabaseUrl], {
+          cwd: root, env: childEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024, timeout: 30000,
+        }));
+      } catch { probe = { state: 'unknown', ok: false }; }
+    }
+    const probeText = {
+      healthy: 'Supabase auth health answered 200.',
+      reachable: `Supabase answered ${probe.status} without a key (reachable; set SUPABASE_PUBLISHABLE_KEY in the environment to read auth health).`,
+      unresolved: 'Supabase project host does not resolve: the project may be paused or deleted. Check the dashboard.',
+      unreachable: 'Supabase project host resolves but the request failed: check the network and the dashboard.',
+      unhealthy: `Supabase auth health answered ${probe.status}: the project may be paused, restoring or down. Check the dashboard.`,
+      unknown: 'Supabase reachability could not be checked.',
+    }[probe.state];
+    if (!probe.ok && requireSupabase) stop(`${probeText} --require-supabase was given; no deployment attempted.`);
+    const consequence = ['unresolved', 'unreachable', 'unhealthy'].includes(probe.state) ? ' Sign-in and cloud backups fail until it is back.' : '';
+    log(probe.ok ? probeText : `WARNING: ${probeText}${consequence}`);
   }
+  for (const warning of configWarnings(primarySettings, { staging })) log(`WARNING: ${warning}`);
 
   let release;
   try { release = await buildProject(root); }
