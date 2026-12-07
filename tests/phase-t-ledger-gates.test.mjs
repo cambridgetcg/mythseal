@@ -26,12 +26,14 @@ import { buildPhaseTMigration, exportPhaseTMigration } from '../tools/export-pha
 import { runEconomySimulation } from '../tools/simulate-market-economy.mjs';
 
 const ORIGIN = 'https://mythseal.com';
-const ENV_ON = Object.freeze({ LEDGER_ENABLED: 'true', APP_ORIGIN: ORIGIN });
+// No App Review account in the default harness: the OD9 sandbox is declared off (trade writes fail closed otherwise).
+const ENV_ON = Object.freeze({ LEDGER_ENABLED: 'true', APP_ORIGIN: ORIGIN, REVIEW_TRADING_SANDBOX: 'off' });
 
-function makeReq(path, { method = 'GET', actor = 'u-web', platform = 'web', key, body } = {}) {
+function makeReq(path, { method = 'GET', actor = 'u-web', platform = 'web', email = null, key, body } = {}) {
   const headers = new Headers();
   if (actor) headers.set('x-test-actor', actor);
   if (platform) headers.set('x-test-platform', platform);
+  if (email) headers.set('x-test-email', email);
   if (key) headers.set('idempotency-key', key);
   if (method !== 'GET') {
     headers.set('origin', ORIGIN);
@@ -58,7 +60,8 @@ function makeHarness() {
     authenticate: async request => {
       const id = request.headers.get('x-test-actor');
       const platform = request.headers.get('x-test-platform') || 'web';
-      return id ? { id, platform } : null;
+      const email = request.headers.get('x-test-email');
+      return id ? { id, platform, ...(email ? { email } : {}) } : null;
     },
   });
   return { ledger, market, a, b, wukong, nezha, handle };
@@ -373,6 +376,7 @@ test('Phase 5 Native Carrier + I1 + LG3 + I3 Store Firewall on /api/native/v1/le
   const baseNativeEnv = {
     APP_ORIGIN: ORIGIN,
     MARKET_BETA_ENABLED: 'true',
+    REVIEW_TRADING_SANDBOX: 'off',
     NATIVE_ENABLED: 'true',
     NATIVE_ORIGINS: 'capacitor://localhost,https://localhost',
     NATIVE_SESSION_KEYS: keysJson,
@@ -846,11 +850,20 @@ test('LG9 & LG10: Workers-compatible gateway imports, hosting/PITR ADR, and mono
     assert.ok(res.timestamp > res.latestAccountTimestamp);
     assert.ok(res.sourceCount >= 8);
     assert.match(res.sql, /pseudonymize_deleted_trader/);
-    assert.match(res.sql, /delete from game_ledger\.market_events where recipient_id = old\.id/i);
+    assert.match(res.sql, /delete from game_ledger\.market_events where recipient_id = v_player/i);
+    // LG1 (review T1): history keys are pseudonymous player ids and deletion drops the auth link.
+    assert.match(res.sql, /player_id uuid primary key default pg_catalog\.gen_random_uuid\(\)/i);
+    assert.doesNotMatch(res.sql, /references game_ledger\.accounts\(user_id\)/i);
+    assert.match(res.sql, /user_id = null,/i);
+    assert.match(res.sql, /accounts_user_link_matches_status/);
+    // G-T: the review flag and the owner-only card grant travel with the consolidated migration.
+    assert.match(res.sql, /review_sandbox boolean not null default false/i);
+    assert.match(res.sql, /create or replace function game_ledger\.operator_grant_card_copy/i);
     assert.match(res.sql, /accounts_public_id_key/);
     assert.match(res.sql, /create role game_api_worker login/i);
     assert.match(res.sql, /game_ledger\.ugc_reports/);
     assert.match(res.sql, /game_ledger\.blocked_traders/);
+    assert.match(res.sql, /pseudonymous player_id key/);
     const reloadMatches = res.sql.match(/notify\s+pgrst\s*,\s*'reload schema'\s*;/gi) || [];
     assert.equal(reloadMatches.length, 1, 'Consolidated LG10 SQL should emit exactly one trailing PostgREST schema reload');
     assert.equal(readFileSync(outFile, 'utf8'), res.sql);

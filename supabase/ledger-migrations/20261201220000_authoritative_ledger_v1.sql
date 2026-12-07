@@ -20,21 +20,24 @@ create sequence game_ledger.match_serial_seq as bigint start with 1 increment by
 create sequence game_ledger.listing_serial_seq as bigint start with 1 increment by 1;
 create sequence game_ledger.claim_serial_seq as bigint start with 1 increment by 1;
 
+-- LG1: every ledger row is keyed by a random, pseudonymous player_id. The auth.users id lives only in
+-- accounts.user_id, which account deletion nulls (20261203174000), so no history row ever stores it.
 create table game_ledger.accounts (
-  user_id uuid primary key references auth.users(id) on delete cascade,
+  player_id uuid primary key default pg_catalog.gen_random_uuid(),
+  user_id uuid not null unique references auth.users(id) on delete cascade,
   coins bigint not null default 0 check (coins >= 0 and coins <= 1000000000),
   active_deck_asset_ids text[] not null default '{}',
   revision bigint not null default 1 check (revision between 1 and 9007199254740991),
   created_at timestamptz not null default pg_catalog.now(),
   updated_at timestamptz not null default pg_catalog.now()
 );
-comment on table game_ledger.accounts is 'Authoritative earned-only coin balances and active deck pointers; never writable by client roles.';
+comment on table game_ledger.accounts is 'Authoritative earned-only coin balances and active deck pointers keyed by pseudonymous player_id; user_id is the auth link, nulled on deletion; never writable by client roles.';
 
 create table game_ledger.card_assets (
   asset_id text primary key check (asset_id ~ '^ms-asset-[0-9]{6,}$'),
   template_id text not null check (length(template_id) between 1 and 64),
   printing_id text not null check (length(printing_id) between 1 and 96),
-  owner_id uuid not null references game_ledger.accounts(user_id) on delete cascade,
+  owner_id uuid not null references game_ledger.accounts(player_id) on delete cascade,
   custody text not null default 'owned' check (custody in ('owned', 'listed', 'in_match', 'sealed')),
   xp integer not null default 0 check (xp between 0 and 700),
   level smallint not null default 1 check (level between 1 and 5),
@@ -51,7 +54,7 @@ comment on table game_ledger.card_assets is 'Authoritative per-copy server card 
 
 create table game_ledger.matches (
   match_id text primary key check (match_id ~ '^ms-match-[0-9]{6,}$'),
-  actor_id uuid not null references game_ledger.accounts(user_id) on delete cascade,
+  actor_id uuid not null references game_ledger.accounts(player_id) on delete cascade,
   mode text not null check (mode in ('expedition', 'arena', 'practice', 'activity')),
   rules_version text not null check (length(rules_version) between 1 and 64),
   status text not null check (status in ('playing', 'finished')),
@@ -77,8 +80,8 @@ comment on table game_ledger.match_asset_locks is 'Prevents any ordinary or coll
 create table game_ledger.trade_listings (
   listing_id text primary key check (listing_id ~ '^ms-trade-[0-9]{6,}$'),
   asset_id text not null references game_ledger.card_assets(asset_id),
-  seller_id uuid not null references game_ledger.accounts(user_id),
-  buyer_id uuid references game_ledger.accounts(user_id),
+  seller_id uuid not null references game_ledger.accounts(player_id),
+  buyer_id uuid references game_ledger.accounts(player_id),
   price_coins bigint not null check (price_coins > 0 and price_coins <= 1000000000),
   status text not null check (status in ('open', 'filled', 'cancelled')),
   created_at timestamptz not null default pg_catalog.now(),
@@ -92,7 +95,7 @@ create unique index trade_listings_one_open_per_asset
 create index trade_listings_status_idx on game_ledger.trade_listings (status, created_at desc);
 
 create table game_ledger.command_receipts (
-  actor_id uuid not null,
+  actor_id uuid not null, -- game_ledger.accounts.player_id, never the auth.users id (LG1)
   idempotency_key text not null check (length(idempotency_key) between 1 and 128),
   request_hash text not null check (request_hash ~ '^[0-9a-f]{64}$'),
   response jsonb not null,
@@ -117,7 +120,7 @@ create index growth_events_asset_idx on game_ledger.growth_events (asset_id, cre
 create table game_ledger.currency_entries (
   entry_id bigint generated always as identity primary key,
   settlement_key text unique,
-  account_id uuid not null references game_ledger.accounts(user_id),
+  account_id uuid not null references game_ledger.accounts(player_id),
   delta bigint not null check (delta <> 0),
   reason text not null check (length(reason) between 1 and 128),
   created_at timestamptz not null default pg_catalog.now()
@@ -126,7 +129,7 @@ create index currency_entries_account_idx on game_ledger.currency_entries (accou
 
 create table game_ledger.wallet_challenges (
   nonce text primary key check (length(nonce) between 16 and 128),
-  account_id uuid not null references game_ledger.accounts(user_id) on delete cascade,
+  account_id uuid not null references game_ledger.accounts(player_id) on delete cascade,
   chain_id integer not null check (chain_id > 0),
   address_checksum text not null check (address_checksum ~ '^0x[0-9a-fA-F]{40}$'),
   domain text not null,
@@ -140,7 +143,7 @@ create table game_ledger.linked_wallets (
   chain_id integer not null check (chain_id > 0),
   address_lower text not null check (address_lower ~ '^0x[0-9a-f]{40}$'),
   address_checksum text not null check (address_checksum ~ '^0x[0-9a-fA-F]{40}$'),
-  account_id uuid not null references game_ledger.accounts(user_id) on delete cascade,
+  account_id uuid not null references game_ledger.accounts(player_id) on delete cascade,
   method text not null default 'siwe' check (method in ('siwe', 'embedded_passkey')),
   verified_at timestamptz not null default pg_catalog.now(),
   primary key (chain_id, address_lower)

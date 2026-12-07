@@ -229,7 +229,8 @@ test('ledger HTTP API exposes P2P market v2 endpoints and preview files stay str
       return id ? { id } : null;
     },
   });
-  const env = { LEDGER_ENABLED: 'true', APP_ORIGIN: 'https://mythseal.com' };
+  // No App Review account in this harness: declare the OD9 sandbox off (trade writes fail closed otherwise).
+  const env = { LEDGER_ENABLED: 'true', APP_ORIGIN: 'https://mythseal.com', REVIEW_TRADING_SANDBOX: 'off' };
   const post = (path, actor, key, body) =>
     handle(
       new Request(`https://mythseal.com${path}`, {

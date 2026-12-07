@@ -1,7 +1,9 @@
 -- Pokémon-Inspired Per-Card XP, Ribbons, Original Trainer Lineage, Bond & DB-Enforced Trade Preservation
 -- Enforces Bucket 1 (Immutable Birth DNA) and Bucket 2 (Monotonic Living History) directly inside PostgreSQL 17.
--- Note: original_owner_id is stored as an immutable historical UUID (not a cascading FK to accounts) so a card
+-- Note: original_owner_id is stored as an immutable historical player_id (not a cascading FK to accounts) so a card
 -- owned by Player B retains its Original Trainer provenance even if Player A later deletes their account (Apple 5.1.1(v)).
+-- It is the pseudonymous game_ledger.accounts.player_id, never the auth.users id (LG1). When the trainer has no handle,
+-- original_owner_handle stays '' and readers fall back to the account's current public_id; no id prefix is stored (LG2).
 
 create or replace function game_ledger.deterministic_card_temperament(p_asset_id text, p_template_id text)
 returns text
@@ -32,7 +34,7 @@ alter table game_ledger.card_assets
 update game_ledger.card_assets ca
 set original_owner_id = coalesce(ca.original_owner_id, ca.owner_id),
     original_owner_handle = case
-      when ca.original_owner_handle = '' then coalesce(nullif(a.handle, ''), left(ca.owner_id::text, 8))
+      when ca.original_owner_handle = '' then a.handle
       else ca.original_owner_handle
     end,
     birth_platform = case
@@ -46,7 +48,7 @@ set original_owner_id = coalesce(ca.original_owner_id, ca.owner_id),
     lifetime_xp = greatest(ca.lifetime_xp, ca.xp),
     clutch_wins = least(ca.clutch_wins, ca.wins)
 from game_ledger.accounts a
-where a.user_id = ca.owner_id;
+where a.player_id = ca.owner_id;
 
 alter table game_ledger.card_assets
   drop constraint if exists card_assets_birth_platform_check;
@@ -87,10 +89,10 @@ begin
   select nullif(handle, ''), platform
     into v_handle, v_platform
   from game_ledger.accounts
-  where user_id = new.original_owner_id;
+  where player_id = new.original_owner_id;
 
   if new.original_owner_handle is null or new.original_owner_handle = '' then
-    new.original_owner_handle := coalesce(v_handle, left(new.original_owner_id::text, 8));
+    new.original_owner_handle := coalesce(v_handle, '');
   end if;
 
   if new.birth_platform is null or new.birth_platform = '' then

@@ -4,10 +4,32 @@
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import { mintRpcDeletionProof } from '../server/auth-proofs.mjs';
+import { createLedgerHandler } from '../server/ledger-api.mjs';
 import { PostgresAuthoritativeLedger } from '../server/ledger-postgres.mjs';
 import { PostgresMarketEngine } from '../server/market-postgres.mjs';
 
 const { Pool } = pg;
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+/** Lists every game_ledger table.column whose text form contains the given auth id. */
+async function authIdHolders(pool, authId) {
+  const cols = await pool.query(
+    `SELECT c.table_name, c.column_name
+     FROM information_schema.columns c
+     JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+     WHERE c.table_schema = 'game_ledger' AND t.table_type = 'BASE TABLE'
+     ORDER BY c.table_name, c.column_name`,
+  );
+  const holders = [];
+  for (const { table_name: table, column_name: column } of cols.rows) {
+    const res = await pool.query(
+      `SELECT count(*)::int AS c FROM game_ledger.${pg.escapeIdentifier(table)} WHERE ${pg.escapeIdentifier(column)}::text ILIKE $1`,
+      [`%${authId}%`],
+    );
+    if (res.rows[0].c > 0) holders.push(`${table}.${column}`);
+  }
+  return holders;
+}
 
 function assertLoopbackTestDb(rawUrl) {
   let parsed;
@@ -35,6 +57,8 @@ async function run() {
 
   let clockMs = Date.parse('2026-12-02T12:00:00Z');
   const nowFn = () => new Date(clockMs);
+  // Ledger rows are keyed by pseudonymous player ids (LG1); captured once so checks and cleanup survive deletion.
+  const pid = {};
 
   try {
     await pool.query(
@@ -50,6 +74,13 @@ async function run() {
     for (const [idx, uid] of allUsers.entries()) {
       await ledger.grantStarterRoster({ actorId: uid, idempotencyKey: `mkt-init-${idx}`, startingCoins: 2000 });
     }
+    for (const row of (await pool.query('SELECT user_id, player_id FROM game_ledger.accounts WHERE user_id = ANY($1::uuid[])', [allUsers])).rows) {
+      pid[row.user_id] = row.player_id;
+    }
+    assert.equal(Object.keys(pid).length, allUsers.length);
+    for (const uid of allUsers) assert.notEqual(pid[uid], uid, 'LG1: player_id must not reuse the auth id');
+    const pub = {};
+    for (const uid of allUsers) pub[uid] = await market.getPublicId(uid);
 
     // Seed earned tradable copies (outside active deck) across platforms.
     const wkIos = await ledger.grantEarnedAsset({
@@ -144,12 +175,12 @@ async function run() {
     const bgAfter = (await pool.query('SELECT owner_id, custody FROM game_ledger.card_assets WHERE asset_id = $1', [bgSteam.assetId])).rows[0];
     if (winnerKind === 'stall') {
       // Barter lost -> proposer card and 100-coin escrow must both be refunded!
-      assert.equal(bgAfter.owner_id, uSteam);
+      assert.equal(bgAfter.owner_id, pid[uSteam]);
       assert.equal(bgAfter.custody, 'owned');
       assert.equal((await ledger.getAccountSnapshot(uSteam)).coins, 2000);
     } else {
       // Barter won -> cards swapped atomically!
-      assert.equal(bgAfter.owner_id, uIos);
+      assert.equal(bgAfter.owner_id, pid[uIos]);
       assert.equal(bgAfter.custody, 'owned');
       assert.equal((await ledger.getAccountSnapshot(uWeb)).coins, 2000);
     }
@@ -429,13 +460,20 @@ async function run() {
       // Allow short event-loop flush for async Postgres NOTIFY frame delivery.
       await new Promise(r => setTimeout(r, 80));
       const matchedNotify = receivedNotifies.find(
-        n => n.eventType === 'price_alert_triggered' && n.recipientId === uSteam && n.alertId === alert.alertId,
+        n => n.eventType === 'price_alert_triggered' && n.recipientId === pid[uSteam] && n.alertId === alert.alertId,
       );
       assert.ok(matchedNotify, 'PostgreSQL LISTEN mythseal_market_events must receive ACID pg_notify on commit');
+      assert.equal(JSON.stringify(receivedNotifies).includes(uSteam), false, 'LG1: pg_notify payloads carry no auth id');
+      // The SSE gateway routes these payloads by resolving the signed-in auth id to the same player id.
+      assert.equal(await market.getPlayerId(uSteam), matchedNotify.recipientId);
 
       const inboxBefore = await market.getNotifications(uSteam);
       assert.ok(inboxBefore.unreadCount >= 1);
-      assert.ok(inboxBefore.items.some(ev => ev.eventType === 'price_alert_triggered' && ev.listingId === alertListing.listingId));
+      const alertEvent = inboxBefore.items.find(ev => ev.eventType === 'price_alert_triggered' && ev.listingId === alertListing.listingId);
+      assert.ok(alertEvent);
+      // LG2 (review T2): the counterparty is named by public id; no UUID reaches the inbox.
+      assert.equal(alertEvent.actorPublicId, pub[uWeb]);
+      assert.doesNotMatch(JSON.stringify(inboxBefore), UUID_RE, 'LG2: notifications carry no UUID');
 
       const alertsAfter = await market.getPriceAlerts(uSteam);
       assert.equal(alertsAfter.find(a => a.alertId === alert.alertId)?.status, 'triggered');
@@ -534,8 +572,12 @@ async function run() {
     // -------------------------------------------------------------------------
     // expAsset1 was minted by uWeb (birthPlatform=web) and bought by uSteam (steam) above -> traded cross-platform!
     const tradedPassport = await market.getCardPassport(expAsset1.assetId, { viewerClearedChapters: 2 });
-    assert.equal(tradedPassport.birthDna.originalOwnerId, uWeb, 'Original Trainer (OT) must remain uWeb after trade');
-    assert.equal(tradedPassport.holderState.ownerId, uSteam);
+    assert.equal(tradedPassport.birthDna.originalOwnerPublicId, pub[uWeb], 'Original Trainer (OT) must remain uWeb after trade');
+    assert.equal(tradedPassport.holderState.ownerPublicId, pub[uSteam]);
+    // LG2 (review T2): passports name owners by public id or handle only; no UUID anywhere, provenance included.
+    assert.doesNotMatch(JSON.stringify(tradedPassport), UUID_RE, 'LG2: passport carries no UUID');
+    assert.equal(tradedPassport.birthDna.originalOwnerHandle, pub[uWeb], 'A trainer with no handle shows its public id');
+    assert.equal(tradedPassport.livingHistory.ownerHistory[0].handle, pub[uWeb]);
     assert.equal(tradedPassport.holderState.isTradedCard, true);
     assert.equal(tradedPassport.holderState.xpMultiplier, 1.5);
     assert.equal(tradedPassport.holderState.bond, 10, 'Stall trade must reset holder bond to 10');
@@ -572,7 +614,7 @@ async function run() {
 
     // Prove PostgreSQL BEFORE UPDATE immutability trigger actively blocks tampering!
     await assert.rejects(
-      () => pool.query('UPDATE game_ledger.card_assets SET original_owner_id = $2 WHERE asset_id = $1', [expAsset1.assetId, uSteam]),
+      () => pool.query('UPDATE game_ledger.card_assets SET original_owner_id = $2 WHERE asset_id = $1', [expAsset1.assetId, pid[uSteam]]),
       err => /CARD_PASSPORT_IMMUTABLE_OT/.test(err.message),
       'DB trigger must reject mutating original_owner_id',
     );
@@ -615,7 +657,14 @@ async function run() {
       idempotencyKey: 'pg-phase-t-list',
     });
     const metaListing = await market.getTradeTargetMeta({ listingId: delListing.listingId });
-    assert.deepEqual(metaListing, { kind: 'listing', ownerId: uWeb, counterpartyId: null, coins: 240 });
+    assert.deepEqual(metaListing, {
+      kind: 'listing',
+      ownerPublicId: webSnap.publicId,
+      ownerReviewSandbox: false,
+      counterpartyPublicId: null,
+      counterpartyReviewSandbox: false,
+      coins: 240,
+    });
     const liveListings = await market.browseListings({ viewerId: uAndroid });
     const foundDel = liveListings.find(l => l.listingId === delListing.listingId);
     assert.ok(foundDel);
@@ -664,7 +713,7 @@ async function run() {
 
     // Confirm uWeb has at least one personal market_events inbox row (barter_received) before deletion.
     const inboxBeforeDelete = Number(
-      (await pool.query('SELECT COUNT(*)::int AS c FROM game_ledger.market_events WHERE recipient_id = $1', [uWeb])).rows[0].c,
+      (await pool.query('SELECT COUNT(*)::int AS c FROM game_ledger.market_events WHERE recipient_id = $1', [pid[uWeb]])).rows[0].c,
     );
     assert.ok(inboxBeforeDelete >= 1, 'Expected uWeb to have >=1 market_events inbox row before deletion');
 
@@ -736,7 +785,7 @@ async function run() {
       'Phase 3 v3 journey backup must cascade on mythseal_account_delete',
     );
     assert.equal(
-      Number((await pool.query('SELECT COUNT(*)::int AS c FROM game_ledger.market_events WHERE recipient_id = $1', [uWeb])).rows[0].c),
+      Number((await pool.query('SELECT COUNT(*)::int AS c FROM game_ledger.market_events WHERE recipient_id = $1', [pid[uWeb]])).rows[0].c),
       0,
       'LG1: deleted trader personal market_events inbox rows must be purged',
     );
@@ -746,11 +795,16 @@ async function run() {
     const steamBarterCard = (await pool.query('SELECT custody FROM game_ledger.card_assets WHERE asset_id = $1', [expAsset2.assetId])).rows[0];
     assert.equal(steamBarterCard.custody, 'owned');
 
-    // uWeb's game_ledger account is pseudonymized and blocked from new trading.
-    const delAcct = (await pool.query('SELECT status, deleted_at, handle FROM game_ledger.accounts WHERE user_id = $1', [uWeb])).rows[0];
+    // uWeb's game_ledger account is a pseudonymized tombstone: no auth link, a fresh public id, no trading.
+    const delAcct = (
+      await pool.query('SELECT status, deleted_at, handle, user_id, public_id FROM game_ledger.accounts WHERE player_id = $1', [pid[uWeb]])
+    ).rows[0];
     assert.equal(delAcct.status, 'deleted');
     assert.ok(delAcct.deleted_at);
     assert.equal(delAcct.handle, '已註銷旅人');
+    assert.equal(delAcct.user_id, null, 'LG1: the tombstone keeps no auth link');
+    assert.notEqual(delAcct.public_id, webSnap.publicId, 'LG1: the tombstone drops the public id other players saw');
+    // The erased auth id no longer resolves to any ledger account.
     await assert.rejects(
       () =>
         market.createListing({
@@ -760,15 +814,113 @@ async function run() {
           platform: 'web',
           idempotencyKey: 'pg-deleted-acct-blocked',
         }),
-      err => err.code === 'ACCOUNT_DELETED' && err.status === 403,
+      err => err.code === 'UNKNOWN_ACCOUNT' && err.status === 404,
+    );
+
+    // LG1 (review T1): no column of any game_ledger table still holds the erased auth UUID.
+    assert.deepEqual(await authIdHolders(pool, uWeb), [], 'LG1: deleted trader auth id must be gone from game_ledger');
+    // Counterparties' history is intact, keyed by the pseudonymous player id.
+    assert.ok(
+      Number(
+        (
+          await pool.query('SELECT count(*)::int AS c FROM game_ledger.market_trade_history WHERE seller_id = $1 OR buyer_id = $1', [
+            pid[uWeb],
+          ])
+        ).rows[0].c,
+      ) > 0,
+      'LG1: trade history with the deleted trader must survive',
     );
 
     // Traded card expAsset1 (held by uSteam, OT = uWeb) keeps OT lineage, XP, ribbons & valid SHA-256 digest!
     const postDelPassport = await market.getCardPassport(expAsset1.assetId, { viewerClearedChapters: 2 });
-    assert.equal(postDelPassport.birthDna.originalOwnerId, uWeb);
-    assert.equal(postDelPassport.birthDna.originalOwnerPublicId, webSnap.publicId);
+    assert.equal(postDelPassport.birthDna.originalOwnerPublicId, delAcct.public_id);
+    assert.equal(postDelPassport.birthDna.originalOwnerHandle, '已註銷旅人', 'Deleted trainer shows as the tombstone');
+    assert.equal(postDelPassport.livingHistory.ownerHistory[0].handle, '已註銷旅人');
+    assert.doesNotMatch(JSON.stringify(postDelPassport), UUID_RE);
     assert.equal(postDelPassport.livingHistory.xp, 60);
     assert.equal(postDelPassport.digestValid, true);
+
+    // -------------------------------------------------------------------------
+    // 10. REVIEW T4 / G-T: OWNER-TO-OWNER TRADE OF A STARTER CARD ON POSTGRES
+    // -------------------------------------------------------------------------
+    // The starter roster fills the active deck, so the owner-run grant mints one more copy outside it.
+    const androidStarter = await ledger.getAccountSnapshot(uAndroid);
+    const sourceAssetId = androidStarter.activeDeckAssetIds[0];
+    const grantedCopy = (
+      await pool.query("SELECT game_ledger.operator_grant_card_copy($1, $2, 'g-t') AS asset_id", [uAndroid, sourceAssetId])
+    ).rows[0].asset_id;
+    const copyRow = (await pool.query('SELECT owner_id, origin, custody FROM game_ledger.card_assets WHERE asset_id = $1', [grantedCopy])).rows[0];
+    assert.deepEqual(copyRow, { owner_id: pid[uAndroid], origin: 'operator:g-t', custody: 'owned' });
+    // The deck edit swaps the copy in, which frees the original starter card for the Trading Post.
+    await assert.rejects(
+      () => market.createListing({ actorId: uAndroid, assetId: sourceAssetId, priceCoins: 120, platform: 'android', idempotencyKey: 'gt-list-in-deck' }),
+      err => err.code === 'ASSET_IN_ACTIVE_DECK',
+    );
+    const swappedDeck = [grantedCopy, ...androidStarter.activeDeckAssetIds.slice(1)];
+    await ledger.setActiveDeck({ actorId: uAndroid, assetIds: swappedDeck, idempotencyKey: 'gt-deck-swap' });
+    const gtListing = await market.createListing({
+      actorId: uAndroid,
+      assetId: sourceAssetId,
+      priceCoins: 120,
+      platform: 'android',
+      idempotencyKey: 'gt-list-starter',
+    });
+    const gtSale = await market.buyListing({ actorId: uIos, listingId: gtListing.listingId, buyerPlatform: 'ios', idempotencyKey: 'gt-buy-starter' });
+    assert.equal(gtSale.priceCoins, 120);
+    assert.equal(
+      (await pool.query('SELECT owner_id FROM game_ledger.card_assets WHERE asset_id = $1', [sourceAssetId])).rows[0].owner_id,
+      pid[uIos],
+    );
+
+    // -------------------------------------------------------------------------
+    // 11. REVIEW T2: LG2 UUID SCAN OVER THE HTTP API ON POSTGRES
+    // -------------------------------------------------------------------------
+    const handle = createLedgerHandler({
+      ledger,
+      market,
+      authenticate: async request => {
+        const id = request.headers.get('x-verify-actor');
+        return id ? { id, platform: 'web' } : null;
+      },
+    });
+    const httpEnv = { LEDGER_ENABLED: 'true', APP_ORIGIN: 'https://mythseal.com', REVIEW_TRADING_SANDBOX: 'off' };
+    const httpGet = async (path, actor) => {
+      const res = await handle(new Request(`https://mythseal.com${path}`, { headers: { 'x-verify-actor': actor } }), httpEnv);
+      assert.equal(res.status, 200, path);
+      return res.text();
+    };
+    const seenTexts = [
+      await httpGet('/api/v1/ledger/market/overview', uIos),
+      await httpGet(`/api/v1/ledger/market/assets/${sourceAssetId}/passport`, uSteam),
+      await httpGet(`/api/v1/ledger/market/assets/${expAsset1.assetId}/passport`, uIos),
+      await httpGet('/api/v1/ledger/market/notifications', uAndroid),
+      await httpGet('/api/v1/ledger/market/notifications', uSteam),
+      await httpGet(`/api/v1/ledger/market/profile/${pub[uSteam]}`, uIos),
+      await httpGet('/api/v1/ledger/account', uIos),
+      await httpGet('/api/v1/ledger/listings', uIos),
+    ];
+    for (const text of seenTexts) assert.doesNotMatch(text, UUID_RE, 'LG2: no UUID in any public response');
+    const rawProfile = await handle(
+      new Request(`https://mythseal.com/api/v1/ledger/market/profile/${uSteam}`, { headers: { 'x-verify-actor': uIos } }),
+      httpEnv,
+    );
+    assert.equal(rawProfile.status, 404, 'LG2: profiles are not addressable by auth UUID');
+    // OD9: a target the SQL lookup cannot find is refused before any trade transaction runs.
+    const missingBuy = await handle(
+      new Request('https://mythseal.com/api/v1/ledger/market/listings/ms-trade-999999999/buy', {
+        method: 'POST',
+        headers: {
+          'x-verify-actor': uIos,
+          origin: 'https://mythseal.com',
+          'content-type': 'application/json',
+          'idempotency-key': 'verify-missing-target-buy',
+        },
+        body: '{}',
+      }),
+      httpEnv,
+    );
+    assert.equal(missingBuy.status, 404, 'OD9: a missing trade target fails closed');
+    assert.equal((await missingBuy.json()).error.code, 'UNKNOWN_LISTING');
 
     const audit = await market.getEconomyAudit();
     assert.equal(audit.escrowedCoinsTotal, 0, 'Zero coins may remain stuck in escrow after sweepExpired & trader auth deletion');
@@ -782,25 +934,29 @@ async function run() {
       `READY: PostgresMarketEngine v2 verified (buyVsBarterWinner=${winnerKind}, friendCodeRace=1win/1conflict, wantRace=1win/1conflict, washRefMedian=${refBand.median}, sweep=1/1/1/1, pgNotifyDelivered=${receivedNotifies.length}, mutualMatch=true, wishAutoFulfilled=true, phase3PlusLg1AtomicDelete=true, lg6CardsConserved=${audit.cardsConserved}, burnedCoins=${audit.burnedCoinsTotal}, ledgerBalanced=${audit.ledgerBalanced})`,
     );
   } finally {
+    // Ledger rows are keyed by player_id; uWeb's tombstone no longer carries its auth id.
+    const ids = Object.values(pid).length
+      ? Object.values(pid)
+      : (await pool.query('SELECT player_id FROM game_ledger.accounts WHERE user_id = ANY($1::uuid[])', [allUsers])).rows.map(r => r.player_id);
     await pool.query(
       "DELETE FROM private_account.deletion_receipts WHERE request_hash = '9999b05000b64f47966c2a9ce70000039999b05000b64f47966c2a9ce7000003'",
     ).catch(() => {});
-    await pool.query('DELETE FROM game_ledger.ugc_reports WHERE reporter_id = ANY($1::uuid[])', [allUsers]);
-    await pool.query('DELETE FROM game_ledger.blocked_traders WHERE blocker_id = ANY($1::uuid[]) OR blocked_user_id = ANY($1::uuid[])', [allUsers]);
-    await pool.query('DELETE FROM game_ledger.market_beta_allowlist WHERE account_id = ANY($1::uuid[])', [allUsers]);
-    await pool.query('UPDATE game_ledger.accounts SET leader_asset_id = NULL, showcase_asset_ids = \'{}\' WHERE user_id = ANY($1::uuid[])', [allUsers]);
-    await pool.query('DELETE FROM game_ledger.wishlists WHERE account_id = ANY($1::uuid[])', [allUsers]);
-    await pool.query('DELETE FROM game_ledger.market_events WHERE recipient_id = ANY($1::uuid[]) OR actor_id = ANY($1::uuid[])', [allUsers]);
-    await pool.query('DELETE FROM game_ledger.price_alerts WHERE account_id = ANY($1::uuid[])', [allUsers]);
-    await pool.query('DELETE FROM game_ledger.market_trade_history WHERE seller_id = ANY($1::uuid[]) OR buyer_id = ANY($1::uuid[])', [allUsers]);
-    await pool.query('DELETE FROM game_ledger.barter_offers WHERE seller_id = ANY($1::uuid[]) OR proposer_id = ANY($1::uuid[])', [allUsers]);
-    await pool.query('DELETE FROM game_ledger.friend_trade_codes WHERE creator_id = ANY($1::uuid[])', [allUsers]);
-    await pool.query('DELETE FROM game_ledger.want_orders WHERE seeker_id = ANY($1::uuid[])', [allUsers]);
-    await pool.query('DELETE FROM game_ledger.trade_listings WHERE seller_id = ANY($1::uuid[])', [allUsers]);
-    await pool.query('DELETE FROM game_ledger.currency_entries WHERE account_id = ANY($1::uuid[])', [allUsers]);
-    await pool.query('DELETE FROM game_ledger.command_receipts WHERE actor_id = ANY($1::uuid[])', [allUsers]);
+    await pool.query('DELETE FROM game_ledger.ugc_reports WHERE reporter_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.blocked_traders WHERE blocker_id = ANY($1::uuid[]) OR blocked_user_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.market_beta_allowlist WHERE account_id = ANY($1::uuid[])', [ids]);
+    await pool.query('UPDATE game_ledger.accounts SET leader_asset_id = NULL, showcase_asset_ids = \'{}\' WHERE player_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.wishlists WHERE account_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.market_events WHERE recipient_id = ANY($1::uuid[]) OR actor_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.price_alerts WHERE account_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.market_trade_history WHERE seller_id = ANY($1::uuid[]) OR buyer_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.barter_offers WHERE seller_id = ANY($1::uuid[]) OR proposer_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.friend_trade_codes WHERE creator_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.want_orders WHERE seeker_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.trade_listings WHERE seller_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.currency_entries WHERE account_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.command_receipts WHERE actor_id = ANY($1::uuid[])', [ids]);
     await pool.query('DELETE FROM auth.users WHERE id = ANY($1::uuid[])', [allUsers]);
-    await pool.query('DELETE FROM game_ledger.accounts WHERE user_id = ANY($1::uuid[])', [allUsers]);
+    await pool.query('DELETE FROM game_ledger.accounts WHERE player_id = ANY($1::uuid[])', [ids]);
     await pool.end();
   }
 }

@@ -13,7 +13,7 @@
  *  - Enforces exact Origin CSRF / NATIVE_ORIGINS CORS, X-Mythseal-Account stale-tab guard (409),
  *    closed-beta invite allowlist, per-account rate limits (429), and constant-time health probes. */
 import { createClient as defaultCreateSupabaseClient } from '@supabase/supabase-js';
-import { createLedgerHandler } from './ledger-api.mjs';
+import { createLedgerHandler, stripInternalIds } from './ledger-api.mjs';
 import {
   applyNativeCorsHeaders,
   checkNativeOrigin,
@@ -27,6 +27,41 @@ import {
 
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const REFRESH_MARGIN_SECONDS = 5 * 60;
+// Same rules as server/native-carrier.mjs on the account branch (config U4, review N1), kept
+// local so this module does not depend on that file's newer exports. The mutation margin scales
+// with the token's lifetime, so a short JWT expiry cannot make every fresh token "expiring";
+// the binding window also covers @supabase/auth-js's own 90 s refresh inside getUser().
+const SDK_REFRESH_MARGIN_SECONDS = 90;
+const REFRESH_BINDING_SLACK_SECONDS = 30;
+
+function jwtPayload(jwt) {
+  if (typeof jwt !== 'string') return null;
+  const parts = jwt.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    return JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+  } catch {
+    return null;
+  }
+}
+
+export function gatewayRefreshMarginSeconds(accessToken) {
+  const payload = jwtPayload(accessToken);
+  const exp = payload?.exp;
+  const iat = payload?.iat;
+  if (Number.isFinite(exp) && Number.isFinite(iat) && exp > iat) {
+    return Math.max(1, Math.min(REFRESH_MARGIN_SECONDS, Math.floor((exp - iat) / 2)));
+  }
+  return REFRESH_MARGIN_SECONDS;
+}
+
+/** True when the SDK might rotate this token during the request: no readable exp, or exp inside the binding window. */
+export function gatewayRefreshMayRotate(accessToken, nowSeconds) {
+  const exp = jwtPayload(accessToken)?.exp;
+  if (!Number.isFinite(exp)) return true;
+  const window = Math.max(gatewayRefreshMarginSeconds(accessToken), SDK_REFRESH_MARGIN_SECONDS + REFRESH_BINDING_SLACK_SECONDS);
+  return exp - nowSeconds <= window;
+}
 const DEFAULT_READ_LIMIT_PER_MIN = 120;
 const DEFAULT_WRITE_LIMIT_PER_MIN = 30;
 const DEFAULT_MAX_SSE_PER_ACCOUNT = 3;
@@ -297,7 +332,8 @@ async function authenticateNativeEnvelopeSession(request, env, createSupabaseCli
   const access = unsealed.payload.a;
   const refresh = unsealed.payload.r;
   const exp = jwtExpSeconds(access);
-  const needsRefresh = exp !== null && exp - nowSeconds <= REFRESH_MARGIN_SECONDS;
+  const needsRefresh = exp !== null && exp - nowSeconds <= gatewayRefreshMarginSeconds(access);
+  const mayRotate = gatewayRefreshMayRotate(access, nowSeconds);
   const method = request.method.toUpperCase();
 
   // §4.5 Refresh margin: mutating calls fail fast with 401 session_refresh_required without touching tokens.
@@ -306,7 +342,7 @@ async function authenticateNativeEnvelopeSession(request, env, createSupabaseCli
   }
 
   // §5.4a Binding proof: native refresh requires a fresh X-Mythseal-Binding signature over the envelope when bk is bound.
-  if (needsRefresh && unsealed.payload.bk) {
+  if (mayRotate && unsealed.payload.bk) {
     const sigHeader = request.headers.get('x-mythseal-binding');
     const url = new URL(request.url);
     const binding = await verifyDeviceSignature(unsealed.payload.bk, sigHeader, {
@@ -405,6 +441,20 @@ async function authenticateNativeEnvelopeSession(request, env, createSupabaseCli
 }
 
 /**
+ * Market events name their recipient by the engine's internal id: the pseudonymous ledger player_id on
+ * PostgresMarketEngine (LG1), the account id itself in the in-memory market. Resolves the SSE routing key
+ * for a verified auth user; it is compared server-side and never sent to the client.
+ */
+async function resolveEventRecipientKey(market, authUserId) {
+  if (typeof market?.getPlayerId !== 'function') return authUserId;
+  try {
+    return (await market.getPlayerId(authUserId)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Creates a production Ring 2 Web T0 Market Beta Request -> Response gateway.
  * Suitable for Node HTTP servers, reverse-proxied beta deployments, and deterministic unit/integration tests.
  */
@@ -429,7 +479,8 @@ export function createMarketBetaGateway({
 
   const encoder = new TextEncoder();
   const pushMarketEvent = ev => {
-    const frame = encoder.encode(`event: market\ndata: ${JSON.stringify(ev)}\n\n`);
+    // Events route on the engine's internal recipient id; the frame itself carries no internal id (LG2).
+    const frame = encoder.encode(`event: market\ndata: ${JSON.stringify(stripInternalIds(ev))}\n\n`);
     for (const stream of sseStreams) {
       if (!ev?.recipientId || ev.recipientId === stream.accountId) {
         try {
@@ -624,10 +675,12 @@ export function createMarketBetaGateway({
 
       // Authenticated per-account Server-Sent Events stream (works in Workers, Node HTTP, and zero-socket tests).
       if (method === 'GET' && normalizedPath === '/api/v1/ledger/market/stream') {
+        // Resolve ids before taking a slot, so a failed lookup cannot leak one.
+        const publicId = typeof market.getPublicId === 'function' ? await market.getPublicId(user.id) : null;
+        const streamKey = await resolveEventRecipientKey(market, user.id);
         if (!acquireSseSlot(user.id)) {
           return jsonError(429, 'SSE_LIMIT_EXCEEDED', 'Too many active alert streams for this account.', rotatedCookies, sessionHeaders, nativeOrigin);
         }
-        const publicId = typeof market.getPublicId === 'function' ? await market.getPublicId(user.id) : null;
         let streamRec = null;
         let released = false;
         const cleanup = () => {
@@ -638,26 +691,29 @@ export function createMarketBetaGateway({
         };
         const body = new ReadableStream({
           start(controller) {
-            streamRec = { accountId: user.id, controller };
+            streamRec = { accountId: streamKey, controller };
             sseStreams.add(streamRec);
             controller.enqueue(
               encoder.encode(
+                // LG2: the stream names the player by public id only, never by the auth UUID.
                 `event: connected\ndata: ${JSON.stringify({
-                  accountId: user.id,
                   ...(publicId ? { publicId } : {}),
                   platform: user.platform || 'web',
                   ring: isNative ? 'ring-3-native-market' : 'ring-2-web-beta',
                 })}\n\n`,
               ),
             );
-            request.signal?.addEventListener?.('abort', () => {
+            const onAbort = () => {
               cleanup();
               try {
                 controller.close();
               } catch {
                 // Already closed.
               }
-            });
+            };
+            // An abort during the awaits above has already fired; a listener added now would never run.
+            if (request.signal?.aborted) onAbort();
+            else request.signal?.addEventListener?.('abort', onAbort, { once: true });
           },
           cancel() {
             cleanup();
@@ -754,9 +810,9 @@ export async function startMarketBetaServer({
   let pgListenClient = null;
 
   const fanoutEvent = ev => {
-    const frame = `event: market\ndata: ${JSON.stringify(ev)}\n\n`;
+    const frame = `event: market\ndata: ${JSON.stringify(stripInternalIds(ev))}\n\n`;
     for (const client of sseClients) {
-      if (!ev.recipientId || ev.recipientId === client.accountId) {
+      if (!ev.recipientId || (client.accountId && ev.recipientId === client.accountId)) {
         try {
           client.res.write(frame);
         } catch {
@@ -803,6 +859,20 @@ export async function startMarketBetaServer({
       }
 
       if (req.method === 'GET' && fullUrl.pathname === '/api/v1/ledger/market/stream') {
+        // The close handler goes on before the first await. A client that leaves while the session is
+        // verified or its ids are looked up has already fired 'close'; a listener added afterwards
+        // would never run, and the slot and dead client it guards would stay until restart.
+        let clientGone = false;
+        let slotAccountId = null;
+        let client = null;
+        req.once('close', () => {
+          clientGone = true;
+          if (client) sseClients.delete(client);
+          if (slotAccountId !== null) {
+            gateway.releaseSseSlot(slotAccountId);
+            slotAccountId = null;
+          }
+        });
         const webReq = new Request(fullUrl.toString(), { method: 'GET', headers });
         let verified;
         try {
@@ -818,11 +888,22 @@ export async function startMarketBetaServer({
           res.end(JSON.stringify({ error: { code, message: msg } }));
           return;
         }
+        // Resolve ids before the slot is taken, so nothing awaits between taking it and serving the stream.
+        const connectedPublicId =
+          typeof market.getPublicId === 'function'
+            ? await Promise.resolve()
+                .then(() => market.getPublicId(verified.user.id))
+                .catch(() => null)
+            : null;
+        const recipientKey = await resolveEventRecipientKey(market, verified.user.id);
+        // The client left during the awaits above: take no slot for a stream nobody reads.
+        if (clientGone || req.destroyed || res.destroyed || req.socket?.destroyed) return;
         if (!gateway.acquireSseSlot(verified.user.id)) {
           res.writeHead(429, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private' });
           res.end(JSON.stringify({ error: { code: 'SSE_LIMIT_EXCEEDED', message: 'Too many active alert streams.' } }));
           return;
         }
+        slotAccountId = verified.user.id;
         const sseHeaders = {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-store, private',
@@ -831,13 +912,11 @@ export async function startMarketBetaServer({
         };
         if (verified.rotatedCookies.length) sseHeaders['Set-Cookie'] = verified.rotatedCookies;
         res.writeHead(200, sseHeaders);
-        res.write(`event: connected\ndata: ${JSON.stringify({ accountId: verified.user.id, ring: 'ring-2-web-beta' })}\n\n`);
-        const client = { accountId: verified.user.id, res };
+        res.write(
+          `event: connected\ndata: ${JSON.stringify({ ...(connectedPublicId ? { publicId: connectedPublicId } : {}), ring: 'ring-2-web-beta' })}\n\n`,
+        );
+        client = { accountId: recipientKey, res };
         sseClients.add(client);
-        req.on('close', () => {
-          sseClients.delete(client);
-          gateway.releaseSseSlot(verified.user.id);
-        });
         return;
       }
 

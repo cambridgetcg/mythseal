@@ -30,7 +30,7 @@ alter table game_ledger.accounts
 
 create table game_ledger.wishlists (
   wishlist_id text primary key check (wishlist_id ~ '^ms-wish-[0-9]{6,}$'),
-  account_id uuid not null references game_ledger.accounts(user_id) on delete cascade,
+  account_id uuid not null references game_ledger.accounts(player_id) on delete cascade,
   template_id text not null check (length(template_id) between 1 and 64),
   treatment text check (treatment is null or treatment in ('base', 'aa', 'leader', 'ink', 'treasure')),
   min_level smallint not null default 1 check (min_level between 1 and 5),

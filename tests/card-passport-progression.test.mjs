@@ -223,7 +223,8 @@ test('HTTP /api/v1/ledger/market/assets/:id/passport strips internal auth IDs (L
     market,
     authenticate: async () => ({ id: 'u-web', platform: 'web' }),
   });
-  const env = { LEDGER_ENABLED: 'true', APP_ORIGIN: 'https://mythseal.com' };
+  // No App Review account in this harness: declare the OD9 sandbox off (trade writes fail closed otherwise).
+  const env = { LEDGER_ENABLED: 'true', APP_ORIGIN: 'https://mythseal.com', REVIEW_TRADING_SANDBOX: 'off' };
 
   // LG4: Client-reported HTTP POST /battle MUST be removed (404).
   const battleRes = await handler(

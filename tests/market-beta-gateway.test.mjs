@@ -190,7 +190,7 @@ test('Market Beta Gateway enforces stale-tab X-Mythseal-Account guard, invite al
   // Revoking beta access immediately re-blocks the account
   market.setBetaAccess({ accountId: 'web-beta-1', enabled: false });
   const revokedRes = await gateway.handleRequest(
-    new Request(`${ORIGIN}/api/v1/ledger/market/profile/web-beta-1`, { headers: { cookie: cookieHeader() } }),
+    new Request(`${ORIGIN}/api/v1/ledger/market/profile/${market.getPublicId('web-beta-1')}`, { headers: { cookie: cookieHeader() } }),
     BASE_ENV,
   );
   assert.equal(revokedRes.status, 403);
@@ -226,7 +226,7 @@ test('Cosmetic Playmat & Sleeve profile loadout syncs over Market Beta API and r
   assert.equal(updated.sleeveId, 'song-celadon');
 
   const profRes = await gateway.handleRequest(
-    new Request(`${ORIGIN}/api/v1/ledger/market/profile/web-beta-1`, { headers: { cookie: cookieHeader() } }),
+    new Request(`${ORIGIN}/api/v1/ledger/market/profile/${market.getPublicId('web-beta-1')}`, { headers: { cookie: cookieHeader() } }),
     BASE_ENV,
   );
   assert.equal(profRes.status, 200);
@@ -310,7 +310,9 @@ test('Market Beta Gateway delivers authenticated SSE price alerts and enforces p
   const decoder = new TextDecoder();
   const connectedFrame = decoder.decode((await reader.read()).value);
   assert.ok(connectedFrame.includes('event: connected'));
-  assert.ok(connectedFrame.includes('web-beta-1'));
+  // LG2: the stream greets the player by public id, not by the account id.
+  assert.ok(connectedFrame.includes(market.getPublicId('web-beta-1')));
+  assert.equal(connectedFrame.includes('web-beta-1'), false);
 
   // Create price alert for web-beta-1, then ios-trader lists matching card -> SSE pushes price_alert_triggered!
   market.createPriceAlert({
@@ -330,7 +332,11 @@ test('Market Beta Gateway delivers authenticated SSE price alerts and enforces p
   const alertFrame = decoder.decode((await reader.read()).value);
   assert.ok(alertFrame.includes('event: market'));
   assert.ok(alertFrame.includes('price_alert_triggered'));
-  assert.ok(alertFrame.includes('web-beta-1'));
+  // LG2 (review T2): the frame is routed to web-beta-1 server-side but names neither party's internal id.
+  assert.equal(alertFrame.includes('web-beta-1'), false, 'SSE frame must not carry the recipient id');
+  assert.equal(alertFrame.includes('ios-trader'), false, 'SSE frame must not carry the counterparty id');
+  assert.equal(alertFrame.includes('recipientId'), false);
+  assert.equal(alertFrame.includes('actorId'), false);
 
   await reader.cancel();
   await streamRes2.body.cancel();

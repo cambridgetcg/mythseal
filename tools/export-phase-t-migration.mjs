@@ -23,10 +23,17 @@ const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TIMESTAMP_RE = /^(\d{14})_.+\.sql$/;
 const REQUIRED_GATE_MARKERS = Object.freeze([
   { gate: 'LG1', pattern: /pseudonymize_deleted_trader/i, label: 'BEFORE DELETE ON auth.users pseudonymization trigger' },
+  {
+    gate: 'LG1',
+    pattern: /player_id uuid primary key default pg_catalog\.gen_random_uuid\(\)/i,
+    label: 'pseudonymous player_id ledger key (no history row stores the auth id)',
+  },
+  { gate: 'LG1', pattern: /user_id = null,/i, label: 'deletion trigger drops the auth link' },
   { gate: 'LG2', pattern: /accounts_public_id_key/i, label: 'opaque public_id unique constraint' },
   { gate: 'LG5', pattern: /create role game_api_worker login/i, label: 'least-privilege game_api_worker LOGIN role' },
   { gate: 'LG11', pattern: /create table if not exists game_ledger\.ugc_reports/i, label: 'append-only ugc_reports table' },
   { gate: 'LG11', pattern: /create table if not exists game_ledger\.blocked_traders/i, label: 'blocked_traders table' },
+  { gate: 'G-T', pattern: /add column if not exists review_sandbox boolean/i, label: 'monotonic App Review sandbox flag' },
 ]);
 
 function sha256(text) {
@@ -56,7 +63,7 @@ export function suggestNextTimestamp(latestTs) {
 /**
  * Builds the consolidated, re-timestamped LG10 SQL migration text from `supabase/ledger-migrations/`.
  * Throws if the requested timestamp does not sort strictly after every file in `supabase/migrations/`,
- * or if any required Phase T SQL gate marker (LG1, LG2, LG5, LG11) is missing.
+ * or if any required Phase T SQL gate marker (LG1, LG2, LG5, LG11, G-T) is missing.
  */
 export function buildPhaseTMigration({ root = DEFAULT_ROOT, timestamp = null } = {}) {
   const prodDir = join(root, 'supabase/migrations');
@@ -111,8 +118,9 @@ export function buildPhaseTMigration({ root = DEFAULT_ROOT, timestamp = null } =
   const header = [
     `-- Consolidated Phase T Trading Post Migration (LG10 re-timestamped after ${latestProd})`,
     `-- Generated deterministically by tools/export-phase-t-migration.mjs from supabase/ledger-migrations/*.sql`,
-    `-- Includes LG1 (trader-safe auth delete), LG2 (opaque public_id), LG5 (game_api_worker LOGIN role),`,
-    `-- and LG11 (Apple 1.2 ugc_reports + blocked_traders).`,
+    `-- Includes LG1 (pseudonymous player_id key + trader-safe auth delete), LG2 (opaque public_id),`,
+    `-- LG5 (game_api_worker LOGIN role), LG11 (Apple 1.2 ugc_reports + blocked_traders), and G-T`,
+    `-- (monotonic review_sandbox flag + owner-only operator_grant_card_copy).`,
     ...manifest.map(item => `--   * ${item.name} (${item.sha256.slice(0, 12)})`),
     '',
   ].join('\n');

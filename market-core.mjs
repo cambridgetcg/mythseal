@@ -604,10 +604,13 @@ export class CrossPlatformMarket {
     if (this.accounts.has(accountId)) {
       throw new MarketError('ACCOUNT_EXISTS', `Account already registered: ${accountId}`, 409);
     }
+    const publicId = `ms-trd-${sha256Utf8Hex(`mythseal-pub:${accountId}`).slice(0, 12)}`;
     const acct = {
       accountId,
-      publicId: `ms-trd-${sha256Utf8Hex(`mythseal-pub:${accountId}`).slice(0, 12)}`,
-      handle: handle || accountId,
+      publicId,
+      // LG2: a missing handle falls back to the public id, never to the internal account id.
+      handle: handle || publicId,
+      reviewSandbox: false,
       platform,
       coins: startingCoins,
       completedMatches,
@@ -2370,27 +2373,55 @@ export class CrossPlatformMarket {
     return this.accounts.get(accountId)?.publicId ?? null;
   }
 
-  /** Resolves owner/counterparty/coin metadata for a trade target (used by OD9 review sandbox guard). */
+  /** G-T / OD9: flags an account used by the App Review sign-in; the flag is never cleared. */
+  markReviewSandbox(accountId) {
+    const acct = this.accounts.get(accountId);
+    if (!acct) return false;
+    acct.reviewSandbox = true;
+    return true;
+  }
+
+  /** G-T / OD9: public ids of every account the App Review sign-in has used. */
+  listReviewSandboxPublicIds() {
+    return [...this.accounts.values()].filter(a => a.reviewSandbox).map(a => a.publicId).sort();
+  }
+
+  /**
+   * Resolves owner/counterparty/coin metadata for a trade target (OD9 review sandbox guard). Parties are
+   * named by public id with their review flag, matching PostgresMarketEngine.getTradeTargetMeta.
+   */
   getTradeTargetMeta({ listingId = null, barterId = null, wantOrderId = null, friendCode = null } = {}) {
+    const party = accountId => {
+      const acct = this.accounts.get(accountId);
+      return { publicId: acct?.publicId ?? null, reviewSandbox: Boolean(acct?.reviewSandbox) };
+    };
+    const shape = (kind, ownerId, counterpartyId, coins) => {
+      const owner = party(ownerId);
+      const counterparty = counterpartyId ? party(counterpartyId) : { publicId: null, reviewSandbox: false };
+      return {
+        kind,
+        ownerPublicId: owner.publicId,
+        ownerReviewSandbox: owner.reviewSandbox,
+        counterpartyPublicId: counterparty.publicId,
+        counterpartyReviewSandbox: counterparty.reviewSandbox,
+        coins,
+      };
+    };
     if (listingId) {
       const listing = this.listings.get(listingId);
-      if (!listing) return null;
-      return { kind: 'listing', ownerId: listing.sellerId, counterpartyId: null, coins: Number(listing.priceCoins || 0) };
+      return listing ? shape('listing', listing.sellerId, null, Number(listing.priceCoins || 0)) : null;
     }
     if (barterId) {
       const barter = this.barters.get(barterId);
-      if (!barter) return null;
-      return { kind: 'barter', ownerId: barter.sellerId, counterpartyId: barter.proposerId, coins: Number(barter.offeredCoins || 0) };
+      return barter ? shape('barter', barter.sellerId, barter.proposerId, Number(barter.offeredCoins || 0)) : null;
     }
     if (wantOrderId) {
       const want = this.wants.get(wantOrderId);
-      if (!want) return null;
-      return { kind: 'want', ownerId: want.seekerId, counterpartyId: null, coins: Number(want.offerCoins || 0) };
+      return want ? shape('want', want.seekerId, null, Number(want.offerCoins || 0)) : null;
     }
     if (friendCode) {
       const codeRec = this.friendCodes.get(friendCode);
-      if (!codeRec) return null;
-      return { kind: 'friend-code', ownerId: codeRec.creatorId, counterpartyId: null, coins: 0 };
+      return codeRec ? shape('friend-code', codeRec.creatorId, null, 0) : null;
     }
     return null;
   }

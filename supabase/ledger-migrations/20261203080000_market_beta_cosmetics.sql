@@ -9,7 +9,7 @@ alter table game_ledger.accounts
     check (sleeve_id ~ '^[a-z0-9][a-z0-9_-]{0,47}$');
 
 create table if not exists game_ledger.market_beta_allowlist (
-  account_id uuid primary key references game_ledger.accounts(user_id) on delete cascade,
+  account_id uuid primary key references game_ledger.accounts(player_id) on delete cascade,
   cohort text not null default 'beta-wave-1' check (length(cohort) between 1 and 48),
   invite_code text check (invite_code is null or length(invite_code) between 4 and 48),
   enabled boolean not null default true,
