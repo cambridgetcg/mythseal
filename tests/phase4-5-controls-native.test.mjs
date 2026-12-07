@@ -332,6 +332,7 @@ test('Phase 4 G4: sessions list/revoke, scoped logout, account export, shelf CRU
   assert.equal(exported.version, 1);
   assert.equal(exported.account.id, USER.id);
   assert.equal(exported.shelf.length, 1);
+  assert.equal(exported.shelf[0].snapshot?.format, makeSnapshotV3().format, 'the shelved journey itself is exported (review C7)');
   assert.equal(exported.sessions.length, 1);
 
   // Shelf GET / POST / GET :id / DELETE :id.

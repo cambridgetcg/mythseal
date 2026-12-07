@@ -335,6 +335,46 @@ async function deliverStepUpMail(env, { to, purpose, code }) {
   if (!res?.ok) failure(503, 'email_unavailable', 'The confirmation email could not be sent.');
 }
 
+// PostgREST answers PGRST202 for an RPC its schema cache does not have; Postgres itself
+// says 42883 (undefined_function).
+function rpcFunctionMissing(result) {
+  return ['PGRST202', '42883'].includes(result?.error?.code);
+}
+
+// Shelved journeys are the player's own data, so the export carries each copy's snapshot
+// (mythseal_shelf_list returns metadata only). Reads run a few at a time, and at most
+// EXPORT_SHELF_SNAPSHOT_LIMIT copies are fetched, which keeps the request inside the Workers
+// Free plan's 50 subrequests; any copy past that keeps its metadata with
+// `snapshot: null, snapshotOmitted: true` and can still be opened from the shelf.
+// A copy that expired between list and get is left out.
+const EXPORT_SHELF_SNAPSHOT_LIMIT = 32;
+const EXPORT_SHELF_CONCURRENCY = 4;
+
+async function exportShelfItems(supabase, items) {
+  const fetched = new Array(Math.min(items.length, EXPORT_SHELF_SNAPSHOT_LIMIT));
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && next < fetched.length) {
+      const index = next;
+      next += 1;
+      const item = items[index];
+      const res = await supabase.rpc('mythseal_shelf_get', { p_id: item?.id });
+      if (res.error?.code === 'PT404') { fetched[index] = null; continue; }
+      if (res.error || !res.data || typeof res.data !== 'object' || !('snapshot' in res.data)) {
+        failed = true;
+        failure(503, 'account_unavailable', 'Your account export could not be assembled right now.');
+      }
+      fetched[index] = { ...item, ...res.data };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(EXPORT_SHELF_CONCURRENCY, fetched.length) }, worker));
+  return [
+    ...fetched.filter(Boolean),
+    ...items.slice(fetched.length).map(item => ({ ...item, snapshot: null, snapshotOmitted: true })),
+  ];
+}
+
 async function touchSessionRegistry(supabase, { platform, deviceCode }) {
   try {
     const res = await supabase.rpc('mythseal_session_touch', {
@@ -1156,15 +1196,21 @@ export function createAccountHandler({
       if (route.action === 'account-export') {
         const account = await authenticate();
         await rateLimit(env.ACCOUNT_SENSITIVE, `sensitive:${account.user.id}`);
-        const [v1Res, v3Res, shelfRes, sessionsRes] = await Promise.all([
+        // v3 is read whenever its RPC exists, not only while V3 writes are on: a rollback
+        // with JOURNEY_V3_ENABLED off must still export a v3 backup the player already has.
+        const [v1Res, v3Raw, shelfRes, sessionsRes] = await Promise.all([
           account.supabase.rpc('mythseal_backup_read', {}),
-          journeyVersions.includes(3) ? account.supabase.rpc('mythseal_backup_v3_read', {}) : Promise.resolve({ data: null, error: null }),
+          account.supabase.rpc('mythseal_backup_v3_read', {}),
           account.supabase.rpc('mythseal_shelf_list', {}),
           account.supabase.rpc('mythseal_session_list', {}),
         ]);
+        const v3Res = v3Raw.error && !journeyVersions.includes(3) && rpcFunctionMissing(v3Raw)
+          ? { data: null, error: null }
+          : v3Raw;
         if (v1Res.error || v3Res.error || shelfRes.error || sessionsRes.error) {
           failure(503, 'account_unavailable', 'Your account export could not be assembled right now.');
         }
+        const shelf = await exportShelfItems(account.supabase, Array.isArray(shelfRes.data?.items) ? shelfRes.data.items : []);
         const exportedAt = new Date(nowMs).toISOString();
         const ymd = exportedAt.slice(0, 10).replace(/-/g, '');
         extraHeaders = {
@@ -1184,7 +1230,7 @@ export function createAccountHandler({
             1: v1Res.data ?? null,
             3: v3Res.data ?? null,
           },
-          shelf: Array.isArray(shelfRes.data?.items) ? shelfRes.data.items : [],
+          shelf,
           sessions: Array.isArray(sessionsRes.data?.sessions) ? sessionsRes.data.sessions : [],
         }, 200);
       }
