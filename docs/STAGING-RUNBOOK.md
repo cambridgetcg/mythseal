@@ -186,15 +186,29 @@ hook (§2) and after the Resend domain and keys (§4, step 1):
 Then **read everything back**. The full smoke (§6b) checks rows 1, 3, 4, 5, 6
 and the hook, and fails until they hold.
 
-*Alternative for rows 3–9, 11–14 and the hook:* `supabase/config.toml` now
+The dashboard is the default route, and the one the wrapper points to.
+*Alternative for rows 3–9, 11, 13, 14 and the hook:* `supabase/config.toml`
 holds production's intended Auth values with a `[remotes.staging]` overlay for
-this ref (JWT 900, the staging origin, the hook). An owner-only
-`npx --no-install supabase config push --project-ref rhmteqszqzufendlqxtu`, run
-outside the wrapper (which refuses `config push`) from an owner session and
-never from a checkout linked to production, would apply them; it does not push
-SMTP or the email limit. Read its diff before confirming: it also turns TOTP
-off, secure password change on and storage analytics off. The CLI has not been
-run against this file; read the settings back either way.
+this ref (JWT 900, the staging origin, the hook). It does **not** cover row 12:
+it still says `minimum_password_length = 6`, so a push writes 6 and undoes a
+dashboard 16. It does not push SMTP or the email limit either. If you push,
+do it after rows 1 and 2, in the table's order, then set rows 10, 12 and
+15–17 in the dashboard, and do not push again until `config.toml` says 16.
+Run it outside the wrapper (which refuses
+`config push`), with your own CLI login, only from a terminal you opened
+yourself, never one an agent opened or runs in, and never from a checkout
+linked to production. In an agent-marked session the CLI switches to JSON
+output, where its per-resource prompts (default yes) answer themselves;
+`--agent no` turns that detection off:
+
+```bash
+npx --no-install supabase config diff --project-ref rhmteqszqzufendlqxtu --agent no   # read it all first
+npx --no-install supabase config push --project-ref rhmteqszqzufendlqxtu --agent no
+```
+
+Besides the rows above, the diff turns TOTP off, secure password change on and
+storage analytics off. The CLI has not been run against this file; read the
+settings back either way.
 
 Generate the 4 isolated staging keys on your machine (keep in password manager;
 NEVER reuse any production value):
