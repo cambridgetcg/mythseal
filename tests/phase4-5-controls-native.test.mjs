@@ -15,6 +15,7 @@ import {
 import { effectiveCapabilities, isWriteUpgradeRequired } from '../server/capabilities.mjs';
 import { createSnapshot } from '../cloud-save.mjs';
 import { createProfile } from '../progression.mjs';
+import { createMailerBinding } from './support/mailer-binding.mjs';
 
 const APP_ORIGIN = 'https://mythseal.com';
 const IOS_ORIGIN = 'capacitor://localhost';
@@ -58,7 +59,8 @@ function createHarness({ nowMs = Date.UTC(2026, 11, 3, 20, 0, 0), envOverrides =
   const advanceMs = delta => { clock += delta; };
 
   const calls = [];
-  const mailSent = [];
+  const mailer = createMailerBinding();
+  const mailSent = mailer.sent;
   const erasureKv = new Map();
   const authGuard = createInMemoryAuthGuardNamespace({ AUTH_GUARD_PLAN: 'pro' }, { now });
   const defaultAccess = makeFakeJwt({ exp: Math.floor(clock / 1000) + 3600 });
@@ -173,7 +175,7 @@ function createHarness({ nowMs = Date.UTC(2026, 11, 3, 20, 0, 0), envOverrides =
     ACCOUNT_SENSITIVE: { limit: async v => { calls.push(['limit:sensitive', v]); return { success: true }; } },
     PUBLIC_IP: { limit: async v => { calls.push(['limit:public', v]); return { success: true }; } },
     AUTH_GUARD: authGuard,
-    MAILER: { async sendStepUpCode(p) { mailSent.push(p); return { ok: true }; } },
+    MAILER: mailer.binding,
     ERASURE_LIST: { async put(k, v, o) { erasureKv.set(k, { v, o }); } },
     ...KEYS,
     ...envOverrides,

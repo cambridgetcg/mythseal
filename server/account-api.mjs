@@ -254,39 +254,27 @@ function safeUser(user) {
   return { id: user.id, email: user.email };
 }
 
+// The mailer is called only through fetch (server/mailer-worker.mjs states the contract).
+// Never feature-detect an RPC method on a service binding: every property of a binding
+// stub reports `typeof === 'function'`, and calling one the target does not implement throws.
+const STEP_UP_MAIL_URL = 'https://mythseal-mailer.internal/step-up';
+
 async function deliverStepUpMail(env, { to, purpose, code }) {
   const mailer = env?.MAILER;
-  if (!mailer) failure(503, 'email_unavailable', 'Verification email service is temporarily unavailable.');
+  if (typeof mailer?.fetch !== 'function') {
+    failure(503, 'email_unavailable', 'Verification email service is temporarily unavailable.');
+  }
+  let res;
   try {
-    if (typeof mailer.sendStepUpCode === 'function') {
-      const result = await mailer.sendStepUpCode({
-        to,
-        purpose,
-        code,
-        subject: 'Mythseal 萬象契 · 帳戶操作確認碼',
-      });
-      if (result?.ok === false) failure(503, 'email_unavailable', 'The confirmation email could not be sent.');
-      return;
-    }
-    if (typeof mailer.fetch === 'function') {
-      const res = await mailer.fetch(new Request('https://mythseal-mailer.internal/step-up', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to,
-          purpose,
-          code,
-          subject: 'Mythseal 萬象契 · 帳戶操作確認碼',
-        }),
-      }));
-      if (!res.ok) failure(503, 'email_unavailable', 'The confirmation email could not be sent.');
-      return;
-    }
-  } catch (error) {
-    if (error instanceof ApiError) throw error;
+    res = await mailer.fetch(new Request(STEP_UP_MAIL_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ to, purpose, code }),
+    }));
+  } catch {
     failure(503, 'email_unavailable', 'The confirmation email could not be sent.');
   }
-  failure(503, 'email_unavailable', 'Verification email service is temporarily unavailable.');
+  if (!res?.ok) failure(503, 'email_unavailable', 'The confirmation email could not be sent.');
 }
 
 async function touchSessionRegistry(supabase, { platform, deviceCode }) {
@@ -864,18 +852,36 @@ export function createAccountHandler({
         if (!guard.isConfigured()) throw new AuthGuardUnavailableError();
         if (!env.STEPUP_KEY || !env.MAILER) failure(503, 'email_unavailable', 'Verification email service is temporarily unavailable.');
 
+        const ipBucket = clientIpBucket(request, config);
         const code = randomSixDigitCode();
         const codeHmac = await computeStepUpCodeHmac(env.STEPUP_KEY, account.user.id, body.purpose, code);
         const issued = await guard.issueStepUpCode(account.user.id, body.purpose, codeHmac);
         if (!issued.allowed) {
           failure(issued.status || 429, issued.code || 'step_up_budget', 'Please wait before requesting another confirmation code.');
         }
-        const ipBucket = clientIpBucket(request, config);
-        const glob = await guard.consumeGlobalSend('stepup', ipBucket);
+        // A code counts against the player's 5/day and the global budget only once its email
+        // is handed to the mailer; every failure below gives both back (§5.5).
+        let glob;
+        try {
+          glob = await guard.consumeGlobalSend('stepup', ipBucket);
+        } catch (error) {
+          await guard.refundStepUpCode(account.user.id, codeHmac).catch(() => {});
+          throw error;
+        }
         if (!glob.allowed) {
+          await guard.refundStepUpCode(account.user.id, codeHmac).catch(() => {});
           failure(503, 'email_unavailable', 'Confirmation emails are temporarily unavailable. Please retry later.');
         }
-        await deliverStepUpMail(env, { to: account.user.email, purpose: body.purpose, code });
+        try {
+          await deliverStepUpMail(env, { to: account.user.email, purpose: body.purpose, code });
+        } catch (error) {
+          await Promise.allSettled([
+            guard.refundStepUpCode(account.user.id, codeHmac),
+            Number.isSafeInteger(glob.at) ? guard.refundGlobalSend('stepup', glob.at) : Promise.resolve(),
+            guard.recordAlert('step_up_mail_failed'),
+          ]);
+          throw error;
+        }
         return await finalizeAndReply({ sent: true, retryAfter: issued.retryAfter ?? 60 }, 200);
       }
 
