@@ -27,9 +27,14 @@ import {
   createMythsealOps,
 } from './auth-guard.mjs';
 import {
+  accountControlsMigrated,
+  accountFeatures,
+  deletionConfigured,
+  emailSignInGaps,
   isWriteUpgradeRequired,
   resolveMinClientPolicy,
   sanitizeDeviceCode,
+  sessionRegistryActive,
 } from './capabilities.mjs';
 import {
   applyNativeCorsHeaders,
@@ -510,7 +515,12 @@ export function createAccountHandler({
       const deviceCodeFallback = isNative
         ? (displayPlatform === 'ios' ? 'iphone' : displayPlatform === 'android' ? 'android-device' : 'desktop-app')
         : 'web-browser';
-      const controlsActive = isNative || Boolean(clientVersionHeader) || env.ACCOUNT_CONTROLS_ENABLED === 'true';
+      // Phase 4 RPCs (20261212000000) are called only when the owner declares that migration
+      // applied (ACCOUNT_CONTROLS_ENABLED), never because a client announces itself in
+      // Mythseal-Client: the web sends that header too (review C2), and production lacks M5b.
+      const controlsActive = accountControlsMigrated(env);
+      const registryActive = sessionRegistryActive(env);
+      const features = accountFeatures(env, displayPlatform);
 
       const guard = createAuthGuardClient(env, { timeoutMs: authGuardTimeoutMs });
       const guardBindingPresent = Boolean(env.AUTH_GUARD);
@@ -573,10 +583,7 @@ export function createAccountHandler({
       const journeyVersions = [1, ...(env.JOURNEY_V2_ENABLED === 'true' ? [2] : []), ...(env.JOURNEY_V3_ENABLED === 'true' ? [3] : [])];
       const otpLimiter = env.AUTH_OTP_IP ?? env.AUTH_RATE_LIMIT;
       const verifyLimiter = env.AUTH_VERIFY_IP ?? env.AUTH_RATE_LIMIT;
-      const emailEnabled = env.OTP_ENABLED === 'true'
-        && typeof otpLimiter?.limit === 'function'
-        && typeof verifyLimiter?.limit === 'function'
-        && Boolean(env.SUPABASE_URL && env.SUPABASE_PUBLISHABLE_KEY);
+      const emailEnabled = emailSignInGaps(env).length === 0;
 
       // ---- Unified two-carrier authenticate() (§4.1, §4.3, §4.5) ----
       const authenticate = async ({ optional = false, refreshAhead = false, rawBodyBytes = new Uint8Array(0) } = {}) => {
@@ -732,7 +739,7 @@ export function createAccountHandler({
         }
 
         // On token rotation, touch session registry (if active) and honor §4.6 fallback revocation.
-        if (rotated && controlsActive && env.SESSION_REGISTRY_ENABLED === 'true') {
+        if (rotated && registryActive) {
           const touch = await touchSessionRegistry(supabase, {
             platform: isNative ? nativeMeta.platform : 'web',
             deviceCode: deviceCodeFallback,
@@ -765,6 +772,9 @@ export function createAccountHandler({
           user: account?.user ?? null,
           emailEnabled,
           journeyVersions,
+          // Which account controls this Worker's configuration lets work (review L2); the
+          // client shows a control only when its flag is true.
+          accountFeatures: features,
           ...(isNative || Boolean(clientVersionHeader) ? { minClient: resolveMinClientPolicy(env) } : {}),
         };
         return await finalizeAndReply(payload, 200);
@@ -778,9 +788,21 @@ export function createAccountHandler({
           failure(400, 'invalid_request', 'Invalid sign-out scope.');
         }
         const supabaseScope = requestedScope === 'all' ? 'global' : requestedScope === 'others' ? 'others' : 'local';
+        // Drop the matching device-list rows before Supabase ends the sessions (review C6):
+        // after signOut the token can no longer call the RPC. Best effort; the list also
+        // drops rows whose Supabase session is gone (migration 20261213000500).
+        const endRegistryRows = async supabase => {
+          if (!registryActive) return;
+          try {
+            await supabase.rpc('mythseal_session_end', { p_scope: requestedScope });
+          } catch {
+            // Never blocks the sign-out.
+          }
+        };
 
         if (requestedScope === 'others') {
           const account = await authenticate({ optional: false, rawBodyBytes: rawBytes });
+          await endRegistryRows(account.supabase);
           const result = await account.supabase.auth.signOut({ scope: 'others' });
           if (result.error && !invalidSession(result.error)) {
             failure(503, 'sign_out_incomplete', 'Other sessions could not be signed out right now.');
@@ -796,6 +818,7 @@ export function createAccountHandler({
         try {
           const account = await authenticate({ optional: true, rawBodyBytes: rawBytes });
           if (account) {
+            await endRegistryRows(account.supabase);
             const result = await account.supabase.auth.signOut({ scope: supabaseScope });
             if (result.error && !invalidSession(result.error)) {
               failure(503, 'sign_out_incomplete', 'This device was signed out; remote session revocation could not be confirmed.');
@@ -825,7 +848,7 @@ export function createAccountHandler({
         await rateLimit(isOtp ? otpLimiter : verifyLimiter, `auth:${ipBucket}`);
 
         const finishVerifiedSession = async ({ user, session, verifiedBk = null, dk = null, deviceCode = deviceCodeFallback }) => {
-          if (controlsActive && env.SESSION_REGISTRY_ENABLED === 'true') {
+          if (registryActive) {
             const supabase = client();
             await supabase.auth.setSession({ access_token: session.access_token, refresh_token: session.refresh_token }).catch(() => {});
             await touchSessionRegistry(supabase, { platform: displayPlatform, deviceCode });
@@ -1104,8 +1127,9 @@ export function createAccountHandler({
         await rateLimit(env.ACCOUNT_SENSITIVE, `sensitive:${account.user.id}`);
         if (!guard.isConfigured()) throw new AuthGuardUnavailableError();
         // The erasure list is written before the intent closes (§5.5a); without it a restore
-        // would bring the account back, so deletion refuses to start (fails closed).
-        if (!env.RPC_PROOF_KEY || typeof env.ERASURE_LIST?.put !== 'function') {
+        // would bring the account back, so deletion refuses to start (fails closed). The
+        // CAP_OFF_ACCOUNT_DELETION kill switch (§7.1) also stops it here.
+        if (!deletionConfigured(env)) {
           failure(503, 'deletion_unavailable', 'Account deletion is temporarily unavailable. Please retry later.');
         }
 
@@ -1230,8 +1254,26 @@ export function createAccountHandler({
       }
 
       // ---- Phase 4: Sessions list & revoke (§5.4a) ----
+      // Without the registry the list would always be empty, which a player would read as
+      // "no other device is signed in" (review C3), so both routes fail closed instead, with
+      // accountFeatures.sessions false so the client hides the control. The codes on these
+      // config refusals are ones the client already maps (tests/phase6-native-transport).
       if (route.action === 'sessions-list') {
+        if (!registryActive) failure(503, 'account_unavailable', 'The device list is not enabled on this server.');
         const account = await authenticate();
+        // Register this session first, so the device asking always appears even if it signed
+        // in before the registry was on, and honour a §4.6 fallback revocation.
+        const touch = await touchSessionRegistry(account.supabase, {
+          platform: account.platform,
+          deviceCode: deviceCodeFallback,
+        });
+        if (touch.revoked) {
+          await withAuthDeadline(account.supabase.auth.signOut({ scope: 'local' }), () => ({ error: null })).catch(() => {});
+          sessionContext = null;
+          if (isNative) nativeSessionHeader = 'cleared';
+          else cookies = sessionCookies(config);
+          failure(401, 'sign_in_required', 'Please sign in again.');
+        }
         const res = await account.supabase.rpc('mythseal_session_list');
         if (res.error) {
           if (res.error.code === '42501') failure(401, 'sign_in_required', 'Please sign in again.');
@@ -1247,6 +1289,7 @@ export function createAccountHandler({
         if (!isValidUuid(body.sessionId)) {
           failure(400, 'invalid_request', 'A valid session identifier is required.');
         }
+        if (!registryActive) failure(503, 'account_unavailable', 'The device list is not enabled on this server.');
         const account = await authenticate({ rawBodyBytes: rawBytes });
         await rateLimit(env.ACCOUNT_SENSITIVE, `sensitive:${account.user.id}`);
         const res = await account.supabase.rpc('mythseal_session_revoke', { p_session_id: body.sessionId });
@@ -1264,6 +1307,8 @@ export function createAccountHandler({
 
       // ---- Phase 4: Account data export (§5.3, §5.4a) ----
       if (route.action === 'account-export') {
+        // Shelf and session RPCs come from the controls migration (20261212000000).
+        if (!controlsActive) failure(503, 'account_unavailable', 'Account export is not enabled on this server.');
         const account = await authenticate();
         await rateLimit(env.ACCOUNT_SENSITIVE, `sensitive:${account.user.id}`);
         // v3 is read whenever its RPC exists, not only while V3 writes are on: a rollback
@@ -1307,6 +1352,10 @@ export function createAccountHandler({
       }
 
       // ---- Phase 4: Journey Shelf (v3/shelf on web, shelf on native) ----
+      // Every shelf RPC comes from the controls migration (20261212000000).
+      if ((route.action === 'shelf-collection' || route.action === 'shelf-item') && !controlsActive) {
+        failure(503, 'cloud_unavailable', 'The journey shelf is not enabled on this server.');
+      }
       if (route.action === 'shelf-collection') {
         if (request.method === 'GET') {
           const account = await authenticate();

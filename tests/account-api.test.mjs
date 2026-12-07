@@ -18,6 +18,9 @@ const snapshot = () => {
 };
 const backup = (revision = 1, saved = snapshot()) => ({ revision, updatedAt: '2026-09-21T12:00:00Z', snapshot: saved });
 const cookie = '__Host-mythseal-access=old.access.token; __Host-mythseal-refresh=old_refresh';
+// This fixture has production's bindings (AUTH_RATE_LIMIT, BACKUP_RATE_LIMIT, the publishable
+// key): no account control can work, so every feature reports false (review L2).
+const NO_ACCOUNT_FEATURES = Object.freeze({ deletion: false, sessions: false, export: false, shelf: false });
 
 function setup(overrides = {}) {
   const calls = [];
@@ -50,7 +53,7 @@ test('anonymous account reports email readiness without creating a Supabase clie
   const { run, calls } = setup({ env: { OTP_ENABLED: 'false' } });
   const result = await run('/api/v1/account');
   assert.equal(result.status, 200);
-  assert.deepEqual(await result.json(), { authenticated: false, user: null, emailEnabled: false, journeyVersions: [1] });
+  assert.deepEqual(await result.json(), { authenticated: false, user: null, emailEnabled: false, journeyVersions: [1], accountFeatures: NO_ACCOUNT_FEATURES });
   assert.deepEqual(calls, []);
   assert.match(result.headers.get('cache-control'), /no-store/);
 });
@@ -58,7 +61,7 @@ test('anonymous account reports email readiness without creating a Supabase clie
 test('validated session rotates only HttpOnly host cookies and strips private user fields', async () => {
   const { run, calls } = setup();
   const result = await run('/api/v1/account', { signedIn: true });
-  assert.deepEqual(await result.json(), { authenticated: true, user: { id: user.id, email: user.email }, emailEnabled: true, journeyVersions: [1] });
+  assert.deepEqual(await result.json(), { authenticated: true, user: { id: user.id, email: user.email }, emailEnabled: true, journeyVersions: [1], accountFeatures: NO_ACCOUNT_FEATURES });
   const cookies = result.headers.getSetCookie();
   assert.equal(cookies.length, 2);
   for (const value of cookies) {

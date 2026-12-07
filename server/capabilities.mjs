@@ -100,3 +100,100 @@ export function effectiveCapabilities(target, env = {}) {
   if (env.CAP_OFF_ACCOUNT_DELETION === 'true') disabled.add('account-deletion');
   return ceiling.filter(cap => !disabled.has(cap));
 }
+
+// ---- Per-Worker account feature readiness (account review L2) ----
+//
+// The account routes fail closed (503) when a migration, binding, flag or secret they need is
+// missing. GET account reports the same checks as `accountFeatures` so the client shows a
+// control only when its routes can work. These checks read configuration only; they never
+// call Supabase, so a Supabase outage is reported by the routes themselves
+// (auth_service_unavailable / account_service_unavailable), not here.
+
+export const ACCOUNT_FEATURES = Object.freeze(['deletion', 'sessions', 'export', 'shelf']);
+
+export const hasRateLimiter = binding => typeof binding?.limit === 'function';
+
+export const supabaseConfigured = env => Boolean(env?.SUPABASE_URL && env?.SUPABASE_PUBLISHABLE_KEY);
+
+/** Email sign-in is on when the flag, both per-IP limiters and Supabase are configured. */
+export function emailSignInGaps(env = {}) {
+  const gaps = [];
+  if (env.OTP_ENABLED !== 'true') gaps.push('OTP_ENABLED');
+  if (!hasRateLimiter(env.AUTH_OTP_IP ?? env.AUTH_RATE_LIMIT)) gaps.push('AUTH_OTP_IP|AUTH_RATE_LIMIT');
+  if (!hasRateLimiter(env.AUTH_VERIFY_IP ?? env.AUTH_RATE_LIMIT)) gaps.push('AUTH_VERIFY_IP|AUTH_RATE_LIMIT');
+  if (!supabaseConfigured(env)) gaps.push('SUPABASE_URL+SUPABASE_PUBLISHABLE_KEY');
+  return gaps;
+}
+
+/** Same test as createAuthGuardClient(env).isConfigured(): the namespace and the HMAC key. */
+export const authGuardConfigured = env => Boolean(
+  env?.AUTH_GUARD
+  && typeof env.AUTH_GUARD.idFromName === 'function'
+  && typeof env.AUTH_GUARD.get === 'function'
+  && typeof env.EMAIL_HMAC_KEY === 'string' && env.EMAIL_HMAC_KEY,
+);
+
+/**
+ * The owner's declaration that the Phase 4 account-controls migration (20261212000000: session
+ * registry, shelf, writer labels, mythseal_backup_formats and mythseal_backup_v3_replace) is
+ * applied. No route calls one of those RPCs unless it is "true".
+ */
+export const accountControlsMigrated = env => env?.ACCOUNT_CONTROLS_ENABLED === 'true';
+
+/** Sessions are written to the registry only when the controls migration is in and the registry is on. */
+export const sessionRegistryActive = env => accountControlsMigrated(env) && env?.SESSION_REGISTRY_ENABLED === 'true';
+
+/** The deletion route's own prerequisites, besides AuthGuard and ACCOUNT_SENSITIVE (§4.7, §5.5a). */
+export const deletionConfigured = env => env?.CAP_OFF_ACCOUNT_DELETION !== 'true'
+  && typeof env?.RPC_PROOF_KEY === 'string' && Boolean(env.RPC_PROOF_KEY)
+  && typeof env?.ERASURE_LIST?.put === 'function';
+
+/** The Worker's own step-up codes: the proof key and the mailer's fetch contract. */
+export const stepUpMailConfigured = env => typeof env?.STEPUP_KEY === 'string' && Boolean(env.STEPUP_KEY)
+  && typeof env?.MAILER?.fetch === 'function';
+
+const FEATURE_CAPABILITY = Object.freeze({
+  deletion: 'account-deletion',
+  sessions: 'account-controls',
+  export: 'account-controls',
+  shelf: 'journey-shelf',
+});
+
+/**
+ * For each feature, the names of the missing prerequisites (empty when it works). `platform`
+ * is the display platform of the caller ('web', 'ios', 'android' or 'desktop').
+ */
+export function accountFeatureGaps(env = {}, platform = 'web') {
+  const capabilities = new Set(effectiveCapabilities(platform, env));
+  const gaps = Object.fromEntries(ACCOUNT_FEATURES.map(feature => [feature, []]));
+  const need = (feature, ok, name) => { if (!ok) gaps[feature].push(name); };
+  for (const feature of ACCOUNT_FEATURES) {
+    need(feature, capabilities.has(FEATURE_CAPABILITY[feature]), `capability:${FEATURE_CAPABILITY[feature]}`);
+    need(feature, supabaseConfigured(env), 'SUPABASE_URL+SUPABASE_PUBLISHABLE_KEY');
+  }
+  // Deletion: the delete route, the step-up code routes a web player needs first, and the
+  // sessionless status route that resolves a lost reply.
+  need('deletion', hasRateLimiter(env.ACCOUNT_SENSITIVE), 'ACCOUNT_SENSITIVE');
+  need('deletion', authGuardConfigured(env), 'AUTH_GUARD+EMAIL_HMAC_KEY');
+  need('deletion', typeof env.RPC_PROOF_KEY === 'string' && Boolean(env.RPC_PROOF_KEY), 'RPC_PROOF_KEY');
+  need('deletion', typeof env.ERASURE_LIST?.put === 'function', 'ERASURE_LIST');
+  need('deletion', stepUpMailConfigured(env), 'STEPUP_KEY+MAILER');
+  need('deletion', hasRateLimiter(env.PUBLIC_IP), 'PUBLIC_IP');
+  // Sessions: the registry list (and its writes at sign-in and rotation) and per-session revoke.
+  need('sessions', accountControlsMigrated(env), 'ACCOUNT_CONTROLS_ENABLED');
+  need('sessions', env.SESSION_REGISTRY_ENABLED === 'true', 'SESSION_REGISTRY_ENABLED');
+  need('sessions', hasRateLimiter(env.ACCOUNT_SENSITIVE), 'ACCOUNT_SENSITIVE');
+  // Export: shelf and session RPCs from the controls migration.
+  need('export', accountControlsMigrated(env), 'ACCOUNT_CONTROLS_ENABLED');
+  need('export', hasRateLimiter(env.ACCOUNT_SENSITIVE), 'ACCOUNT_SENSITIVE');
+  // Shelf: list, open, put and discard.
+  need('shelf', accountControlsMigrated(env), 'ACCOUNT_CONTROLS_ENABLED');
+  need('shelf', hasRateLimiter(env.BACKUP_RATE_LIMIT), 'BACKUP_RATE_LIMIT');
+  return gaps;
+}
+
+/** `{ deletion, sessions, export, shelf }`, each true only when every prerequisite is present. */
+export function accountFeatures(env = {}, platform = 'web') {
+  const gaps = accountFeatureGaps(env, platform);
+  return Object.fromEntries(ACCOUNT_FEATURES.map(feature => [feature, gaps[feature].length === 0]));
+}

@@ -6,7 +6,11 @@ import test from 'node:test';
 
 import { createSnapshot } from '../cloud-save.mjs';
 import { createProfile } from '../progression.mjs';
-import { createAccountHarness } from './support/account-harness.mjs';
+import { createAccountHarness as createHarness } from './support/account-harness.mjs';
+
+// The export reads shelf and session RPCs from the controls migration, so it runs only where
+// the owner has declared that migration applied.
+const createAccountHarness = (options = {}) => createHarness({ ...options, env: { ACCOUNT_CONTROLS_ENABLED: 'true', ...options.env } });
 
 const V1_ROW = { revision: 2, updatedAt: '2026-11-01T00:00:00Z', snapshot: { version: 1, marker: 'v1' } };
 const V3_ROW = { revision: 5, updatedAt: '2026-12-01T00:00:00Z', snapshot: createSnapshot(createProfile({ now: '2026-12-01T00:00:00Z' })) };
