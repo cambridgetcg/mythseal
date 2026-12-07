@@ -1,9 +1,10 @@
 // Client-side fixes from the 2026-12-04 account review and Supabase configuration check:
 // L2 (Phase 3/4 controls only where accountFeatures says they work), config A1 (outage codes),
 // C1 (older cloud copies stay restorable), C2 (web Mythseal-Client), C3/C6 (device list states),
-// C4 (first-sign-in chooser and shelving the device journey), D7 (pending deletion survives a
-// reload). The last tests drive main's server/account-api.mjs as production runs it today, to
-// show this client keeps email sign-in and v1/v3 backup working there.
+// C4 (first-sign-in chooser; the copy not chosen goes to the shelf), D7 (pending deletion
+// survives a reload). The production-today tests drive main's server/account-api.mjs as
+// production runs it, to show this client keeps email sign-in and v1/v3 backup working there;
+// the M10 tests drive it as a Phase 4 Worker over the account branch's known-writer shelving.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -318,13 +319,58 @@ test('C4 a refused shelf put (shelf_full) restores nothing, and the retry reuses
   assert.deepEqual(keys, [key, key]);
 });
 
-test('C4 keeping this device uploads over the account copy (the server shelves that one) and closes the chooser', async () => {
-  const game = signInHarness({ after: [reply(saved(4, 150))] });
+test('C4 keeping this device shelves the account copy itself, then uploads over it, and closes the chooser', async () => {
+  const cloud = saved(3, 900, { writerPlatform: 'ios', writerCode: 'iphone' });
+  const game = signInHarness({ cloud, after: [reply({ id: 43, expiresAt: '2027-01-06T12:00:00Z' }), reply(saved(4, 150))] });
   await signIn(game);
+  const html = accountMarkup(game.controller.getState(), game.profile);
+  assert.match(html, /保留此裝置時，帳戶旅程會先收入 30 日暫存架/);
   assert.equal(await game.controller.upload(), true);
-  assert.equal(game.requests.at(-1).method, 'PUT');
+  assert.deepEqual(game.requests.slice(-2).map(r => `${r.method} ${r.url}`), ['POST /api/v3/shelf', 'PUT /api/v3/journey'], 'shelved before anything is replaced');
+  const post = game.requests.at(-2);
+  assert.deepEqual(post.body.snapshot, cloud.backup.snapshot, 'the account copy, not this device');
+  assert.equal(post.body.format, 3);
+  assert.equal(post.body.reason, 'first_sign_in');
+  assert.match(post.body.clientKey, /^[0-9a-f-]{36}$/);
   assert.equal(game.requests.at(-1).body.expectedRevision, 3);
   assert.equal(game.controller.getState().chooser, null);
+  // Later backups are routine: no client shelving.
+  game.pending.push(reply(saved(5, 150)));
+  game.profile = profileWith({ coins: 160, played: 5 });
+  assert.equal(await game.controller.upload(), true);
+  assert.equal(game.requests.filter(r => r.url === '/api/v3/shelf').length, 1);
+});
+
+test('C4 keeping this device replaces nothing until the account copy is shelved; the retry after a lost reply reuses its key', async () => {
+  const cloud = saved(3, 900);
+  for (const failure of [new TypeError('Failed to fetch'), reply({ error: { code: 'cloud_unavailable' } }, 503), reply({ error: { code: 'shelf_full' } }, 409)]) {
+    const game = signInHarness({ cloud, after: [failure] });
+    await signIn(game);
+    assert.equal(await game.controller.upload(), false);
+    assert(!game.requests.some(r => r.method === 'PUT'), 'the account copy was not replaced');
+    assert.deepEqual(game.controller.getState().chooser, { reason: 'first_sign_in' }, 'the decision stays open');
+    assert.equal(game.controller.getState().backup.revision, 3);
+  }
+  const game = signInHarness({ cloud, after: [new TypeError('Failed to fetch'), reply({ id: 44, expiresAt: '2027-01-06T12:00:00Z' }), reply(saved(4, 150))] });
+  await signIn(game);
+  assert.equal(await game.controller.upload(), false);
+  assert.equal(await game.controller.upload(), true);
+  const keys = game.requests.filter(r => r.url === '/api/v3/shelf').map(r => r.body.clientKey);
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1], 'one idempotency key: a committed first POST is not shelved twice');
+});
+
+test('C4 keeping this device over a v1 stand-in posts nothing to the shelf: the v1 copy stays an older copy', async () => {
+  const game = harness({
+    legacy: legacyCloud(7, 987), profile: profileWith({ coins: 150, played: 4 }),
+    queue: [reply({ authenticated: false, user: null, emailEnabled: true, accountFeatures: ALL }), reply({ sent: true }), reply({ authenticated: true }), accountReply(ALL), reply({ backup: null, revision: 0 }), reply(saved(1, 150))],
+  });
+  await signIn(game);
+  assert.equal(game.controller.getState().backupVersion, 1);
+  assert.match(accountMarkup(game.controller.getState(), game.profile), /帳戶旅程會保留為舊版副本/);
+  assert.equal(await game.controller.upload(), true);
+  assert(!game.requests.some(r => r.url === '/api/v3/shelf'));
+  assert.deepEqual(game.controller.getState().olderBackups.map(entry => entry.version), [1]);
 });
 
 test('C4 a device with no battles is offered "continue from the cloud", with nothing to shelve', async () => {
@@ -622,3 +668,106 @@ test('production today with a contract-aware Worker whose shelf is off: journey 
   assert(worker.sent.filter(r => r.url.endsWith('/journey')).every(r => r.client === null));
   assert(worker.sent.some(r => r.url === '/api/v1/auth/verify' && r.client === `web/${WEB_CLIENT_VERSION}`));
 });
+
+// ---- M10 integration: the chooser's promise holds when the server shelves only known writers ----
+
+/** main's server/account-api.mjs as a Phase 4 Worker, with RPC stubs that follow the account
+ * branch's 20261213000200_shelf_known_writer_only.sql: mythseal_backup_v3_replace shelves the
+ * overwritten copy only when its writer_session is non-null and differs from the caller's, and
+ * mythseal_shelf_put is idempotent on (user, clientKey) under the 8 MiB budget. */
+function phase4Worker({ writerSession }) {
+  const USER = { id: 'de73b050-00b6-4f47-966c-abcd00000077', email: 'player@example.com', created_at: '2026-01-01T00:00:00Z' };
+  const cloud = saved(3, 900).backup;
+  const rows = new Map([[3, { ...cloud, writerSession }]]);
+  const shelf = [];
+  const view = row => row && { revision: row.revision, updatedAt: row.updatedAt, snapshot: row.snapshot, ...(row.writerCode ? { writerPlatform: row.writerPlatform, writerCode: row.writerCode } : {}) };
+  const bytes = snapshot => new TextEncoder().encode(JSON.stringify(snapshot)).byteLength;
+  const room = more => shelf.reduce((sum, item) => sum + item.bytes, 0) + more <= 8388608;
+  const known = {
+    mythseal_backup_read: () => null,
+    mythseal_backup_v3_read: () => view(rows.get(3)),
+    mythseal_backup_formats: () => [...rows].filter(([, row]) => row.snapshot).map(([format]) => format),
+    mythseal_backup_v3_replace: ({ p_expected_revision, p_snapshot, p_writer_platform, p_writer_code }) => {
+      const old = rows.get(3);
+      if ((old?.revision ?? 0) !== p_expected_revision) return { error: { code: 'PT409' } };
+      if (old?.snapshot && p_snapshot && old.writerSession !== null && old.writerSession !== SID) {
+        if (!room(bytes(old.snapshot))) return { error: { code: 'MS409' } };
+        shelf.push({ id: shelf.length + 1, reason: 'replaced', snapshot: old.snapshot, bytes: bytes(old.snapshot), clientKey: null });
+      }
+      rows.set(3, { revision: p_expected_revision + 1, updatedAt: now, snapshot: p_snapshot, writerSession: SID, writerPlatform: p_writer_platform, writerCode: p_writer_code });
+      return view(rows.get(3));
+    },
+    mythseal_shelf_put: ({ p_snapshot, p_client_key, p_reason }) => {
+      const existing = shelf.find(item => item.clientKey === p_client_key);
+      if (existing) return { id: existing.id, expiresAt: '2027-01-06T12:00:00Z' };
+      if (!room(bytes(p_snapshot))) return { error: { code: 'MS409' } };
+      shelf.push({ id: shelf.length + 1, reason: p_reason, snapshot: p_snapshot, bytes: bytes(p_snapshot), clientKey: p_client_key });
+      return { id: shelf.length, expiresAt: '2027-01-06T12:00:00Z' };
+    },
+  };
+  const rpcs = [];
+  const rpc = async (name, params) => {
+    rpcs.push(name);
+    if (!known[name]) return { data: null, error: { code: 'PGRST202', message: `function ${name} not found` } };
+    const out = known[name](params);
+    return out?.error ? { data: null, error: out.error } : { data: out, error: null };
+  };
+  const session = { access_token: jwt(Math.floor(Date.parse(now) / 1000) + 3600), refresh_token: 'refresh-1' };
+  const auth = {
+    onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+    setSession: async value => ({ data: { session: value }, error: null }),
+    refreshSession: async () => ({ data: { session }, error: null }),
+    getUser: async () => ({ data: { user: USER }, error: null }),
+    signInWithOtp: async () => ({ data: {}, error: null }),
+    verifyOtp: async () => ({ data: { user: USER, session }, error: null }),
+    signOut: async () => ({ error: null }),
+  };
+  const handle = createAccountHandler({ createClient: () => ({ auth, rpc }), now: () => Date.parse(now) });
+  const env = {
+    APP_ORIGIN: ORIGIN, SUPABASE_URL: 'https://example.supabase.co', OTP_ENABLED: 'true', JOURNEY_V3_ENABLED: 'true',
+    SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
+    AUTH_RATE_LIMIT: { limit: async () => ({ success: true }) },
+    BACKUP_RATE_LIMIT: { limit: async () => ({ success: true }) },
+  };
+  const jar = new Map();
+  const fetchImpl = async (url, init) => {
+    const headers = new Headers(init.headers);
+    headers.set('origin', ORIGIN);
+    headers.set('cf-connecting-ip', '192.0.2.44');
+    if (jar.size) headers.set('cookie', [...jar].map(([k, v]) => `${k}=${v}`).join('; '));
+    const response = await handle(new Request(`${ORIGIN}${url}`, { method: init.method, headers, body: init.body }), env);
+    for (const cookie of response.headers.getSetCookie()) {
+      const [pair, ...attributes] = cookie.split(';');
+      const [name, value] = [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)];
+      if (!value || attributes.some(a => /max-age=0/i.test(a.trim()))) jar.delete(name); else jar.set(name, value);
+    }
+    if (url === '/api/v1/account') return reply({ ...(await response.json()), accountFeatures: ALL }, response.status);
+    return response;
+  };
+  return { fetchImpl, rows, shelf, rpcs, cloud };
+}
+
+for (const [label, writerSession] of [['no recorded writer session (a v3 save from before 20261212)', null], ['a known other session', '99999999-2222-4333-8444-555555555555']]) {
+  test(`M10 integration: keeping this device over an account copy with ${label} leaves that copy on the shelf`, async () => {
+    const worker = phase4Worker({ writerSession });
+    let local = profileWith({ coins: 150, played: 4 });
+    const controller = createAccountController({
+      getLocalProfile: () => local,
+      restoreLocalProfile: async snapshot => { local = restoreSnapshot(snapshot, { now }); },
+      fetchImpl: worker.fetchImpl,
+      withSessionLock: operation => operation(),
+    });
+    await controller.init();
+    await controller.requestCode('player@example.com');
+    assert.equal(await controller.verifyCode('123456'), true);
+    assert.deepEqual(controller.getState().chooser, { reason: 'first_sign_in' });
+    assert.match(accountMarkup(controller.getState(), local), /帳戶旅程會先收入 30 日暫存架/);
+    assert.equal(await controller.upload(), true);
+    assert(worker.rpcs.includes('mythseal_backup_v3_replace'), 'the Phase 4 write path');
+    assert.equal(worker.rows.get(3).snapshot.profile.coins, 150, 'this device now holds the account slot');
+    const kept = worker.shelf.filter(item => item.snapshot.profile.coins === 900);
+    assert(kept.some(item => item.reason === 'first_sign_in'), 'the copy not chosen is on the shelf');
+    // A known writer is also shelved by the server: two copies, no loss (see the account branch handoff).
+    assert.equal(kept.length, writerSession === null ? 1 : 2);
+  });
+}

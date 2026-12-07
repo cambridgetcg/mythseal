@@ -167,6 +167,10 @@ export function createAccountController({
     accountFeatures: null, olderBackups: [], chooser: null, deletionInDoubt: Boolean(pendingDeletion),
   };
 
+  // §5.2/G4: one shelf key per content until its action succeeds; a retry adds no row.
+  const shelfKeys = new Map();
+  const shelfKey = id => shelfKeys.get(id) ?? shelfKeys.set(id, randomUuid()).get(id);
+  const settleShelf = key => shelfKeys.forEach((value, id) => value === key && shelfKeys.delete(id));
   const getState = () => structuredClone(state);
   const publish = patch => { state = { ...state, ...patch }; onChange(getState()); };
   const current = scope => scope.generation === generation && !scope.controller.signal.aborted && scope.accountId === (state.account?.id ?? null);
@@ -364,6 +368,8 @@ export function createAccountController({
     }
   }
 
+  const shelve = (scope, body) => request(scope, 'shelf', { method: 'POST', version: 3, body });
+
   function needsReview() {
     if (!state.cloudLoaded || state.conflict) {
       publish({ error: state.conflict ? messages.revision_conflict : '請先重新讀取雲端旅程，再決定是否備份。' });
@@ -444,8 +450,16 @@ export function createAccountController({
         const snapshot = createSnapshot(getLocalProfile());
         if (snapshot.version !== SNAPSHOT_VERSION) throw failure('journey_version_unsupported');
         const expectedRevision = state.writeRevision;
+        // §5.2: the chooser shelves the account copy (the server shelves only known writers).
+        let key = null;
+        if (state.chooser && feature('shelf') && state.backup && state.backupVersion === state.journeyVersion && localDiffers(state.backup)) {
+          key = shelfKey(`${scope.accountId}:${state.backupVersion}:${state.revision}`);
+          await shelve(scope, { format: SNAPSHOT_VERSION, snapshot: state.backup.snapshot, clientKey: key, reason: state.chooser.reason });
+          if (!current(scope)) return false;
+        }
         const value = await request(scope, 'journey', { method: 'PUT', body: { expectedRevision, snapshot } });
         if (!current(scope)) return false;
+        settleShelf(key);
         // A copy that stood in for an empty newest namespace becomes an older backup.
         const older = state.backup && state.backupVersion !== state.journeyVersion
           ? [olderEntry(state.backupVersion, { backup: state.backup }), ...state.olderBackups] : state.olderBackups;
@@ -744,12 +758,7 @@ export function createAccountController({
     async putShelf({ format = SNAPSHOT_VERSION, snapshot, clientKey = randomUuid(), reason = 'chooser' } = {}) {
       if (state.upgradeRequired) { publish({ error: messages.client_upgrade_required }); return false; }
       return run('shelf-put', async scope => {
-        const snap = snapshot ?? createSnapshot(getLocalProfile());
-        const res = await request(scope, 'shelf', {
-          method: 'POST',
-          version: 3,
-          body: { format, snapshot: snap, clientKey, reason },
-        });
+        const res = await shelve(scope, { format, snapshot: snapshot ?? createSnapshot(getLocalProfile()), clientKey, reason });
         if (!current(scope)) return false;
         announce('已將旅程備份收入 30 日暫存架。');
         return res;

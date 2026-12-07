@@ -100,7 +100,7 @@ function chooserMarkup(state, profile, pending, writable) {
   if (!(profile?.stats?.played > 0)) {
     return `<section class="account-confirmation account-chooser"><h3>從雲端旅程繼續？</h3><p>此裝置尚未有對局；帳戶旅程備份於 ${when}。</p><div class="account-actions"><button type="button" class="account-action gold" data-action="account-confirm-restore"${disabled(state.busy || pending)}>從雲端旅程繼續</button>${later}</div></section>`;
   }
-  const kept = state.backupVersion !== state.journeyVersion ? '保留為舊版副本' : '收入 30 日暫存架';
+  const kept = state.backupVersion !== state.journeyVersion ? '保留為舊版副本' : '先收入 30 日暫存架';
   return `<section class="account-confirmation account-chooser"><h3>此裝置與帳戶各有一段旅程</h3><span class="account-kicker">此裝置</span>${statsMarkup(localSummary(profile))}<span class="account-kicker">帳戶旅程 · ${when}</span>${statsMarkup(snapshotSummary(state.backup.snapshot))}<p>保留此裝置時，帳戶旅程會${kept}；改用帳戶旅程時，此裝置的旅程會先收入 30 日暫存架。</p><div class="account-actions"><button type="button" class="account-action gold" data-action="account-upload"${disabled(state.busy || pending || !writable)}>保留此裝置的旅程</button><button type="button" class="account-action" data-action="account-confirm-restore"${disabled(state.busy || pending)}>改用帳戶的旅程</button>${later}</div></section>`;
 }
 
