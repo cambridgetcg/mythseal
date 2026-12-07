@@ -112,6 +112,7 @@ const NEW_ACCOUNT_SNAPSHOT_LIMIT = 1024 * 1024;
 const NEW_ACCOUNT_AGE_MS = 24 * 60 * 60 * 1000;
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const DEVICE_COOKIE_SECONDS = 365 * 24 * 60 * 60;
+const AUTH_UPSTREAM_TIMEOUT_MS = 12000;
 const TEXT_ENCODER = new TextEncoder();
 
 const WEB_ROUTES = new Map([
@@ -176,10 +177,35 @@ const failure = (status, code, message) => { throw new ApiError(status, code, me
 // alongside explicit 401/403/invalid-session codes (§4.5).
 const invalidSession = error => [401, 403].includes(error?.status)
   || error?.name === 'AuthSessionMissingError'
+  || error?.name === 'AuthInvalidJwtError'
   || [
     'refresh_token_not_found', 'refresh_token_already_used', 'session_not_found',
     'user_not_found', 'bad_jwt', 'invalid_jwt', 'session_expired',
   ].includes(error?.code);
+
+// Supabase itself cannot be reached (Supabase configuration check A1): a network or DNS
+// failure or timeout (supabase-js AuthRetryableFetchError, status 0), a 5xx or Cloudflare
+// 52x/540 reply such as a paused project's, or a reply that is not Supabase's JSON
+// (AuthUnknownError). A bad session is never an outage, and an outage never clears the
+// player's cookies or envelope.
+const authUpstreamDown = error => !invalidSession(error) && (
+  error?.name === 'AuthRetryableFetchError'
+  || error?.name === 'AuthUnknownError'
+  || error?.status === 0
+  || (Number.isInteger(error?.status) && error.status >= 500)
+);
+
+// postgrest-js reports a failed fetch (network, DNS, timeout) as status 0, and Supabase or
+// PostgREST trouble as a 5xx.
+const rpcUpstreamDown = result => Boolean(result?.error)
+  && (result.status === 0 || (Number.isInteger(result?.status) && result.status >= 500));
+
+// Sign-in routes answer auth_service_unavailable and signed-in account routes
+// account_service_unavailable while Supabase is unreachable; email_unavailable stays for a
+// Worker whose email sign-in is switched off by configuration.
+const authServiceDown = () => failure(503, 'auth_service_unavailable', 'Sign-in cannot reach the account service right now. This device keeps its journey; try again later.');
+const accountServiceDown = () => failure(503, 'account_service_unavailable', 'The account service cannot be reached right now. This device keeps its journey; try again later.');
+const failIfRpcDown = result => { if (rpcUpstreamDown(result)) accountServiceDown(); };
 
 const validEmail = email => typeof email === 'string' && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
@@ -359,6 +385,7 @@ async function exportShelfItems(supabase, items) {
       if (res.error?.code === 'PT404') { fetched[index] = null; continue; }
       if (res.error || !res.data || typeof res.data !== 'object' || !('snapshot' in res.data)) {
         failed = true;
+        failIfRpcDown(res);
         failure(503, 'account_unavailable', 'Your account export could not be assembled right now.');
       }
       fetched[index] = { ...item, ...res.data };
@@ -391,7 +418,22 @@ export function createAccountHandler({
   validateSnapshot = validateJourneySnapshot,
   now = () => Date.now(),
   authGuardTimeoutMs = 2000,
+  authUpstreamTimeoutMs = AUTH_UPSTREAM_TIMEOUT_MS,
 } = {}) {
+  // supabase-js retries a failed refresh with backoff for up to 30 s, longer than the
+  // client's 15 s abort. Bound each Supabase Auth call so the player gets a clear 503
+  // instead of a dropped request (config check A1).
+  // `onTimeout` either throws (the request answers 503) or returns the value to use instead.
+  const withAuthDeadline = (promise, onTimeout) => {
+    let timer;
+    const deadline = new Promise((resolve, reject) => {
+      timer = setTimeout(() => {
+        try { resolve(onTimeout()); } catch (error) { reject(error); }
+      }, authUpstreamTimeoutMs);
+    });
+    return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+  };
+
   return async function handleAccount(request, env) {
     let cookies = [];
     let sessionContext = null;
@@ -507,7 +549,10 @@ export function createAccountHandler({
         const reqHash = await sha256Hex(requestId);
         const supabase = client();
         const result = await supabase.rpc('mythseal_deletion_status', { p_request_hash: reqHash });
-        if (result.error) failure(503, 'account_unavailable', 'Deletion status could not be checked right now.');
+        if (result.error) {
+          failIfRpcDown(result);
+          failure(503, 'account_unavailable', 'Deletion status could not be checked right now.');
+        }
         if (result.data?.completed === true && typeof result.data?.receipt === 'string') {
           // A lost reply or a failed erasure write can leave the intent open after the receipt
           // committed (§4.7, §5.5a). Finish the erasure from the intent's uid now. Best effort:
@@ -632,9 +677,13 @@ export function createAccountHandler({
         });
         unsubscribe = () => listener.subscription.unsubscribe();
 
-        const restored = await supabase.auth.setSession({ access_token: access, refresh_token: refresh });
+        const restored = await withAuthDeadline(
+          supabase.auth.setSession({ access_token: access, refresh_token: refresh }),
+          accountServiceDown,
+        );
         if (restored.error) {
           if (invalidSession(restored.error)) return clearCarrierAndExit({ emitClear: true });
+          if (authUpstreamDown(restored.error)) accountServiceDown();
           failure(503, 'account_unavailable', 'Your account could not be checked. Please retry.');
         }
         if (
@@ -643,18 +692,23 @@ export function createAccountHandler({
           && accessTokenRefreshDue(access, nowSeconds)
           && typeof supabase.auth.refreshSession === 'function'
         ) {
-          const refreshed = await supabase.auth.refreshSession({ refresh_token: refresh });
+          const refreshed = await withAuthDeadline(
+            supabase.auth.refreshSession({ refresh_token: refresh }),
+            accountServiceDown,
+          );
           if (refreshed.error) {
             if (invalidSession(refreshed.error)) return clearCarrierAndExit({ emitClear: true });
+            if (authUpstreamDown(refreshed.error)) accountServiceDown();
             failure(503, 'account_unavailable', 'Your account session could not be refreshed. Please retry.');
           }
           if (refreshed.data?.session) {
             context.latest = refreshed.data.session;
           }
         }
-        const verified = await supabase.auth.getUser();
+        const verified = await withAuthDeadline(supabase.auth.getUser(), accountServiceDown);
         if (verified.error) {
           if (invalidSession(verified.error)) return clearCarrierAndExit({ emitClear: true });
+          if (authUpstreamDown(verified.error)) accountServiceDown();
           failure(503, 'account_unavailable', 'Your account could not be checked. Please retry.');
         }
         const rawUser = verified.data?.user;
@@ -673,7 +727,7 @@ export function createAccountHandler({
         // prove the binding. The rotated pair is never resealed; the session is ended, since
         // the old refresh token is already spent.
         if (isNative && rotated && nativeMeta.bk && !nativeMeta.bindingVerified) {
-          await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+          await withAuthDeadline(supabase.auth.signOut({ scope: 'local' }), () => ({ error: null })).catch(() => {});
           return clearCarrierAndExit({ emitClear: true });
         }
 
@@ -891,9 +945,13 @@ export function createAccountHandler({
               failure(503, 'email_unavailable', 'Email sign-in is temporarily unavailable. Your local journey is still available.');
             }
           }
-          const result = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+          const result = await withAuthDeadline(
+            supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: true } }),
+            authServiceDown,
+          );
           if (result.error) {
             if (result.error.status === 429) failure(429, 'rate_limited', 'Please wait before requesting another code.');
+            if (authUpstreamDown(result.error)) authServiceDown();
             failure(503, 'email_unavailable', 'The sign-in email could not be requested. Please retry later.');
           }
           return await finalizeAndReply({ sent: true }, 200);
@@ -908,10 +966,13 @@ export function createAccountHandler({
             failure(check.status || 429, check.code || 'code_window_closed', 'Too many wrong attempts. Please request a new code.');
           }
         }
-        const result = await supabase.auth.verifyOtp({ email, token: body.token, type: 'email' });
+        const result = await withAuthDeadline(
+          supabase.auth.verifyOtp({ email, token: body.token, type: 'email' }),
+          authServiceDown,
+        );
         if (result.error) {
           if (result.error.status === 429) failure(429, 'rate_limited', 'Please wait before trying another code.');
-          if (result.error.status >= 500 || !result.error.status) failure(503, 'account_unavailable', 'Sign-in could not be checked. Please retry.');
+          if (authUpstreamDown(result.error) || !result.error.status) authServiceDown();
           if (guardBindingPresent) {
             const fail = await guard.recordAddressVerifyFailure(email, deviceKey);
             if (fail.windowClosed && !fail.knownDevice) {
@@ -1174,6 +1235,7 @@ export function createAccountHandler({
         const res = await account.supabase.rpc('mythseal_session_list');
         if (res.error) {
           if (res.error.code === '42501') failure(401, 'sign_in_required', 'Please sign in again.');
+          failIfRpcDown(res);
           failure(503, 'account_unavailable', 'Sessions could not be loaded right now.');
         }
         const sessions = Array.isArray(res.data?.sessions) ? res.data.sessions : [];
@@ -1191,6 +1253,7 @@ export function createAccountHandler({
         if (res.error) {
           if (res.error.code === 'PT404') failure(404, 'not_found', 'Session not found.');
           if (res.error.code === '42501') failure(401, 'sign_in_required', 'Please sign in again.');
+          failIfRpcDown(res);
           failure(503, 'account_unavailable', 'The session could not be revoked right now.');
         }
         return await finalizeAndReply({
@@ -1215,6 +1278,7 @@ export function createAccountHandler({
           ? { data: null, error: null }
           : v3Raw;
         if (v1Res.error || v3Res.error || shelfRes.error || sessionsRes.error) {
+          for (const res of [v1Res, v3Res, shelfRes, sessionsRes]) failIfRpcDown(res);
           failure(503, 'account_unavailable', 'Your account export could not be assembled right now.');
         }
         const shelf = await exportShelfItems(account.supabase, Array.isArray(shelfRes.data?.items) ? shelfRes.data.items : []);
@@ -1247,7 +1311,10 @@ export function createAccountHandler({
         if (request.method === 'GET') {
           const account = await authenticate();
           const res = await account.supabase.rpc('mythseal_shelf_list');
-          if (res.error) failure(503, 'cloud_unavailable', 'Your journey shelf is temporarily unavailable.');
+          if (res.error) {
+            failIfRpcDown(res);
+            failure(503, 'cloud_unavailable', 'Your journey shelf is temporarily unavailable.');
+          }
           return await finalizeAndReply({
             items: Array.isArray(res.data?.items) ? res.data.items : [],
             used: Number(res.data?.used ?? 0),
@@ -1281,6 +1348,7 @@ export function createAccountHandler({
           if (res.error.code === 'MS409') failure(409, 'shelf_full', 'Your journey shelf is full. Restore or discard a shelved copy first.');
           if (res.error.code === '22023') failure(400, 'invalid_snapshot', 'The journey snapshot is invalid or too large.');
           if (res.error.code === '42501') failure(401, 'sign_in_required', 'Please sign in again.');
+          failIfRpcDown(res);
           failure(503, 'cloud_unavailable', 'Your journey shelf is temporarily unavailable.');
         }
         return await finalizeAndReply({ id: res.data.id, expiresAt: res.data.expiresAt }, 200);
@@ -1292,6 +1360,7 @@ export function createAccountHandler({
           const res = await account.supabase.rpc('mythseal_shelf_get', { p_id: route.shelfId });
           if (res.error) {
             if (res.error.code === 'PT404') failure(404, 'not_found', 'Shelved journey not found.');
+            failIfRpcDown(res);
             failure(503, 'cloud_unavailable', 'Your journey shelf is temporarily unavailable.');
           }
           return await finalizeAndReply(res.data, 200);
@@ -1314,6 +1383,7 @@ export function createAccountHandler({
         const res = await account.supabase.rpc('mythseal_shelf_delete', { p_id: route.shelfId });
         if (res.error) {
           if (res.error.code === 'PT404') failure(404, 'not_found', 'Shelved journey not found.');
+          failIfRpcDown(res);
           failure(503, 'cloud_unavailable', 'Your journey shelf is temporarily unavailable.');
         }
         return await finalizeAndReply({ deleted: true }, 200);
@@ -1413,10 +1483,12 @@ export function createAccountHandler({
 
       const result = await account.supabase.rpc(rpcName, parameters);
       if (result.error) {
+        // Mapped SQLSTATEs first: PostgREST answers 40001 (serialization failure) with a 500.
         if (result.error.code === 'MS409') failure(409, 'shelf_full', 'Your journey shelf is full. Restore or discard a shelved copy first.');
         if (result.error.code === 'PT409' || result.error.code === '40001') failure(409, 'revision_conflict', 'Your cloud journey changed. Load its current version before saving again.');
         if (result.error.code === '22023') failure(400, 'invalid_snapshot', 'The journey snapshot is invalid or too large.');
         if (result.error.code === '42501') failure(401, 'sign_in_required', 'Please sign in again.');
+        failIfRpcDown(result);
         failure(503, 'cloud_unavailable', 'Your cloud journey is temporarily unavailable.');
       }
       const backup = result.data;
