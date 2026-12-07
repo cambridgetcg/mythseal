@@ -210,7 +210,10 @@ async function run() {
       assert.equal(ov.audit.coinsConserved, true);
 
       // Trigger a real stall sale on ios-player's listing so SSE pushes 'stall_sold' to ios-player!
-      const iosListing = ov.listings.find(l => l.sellerId === 'ios-player');
+      // Listings carry only the pseudonymous sellerPublicId (review T2), so find the stall that
+      // tools/market-dev-server.mjs seeds for ios-player by its seeded note.
+      const iosListing = ov.listings.find(l => l.note === 'Live API Seeded Stall');
+      assert.ok(iosListing, "ios-player's seeded stall is in the overview");
       const buyTrigger = await fetch(`${devSrv.origin}/api/v1/ledger/market/listings/${iosListing.listingId}/buy`, {
         method: 'POST',
         headers: {
