@@ -592,10 +592,11 @@ test('review D2/D4: the smoke reads the Worker error code and tells a proof-key 
   assert.equal(refused.failure.status, 503);
   assert.equal(refused.failure.code, 'deletion_unavailable');
 
-  // Today's Worker answers 403; the hint still applies, with no code claimed.
-  const old = await stagingHarness({ deleteError: { code: '42501', message: 'Step-up proof required' } }).run();
-  assert.equal(old.failure.check, 'deletion_refused_check_rpc_proof_key_and_vault');
-  assert.equal(old.failure.status, 403);
+  // The RPC's own 42501 through this checkout's Worker: 403 before review D4, 503
+  // deletion_unavailable after it. Either way the hint applies.
+  const rpc = await stagingHarness({ deleteError: { code: '42501', message: 'Step-up proof required' } }).run();
+  assert.equal(rpc.failure.check, 'deletion_refused_check_rpc_proof_key_and_vault');
+  assert.ok(rpc.failure.status === 403 || (rpc.failure.status === 503 && rpc.failure.code === 'deletion_unavailable'), JSON.stringify(rpc.failure));
 
   // Any other 503 is not blamed on the proof keys; the report names the Worker's code.
   const guardDown = await stagingHarness(deleteReply(503, 'guard_unavailable')).run();
