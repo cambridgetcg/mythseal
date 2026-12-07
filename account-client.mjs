@@ -1,7 +1,6 @@
 import { createSnapshot, validateSnapshot, fingerprintProfile, backupProfile, snapshotSummary, SNAPSHOT_VERSION } from './cloud-save.mjs';
 
-/** Authoritative zh-Hant error message table covering every server error code
- * in server/account-api.mjs and PLATFORM-AUTH-DESIGN-2026-12.md §5.4a. */
+/** zh-Hant text for every server error code (§5.4a); a test checks coverage. */
 export const ACCOUNT_ERROR_MESSAGES = Object.freeze({
   unauthorized: '登入已失效，請重新登入。此裝置的旅程仍然保留。',
   unauthenticated: '登入已失效，請重新登入。此裝置的旅程仍然保留。',
@@ -26,7 +25,6 @@ export const ACCOUNT_ERROR_MESSAGES = Object.freeze({
   request_too_large: '這份旅程暫時超出備份容量，請保留此裝置的進度。',
   account_changed: '登入帳戶已在另一頁改變，請重新登入並確認旅程。此裝置的進度仍然保留。',
   journey_version_unsupported: '新版旅程的雲端備份尚未開放。你仍可下載本機備份，或讀取及恢復舊版雲端旅程。',
-  // Phase 2-5 route & §5.4a contract codes
   client_upgrade_required: '請更新遊戲至最新版本才可備份。你仍可讀取及恢復雲端旅程。',
   native_unavailable: '帳戶服務暫停。此裝置的旅程不受影響，可繼續離線遊玩。',
   guard_unavailable: '暫時未能處理此要求，請稍後再試。此裝置的旅程不受影響，可繼續離線遊玩。',
@@ -225,8 +223,7 @@ export function createAccountController({
         const timeout = setTimeout(() => scope.controller.abort(), 15000);
         try {
           let { response, value } = await performFetch(scope, path, options);
-          // §4.5 Refresh margin: silently refresh via GET /api/v1/account and retry once
-          // inside the same session lock when a mutating call gets 401 session_refresh_required.
+          // §4.5: a write refused with session_refresh_required refreshes (GET account) and retries once.
           if (method !== 'GET' && response.status === 401 && value?.error?.code === 'session_refresh_required') {
             const refreshed = await performFetch(scope, 'account', { method: 'GET', version: 1 });
             if (!refreshed.response.ok || !refreshed.value?.authenticated) {
@@ -588,7 +585,7 @@ export function createAccountController({
         announce(logoutScope === 'all' ? '已登出所有裝置。此裝置的旅程仍然保留。' : '已登出。此裝置的旅程仍然保留。');
       });
     },
-    // ---- Phase 3: Step-up & Account Deletion (§4.7, §5.4a) ----
+    // Phase 3: step-up and deletion (§4.7)
     setEraseLocalOnDelete(enabled) {
       if (!state.busy) publish({ eraseLocalOnDelete: Boolean(enabled) });
     },
@@ -707,7 +704,7 @@ export function createAccountController({
       });
       return completed || ok;
     },
-    // ---- Phase 4: Sessions, Shelf & Account Data Export (§5.4a) ----
+    // Phase 4: sessions, shelf, export
     async loadSessions() {
       return run('sessions', async scope => {
         try {

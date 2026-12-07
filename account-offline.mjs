@@ -1,17 +1,7 @@
-/** The account seam where accounts do not exist: the store apps (docs/IOS-FIRST-FLIGHT.md).
- * A store build is an offline guest build. Its page runs at capacitor://localhost, where the
- * account client's same-origin /api calls reach the app bundle instead of mythseal.com, the
- * Worker answers only on https://mythseal.com and its __Host- cookies cannot follow, and the
- * app offers no in-app account deletion (App Review 5.1.1(v)). So in a native shell app.mjs
- * creates this controller instead of account-client.mjs's: the same methods, all inert. It
- * makes no request, reads or writes no storage, starts no timer and never calls back, so every
- * path that reaches the account (a lobby strip, a session broadcast, an old action) stops here.
- * Its state reads as looked up and signed out with email sign-in off, which is what the lobby
- * and the save prompts treat as "no cloud".
- *
- * The store build (tools/build.mjs --target native) also imports this module in place of
- * account-client.mjs and account-ui.mjs, so neither ships in the app; the last three exports
- * are those modules' names for that substitution. */
+/** The inert account seam of the store builds, which are offline guest builds: account-client.mjs's
+ * methods, with no request, storage, timer or callback, and state that reads as "no cloud". The
+ * native build (tools/build.mjs --target native) swaps it in for account-client.mjs and
+ * account-ui.mjs; the last three exports are their names. Why: docs/IOS-FIRST-FLIGHT.md rows 3-4. */
 
 export const OFFLINE_ACCOUNT_STATE = Object.freeze({
   account: null, initialized: true, backendAvailable: false, emailEnabled: false,
