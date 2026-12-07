@@ -667,14 +667,17 @@ export function createMarketBetaGateway({
                 })}\n\n`,
               ),
             );
-            request.signal?.addEventListener?.('abort', () => {
+            const onAbort = () => {
               cleanup();
               try {
                 controller.close();
               } catch {
                 // Already closed.
               }
-            });
+            };
+            // An abort during the awaits above has already fired; a listener added now would never run.
+            if (request.signal?.aborted) onAbort();
+            else request.signal?.addEventListener?.('abort', onAbort, { once: true });
           },
           cancel() {
             cleanup();
@@ -820,6 +823,20 @@ export async function startMarketBetaServer({
       }
 
       if (req.method === 'GET' && fullUrl.pathname === '/api/v1/ledger/market/stream') {
+        // The close handler goes on before the first await. A client that leaves while the session is
+        // verified or its ids are looked up has already fired 'close'; a listener added afterwards
+        // would never run, and the slot and dead client it guards would stay until restart.
+        let clientGone = false;
+        let slotAccountId = null;
+        let client = null;
+        req.once('close', () => {
+          clientGone = true;
+          if (client) sseClients.delete(client);
+          if (slotAccountId !== null) {
+            gateway.releaseSseSlot(slotAccountId);
+            slotAccountId = null;
+          }
+        });
         const webReq = new Request(fullUrl.toString(), { method: 'GET', headers });
         let verified;
         try {
@@ -835,8 +852,7 @@ export async function startMarketBetaServer({
           res.end(JSON.stringify({ error: { code, message: msg } }));
           return;
         }
-        // Resolve ids before the slot is taken, so everything after it runs synchronously and the
-        // close handler is always registered.
+        // Resolve ids before the slot is taken, so nothing awaits between taking it and serving the stream.
         const connectedPublicId =
           typeof market.getPublicId === 'function'
             ? await Promise.resolve()
@@ -844,11 +860,14 @@ export async function startMarketBetaServer({
                 .catch(() => null)
             : null;
         const recipientKey = await resolveEventRecipientKey(market, verified.user.id);
+        // The client left during the awaits above: take no slot for a stream nobody reads.
+        if (clientGone || req.destroyed || res.destroyed || req.socket?.destroyed) return;
         if (!gateway.acquireSseSlot(verified.user.id)) {
           res.writeHead(429, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private' });
           res.end(JSON.stringify({ error: { code: 'SSE_LIMIT_EXCEEDED', message: 'Too many active alert streams.' } }));
           return;
         }
+        slotAccountId = verified.user.id;
         const sseHeaders = {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-store, private',
@@ -860,12 +879,8 @@ export async function startMarketBetaServer({
         res.write(
           `event: connected\ndata: ${JSON.stringify({ ...(connectedPublicId ? { publicId: connectedPublicId } : {}), ring: 'ring-2-web-beta' })}\n\n`,
         );
-        const client = { accountId: recipientKey, res };
+        client = { accountId: recipientKey, res };
         sseClients.add(client);
-        req.on('close', () => {
-          sseClients.delete(client);
-          gateway.releaseSseSlot(verified.user.id);
-        });
         return;
       }
 
