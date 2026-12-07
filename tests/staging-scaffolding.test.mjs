@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -616,8 +616,67 @@ test('review D2/D4: the smoke reads the Worker error code and tells a proof-key 
   assert.deepEqual(off.failure.accountFeatures, { deletion: false, sessions: true, export: true, shelf: true });
 });
 
-test('D8: the accepted advisor list holds exactly the 29 lints seen on staging on 2026-12-04', () => {
-  assert.equal(Object.keys(ACCEPTED_STAGING_ADVISOR_LINTS).length, 29);
+/** Advisor keys the account migrations should raise: deny-all tables (RLS on, no policy) and
+ * public security-definer functions granted to anon or authenticated. Comments are dropped first. */
+function advisorKeysFromMigrations(sqlText) {
+  const sql = sqlText.replace(/--[^\n]*/g, '');
+  const definers = new Set();
+  for (const [, name, header] of sql.matchAll(/create\s+(?:or\s+replace\s+)?function\s+public\.(\w+)\s*\(([\s\S]*?)\bas\s+\$/gi)) {
+    if (/\bsecurity\s+definer\b/i.test(header)) definers.add(name);
+  }
+  const keys = new Set();
+  for (const [, name, roles] of sql.matchAll(/grant\s+execute\s+on\s+function\s+public\.(\w+)\s*\([^)]*\)\s+to\s+([^;]+);/gi)) {
+    if (!definers.has(name)) continue;
+    for (const role of roles.split(',').map(value => value.trim().toLowerCase())) {
+      if (role === 'anon' || role === 'authenticated') keys.add(`${role}_security_definer_function_executable:public.${name}`);
+    }
+  }
+  const rls = [...sql.matchAll(/alter\s+table\s+(\w+\.\w+)\s+enable\s+row\s+level\s+security/gi)].map(match => match[1]);
+  const policies = new Set([...sql.matchAll(/create\s+policy\s+\w+\s+on\s+(\w+\.\w+)/gi)].map(match => match[1]));
+  for (const table of rls) if (!policies.has(table)) keys.add(`rls_enabled_no_policy:${table}`);
+  return [...keys].sort();
+}
+
+test('D8: every deny-all table and definer grant in supabase/migrations is on the accepted advisor list', async () => {
+  const dir = new URL('../supabase/migrations/', import.meta.url);
+  const files = (await readdir(dir)).filter(name => name.endsWith('.sql')).sort();
+  const sql = (await Promise.all(files.map(name => readFile(new URL(name, dir), 'utf8')))).join('\n');
+  const keys = advisorKeysFromMigrations(sql);
+  assert.ok(keys.includes('rls_enabled_no_policy:private_account.sessions'), 'the parser finds the known deny-all tables');
+  assert.ok(keys.includes('authenticated_security_definer_function_executable:public.mythseal_account_delete'), 'the parser finds the known definer grants');
+  assert.ok(!keys.includes('rls_enabled_no_policy:private_backup.journeys_v3'), 'a table with a policy is not deny-all');
+  assert.deepEqual(keys.filter(key => !Object.hasOwn(ACCEPTED_STAGING_ADVISOR_LINTS, key)), [],
+    'a migration added a table or grant the advisor will report; review it and add it to ACCEPTED_STAGING_ADVISOR_LINTS');
+  // The parser catches a new grant that is not on the list.
+  assert.deepEqual(advisorKeysFromMigrations(`
+    create or replace function public.mythseal_new_rpc() returns jsonb language sql security definer set search_path = '' as $$ select '{}'::jsonb $$;
+    grant execute on function public.mythseal_new_rpc() to anon, authenticated;
+    create or replace function public.mythseal_invoker() returns jsonb language sql as $$ select '{}'::jsonb $$;
+    grant execute on function public.mythseal_invoker() to authenticated;
+    create table private_account.new_table (id int);
+    alter table private_account.new_table enable row level security;
+  `), [
+    'anon_security_definer_function_executable:public.mythseal_new_rpc',
+    'authenticated_security_definer_function_executable:public.mythseal_new_rpc',
+    'rls_enabled_no_policy:private_account.new_table',
+  ]);
+});
+
+test('D8: the accepted advisor list holds the 29 lints seen on staging on 2026-12-04 and the 4 the 20261213* migrations add', () => {
+  assert.equal(Object.keys(ACCEPTED_STAGING_ADVISOR_LINTS).length, 33);
+  // Checked against the SQL: two deny-all tables and two authenticated-only definer functions.
+  const expectedAfter20261213 = [
+    'rls_enabled_no_policy:private_account.db_usage_limit',
+    'rls_enabled_no_policy:private_account.purge_state',
+    'authenticated_security_definer_function_executable:public.mythseal_purge_expired',
+    'authenticated_security_definer_function_executable:public.mythseal_session_end',
+  ];
+  for (const key of expectedAfter20261213) assert.ok(Object.hasOwn(ACCEPTED_STAGING_ADVISOR_LINTS, key), key);
+  // Neither new function is accepted for anon.
+  for (const name of ['mythseal_purge_expired', 'mythseal_session_end']) {
+    assert.deepEqual(unexpectedAdvisorLints([{ name: 'anon_security_definer_function_executable', metadata: { schema: 'public', name } }]),
+      [`anon_security_definer_function_executable:public.${name}`]);
+  }
   assert.deepEqual(unexpectedAdvisorLints([{ name: 'rls_enabled_no_policy', metadata: { schema: 'private_account', name: 'sessions', type: 'table' } }]), []);
   assert.deepEqual(unexpectedAdvisorLints([{ name: 'auth_leaked_password_protection', metadata: { type: 'auth', entity: 'Auth' } }]), ['auth_leaked_password_protection:Auth']);
   assert.equal(unexpectedAdvisorLints(undefined), null);

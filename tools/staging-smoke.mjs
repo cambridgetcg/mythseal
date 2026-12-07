@@ -47,14 +47,22 @@ export const EXPECTED_STAGING_AUTH = Object.freeze({ otpLength: 6, otpExpirySeco
 const DEFINER_RPC = 'definer RPC that checks auth.uid() itself; execute granted to authenticated only';
 const PUBLIC_RPC = 'takes no user identity by design (design §5.3, §6.6); granted to anon for the Worker and the watcher';
 const DENY_ALL = 'deny-all table (RLS on, no policies); reached only through definer RPCs';
+const PURGE_RPC = 'global retention purge (review C5): deletes only expired rows, at most once an hour; '
+  + 'execute granted to authenticated only, never anon';
 /**
- * Security-advisor lints accepted on staging, keyed `<lint>:<schema>.<object>` (config D8; all 29
- * seen on 2026-12-04 match the design). Any other lint fails the full smoke, so a new grant or
- * table is reviewed before it reaches production. Add a key here, with its reason, only after that
- * review. staging_gate exists only on staging.
+ * Security-advisor lints accepted on staging, keyed `<lint>:<schema>.<object>` (config D8). 29 were
+ * seen on 2026-12-04 and match the design. 4 more are expected once the 20261213* migrations reach
+ * staging, each checked against its SQL before it was added: private_account.db_usage_limit
+ * (20261213000300) and private_account.purge_state (20261213000400) are deny-all tables;
+ * mythseal_purge_expired (20261213000400) and mythseal_session_end (20261213000500) are definer
+ * functions executable by authenticated only. A key that is not seen does no harm. Any other lint
+ * fails the full smoke, so a new grant or table is reviewed before it reaches production. Add a key
+ * here, with its reason, only after that review. staging_gate exists only on staging.
  */
 export const ACCEPTED_STAGING_ADVISOR_LINTS = Object.freeze({
+  'rls_enabled_no_policy:private_account.db_usage_limit': DENY_ALL,
   'rls_enabled_no_policy:private_account.deletion_receipts': DENY_ALL,
+  'rls_enabled_no_policy:private_account.purge_state': DENY_ALL,
   'rls_enabled_no_policy:private_account.sessions': DENY_ALL,
   'rls_enabled_no_policy:private_backup.journey_shelf': DENY_ALL,
   'rls_enabled_no_policy:staging_gate.allowed_emails': 'staging-only allowlist read by the Auth hook (supabase_auth_admin)',
@@ -65,9 +73,10 @@ export const ACCEPTED_STAGING_ADVISOR_LINTS = Object.freeze({
     'mythseal_account_delete', 'mythseal_backup_delete', 'mythseal_backup_formats', 'mythseal_backup_read',
     'mythseal_backup_v2_delete', 'mythseal_backup_v2_read', 'mythseal_backup_v2_write', 'mythseal_backup_v3_delete',
     'mythseal_backup_v3_read', 'mythseal_backup_v3_replace', 'mythseal_backup_v3_write', 'mythseal_backup_write',
-    'mythseal_session_list', 'mythseal_session_revoke', 'mythseal_session_touch', 'mythseal_shelf_delete',
-    'mythseal_shelf_get', 'mythseal_shelf_list', 'mythseal_shelf_put',
+    'mythseal_session_end', 'mythseal_session_list', 'mythseal_session_revoke', 'mythseal_session_touch',
+    'mythseal_shelf_delete', 'mythseal_shelf_get', 'mythseal_shelf_list', 'mythseal_shelf_put',
   ].map(name => [`authenticated_security_definer_function_executable:public.${name}`, DEFINER_RPC])),
+  'authenticated_security_definer_function_executable:public.mythseal_purge_expired': PURGE_RPC,
   'authenticated_security_definer_function_executable:public.mythseal_db_usage': PUBLIC_RPC,
   'authenticated_security_definer_function_executable:public.mythseal_deletion_status': 'sessionless status check by request hash (design §4.7)',
   'authenticated_security_definer_function_executable:public.mythseal_health': PUBLIC_RPC,
