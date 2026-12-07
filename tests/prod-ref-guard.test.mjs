@@ -16,6 +16,7 @@ import {
   assertNotProductionRef,
   extractSupabaseRefFromUrl,
   readProductionConfig,
+  readStagingConfig,
 } from '../tools/supabase-guard.mjs';
 import { validateSupabaseCliCommand } from '../tools/supabase-safe.mjs';
 
@@ -27,7 +28,7 @@ test('PR0.2: supabase/migrations holds only journey/account files; ledger files 
   assert.ok(prodMigrations.length >= 4, 'Expected at least the four journey/backup migrations');
 
   for (const name of prodMigrations) {
-    assert.ok(!/^2026120/.test(name), `Quarantined ledger migration ${name} must not sit in supabase/migrations/`);
+    // Ordering (no file may sort before the applied ones) is enforced in tests/migration-order.test.mjs.
     const sql = readFileSync(join(ROOT, 'supabase/migrations', name), 'utf8');
     assert.equal(/\bgame_ledger\b/i.test(sql), false, `${name} must not define or alter game_ledger objects`);
   }
@@ -104,70 +105,50 @@ test('PR0.3: tools/live-account-check.mjs requires explicit non-production stagi
 
 test('PR0.3: tools/supabase-safe.mjs refuses db push/reset/migration repair against production or unverified targets', () => {
   const { ref: prodRef } = readProductionConfig(ROOT);
-  const stagingRef = 'staging0000000000001';
+  const stagingRef = readStagingConfig(ROOT).ref;
+  const opts = linkedRef => ({ rootDir: ROOT, env: {}, linkedRef, envFiles: [] });
 
   // Production targets in every form MUST fail closed
   assert.throws(
-    () => validateSupabaseCliCommand(['db', 'push', '--db-url', `postgresql://postgres:pw@db.${prodRef}.supabase.co:5432/postgres`], { rootDir: ROOT, env: {}, linkedRef: null }),
+    () => validateSupabaseCliCommand(['db', 'push', '--db-url', `postgresql://postgres:pw@db.${prodRef}.supabase.co:5432/postgres`], opts(null)),
     /production project/,
   );
   assert.throws(
     () =>
       validateSupabaseCliCommand(
         ['db', 'push', `--db-url=postgresql://postgres.${prodRef}:pw@aws-0-eu-west-2.pooler.supabase.com:6543/postgres`],
-        { rootDir: ROOT, env: {}, linkedRef: null },
+        opts(null),
       ),
     /production project/,
   );
+  assert.throws(() => validateSupabaseCliCommand(['db', 'reset', '--linked'], opts(prodRef)), /--linked|linked to production/);
   assert.throws(
-    () => validateSupabaseCliCommand(['db', 'reset', '--linked'], { rootDir: ROOT, env: {}, linkedRef: prodRef }),
-    /production or invalid/,
+    () => validateSupabaseCliCommand(['migration', 'repair', '20260921210000', '--status', 'applied'], opts(prodRef)),
+    /linked to production/,
   );
-  assert.throws(
-    () =>
-      validateSupabaseCliCommand(['migration', 'repair', '20260921210000', '--status', 'applied'], {
-        rootDir: ROOT,
-        env: {},
-        linkedRef: prodRef,
-      }),
-    /production or invalid/,
-  );
-  assert.throws(
-    () => validateSupabaseCliCommand(['db', 'push'], { rootDir: ROOT, env: {}, linkedRef: null }),
-    /no explicit non-production/,
-  );
+  assert.throws(() => validateSupabaseCliCommand(['db', 'push'], opts(null)), /explicit target/);
   assert.throws(
     () =>
       validateSupabaseCliCommand(['db', 'push'], {
-        rootDir: ROOT,
+        ...opts(null),
         env: { SUPABASE_DB_URL: `postgresql://postgres:pw@db.${prodRef}.supabase.co:5432/postgres` },
-        linkedRef: null,
       }),
     /production project/,
   );
+  // A staging link no longer stands in for a target: agents pass --db-url (OD13b).
+  assert.throws(() => validateSupabaseCliCommand(['db', 'push', '--linked'], opts(stagingRef)), /--linked/);
 
   // Explicit staging & local loopback targets are permitted
   assert.equal(
     validateSupabaseCliCommand(
       ['db', 'push', '--db-url', `postgresql://postgres:pw@db.${stagingRef}.supabase.co:5432/postgres`],
-      { rootDir: ROOT, env: {}, linkedRef: null },
+      opts(null),
     ).targetKind,
     'staging-db-url',
   );
+  assert.equal(validateSupabaseCliCommand(['db', 'reset', '--local'], opts(null)).targetKind, 'local');
   assert.equal(
-    validateSupabaseCliCommand(['db', 'push', '--linked'], { rootDir: ROOT, env: {}, linkedRef: stagingRef }).targetKind,
-    'staging-linked',
-  );
-  assert.equal(
-    validateSupabaseCliCommand(['db', 'reset', '--local'], { rootDir: ROOT, env: {}, linkedRef: null }).targetKind,
-    'local',
-  );
-  assert.equal(
-    validateSupabaseCliCommand(['db', 'push', '--db-url', 'postgresql://postgres:pw@127.0.0.1:54322/postgres'], {
-      rootDir: ROOT,
-      env: {},
-      linkedRef: null,
-    }).targetKind,
+    validateSupabaseCliCommand(['db', 'push', '--db-url', 'postgresql://postgres:pw@127.0.0.1:54322/postgres'], opts(null)).targetKind,
     'loopback-db-url',
   );
 });
