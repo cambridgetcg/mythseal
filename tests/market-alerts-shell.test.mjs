@@ -135,7 +135,8 @@ test('HTTP market alert & notification routes work end-to-end and market-tab-ada
       return id ? { id } : null;
     },
   });
-  const env = { LEDGER_ENABLED: 'true', APP_ORIGIN: 'https://mythseal.com' };
+  // No App Review account in this harness: declare the OD9 sandbox off (trade writes fail closed otherwise).
+  const env = { LEDGER_ENABLED: 'true', APP_ORIGIN: 'https://mythseal.com', REVIEW_TRADING_SANDBOX: 'off' };
   const req = (method, path, actor, body = null, key = null) =>
     handle(
       new Request(`https://mythseal.com${path}`, {

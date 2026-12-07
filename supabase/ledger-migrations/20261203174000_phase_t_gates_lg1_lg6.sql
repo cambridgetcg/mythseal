@@ -6,8 +6,13 @@
 --         Open escrows are atomically unwound (refunding counterparties' cards & coins cleanly with
 --         double-entry currency_entries), PII/wallets/alerts/wishlists are purged, and game_ledger.accounts
 --         becomes a zero-PII anonymized tombstone ('已註銷旅人') preserving traded card provenance.
+--         History is keyed by the random player_id (20261201220000), never the auth.users id: deletion nulls
+--         accounts.user_id, the only column that held it, and rotates the public_id, so no game_ledger row
+--         keeps the erased auth UUID or the persona other players saw.
 --  - LG2: Opaque non-guessable public_id ('ms-trd-<12 hex>') on every trader account so auth.users UUIDs
 --         never appear in public listings, wants, profiles, or passports.
+--  - G-T / OD9: a monotonic review_sandbox flag marks every account the App Review sign-in has used, so the
+--         sandbox keeps holding after the review account is deleted and re-created with a new auth UUID.
 --  - LG5: Least-privilege LOGIN role `game_api_worker` granted `game_api` (NOINHERIT, NOBYPASSRLS,
 --         NOSUPERUSER, password set out-of-band on staging/prod).
 --  - LG11: Apple 1.2 UGC moderation tables (`ugc_reports` append-only queue + `blocked_traders`).
@@ -45,6 +50,45 @@ alter table game_ledger.accounts
 alter table game_ledger.accounts
   drop constraint if exists accounts_user_id_fkey;
 
+-- LG1: user_id is only the live auth link. The deletion trigger below nulls it, so an active account always
+-- carries its link and a deleted tombstone never does; every history row references player_id instead.
+alter table game_ledger.accounts
+  alter column user_id drop not null;
+alter table game_ledger.accounts
+  drop constraint if exists accounts_user_link_matches_status;
+alter table game_ledger.accounts
+  add constraint accounts_user_link_matches_status check ((status = 'deleted') = (user_id is null));
+
+-- Lets the deletion trigger find the cards a deleted trainer minted without scanning every card.
+create index if not exists card_assets_original_owner_idx on game_ledger.card_assets (original_owner_id);
+
+-- G-T / OD9: accounts used by the App Review sign-in. The ledger API sets the flag whenever the verified
+-- session email matches REVIEW_EMAIL; nothing may clear it, so a flagged account stays sandboxed even after
+-- the review account is re-created or the Worker's review settings change.
+alter table game_ledger.accounts
+  add column if not exists review_sandbox boolean not null default false;
+create index if not exists accounts_review_sandbox_idx on game_ledger.accounts (public_id) where review_sandbox;
+
+create or replace function game_ledger.keep_review_sandbox_flag()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if old.review_sandbox and not new.review_sandbox then
+    raise exception 'REVIEW_SANDBOX_MONOTONIC: review_sandbox cannot be cleared once set.'
+      using errcode = 'P0001';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists accounts_review_sandbox_monotonic_trg on game_ledger.accounts;
+create trigger accounts_review_sandbox_monotonic_trg
+  before update of review_sandbox on game_ledger.accounts
+  for each row
+  execute function game_ledger.keep_review_sandbox_flag();
+
 -- Allow game_api to clean up wallets, challenges, and beta allowlist entries cleanly.
 grant delete on game_ledger.linked_wallets, game_ledger.wallet_challenges, game_ledger.market_beta_allowlist to game_api;
 
@@ -53,7 +97,7 @@ grant delete on game_ledger.linked_wallets, game_ledger.wallet_challenges, game_
 -- ---------------------------------------------------------------------------
 create table if not exists game_ledger.ugc_reports (
   report_id text primary key check (report_id ~ '^ms-rep-[0-9a-f]{24,}$'),
-  reporter_id uuid not null references game_ledger.accounts(user_id),
+  reporter_id uuid not null references game_ledger.accounts(player_id),
   target_public_id text not null check (target_public_id ~ '^ms-trd-[0-9a-f]{12}$'),
   listing_id text,
   reason text not null check (reason in ('spam', 'scam', 'abusive', 'other')),
@@ -70,8 +114,8 @@ create policy game_api_access on game_ledger.ugc_reports
 grant select, insert on game_ledger.ugc_reports to game_api;
 
 create table if not exists game_ledger.blocked_traders (
-  blocker_id uuid not null references game_ledger.accounts(user_id),
-  blocked_user_id uuid not null references game_ledger.accounts(user_id),
+  blocker_id uuid not null references game_ledger.accounts(player_id),
+  blocked_user_id uuid not null references game_ledger.accounts(player_id),
   created_at timestamptz not null default pg_catalog.now(),
   primary key (blocker_id, blocked_user_id),
   constraint no_self_block check (blocker_id <> blocked_user_id)
@@ -95,14 +139,16 @@ set search_path = ''
 as $$
 declare
   v_now timestamptz := pg_catalog.now();
+  v_player uuid;
   v_listing record;
   v_barter record;
   v_want record;
   v_code record;
 begin
   -- Fast path: non-trader players with no game_ledger account row pass straight through.
-  perform 1 from game_ledger.accounts where user_id = old.id for update;
-  if not found then
+  -- Everything below works on the pseudonymous player_id; old.id is used only for this lookup.
+  select player_id into v_player from game_ledger.accounts where user_id = old.id for update;
+  if v_player is null then
     return old;
   end if;
 
@@ -110,7 +156,7 @@ begin
   for v_listing in
     select listing_id, asset_id
     from game_ledger.trade_listings
-    where seller_id = old.id and status = 'open'
+    where seller_id = v_player and status = 'open'
     order by listing_id
     for update
   loop
@@ -129,7 +175,7 @@ begin
       if v_barter.offered_coins > 0 then
         update game_ledger.accounts
         set coins = coins + v_barter.offered_coins, revision = revision + 1, updated_at = v_now
-        where user_id = v_barter.proposer_id;
+        where player_id = v_barter.proposer_id;
         insert into game_ledger.currency_entries (account_id, delta, reason)
         values (v_barter.proposer_id, v_barter.offered_coins, 'acct-del-barter-refund:' || v_barter.barter_id);
       end if;
@@ -151,7 +197,7 @@ begin
   for v_barter in
     select barter_id, offered_asset_ids, offered_coins
     from game_ledger.barter_offers
-    where proposer_id = old.id and status = 'open'
+    where proposer_id = v_player and status = 'open'
     order by barter_id
     for update
   loop
@@ -163,9 +209,9 @@ begin
     if v_barter.offered_coins > 0 then
       update game_ledger.accounts
       set coins = coins + v_barter.offered_coins, revision = revision + 1, updated_at = v_now
-      where user_id = old.id;
+      where player_id = v_player;
       insert into game_ledger.currency_entries (account_id, delta, reason)
-      values (old.id, v_barter.offered_coins, 'acct-del-barter-withdraw:' || v_barter.barter_id);
+      values (v_player, v_barter.offered_coins, 'acct-del-barter-withdraw:' || v_barter.barter_id);
     end if;
     update game_ledger.barter_offers
     set status = 'withdrawn', resolved_at = v_now
@@ -176,16 +222,16 @@ begin
   for v_want in
     select want_order_id, offer_coins
     from game_ledger.want_orders
-    where seeker_id = old.id and status = 'open'
+    where seeker_id = v_player and status = 'open'
     order by want_order_id
     for update
   loop
     if v_want.offer_coins > 0 then
       update game_ledger.accounts
       set coins = coins + v_want.offer_coins, revision = revision + 1, updated_at = v_now
-      where user_id = old.id;
+      where player_id = v_player;
       insert into game_ledger.currency_entries (account_id, delta, reason)
-      values (old.id, v_want.offer_coins, 'acct-del-want-refund:' || v_want.want_order_id);
+      values (v_player, v_want.offer_coins, 'acct-del-want-refund:' || v_want.want_order_id);
     end if;
     update game_ledger.want_orders
     set status = 'cancelled'
@@ -196,7 +242,7 @@ begin
   for v_code in
     select code, offered_asset_ids
     from game_ledger.friend_trade_codes
-    where creator_id = old.id and status = 'open'
+    where creator_id = v_player and status = 'open'
     order by code
     for update
   loop
@@ -211,18 +257,26 @@ begin
   end loop;
 
   -- 5. Purge personal alerts, notification inbox, wishlists, wallets, beta allowlist, and block lists.
-  update game_ledger.price_alerts set status = 'cancelled' where account_id = old.id and status = 'active';
-  delete from game_ledger.market_events where recipient_id = old.id;
-  update game_ledger.wishlists set status = 'removed' where account_id = old.id and status = 'active';
-  delete from game_ledger.linked_wallets where account_id = old.id;
-  delete from game_ledger.wallet_challenges where account_id = old.id;
-  delete from game_ledger.market_beta_allowlist where account_id = old.id;
-  delete from game_ledger.blocked_traders where blocker_id = old.id or blocked_user_id = old.id;
+  update game_ledger.price_alerts set status = 'cancelled' where account_id = v_player and status = 'active';
+  delete from game_ledger.market_events where recipient_id = v_player;
+  update game_ledger.wishlists set status = 'removed' where account_id = v_player and status = 'active';
+  delete from game_ledger.linked_wallets where account_id = v_player;
+  delete from game_ledger.wallet_challenges where account_id = v_player;
+  delete from game_ledger.market_beta_allowlist where account_id = v_player;
+  delete from game_ledger.blocked_traders where blocker_id = v_player or blocked_user_id = v_player;
 
   -- 6. Pseudonymize account row into a zero-PII tombstone preserving trade history & double-entry balance.
+  --    Clearing the birth handle snapshot makes passports fall back to the tombstone's handle. Nulling user_id
+  --    removes the only copy of the auth UUID; rotating public_id unlinks the tombstone from the public persona.
+  update game_ledger.card_assets
+  set original_owner_handle = ''
+  where original_owner_id = v_player and original_owner_handle <> '';
+
   update game_ledger.accounts
   set status = 'deleted',
       deleted_at = coalesce(deleted_at, v_now),
+      user_id = null,
+      public_id = 'ms-trd-' || substr(replace(pg_catalog.gen_random_uuid()::text, '-', ''), 1, 12),
       handle = '已註銷旅人',
       bio = '',
       leader_asset_id = null,
@@ -230,7 +284,7 @@ begin
       active_deck_asset_ids = '{}',
       revision = revision + 1,
       updated_at = v_now
-  where user_id = old.id;
+  where player_id = v_player;
 
   return old;
 end;

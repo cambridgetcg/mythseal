@@ -13,7 +13,7 @@
  *  - Enforces exact Origin CSRF / NATIVE_ORIGINS CORS, X-Mythseal-Account stale-tab guard (409),
  *    closed-beta invite allowlist, per-account rate limits (429), and constant-time health probes. */
 import { createClient as defaultCreateSupabaseClient } from '@supabase/supabase-js';
-import { createLedgerHandler } from './ledger-api.mjs';
+import { createLedgerHandler, stripInternalIds } from './ledger-api.mjs';
 import {
   applyNativeCorsHeaders,
   checkNativeOrigin,
@@ -405,6 +405,20 @@ async function authenticateNativeEnvelopeSession(request, env, createSupabaseCli
 }
 
 /**
+ * Market events name their recipient by the engine's internal id: the pseudonymous ledger player_id on
+ * PostgresMarketEngine (LG1), the account id itself in the in-memory market. Resolves the SSE routing key
+ * for a verified auth user; it is compared server-side and never sent to the client.
+ */
+async function resolveEventRecipientKey(market, authUserId) {
+  if (typeof market?.getPlayerId !== 'function') return authUserId;
+  try {
+    return (await market.getPlayerId(authUserId)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Creates a production Ring 2 Web T0 Market Beta Request -> Response gateway.
  * Suitable for Node HTTP servers, reverse-proxied beta deployments, and deterministic unit/integration tests.
  */
@@ -429,7 +443,8 @@ export function createMarketBetaGateway({
 
   const encoder = new TextEncoder();
   const pushMarketEvent = ev => {
-    const frame = encoder.encode(`event: market\ndata: ${JSON.stringify(ev)}\n\n`);
+    // Events route on the engine's internal recipient id; the frame itself carries no internal id (LG2).
+    const frame = encoder.encode(`event: market\ndata: ${JSON.stringify(stripInternalIds(ev))}\n\n`);
     for (const stream of sseStreams) {
       if (!ev?.recipientId || ev.recipientId === stream.accountId) {
         try {
@@ -628,6 +643,7 @@ export function createMarketBetaGateway({
           return jsonError(429, 'SSE_LIMIT_EXCEEDED', 'Too many active alert streams for this account.', rotatedCookies, sessionHeaders, nativeOrigin);
         }
         const publicId = typeof market.getPublicId === 'function' ? await market.getPublicId(user.id) : null;
+        const streamKey = await resolveEventRecipientKey(market, user.id);
         let streamRec = null;
         let released = false;
         const cleanup = () => {
@@ -638,12 +654,12 @@ export function createMarketBetaGateway({
         };
         const body = new ReadableStream({
           start(controller) {
-            streamRec = { accountId: user.id, controller };
+            streamRec = { accountId: streamKey, controller };
             sseStreams.add(streamRec);
             controller.enqueue(
               encoder.encode(
+                // LG2: the stream names the player by public id only, never by the auth UUID.
                 `event: connected\ndata: ${JSON.stringify({
-                  accountId: user.id,
                   ...(publicId ? { publicId } : {}),
                   platform: user.platform || 'web',
                   ring: isNative ? 'ring-3-native-market' : 'ring-2-web-beta',
@@ -754,9 +770,9 @@ export async function startMarketBetaServer({
   let pgListenClient = null;
 
   const fanoutEvent = ev => {
-    const frame = `event: market\ndata: ${JSON.stringify(ev)}\n\n`;
+    const frame = `event: market\ndata: ${JSON.stringify(stripInternalIds(ev))}\n\n`;
     for (const client of sseClients) {
-      if (!ev.recipientId || ev.recipientId === client.accountId) {
+      if (!ev.recipientId || (client.accountId && ev.recipientId === client.accountId)) {
         try {
           client.res.write(frame);
         } catch {
@@ -831,8 +847,16 @@ export async function startMarketBetaServer({
         };
         if (verified.rotatedCookies.length) sseHeaders['Set-Cookie'] = verified.rotatedCookies;
         res.writeHead(200, sseHeaders);
-        res.write(`event: connected\ndata: ${JSON.stringify({ accountId: verified.user.id, ring: 'ring-2-web-beta' })}\n\n`);
-        const client = { accountId: verified.user.id, res };
+        const connectedPublicId =
+          typeof market.getPublicId === 'function'
+            ? await Promise.resolve()
+                .then(() => market.getPublicId(verified.user.id))
+                .catch(() => null)
+            : null;
+        res.write(
+          `event: connected\ndata: ${JSON.stringify({ ...(connectedPublicId ? { publicId: connectedPublicId } : {}), ring: 'ring-2-web-beta' })}\n\n`,
+        );
+        const client = { accountId: await resolveEventRecipientKey(market, verified.user.id), res };
         sseClients.add(client);
         req.on('close', () => {
           sseClients.delete(client);

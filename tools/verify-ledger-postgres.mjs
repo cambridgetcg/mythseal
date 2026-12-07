@@ -7,6 +7,7 @@ import { PostgresAuthoritativeLedger } from '../server/ledger-postgres.mjs';
 import { PostgresMarketEngine } from '../server/market-postgres.mjs';
 
 const { Pool } = pg;
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 function assertLoopbackTestDb(rawUrl) {
   let parsed;
@@ -29,6 +30,26 @@ function seededRng(seed = 11) {
   };
 }
 
+/** Lists every game_ledger table.column whose text form contains the given auth id. */
+async function authIdHolders(pool, authId) {
+  const cols = await pool.query(
+    `SELECT c.table_name, c.column_name
+     FROM information_schema.columns c
+     JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+     WHERE c.table_schema = 'game_ledger' AND t.table_type = 'BASE TABLE'
+     ORDER BY c.table_name, c.column_name`,
+  );
+  const holders = [];
+  for (const { table_name: table, column_name: column } of cols.rows) {
+    const res = await pool.query(
+      `SELECT count(*)::int AS c FROM game_ledger.${pg.escapeIdentifier(table)} WHERE ${pg.escapeIdentifier(column)}::text ILIKE $1`,
+      [`%${authId}%`],
+    );
+    if (res.rows[0].c > 0) holders.push(`${table}.${column}`);
+  }
+  return holders;
+}
+
 async function run() {
   const url = process.env.TEST_DATABASE_URL || '';
   assertLoopbackTestDb(url);
@@ -38,6 +59,7 @@ async function run() {
   const buyer1Id = 'de73b050-00b6-4f47-966c-1ed9e4100002';
   const buyer2Id = 'de73b050-00b6-4f47-966c-1ed9e4100003';
   const editionId = 'pg-race-wukong-v1';
+  let playerIds = [];
 
   try {
     await pool.query(
@@ -80,8 +102,26 @@ async function run() {
       () => ledger.grantStarterRoster({ actorId: sellerId, idempotencyKey: 'init-s', startingCoins: 999 }),
       err => err.code === 'IDEMPOTENCY_CONFLICT' && err.status === 409,
     );
-    await ledger.grantStarterRoster({ actorId: buyer1Id, idempotencyKey: 'init-b1', startingCoins: 400 });
+    // A second starter under a new key is refused, including when both keys race (one account per auth user).
+    const starterRace = await Promise.allSettled([
+      ledger.grantStarterRoster({ actorId: buyer1Id, idempotencyKey: 'init-b1', startingCoins: 400 }),
+      ledger.grantStarterRoster({ actorId: buyer1Id, idempotencyKey: 'init-b1-dup', startingCoins: 400 }),
+    ]);
+    assert.equal(starterRace.filter(r => r.status === 'fulfilled').length, 1, 'Exactly one racing starter grant may win');
+    assert.equal(starterRace.find(r => r.status === 'rejected').reason.code, 'STARTER_ALREADY_GRANTED');
     await ledger.grantStarterRoster({ actorId: buyer2Id, idempotencyKey: 'init-b2', startingCoins: 400 });
+
+    // LG1 (review T1): each account gets a fresh random player_id; the auth id stays only in accounts.user_id.
+    const keyRows = (
+      await pool.query('SELECT user_id, player_id FROM game_ledger.accounts WHERE user_id = ANY($1::uuid[])', [
+        [sellerId, buyer1Id, buyer2Id],
+      ])
+    ).rows;
+    assert.equal(keyRows.length, 3);
+    for (const row of keyRows) assert.notEqual(row.player_id, row.user_id, 'player_id must not reuse the auth id');
+    playerIds = keyRows.map(r => r.player_id);
+    const sellerPlayerId = keyRows.find(r => r.user_id === sellerId).player_id;
+    assert.doesNotMatch(JSON.stringify(s1), UUID_RE, 'LG2: starter grant response carries no UUID');
 
     // 2. Grant earned wukong copy, play full authoritative 4-round battle in Postgres, verify XP.
     const earned = await ledger.grantEarnedAsset({
@@ -118,11 +158,6 @@ async function run() {
     assert.ok(trainedXp > 0, 'Expected trained XP > 0 after Postgres-settled battle');
 
     // 3. Concurrent dual-buyer race on the SAME P2P listing via 5%-fee Market v2 (LG2 + LG4)!
-    // Remove earned card from active deck before listing (matches real market rule).
-    await pool.query('UPDATE game_ledger.accounts SET active_deck_asset_ids = $2 WHERE user_id = $1', [
-      sellerId,
-      s1.activeDeckAssetIds,
-    ]);
     const listing = await market.createListing({
       actorId: sellerId,
       assetId: earned.assetId,
@@ -135,6 +170,8 @@ async function run() {
     assert.ok(matchedOpen, 'Open listing must reflect server-settled battle XP');
     assert.match(matchedOpen.sellerPublicId, /^ms-trd-[0-9a-f]{12}$/, 'LG2: open listing must expose opaque sellerPublicId');
     assert.equal(matchedOpen.sellerId, undefined, 'LG2: open listing must never expose raw auth UUID sellerId');
+    assert.doesNotMatch(JSON.stringify(openBefore), UUID_RE, 'LG2: open listings (incl. provenance) carry no UUID');
+    assert.doesNotMatch(JSON.stringify(await ledger.getAccountSnapshot(sellerId)), UUID_RE, 'LG2: snapshot carries no UUID');
 
     const preCoinsTotal =
       (await ledger.getAccountSnapshot(sellerId)).coins +
@@ -216,22 +253,38 @@ async function run() {
     assert.equal(sealFail.length, 1);
     assert.equal(sealFail[0].reason.code, 'EDITION_CAP_REACHED');
 
+    // LG1 (review T1): receipts, matches, coins and history are keyed by player_id; the auth ids appear nowhere
+    // in game_ledger except accounts.user_id.
+    for (const authId of [sellerId, buyer1Id, buyer2Id]) {
+      const holders = await authIdHolders(pool, authId);
+      assert.deepEqual(holders, ['accounts.user_id'], `auth id must live only in accounts.user_id, found ${holders}`);
+    }
+    assert.ok(
+      Number((await pool.query('SELECT count(*)::int AS c FROM game_ledger.command_receipts WHERE actor_id = $1', [sellerPlayerId])).rows[0].c) > 0,
+      'receipts are keyed by the pseudonymous player_id',
+    );
+
     console.log(
       `READY: PostgresAuthoritativeLedger verified (battleXP=${trainedXp}, dualBuyerRace=1win/1conflict, cap1SealRace=1win/1capReached, coinsConserved=${postCoinsTotal})`,
     );
   } finally {
-    // Clean up test rows in reverse FK order.
+    // Clean up test rows in reverse FK order (ledger rows are keyed by player_id, not the auth ids).
+    const ids = playerIds.length
+      ? playerIds
+      : (await pool.query('SELECT player_id FROM game_ledger.accounts WHERE user_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]])).rows.map(
+          r => r.player_id,
+        );
     await pool.query('DELETE FROM game_ledger.seal_outbox WHERE edition_id = $1', [editionId]);
     await pool.query('DELETE FROM game_ledger.collectible_assets WHERE edition_id = $1', [editionId]);
     await pool.query('DELETE FROM game_ledger.collectible_editions WHERE edition_id = $1', [editionId]);
-    await pool.query('DELETE FROM game_ledger.market_events WHERE recipient_id = ANY($1::uuid[]) OR actor_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
-    await pool.query('DELETE FROM game_ledger.market_trade_history WHERE seller_id = ANY($1::uuid[]) OR buyer_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
-    await pool.query('DELETE FROM game_ledger.trade_listings WHERE seller_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
-    await pool.query('DELETE FROM game_ledger.growth_events WHERE match_id IN (SELECT match_id FROM game_ledger.matches WHERE actor_id = ANY($1::uuid[]))', [[sellerId, buyer1Id, buyer2Id]]);
-    await pool.query('DELETE FROM game_ledger.currency_entries WHERE account_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
-    await pool.query('DELETE FROM game_ledger.command_receipts WHERE actor_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
+    await pool.query('DELETE FROM game_ledger.market_events WHERE recipient_id = ANY($1::uuid[]) OR actor_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.market_trade_history WHERE seller_id = ANY($1::uuid[]) OR buyer_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.trade_listings WHERE seller_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.growth_events WHERE match_id IN (SELECT match_id FROM game_ledger.matches WHERE actor_id = ANY($1::uuid[]))', [ids]);
+    await pool.query('DELETE FROM game_ledger.currency_entries WHERE account_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.command_receipts WHERE actor_id = ANY($1::uuid[])', [ids]);
     await pool.query('DELETE FROM auth.users WHERE id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
-    await pool.query('DELETE FROM game_ledger.accounts WHERE user_id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);
+    await pool.query('DELETE FROM game_ledger.accounts WHERE player_id = ANY($1::uuid[])', [ids]);
     await pool.end();
   }
 }

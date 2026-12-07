@@ -90,8 +90,18 @@ export class PostgresAuthoritativeLedger {
     }
   }
 
-  async _executeIdempotent(actorId, idempotencyKey, payload, fn) {
-    const actor = assertUuid(actorId, 'actorId');
+  /**
+   * Maps a verified auth.users id to the pseudonymous game_ledger player_id (LG1). Only
+   * game_ledger.accounts.user_id holds the auth id; every other ledger row, receipt and response
+   * uses player_id, so deleting the account (which nulls user_id) leaves no auth id behind.
+   */
+  async _resolvePlayer(client, authUserId) {
+    const res = await client.query('SELECT player_id FROM game_ledger.accounts WHERE user_id = $1', [authUserId]);
+    return res.rows[0]?.player_id ?? null;
+  }
+
+  async _executeIdempotent(actorId, idempotencyKey, payload, fn, { createAccount = false } = {}) {
+    const authUserId = assertUuid(actorId, 'actorId');
     if (!idempotencyKey || typeof idempotencyKey !== 'string' || idempotencyKey.length > 128) {
       throw new LedgerError('MISSING_IDEMPOTENCY_KEY', 'An idempotencyKey (1..128 chars) is required.', 400);
     }
@@ -100,27 +110,41 @@ export class PostgresAuthoritativeLedger {
       // Serialize concurrent retries of the exact same (actor, idempotencyKey) on the unified LG5 namespace.
       await client.query(
         `SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, ${GAME_LEDGER_ADVISORY_SEED}))`,
-        [`${actor}:${idempotencyKey}`],
+        [`${authUserId}:${idempotencyKey}`],
       );
-      const existing = await client.query(
-        'SELECT request_hash, response FROM game_ledger.command_receipts WHERE actor_id = $1 AND idempotency_key = $2',
-        [actor, idempotencyKey],
-      );
-      if (existing.rows.length) {
-        if (existing.rows[0].request_hash !== requestHash) {
-          throw new LedgerError(
-            'IDEMPOTENCY_CONFLICT',
-            'Idempotency key was already used with a different request payload.',
-            409,
-          );
-        }
-        return existing.rows[0].response;
+      if (createAccount) {
+        // Account creation also serializes across different idempotency keys for the same player.
+        await client.query(
+          `SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, ${GAME_LEDGER_ADVISORY_SEED}))`,
+          [`create-account:${authUserId}`],
+        );
       }
-      const response = await fn(client, actor);
+      let player = await this._resolvePlayer(client, authUserId);
+      if (player) {
+        const existing = await client.query(
+          'SELECT request_hash, response FROM game_ledger.command_receipts WHERE actor_id = $1 AND idempotency_key = $2',
+          [player, idempotencyKey],
+        );
+        if (existing.rows.length) {
+          if (existing.rows[0].request_hash !== requestHash) {
+            throw new LedgerError(
+              'IDEMPOTENCY_CONFLICT',
+              'Idempotency key was already used with a different request payload.',
+              409,
+            );
+          }
+          return existing.rows[0].response;
+        }
+      } else if (!createAccount) {
+        throw new LedgerError('UNKNOWN_ACCOUNT', 'This account has no Trading Post ledger yet.', 404);
+      }
+      const response = await fn(client, player, authUserId);
+      player = player ?? (await this._resolvePlayer(client, authUserId));
+      if (!player) throw new LedgerError('LEDGER_ERROR', 'Ledger account could not be created.', 500);
       await client.query(
         `INSERT INTO game_ledger.command_receipts (actor_id, idempotency_key, request_hash, response)
          VALUES ($1, $2, $3, $4::jsonb)`,
-        [actor, idempotencyKey, requestHash, JSON.stringify(response)],
+        [player, idempotencyKey, requestHash, JSON.stringify(response)],
       );
       return response;
     });
@@ -162,46 +186,53 @@ export class PostgresAuthoritativeLedger {
     if (!Number.isInteger(startingCoins) || startingCoins < 0) {
       throw new LedgerError('INVALID_AMOUNT', 'startingCoins must be a non-negative integer.');
     }
-    return this._executeIdempotent(actorId, idempotencyKey, { op: 'grantStarterRoster', startingCoins }, async (client, actor) => {
-      const existing = await client.query(
-        'SELECT user_id FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE',
-        [actor],
-      );
-      if (existing.rows.length) {
-        throw new LedgerError('STARTER_ALREADY_GRANTED', 'Starter roster already granted for this account.', 409);
-      }
-      await client.query(
-        'INSERT INTO game_ledger.accounts (user_id, coins, active_deck_asset_ids) VALUES ($1, $2, $3)',
-        [actor, startingCoins, []],
-      );
-      const nowIso = this.nowFn().toISOString();
-      const created = [];
-      for (const templateId of defaultDeckIds) {
-        const assetId = await this._nextId(client, 'asset_serial_seq', 'ms-asset');
-        const printingId = defaultPrintId(templateId);
-        const provenance = [{ type: 'mint', to: actor, origin: 'server-starter', at: nowIso }];
-        await client.query(
-          `INSERT INTO game_ledger.card_assets
-             (asset_id, template_id, printing_id, owner_id, custody, origin, provenance)
-           VALUES ($1, $2, $3, $4, 'owned', 'server-starter', $5::jsonb)`,
-          [assetId, templateId, printingId, actor, JSON.stringify(provenance)],
+    return this._executeIdempotent(
+      actorId,
+      idempotencyKey,
+      { op: 'grantStarterRoster', startingCoins },
+      async (client, existingPlayer, authUserId) => {
+        if (existingPlayer) {
+          throw new LedgerError('STARTER_ALREADY_GRANTED', 'Starter roster already granted for this account.', 409);
+        }
+        // The account gets a fresh random player_id; only user_id links it to auth.users (LG1).
+        const inserted = await client.query(
+          `INSERT INTO game_ledger.accounts (user_id, coins, active_deck_asset_ids) VALUES ($1, $2, $3)
+           RETURNING player_id, public_id`,
+          [authUserId, startingCoins, []],
         );
-        created.push({ assetId, templateId, printingId, xp: 0, level: 1 });
-      }
-      const deckIds = created.map(c => c.assetId);
-      await client.query(
-        'UPDATE game_ledger.accounts SET active_deck_asset_ids = $2, updated_at = pg_catalog.now() WHERE user_id = $1',
-        [actor, deckIds],
-      );
-      if (startingCoins > 0) {
+        const actor = inserted.rows[0].player_id;
+        const publicId = inserted.rows[0].public_id ?? null;
+        const nowIso = this.nowFn().toISOString();
+        const created = [];
+        for (const templateId of defaultDeckIds) {
+          const assetId = await this._nextId(client, 'asset_serial_seq', 'ms-asset');
+          const printingId = defaultPrintId(templateId);
+          // LG2: provenance is public (passports, listings); it names no account.
+          const provenance = [{ type: 'mint', origin: 'server-starter', at: nowIso }];
+          await client.query(
+            `INSERT INTO game_ledger.card_assets
+               (asset_id, template_id, printing_id, owner_id, custody, origin, provenance)
+             VALUES ($1, $2, $3, $4, 'owned', 'server-starter', $5::jsonb)`,
+            [assetId, templateId, printingId, actor, JSON.stringify(provenance)],
+          );
+          created.push({ assetId, templateId, printingId, xp: 0, level: 1 });
+        }
+        const deckIds = created.map(c => c.assetId);
         await client.query(
-          `INSERT INTO game_ledger.currency_entries (settlement_key, account_id, delta, reason)
-           VALUES ($1, $2, $3, 'starter-grant')`,
-          [`starter:${actor}`, actor, startingCoins],
+          'UPDATE game_ledger.accounts SET active_deck_asset_ids = $2, updated_at = pg_catalog.now() WHERE player_id = $1',
+          [actor, deckIds],
         );
-      }
-      return { accountId: actor, coins: startingCoins, activeDeckAssetIds: deckIds, assets: created };
-    });
+        if (startingCoins > 0) {
+          await client.query(
+            `INSERT INTO game_ledger.currency_entries (settlement_key, account_id, delta, reason)
+             VALUES ($1, $2, $3, 'starter-grant')`,
+            [`starter:${actor}`, actor, startingCoins],
+          );
+        }
+        return { publicId, coins: startingCoins, activeDeckAssetIds: deckIds, assets: created };
+      },
+      { createAccount: true },
+    );
   }
 
   async grantEarnedAsset({ actorId, templateId, printingId = null, origin, idempotencyKey }) {
@@ -212,11 +243,10 @@ export class PostgresAuthoritativeLedger {
       idempotencyKey,
       { op: 'grantEarnedAsset', templateId, printingId: resolvedPrintId, origin },
       async (client, actor) => {
-        const acct = await client.query('SELECT user_id FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE', [actor]);
-        if (!acct.rows.length) throw new LedgerError('UNKNOWN_ACCOUNT', `Account not initialized: ${actor}`, 404);
+        await client.query('SELECT player_id FROM game_ledger.accounts WHERE player_id = $1 FOR UPDATE', [actor]);
         const assetId = await this._nextId(client, 'asset_serial_seq', 'ms-asset');
         const nowIso = this.nowFn().toISOString();
-        const provenance = [{ type: 'mint', to: actor, origin, at: nowIso }];
+        const provenance = [{ type: 'mint', origin, at: nowIso }];
         await client.query(
           `INSERT INTO game_ledger.card_assets
              (asset_id, template_id, printing_id, owner_id, custody, origin, provenance)
@@ -229,16 +259,17 @@ export class PostgresAuthoritativeLedger {
   }
 
   async getAccountSnapshot(actorId) {
-    const actor = assertUuid(actorId, 'actorId');
+    const authUserId = assertUuid(actorId, 'actorId');
     return this._withTx(async client => {
       const acctRes = await client.query(
-        'SELECT user_id, public_id, coins, active_deck_asset_ids, revision FROM game_ledger.accounts WHERE user_id = $1',
-        [actor],
+        'SELECT player_id, public_id, coins, active_deck_asset_ids, revision FROM game_ledger.accounts WHERE user_id = $1',
+        [authUserId],
       );
-      if (!acctRes.rows.length) throw new LedgerError('UNKNOWN_ACCOUNT', `Account not initialized: ${actor}`, 404);
+      if (!acctRes.rows.length) throw new LedgerError('UNKNOWN_ACCOUNT', 'This account has no Trading Post ledger yet.', 404);
       const acct = acctRes.rows[0];
+      const actor = acct.player_id;
       const assetsRes = await client.query(
-        `SELECT asset_id, template_id, printing_id, owner_id, custody, xp, level, appearances, wins, origin, provenance, revision
+        `SELECT asset_id, template_id, printing_id, custody, xp, level, appearances, wins, origin, provenance, revision
          FROM game_ledger.card_assets WHERE owner_id = $1 ORDER BY asset_id`,
         [actor],
       );
@@ -246,8 +277,8 @@ export class PostgresAuthoritativeLedger {
         'SELECT address_checksum FROM game_ledger.linked_wallets WHERE account_id = $1 AND chain_id = $2 ORDER BY verified_at',
         [actor, this.chainId],
       );
+      // The snapshot names the player only by public id; the internal player_id never leaves the server.
       return {
-        accountId: actor,
         publicId: acct.public_id,
         coins: Number(acct.coins),
         revision: Number(acct.revision),
@@ -256,7 +287,6 @@ export class PostgresAuthoritativeLedger {
           assetId: r.asset_id,
           templateId: r.template_id,
           printingId: r.printing_id,
-          ownerId: r.owner_id,
           custody: r.custody,
           xp: r.xp,
           level: r.level,
@@ -280,7 +310,7 @@ export class PostgresAuthoritativeLedger {
                 a.template_id, a.printing_id, a.xp, a.level, a.appearances, a.wins, a.provenance
          FROM game_ledger.trade_listings l
          JOIN game_ledger.card_assets a ON a.asset_id = l.asset_id
-         JOIN game_ledger.accounts acct ON acct.user_id = l.seller_id
+         JOIN game_ledger.accounts acct ON acct.player_id = l.seller_id
          WHERE l.status = 'open'
          ORDER BY l.created_at DESC
          LIMIT $1`,
@@ -315,10 +345,10 @@ export class PostgresAuthoritativeLedger {
       { op: 'startMatch', deckAssetIds: deckAssetIds ?? null, mode },
       async (client, actor) => {
         const acctRes = await client.query(
-          'SELECT user_id, active_deck_asset_ids FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE',
+          'SELECT player_id, active_deck_asset_ids FROM game_ledger.accounts WHERE player_id = $1 FOR UPDATE',
           [actor],
         );
-        if (!acctRes.rows.length) throw new LedgerError('UNKNOWN_ACCOUNT', `Account not initialized: ${actor}`, 404);
+        if (!acctRes.rows.length) throw new LedgerError('UNKNOWN_ACCOUNT', 'This account has no Trading Post ledger yet.', 404);
         const selectedIds = deckAssetIds ?? acctRes.rows[0].active_deck_asset_ids;
         if (!Array.isArray(selectedIds) || selectedIds.length !== 8) {
           throw new LedgerError('INVALID_DECK', 'Match deck must contain exactly 8 asset IDs.');
@@ -345,7 +375,7 @@ export class PostgresAuthoritativeLedger {
         for (const id of selectedIds) {
           const row = byId.get(id);
           if (!row || row.owner_id !== actor) {
-            throw new LedgerError('ASSET_NOT_OWNED', `Account ${actor} does not own asset ${id}.`, 403);
+            throw new LedgerError('ASSET_NOT_OWNED', `This account does not own asset ${id}.`, 403);
           }
           if (row.custody !== 'owned') {
             throw new LedgerError('ASSET_UNAVAILABLE', `Asset ${id} cannot enter a match while "${row.custody}".`, 409);
@@ -469,7 +499,7 @@ export class PostgresAuthoritativeLedger {
       if (row.settled) return row.settlement;
 
       const acctRes = await client.query(
-        'SELECT coins FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE',
+        'SELECT coins FROM game_ledger.accounts WHERE player_id = $1 FOR UPDATE',
         [actor],
       );
       const outcome = row.winner;
@@ -536,7 +566,7 @@ export class PostgresAuthoritativeLedger {
       if (coinIns.rows.length) {
         newCoins += coinDelta;
         await client.query(
-          'UPDATE game_ledger.accounts SET coins = $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE user_id = $1',
+          'UPDATE game_ledger.accounts SET coins = $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE player_id = $1',
           [actor, newCoins],
         );
       }
@@ -561,24 +591,25 @@ export class PostgresAuthoritativeLedger {
   // All P2P trades execute exclusively through PostgresMarketEngine (5% coin sink, cooldown, wash-trade SQL guard).
 
   async issueWalletLinkChallenge({ actorId, address, domain, uri, ttlSeconds = 300 }) {
-    const actor = assertUuid(actorId, 'actorId');
+    const authUserId = assertUuid(actorId, 'actorId');
     const checksum = getAddress(address);
     const nonce = randomBytes(16).toString('hex');
     const issued = this.nowFn();
     const expires = new Date(issued.getTime() + ttlSeconds * 1000);
-    const message = formatSiweLinkMessage({
-      domain,
-      address: checksum,
-      uri,
-      chainId: this.chainId,
-      nonce,
-      issuedAt: issued.toISOString(),
-      expirationTime: expires.toISOString(),
-      accountId: actor,
-    });
+    let message = null;
     await this._withTx(async client => {
-      const acct = await client.query('SELECT user_id FROM game_ledger.accounts WHERE user_id = $1', [actor]);
-      if (!acct.rows.length) throw new LedgerError('UNKNOWN_ACCOUNT', `Account not initialized: ${actor}`, 404);
+      const actor = await this._resolvePlayer(client, authUserId);
+      if (!actor) throw new LedgerError('UNKNOWN_ACCOUNT', 'This account has no Trading Post ledger yet.', 404);
+      // LG2: the signed SIWE text names no account id (formatSiweLinkMessage ignores accountId).
+      message = formatSiweLinkMessage({
+        domain,
+        address: checksum,
+        uri,
+        chainId: this.chainId,
+        nonce,
+        issuedAt: issued.toISOString(),
+        expirationTime: expires.toISOString(),
+      });
       await client.query(
         `INSERT INTO game_ledger.wallet_challenges (nonce, account_id, chain_id, address_checksum, domain, uri, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
@@ -589,8 +620,10 @@ export class PostgresAuthoritativeLedger {
   }
 
   async confirmWalletLink({ actorId, nonce, message, signature, verifySignatureImpl }) {
-    const actor = assertUuid(actorId, 'actorId');
+    const authUserId = assertUuid(actorId, 'actorId');
     return this._withTx(async client => {
+      const actor = await this._resolvePlayer(client, authUserId);
+      if (!actor) throw new LedgerError('UNKNOWN_CHALLENGE', 'Invalid or unrecognized wallet link challenge.', 400);
       const chRes = await client.query(
         'SELECT nonce, account_id, chain_id, address_checksum, domain, uri, expires_at, used FROM game_ledger.wallet_challenges WHERE nonce = $1 FOR UPDATE',
         [nonce],
@@ -634,7 +667,7 @@ export class PostgresAuthoritativeLedger {
           [ch.chain_id, lower, parsed.address, actor],
         );
       }
-      return { accountId: actor, chainId: ch.chain_id, address: parsed.address };
+      return { chainId: ch.chain_id, address: parsed.address };
     });
   }
 
@@ -661,7 +694,7 @@ export class PostgresAuthoritativeLedger {
           [this.chainId, recipient.toLowerCase()],
         );
         if (!walletRes.rows.length || walletRes.rows[0].account_id !== actor) {
-          throw new LedgerError('WALLET_NOT_LINKED', `Wallet ${recipient} is not linked to account ${actor}.`, 403);
+          throw new LedgerError('WALLET_NOT_LINKED', `Wallet ${recipient} is not linked to this account.`, 403);
         }
 
         const edRes = await client.query(
@@ -675,7 +708,7 @@ export class PostgresAuthoritativeLedger {
         }
 
         const acctRes = await client.query(
-          'SELECT active_deck_asset_ids FROM game_ledger.accounts WHERE user_id = $1 FOR UPDATE',
+          'SELECT active_deck_asset_ids FROM game_ledger.accounts WHERE player_id = $1 FOR UPDATE',
           [actor],
         );
         const assetRes = await client.query(
@@ -683,7 +716,7 @@ export class PostgresAuthoritativeLedger {
           [assetId],
         );
         if (!assetRes.rows.length || assetRes.rows[0].owner_id !== actor) {
-          throw new LedgerError('ASSET_NOT_OWNED', `Account ${actor} does not own asset ${assetId}.`, 403);
+          throw new LedgerError('ASSET_NOT_OWNED', `This account does not own asset ${assetId}.`, 403);
         }
         const asset = assetRes.rows[0];
         if (asset.custody !== 'owned') {
@@ -721,7 +754,7 @@ export class PostgresAuthoritativeLedger {
         );
         const nextDeck = acctRes.rows[0].active_deck_asset_ids.filter(id => id !== assetId);
         await client.query(
-          'UPDATE game_ledger.accounts SET active_deck_asset_ids = $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE user_id = $1',
+          'UPDATE game_ledger.accounts SET active_deck_asset_ids = $2, revision = revision + 1, updated_at = pg_catalog.now() WHERE player_id = $1',
           [actor, nextDeck],
         );
         await client.query(

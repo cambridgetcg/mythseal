@@ -1,0 +1,310 @@
+/** Regression tests for the 2026-12-04 account review's Trading Post findings (T2, T3, T4).
+ * T1 (pseudonymous player_id) and the Postgres half of T2/T4 are proven against live Postgres by
+ * supabase/tests/authoritative_ledger_v1.sql and tools/verify-{ledger,market}-postgres.mjs. */
+import assert from 'node:assert/strict';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { CrossPlatformMarket } from '../market-core.mjs';
+import { AuthoritativeLedger } from '../server/authoritative-ledger.mjs';
+import { createLedgerHandler, stripInternalIds } from '../server/ledger-api.mjs';
+import { buildPhaseTMigration } from '../tools/export-phase-t-migration.mjs';
+
+const ORIGIN = 'https://mythseal.com';
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const REVIEW_EMAIL = 'app-review@mythseal.test';
+
+const REVIEWER = '11111111-1111-4111-8111-111111111111';
+const COUNTERPARTY = '22222222-2222-4222-8222-222222222222';
+const BYSTANDER = '33333333-3333-4333-8333-333333333333';
+const REVIEWER_RECREATED = '44444444-4444-4444-8444-444444444444';
+
+function makeReq(path, { method = 'GET', actor, email = null, key, body, origin = ORIGIN } = {}) {
+  const headers = new Headers();
+  if (actor) headers.set('x-test-actor', actor);
+  if (email) headers.set('x-test-email', email);
+  if (key) headers.set('idempotency-key', key);
+  if (method !== 'GET') {
+    headers.set('origin', origin);
+    headers.set('content-type', 'application/json');
+  }
+  return new Request(`${origin}${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+}
+
+function makeHarness() {
+  const ledger = new AuthoritativeLedger();
+  const market = new CrossPlatformMarket({ tradeCooldownMs: 0 });
+  for (const [accountId, handle] of [
+    [REVIEWER, '雲闕藏家'],
+    [COUNTERPARTY, '青燈弈客'],
+    [BYSTANDER, '煙波行者'],
+  ]) {
+    market.registerAccount({ accountId, handle, platform: 'web', startingCoins: 1000, completedMatches: 5 });
+  }
+  const handle = createLedgerHandler({
+    ledger,
+    market,
+    authenticate: async request => {
+      const id = request.headers.get('x-test-actor');
+      const email = request.headers.get('x-test-email');
+      return id ? { id, platform: 'web', ...(email ? { email } : {}) } : null;
+    },
+  });
+  return { ledger, market, handle };
+}
+
+async function listCard(handle, env, { actor, email = null, assetId, priceCoins = 200, key }) {
+  return handle(
+    makeReq('/api/v1/ledger/market/listings', {
+      method: 'POST',
+      actor,
+      email,
+      key,
+      body: { assetId, priceCoins, note: 'fair-swap' },
+    }),
+    env,
+  );
+}
+
+async function buy(handle, env, { actor, email = null, listingId, key }) {
+  return handle(makeReq(`/api/v1/ledger/market/listings/${listingId}/buy`, { method: 'POST', actor, email, key, body: {} }), env);
+}
+
+async function overviewListingIds(handle, env, { actor, email = null }) {
+  const res = await handle(makeReq('/api/v1/ledger/market/overview', { actor, email }), env);
+  assert.equal(res.status, 200);
+  return (await res.json()).listings.map(l => l.listingId);
+}
+
+test('T3: trade writes fail closed until the review sandbox is configured or declared off', async () => {
+  const { market, handle } = makeHarness();
+  const card = market.grantCard({ ownerId: BYSTANDER, templateId: 'tieshan' });
+  const bare = { LEDGER_ENABLED: 'true', APP_ORIGIN: ORIGIN };
+
+  const refused = await listCard(handle, bare, { actor: BYSTANDER, assetId: card.assetId, key: 't3-unconf' });
+  assert.equal(refused.status, 503);
+  assert.equal((await refused.json()).error.code, 'REVIEW_SANDBOX_UNCONFIGURED');
+
+  // A stale REVIEW_TRADER_USER_ID alone does not count as configuration.
+  const legacyOnly = await listCard(handle, { ...bare, REVIEW_TRADER_USER_ID: REVIEWER }, {
+    actor: BYSTANDER,
+    assetId: card.assetId,
+    key: 't3-legacy-only',
+  });
+  assert.equal(legacyOnly.status, 503);
+  assert.equal((await legacyOnly.json()).error.code, 'REVIEW_SANDBOX_UNCONFIGURED');
+
+  // Reads stay open.
+  assert.equal((await handle(makeReq('/api/v1/ledger/market/overview', { actor: BYSTANDER }), bare)).status, 200);
+
+  // A deployment with no App Review account says so explicitly.
+  const off = await listCard(handle, { ...bare, REVIEW_TRADING_SANDBOX: 'off' }, {
+    actor: BYSTANDER,
+    assetId: card.assetId,
+    key: 't3-off',
+  });
+  assert.equal(off.status, 201);
+
+  // Loopback dev origins (the local market-dev-server) need no review settings.
+  const localOrigin = 'http://127.0.0.1:8124';
+  const localCard = market.grantCard({ ownerId: BYSTANDER, templateId: 'liuer' });
+  const local = await handle(
+    makeReq('/api/v1/ledger/market/listings', {
+      method: 'POST',
+      actor: BYSTANDER,
+      key: 't3-local',
+      origin: localOrigin,
+      body: { assetId: localCard.assetId, priceCoins: 150, note: 'fair-swap' },
+    }),
+    { LEDGER_ENABLED: 'true', APP_ORIGIN: localOrigin, ALLOW_INSECURE_LOCAL_AUTH: 'true' },
+  );
+  assert.equal(local.status, 201);
+});
+
+test('T3: the reviewer is keyed on the verified REVIEW_EMAIL and stays sandboxed after the account is re-created', async () => {
+  const { market, handle } = makeHarness();
+  const env = {
+    LEDGER_ENABLED: 'true',
+    APP_ORIGIN: ORIGIN,
+    // Case and spacing differ from the session email on purpose; the comparison normalizes both.
+    REVIEW_EMAIL: ' App-Review@Mythseal.test ',
+    REVIEW_TRADER_COUNTERPARTY_ID: COUNTERPARTY,
+    REVIEW_TRADER_COIN_CAP: '300',
+    // "off" never switches off a configured REVIEW_EMAIL.
+    REVIEW_TRADING_SANDBOX: 'off',
+  };
+  const revCard = market.grantCard({ ownerId: REVIEWER, templateId: 'wukong' });
+  const cpCard = market.grantCard({ ownerId: COUNTERPARTY, templateId: 'nezha' });
+  const byCard = market.grantCard({ ownerId: BYSTANDER, templateId: 'tieshan' });
+
+  // No REVIEW_TRADER_USER_ID anywhere: the email alone identifies the reviewer.
+  const overCap = await listCard(handle, env, { actor: REVIEWER, email: REVIEW_EMAIL, assetId: revCard.assetId, priceCoins: 350, key: 'r-over' });
+  assert.equal(overCap.status, 403);
+  assert.equal((await overCap.json()).error.code, 'REVIEW_COIN_CAP_EXCEEDED');
+
+  const revList = await (await listCard(handle, env, { actor: REVIEWER, email: REVIEW_EMAIL, assetId: revCard.assetId, key: 'r-list' })).json();
+  const cpList = await (await listCard(handle, env, { actor: COUNTERPARTY, assetId: cpCard.assetId, key: 'c-list' })).json();
+  const byList = await (await listCard(handle, env, { actor: BYSTANDER, assetId: byCard.assetId, key: 'b-list' })).json();
+  assert.ok(revList.listingId && cpList.listingId && byList.listingId);
+  assert.deepEqual(market.listReviewSandboxPublicIds(), [market.getPublicId(REVIEWER)]);
+
+  // Visibility: the reviewer sees only itself and the counterparty; bystanders never see the reviewer.
+  const revSees = await overviewListingIds(handle, env, { actor: REVIEWER, email: REVIEW_EMAIL });
+  assert.deepEqual(revSees.sort(), [revList.listingId, cpList.listingId].sort());
+  const bySees = await overviewListingIds(handle, env, { actor: BYSTANDER });
+  assert.equal(bySees.includes(revList.listingId), false);
+
+  // Cross-isolation both ways.
+  const revBuysBystander = await buy(handle, env, { actor: REVIEWER, email: REVIEW_EMAIL, listingId: byList.listingId, key: 'r-buy-b' });
+  assert.equal(revBuysBystander.status, 403);
+  assert.equal((await revBuysBystander.json()).error.code, 'REVIEW_COUNTERPARTY_REQUIRED');
+  const bystanderBuysReviewer = await buy(handle, env, { actor: BYSTANDER, listingId: revList.listingId, key: 'b-buy-r' });
+  assert.equal(bystanderBuysReviewer.status, 403);
+  assert.equal((await bystanderBuysReviewer.json()).error.code, 'REVIEW_COUNTERPARTY_REQUIRED');
+
+  // The review account is deleted during review and the owner re-creates it: a new auth UUID, same address.
+  market.registerAccount({ accountId: REVIEWER_RECREATED, handle: '雲闕藏家', platform: 'ios', startingCoins: 1000, completedMatches: 5 });
+  const recreatedSees = await overviewListingIds(handle, env, { actor: REVIEWER_RECREATED, email: 'APP-REVIEW@mythseal.test' });
+  assert.equal(recreatedSees.includes(byList.listingId), false, 'Re-created review account must not see real listings');
+  const recreatedBuys = await buy(handle, env, {
+    actor: REVIEWER_RECREATED,
+    email: 'APP-REVIEW@mythseal.test',
+    listingId: byList.listingId,
+    key: 'r2-buy-b',
+  });
+  assert.equal(recreatedBuys.status, 403);
+  assert.equal((await recreatedBuys.json()).error.code, 'REVIEW_COUNTERPARTY_REQUIRED');
+  assert.equal(market.listReviewSandboxPublicIds().length, 2);
+
+  // Even if REVIEW_EMAIL later changes, the flagged accounts stay sandboxed in the ledger.
+  const movedEnv = { ...env, REVIEW_EMAIL: 'next-review@mythseal.test' };
+  const flaggedStillBlocked = await buy(handle, movedEnv, { actor: REVIEWER, listingId: byList.listingId, key: 'r-buy-b-moved' });
+  assert.equal(flaggedStillBlocked.status, 403);
+  const bystanderStillBlocked = await buy(handle, movedEnv, { actor: BYSTANDER, listingId: revList.listingId, key: 'b-buy-r-moved' });
+  assert.equal(bystanderStillBlocked.status, 403);
+
+  // The owner-run counterparty can still complete the review trade, under the cap.
+  const cpBuysReviewer = await buy(handle, env, { actor: COUNTERPARTY, listingId: revList.listingId, key: 'c-buy-r' });
+  assert.equal(cpBuysReviewer.status, 200);
+  const revBuysCounterparty = await buy(handle, env, { actor: REVIEWER, email: REVIEW_EMAIL, listingId: cpList.listingId, key: 'r-buy-c' });
+  assert.equal(revBuysCounterparty.status, 200);
+});
+
+test('T3: a reviewer with no usable counterparty fails closed while other players keep trading', async () => {
+  const { market, handle } = makeHarness();
+  const env = { LEDGER_ENABLED: 'true', APP_ORIGIN: ORIGIN, REVIEW_EMAIL };
+  const revCard = market.grantCard({ ownerId: REVIEWER, templateId: 'wukong' });
+  const byCard = market.grantCard({ ownerId: BYSTANDER, templateId: 'tieshan' });
+
+  const misconf = await listCard(handle, env, { actor: REVIEWER, email: REVIEW_EMAIL, assetId: revCard.assetId, key: 'm-r' });
+  assert.equal(misconf.status, 503);
+  assert.equal((await misconf.json()).error.code, 'REVIEW_SANDBOX_MISCONFIGURED');
+  assert.deepEqual(await overviewListingIds(handle, env, { actor: REVIEWER, email: REVIEW_EMAIL }), []);
+
+  const byOk = await listCard(handle, env, { actor: BYSTANDER, assetId: byCard.assetId, key: 'm-b' });
+  assert.equal(byOk.status, 201);
+
+  // A counterparty id that has no ledger account is as unusable as a missing one.
+  const ghostEnv = { ...env, REVIEW_TRADER_COUNTERPARTY_ID: '55555555-5555-4555-8555-555555555555' };
+  const ghost = await listCard(handle, ghostEnv, { actor: REVIEWER, email: REVIEW_EMAIL, assetId: revCard.assetId, key: 'm-r-ghost' });
+  assert.equal(ghost.status, 503);
+  assert.equal((await ghost.json()).error.code, 'REVIEW_SANDBOX_MISCONFIGURED');
+});
+
+test('T2: notifications, passports, snapshots, profiles and errors carry no UUIDs', async () => {
+  const { ledger, market, handle } = makeHarness();
+  const env = { LEDGER_ENABLED: 'true', APP_ORIGIN: ORIGIN, REVIEW_TRADING_SANDBOX: 'off' };
+  const card = market.grantCard({ ownerId: COUNTERPARTY, templateId: 'nezha' });
+
+  // A price alert names the seller; a sale names the buyer. Neither id may reach the inbox.
+  const alert = await handle(
+    makeReq('/api/v1/ledger/market/alerts', {
+      method: 'POST',
+      actor: BYSTANDER,
+      key: 't2-alert',
+      body: { templateId: 'nezha', maxPriceCoins: 400 },
+    }),
+    env,
+  );
+  assert.equal(alert.status, 201);
+  assert.doesNotMatch(await alert.text(), UUID_RE);
+  const listing = await (await listCard(handle, env, { actor: COUNTERPARTY, assetId: card.assetId, priceCoins: 300, key: 't2-list' })).json();
+  assert.equal((await buy(handle, env, { actor: BYSTANDER, listingId: listing.listingId, key: 't2-buy' })).status, 200);
+
+  for (const [actor, path] of [
+    [BYSTANDER, '/api/v1/ledger/market/notifications'],
+    [COUNTERPARTY, '/api/v1/ledger/market/notifications'],
+    [BYSTANDER, `/api/v1/ledger/market/assets/${card.assetId}/passport`],
+    [BYSTANDER, '/api/v1/ledger/market/alerts'],
+    [BYSTANDER, '/api/v1/ledger/market/overview'],
+    [BYSTANDER, `/api/v1/ledger/market/profile/${market.getPublicId(COUNTERPARTY)}`],
+  ]) {
+    const res = await handle(makeReq(path, { actor }), env);
+    assert.equal(res.status, 200, path);
+    assert.doesNotMatch(await res.text(), UUID_RE, `${path} must carry no UUID`);
+  }
+  const inbox = await (await handle(makeReq('/api/v1/ledger/market/notifications', { actor: COUNTERPARTY }), env)).json();
+  assert.ok(inbox.items.some(ev => ev.eventType === 'stall_sold'));
+
+  // Raw UUID profile lookups are not routed at all.
+  const rawProfile = await handle(makeReq(`/api/v1/ledger/market/profile/${COUNTERPARTY}`, { actor: BYSTANDER }), env);
+  assert.equal(rawProfile.status, 404);
+
+  // The account snapshot and starter grant leave out the caller's own ids, including mint provenance `to`.
+  assert.equal((await handle(makeReq('/api/v1/ledger/starter', { method: 'POST', actor: BYSTANDER, key: 't2-st', body: {} }), env)).status, 201);
+  const snap = await handle(makeReq('/api/v1/ledger/account', { actor: BYSTANDER }), env);
+  assert.equal(snap.status, 200);
+  assert.doesNotMatch(await snap.text(), UUID_RE);
+  assert.ok(ledger.getAccountSnapshot(BYSTANDER).assets[0].provenance[0].to, 'fixture: the in-memory mint records `to`');
+
+  // Engine error text that interpolates an id is scrubbed before it leaves the API.
+  const err = await handle(
+    makeReq('/api/v1/ledger/matches', { method: 'POST', actor: COUNTERPARTY, key: 't2-err', body: {} }),
+    env,
+  );
+  assert.equal(err.status, 404);
+  assert.doesNotMatch(await err.text(), UUID_RE);
+});
+
+test('T2: stripInternalIds drops id keys and any UUID-bearing string but keeps public fields and dates', () => {
+  const at = new Date('2026-12-07T00:00:00Z');
+  const cleaned = stripInternalIds({
+    publicId: 'ms-trd-0123456789ab',
+    to: REVIEWER,
+    note: `seller ${REVIEWER}`,
+    provenance: [{ type: 'mint', to: REVIEWER, origin: 'server-starter', at }],
+    nested: { counterpartyId: COUNTERPARTY, reporterId: BYSTANDER, list: [REVIEWER, 'ms-asset-000001'] },
+    createdAt: at,
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(cleaned)), {
+    publicId: 'ms-trd-0123456789ab',
+    provenance: [{ type: 'mint', origin: 'server-starter', at: at.toISOString() }],
+    nested: { list: ['ms-asset-000001'] },
+    createdAt: at.toISOString(),
+  });
+});
+
+test('T1 / LG10: the consolidated migration refuses ledger SQL keyed on the auth id', () => {
+  const root = mkdtempSync(join(tmpdir(), 'mythseal-lg1-'));
+  try {
+    const repo = new URL('..', import.meta.url);
+    cpSync(new URL('supabase/migrations', repo), join(root, 'supabase/migrations'), { recursive: true });
+    cpSync(new URL('supabase/ledger-migrations', repo), join(root, 'supabase/ledger-migrations'), { recursive: true });
+    assert.ok(buildPhaseTMigration({ root, timestamp: '20261220000000' }).sql.includes('review_sandbox'));
+
+    const v1 = join(root, 'supabase/ledger-migrations/20261201220000_authoritative_ledger_v1.sql');
+    const keyedOnAuth = readFileSync(v1, 'utf8').replace(
+      'player_id uuid primary key default pg_catalog.gen_random_uuid(),',
+      'player_id uuid not null default pg_catalog.gen_random_uuid(),',
+    );
+    writeFileSync(v1, keyedOnAuth);
+    assert.throws(() => buildPhaseTMigration({ root, timestamp: '20261220000000' }), /LG1 gate \(pseudonymous player_id/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

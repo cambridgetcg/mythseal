@@ -97,7 +97,8 @@ test('HTTP API exposes asset tags, wishlist CRUD, and public profile mutual-matc
       return id ? { id } : null;
     },
   });
-  const env = { LEDGER_ENABLED: 'true', APP_ORIGIN: 'https://mythseal.com' };
+  // No App Review account in this harness: declare the OD9 sandbox off (trade writes fail closed otherwise).
+  const env = { LEDGER_ENABLED: 'true', APP_ORIGIN: 'https://mythseal.com', REVIEW_TRADING_SANDBOX: 'off' };
   const call = (method, path, actor, body = null, key = null) =>
     handle(
       new Request(`https://mythseal.com${path}`, {
@@ -122,7 +123,9 @@ test('HTTP API exposes asset tags, wishlist CRUD, and public profile mutual-matc
   assert.equal(w1.status, 'active');
   await call('POST', '/api/v1/ledger/market/wishlist', 'u2', { templateId: 'guanyu', featured: true }, 'hw-2');
 
-  const pRes = await call('GET', '/api/v1/ledger/market/profile/u2', 'u1');
+  // LG2 (review T2): the profile route takes opaque public ids only; internal account ids get 404.
+  assert.equal((await call('GET', '/api/v1/ledger/market/profile/u2', 'u1')).status, 404);
+  const pRes = await call('GET', `/api/v1/ledger/market/profile/${market.getPublicId('u2')}`, 'u1');
   assert.equal(pRes.status, 200);
   const p = await pRes.json();
   assert.equal(p.mutualMatch.isMutual, true);
