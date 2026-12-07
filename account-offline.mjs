@@ -23,13 +23,14 @@ export const OFFLINE_ACCOUNT_STATE = Object.freeze({
   sessions: null, shelf: null, shelfUsed: 0, shelfMax: 8388608,
   stepUpRequired: false, stepUpCodeSent: false, stepUpDraft: '',
   pendingDeletionId: null, deletedReceipt: null, eraseLocalOnDelete: false,
+  accountFeatures: null, olderBackups: Object.freeze([]), chooser: null, deletionInDoubt: false,
 });
 
 /** account-client.mjs's controller surface, inert. Actions resolve false: nothing happened. */
 export function createOfflineAccount() {
   const nothing = async () => false;
   return {
-    getState: () => ({ ...OFFLINE_ACCOUNT_STATE, journeyVersions: [...OFFLINE_ACCOUNT_STATE.journeyVersions], formatsWithData: [] }),
+    getState: () => ({ ...OFFLINE_ACCOUNT_STATE, journeyVersions: [...OFFLINE_ACCOUNT_STATE.journeyVersions], formatsWithData: [], olderBackups: [] }),
     init: nothing,
     requestCode: nothing,
     verifyCode: nothing,

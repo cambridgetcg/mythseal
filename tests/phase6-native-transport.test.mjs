@@ -739,7 +739,10 @@ test('accountMarkup renders Phase 3–4 dialogs, opt-in local erase off by defau
     stepUpRequired: true,
     stepUpCodeSent: true,
     pendingDeletionId: 'req-abc',
+    deletionInDoubt: true,
     eraseLocalOnDelete: false,
+    // The Worker says every Phase 3/4 route works here; without this field nothing is offered.
+    accountFeatures: { deletion: true, sessions: true, export: true, shelf: true },
     sessions: [
       { id: SID, platform: 'ios', device: 'iphone', lastSeenAt: '2026-12-03T20:00:00Z', current: true },
       { id: OTHER_SID, platform: 'web', device: 'safari-mac', lastSeenAt: '2026-12-03T19:00:00Z', current: false },
