@@ -254,6 +254,25 @@ test('C1 an older copy that changed since confirmation is refused, and an unknow
   assert.equal(game.controller.getState().conflict, true);
 });
 
+test('C1 after the v3 copy is deleted, the listed v1 copy can still be confirmed and restored', async () => {
+  const game = harness({ legacy: legacyCloud(7, 987), queue: [accountReply(undefined), reply(saved(2, 420)), reply({ backup: null, revision: 3 })] });
+  await game.controller.init();
+  assert.equal(game.controller.setConfirmation('delete'), true);
+  assert.equal(await game.controller.deleteBackup(), true);
+  let state = game.controller.getState();
+  assert.equal(state.backup, null);
+  assert.deepEqual(state.olderBackups.map(entry => entry.version), [1]);
+  assert.match(accountMarkup(state, game.profile), /data-action="account-confirm-restore-older" data-id="1"(?! disabled)/);
+  assert.equal(game.controller.setConfirmation('restore', { version: 1 }), true, 'the enabled button does something');
+  state = game.controller.getState();
+  assert.equal(state.confirmation.older, true);
+  assert.equal(state.confirmation.revision, 7);
+  assert.equal(await game.controller.restore(), true);
+  assert.equal(game.profile.coins, 987);
+  // With nothing older to offer, a restore without a copy is still refused.
+  assert.equal(game.controller.setConfirmation('restore'), false);
+});
+
 test('C1 app.mjs wires the older-copy restore button to setConfirmation with its version', () => {
   assert.match(read('app.mjs'), /'account-confirm-restore-older': \(\) => account\.setConfirmation\('restore', \{ version: Number\(id\) \}\),/);
 });
@@ -325,6 +344,7 @@ test('C4 keeping this device shelves the account copy itself, then uploads over 
   await signIn(game);
   const html = accountMarkup(game.controller.getState(), game.profile);
   assert.match(html, /保留此裝置時，帳戶旅程會先收入 30 日暫存架/);
+  assert.match(html, /改用帳戶旅程時，此裝置的旅程會留作本機回復副本，並在可行時先收入暫存架/, 'the restore side promises the recovery copy, and the shelf only when it can be used');
   assert.equal(await game.controller.upload(), true);
   assert.deepEqual(game.requests.slice(-2).map(r => `${r.method} ${r.url}`), ['POST /api/v3/shelf', 'PUT /api/v3/journey'], 'shelved before anything is replaced');
   const post = game.requests.at(-2);
@@ -371,6 +391,72 @@ test('C4 keeping this device over a v1 stand-in posts nothing to the shelf: the 
   assert.equal(await game.controller.upload(), true);
   assert(!game.requests.some(r => r.url === '/api/v3/shelf'));
   assert.deepEqual(game.controller.getState().olderBackups.map(entry => entry.version), [1]);
+});
+
+test('C4 a client below minClient still restores over a played device: no shelf step, the recovery copy is kept', async () => {
+  const cloud = saved(3, 900);
+  const game = signInHarness({ cloud, after: [reply({ error: { code: 'client_upgrade_required' } }, 426), reply(cloud)] });
+  await signIn(game);
+  // The keep-this-device shelf POST is refused first, as the Worker checks minClient before anything else.
+  assert.equal(await game.controller.upload(), false);
+  assert.equal(game.controller.getState().upgradeRequired, true);
+  assert(!game.requests.some(r => r.method === 'PUT'));
+  const before = game.requests.length;
+  const chooser = accountMarkup(game.controller.getState(), game.profile);
+  assert.match(chooser, /你仍可讀取及恢復雲端旅程/);
+  assert.match(chooser, /此裝置的旅程會留作本機回復副本。/);
+  assert.doesNotMatch(chooser, /並在可行時先收入暫存架/, 'no shelf promise for a client the shelf refuses');
+  const device = structuredClone(game.profile);
+  assert.equal(game.controller.setConfirmation('restore'), true);
+  assert.equal(game.controller.getState().confirmation.shelve, undefined);
+  assert.equal(await game.controller.restore(), true);
+  assert.deepEqual(game.requests.slice(before).map(r => `${r.method} ${r.url}`), ['GET /api/v3/journey', 'GET /api/v1/journey'], 'the strict re-read, and no shelf POST');
+  assert.equal(game.restores.length, 1, 'restored through restoreLocalProfile, which keeps the recovery copy');
+  assert.equal(game.profile.coins, 900);
+  assert.notEqual(device.coins, 900);
+  assert.match(game.controller.getState().status, /留作回復副本/);
+});
+
+test('C4 a shelf POST the server refuses (426, 503, 429, or full outside the chooser) still restores and says it was not shelved', async () => {
+  const cloud = saved(3, 900);
+  const cases = [
+    [426, 'client_upgrade_required'], [503, 'cloud_unavailable'], [503, 'account_unavailable'], [429, 'rate_limited'], [409, 'shelf_full'],
+  ];
+  for (const [status, code] of cases) {
+    const game = harness({ profile: profileWith({ coins: 150, played: 2 }), queue: [accountReply(ALL), reply(cloud), reply(cloud), reply({ error: { code } }, status)] });
+    await game.controller.init();
+    assert.equal(game.controller.setConfirmation('restore'), true);
+    assert.equal(game.controller.getState().confirmation.shelve.reason, 'chooser');
+    assert.equal(await game.controller.restore(), true, code);
+    assert.equal(game.profile.coins, 900, code);
+    assert.equal(game.restores.length, 1, code);
+    assert.match(game.controller.getState().status, /暫存架暫時未能使用，原本的裝置旅程只留作本機回復副本/, code);
+    assert.equal(game.controller.getState().upgradeRequired, status === 426, code);
+  }
+});
+
+test('C4 a lost shelf reply stops the restore; re-confirming reuses the clientKey, so the retry adds no second row', async () => {
+  const cloud = saved(3, 900);
+  for (const lost of [new TypeError('Failed to fetch'), reply({ error: { code: 'backend_unavailable' } }, 500)]) {
+    const game = harness({ profile: profileWith({ coins: 150, played: 2 }), queue: [accountReply(ALL), reply(cloud), reply(cloud), lost, reply(cloud), reply({ id: 45, expiresAt: '2027-01-06T12:00:00Z' })] });
+    await game.controller.init();
+    game.controller.setConfirmation('restore');
+    const key = game.controller.getState().confirmation.shelve.clientKey;
+    assert.equal(await game.controller.restore(), false);
+    assert.equal(game.restores.length, 0);
+    assert.equal(game.profile.coins, 150);
+    assert.equal(game.controller.getState().confirmation, null);
+    assert.equal(game.controller.setConfirmation('restore'), true);
+    assert.equal(game.controller.getState().confirmation.shelve.clientKey, key);
+    assert.equal(await game.controller.restore(), true);
+    assert.deepEqual(game.requests.filter(r => r.url === '/api/v3/shelf').map(r => r.body.clientKey), [key, key]);
+    assert.match(game.controller.getState().status, /已收入 30 日暫存架/);
+    // A new decision after the restore gets a new key.
+    game.profile = profileWith({ coins: 160, played: 3 });
+    game.controller.markLocalChanged();
+    game.controller.setConfirmation('restore');
+    assert.notEqual(game.controller.getState().confirmation.shelve.clientKey, key);
+  }
 });
 
 test('C4 a device with no battles is offered "continue from the cloud", with nothing to shelve', async () => {

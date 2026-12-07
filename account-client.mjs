@@ -75,6 +75,8 @@ export const PENDING_DELETION_KEY = 'mythseal.account.pending-deletion.v1';
 const PENDING_DELETION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 // Refused before any intent opened; other failures leave the outcome in doubt.
 const DELETION_REFUSALS = new Set(['invalid_request', 'json_required', 'origin_rejected', 'step_up_required', 'step_up_budget', 'rate_limited', 'request_cancelled']);
+// Shelf refusals a restore goes on after (the recovery copy is still made).
+const SHELF_REFUSED = new Set([400, 413, 426, 429, 503]);
 
 function readPendingDeletion(storage, nowMs) {
   let r = null;
@@ -483,21 +485,22 @@ export function createAccountController({
         return true;
       }
       if (state.newerFormat) { publish({ error: messages.newer_format }); return false; }
-      if (!state.backup || needsReview() || !['restore', 'delete'].includes(action)) return false;
+      if (needsReview() || !['restore', 'delete'].includes(action)) return false;
       if (action === 'delete' && (state.journeyVersion !== SNAPSHOT_VERSION || state.backupVersion !== SNAPSHOT_VERSION)) { publish({ error: messages.journey_version_unsupported }); return false; }
-      const older = action === 'restore' && version !== null && version !== state.backupVersion
-        ? state.olderBackups.find(entry => entry.version === Number(version)) : null;
-      if (action === 'restore' && version !== null && version !== state.backupVersion && !older) return false;
+      const asked = action === 'restore' && version !== null && Number(version) !== state.backupVersion;
+      const older = asked ? state.olderBackups.find(entry => entry.version === Number(version)) : null;
+      if (asked ? !older : !state.backup) return false;
       try {
         if (action === 'restore') createSnapshot(getLocalProfile());
         const differs = older ? true : localDiffers(state.backup);
-        const shelve = action === 'restore' && feature('shelf') && differs && localPlayed() > 0
-          ? { clientKey: randomUuid(), reason: state.chooser?.reason === 'first_sign_in' ? 'first_sign_in' : 'chooser' } : null;
+        const localFingerprint = action === 'restore' ? fingerprintProfile(getLocalProfile()) : null;
+        const shelve = action === 'restore' && feature('shelf') && !state.upgradeRequired && differs && localPlayed() > 0
+          ? { clientKey: shelfKey(`${state.account.id}:${localFingerprint}`), reason: state.chooser?.reason === 'first_sign_in' ? 'first_sign_in' : 'chooser' } : null;
         publish({ confirmation: {
           action,
           revision: older ? older.revision : state.revision,
           snapshotVersion: older ? older.version : state.backupVersion,
-          localFingerprint: action === 'restore' ? fingerprintProfile(getLocalProfile()) : null,
+          localFingerprint,
           ...(older ? { older: true, updatedAt: older.updatedAt } : {}),
           ...(shelve ? { shelve } : {}),
         }, error: '', status: '' });
@@ -526,23 +529,28 @@ export function createAccountController({
           if (state.newerFormat) throw failure('newer_format');
         }
         if (!latest?.backup || latest.revision !== confirmation.revision || latest.backup.snapshot.version !== confirmation.snapshotVersion) throw failure('revision_conflict', 409);
-        if (confirmation.shelve) {
+        const { shelve: plan } = confirmation;
+        let shelved = plan ? false : null;
+        if (plan && !state.upgradeRequired) {
           const local = getLocalProfile();
           if (fingerprintProfile(local) !== expectedFingerprint) throw new Error(changed);
-          await request(scope, 'shelf', {
-            method: 'POST', version: 3,
-            body: { format: SNAPSHOT_VERSION, snapshot: createSnapshot(local), clientKey: confirmation.shelve.clientKey, reason: confirmation.shelve.reason },
-          });
+          try {
+            await shelve(scope, { format: SNAPSHOT_VERSION, snapshot: createSnapshot(local), clientKey: plan.clientKey, reason: plan.reason });
+            shelved = true;
+          } catch (error) {
+            // A lost reply stops (the key is kept), as does a full shelf behind the chooser.
+            if (!SHELF_REFUSED.has(error?.status) && !(error?.code === 'shelf_full' && plan.reason !== 'first_sign_in')) throw error;
+            if (error.status === 426) publish({ upgradeRequired: true });
+          }
           if (!current(scope)) return false;
         }
         if (fingerprintProfile(getLocalProfile()) !== expectedFingerprint) throw new Error(changed);
         const restored = await restoreLocalProfile(structuredClone(latest.backup.snapshot), expectedFingerprint, { isCurrent: () => current(scope) });
         if (!current(scope)) return false;
         if (restored === false) throw new Error('旅程未有更改。請重新比較後再恢復。');
+        settleShelf(plan?.clientKey);
         publish({ confirmation: null, chooser: null, localChanged: localDiffers(state.backup) });
-        announce(confirmation.shelve
-          ? '已恢復雲端旅程；原本的裝置旅程已收入 30 日暫存架，並留作本機回復副本。'
-          : '已恢復雲端旅程；原本的裝置旅程已留作回復副本。');
+        announce(`已恢復雲端旅程；${shelved ? '原本的裝置旅程已收入 30 日暫存架，並留作本機' : shelved === false ? '暫存架暫時未能使用，原本的裝置旅程只留作本機' : '原本的裝置旅程已留作'}回復副本。`);
       }, { authenticated: true });
     },
     async deleteBackup() {

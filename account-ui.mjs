@@ -55,7 +55,7 @@ function deleteAccountConfirmationMarkup(state) {
   return `<section class="account-confirmation" role="alertdialog" aria-labelledby="account-confirm-heading" aria-describedby="account-confirm-copy"><h3 id="account-confirm-heading">永久刪除萬象契帳戶？</h3><p id="account-confirm-copy">此操作會立即刪除你的帳戶、所有雲端備份及 30 日暫存架紀錄。雲端服務商的加密備份將於 7 日內自然過期。此裝置上的旅程不會受影響；${feature(state, 'export') ? '建議先下載帳戶資料留底。' : ''}</p><label class="account-checkbox"><input type="checkbox" data-action="account-toggle-erase-local"${state.eraseLocalOnDelete ? ' checked' : ''}${disabled(state.busy)}> 同時清除此裝置上的本機旅程（預設不勾選）</label>${stepUpForm}<div class="account-actions">${feature(state, 'export') ? `<button type="button" class="account-action" data-action="account-export"${disabled(state.busy)}>先下載帳戶資料</button>` : ''}<button type="button" class="account-action danger" data-action="account-delete-account"${disabled(state.busy)}>${state.busy === 'delete-account' ? '刪除中…' : '確認永久刪除帳戶'}</button><button type="button" class="account-action" data-action="account-cancel-confirmation"${disabled(state.busy)}>保留帳戶</button></div>${deletionInDoubt(state) ? pollButton(state) : ''}</section>`;
 }
 
-const restoreCopy = c => `此裝置目前的進度會被${c.older ? ` ${safe(updatedLabel(c.updatedAt))} 的舊版旅程（v${safe(c.snapshotVersion)}）` : ''}取代。恢復前會先${c.shelve ? '把此裝置的旅程收入 30 日暫存架，並' : ''}保留一份回復副本，請確認兩份旅程的內容。`;
+const restoreCopy = c => `此裝置目前的進度會被${c.older ? ` ${safe(updatedLabel(c.updatedAt))} 的舊版旅程（v${safe(c.snapshotVersion)}）` : ''}取代。恢復前會先${c.shelve ? '嘗試把此裝置的旅程收入 30 日暫存架，並' : ''}保留一份回復副本，請確認兩份旅程的內容。`;
 
 function confirmationMarkup(state) {
   if (!state.confirmation) return '';
@@ -101,7 +101,7 @@ function chooserMarkup(state, profile, pending, writable) {
     return `<section class="account-confirmation account-chooser"><h3>從雲端旅程繼續？</h3><p>此裝置尚未有對局；帳戶旅程備份於 ${when}。</p><div class="account-actions"><button type="button" class="account-action gold" data-action="account-confirm-restore"${disabled(state.busy || pending)}>從雲端旅程繼續</button>${later}</div></section>`;
   }
   const kept = state.backupVersion !== state.journeyVersion ? '保留為舊版副本' : '先收入 30 日暫存架';
-  return `<section class="account-confirmation account-chooser"><h3>此裝置與帳戶各有一段旅程</h3><span class="account-kicker">此裝置</span>${statsMarkup(localSummary(profile))}<span class="account-kicker">帳戶旅程 · ${when}</span>${statsMarkup(snapshotSummary(state.backup.snapshot))}<p>保留此裝置時，帳戶旅程會${kept}；改用帳戶旅程時，此裝置的旅程會先收入 30 日暫存架。</p><div class="account-actions"><button type="button" class="account-action gold" data-action="account-upload"${disabled(state.busy || pending || !writable)}>保留此裝置的旅程</button><button type="button" class="account-action" data-action="account-confirm-restore"${disabled(state.busy || pending)}>改用帳戶的旅程</button>${later}</div></section>`;
+  return `<section class="account-confirmation account-chooser"><h3>此裝置與帳戶各有一段旅程</h3><span class="account-kicker">此裝置</span>${statsMarkup(localSummary(profile))}<span class="account-kicker">帳戶旅程 · ${when}</span>${statsMarkup(snapshotSummary(state.backup.snapshot))}<p>保留此裝置時，帳戶旅程會${kept}；改用帳戶旅程時，此裝置的旅程會留作本機回復副本${state.upgradeRequired ? '' : '，並在可行時先收入暫存架'}。</p><div class="account-actions"><button type="button" class="account-action gold" data-action="account-upload"${disabled(state.busy || pending || !writable)}>保留此裝置的旅程</button><button type="button" class="account-action" data-action="account-confirm-restore"${disabled(state.busy || pending)}>改用帳戶的旅程</button>${later}</div></section>`;
 }
 
 function authMarkup(state) {
