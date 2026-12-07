@@ -55,13 +55,19 @@ export function secretSetProblems(presentNames) {
   return missing.length ? [`review sign-in (OD9b) has ${review.join(', ')} but is missing ${missing.join(', ')}`] : [];
 }
 
-/** Non-secret configuration gaps worth a warning: they fail closed (503) rather than lock players out. */
-export function configWarnings(settings, { staging = false } = {}) {
+/** Configuration gaps worth a warning: they fail closed (503) rather than lock players out.
+ * `secretNames` (the secret names already set on the Worker; empty on a dry run) lets it judge
+ * secrets that only work alongside a binding. */
+export function configWarnings(settings, { staging = false, secretNames = [] } = {}) {
   const warnings = [];
   const vars = settings?.vars ?? {};
+  const secrets = new Set(secretNames);
   const authGuard = hasBinding(settings?.durable_objects?.bindings, 'AUTH_GUARD');
   if (authGuard && !hasBinding(settings?.kv_namespaces, 'ERASURE_LIST')) {
-    warnings.push('AUTH_GUARD is bound but ERASURE_LIST is not: completed deletions cannot be re-applied after a restore (§5.5a).');
+    warnings.push('AUTH_GUARD is bound but ERASURE_LIST is not: account deletion answers 503 deletion_unavailable (review D2).');
+  }
+  if (!authGuard && REVIEW_SECRETS.some(name => secrets.has(name))) {
+    warnings.push('REVIEW_* secrets are set but AUTH_GUARD is not bound: review sign-in needs AUTH_GUARD and answers 503 guard_unavailable without it (review S1).');
   }
   if (authGuard && !hasBinding(settings?.ratelimits, 'ACCOUNT_SENSITIVE')) {
     warnings.push('AUTH_GUARD is bound but ACCOUNT_SENSITIVE is not: step-up and deletion routes answer 503.');
@@ -73,14 +79,19 @@ export function configWarnings(settings, { staging = false } = {}) {
     warnings.push('PUBLIC_IP is not bound: /api/v1/health and the deletion status route answer 503, so the health route cannot show a paused backend.');
   }
   const migrationNotes = [
-    ['JOURNEY_V2_ENABLED', '20260922210000'],
-    ['JOURNEY_V3_ENABLED', '20260923000000'],
-    ['ACCOUNT_CONTROLS_ENABLED', '20261212000000'],
-    ['SESSION_REGISTRY_ENABLED', '20261212000000'],
+    ['JOURNEY_V2_ENABLED', ['20260922210000']],
+    ['JOURNEY_V3_ENABLED', ['20260923000000']],
+    ['ACCOUNT_CONTROLS_ENABLED', ['20261212000000']],
+    // 20261213000500 adds mythseal_session_end, which sign-out calls best effort.
+    ['SESSION_REGISTRY_ENABLED', ['20261212000000', '20261213000500']],
+    // The purge is best effort: without its migration the call fails quietly after the reply.
+    ['ACCOUNT_PURGE_ENABLED', ['20261213000400']],
   ];
   if (!staging) {
-    for (const [flag, version] of migrationNotes) {
-      if (vars[flag] === 'true') warnings.push(`${flag} is "true": confirm migration ${version} is applied in production before this deploy.`);
+    for (const [flag, versions] of migrationNotes) {
+      if (vars[flag] !== 'true') continue;
+      const which = versions.length === 1 ? `migration ${versions[0]} is` : `migrations ${versions.join(' and ')} are`;
+      warnings.push(`${flag} is "true": confirm ${which} applied in production before this deploy.`);
     }
   }
   return warnings;
@@ -249,6 +260,7 @@ export async function runDeploy({
     stop(`Run npm ci to install project-local Wrangler ${WRANGLER_VERSION}.`);
   }
 
+  let presentSecretNames = [];
   if (!dryRun) {
     const parse = (output, failure) => {
       try { return JSON.parse(output); } catch { stop(failure); }
@@ -277,6 +289,7 @@ export async function runDeploy({
     if (disallowed.length > 0) {
       stop(`Unexpected privileged secret binding found on the ${staging ? 'staging' : 'apex'} Worker; remove non-allowlisted secrets before deploying.`);
     }
+    presentSecretNames = [...presentTextSecrets];
     const setProblems = secretSetProblems(presentTextSecrets);
     if (setProblems.length > 0) {
       stop(`Incomplete secret set on the ${staging ? 'staging' : 'apex'} Worker: ${setProblems.join('; ')}. Set or remove them together before deploying.`);
@@ -307,7 +320,7 @@ export async function runDeploy({
     const consequence = ['unresolved', 'unreachable', 'unhealthy'].includes(probe.state) ? ' Sign-in and cloud backups fail until it is back.' : '';
     log(probe.ok ? probeText : `WARNING: ${probeText}${consequence}`);
   }
-  for (const warning of configWarnings(primarySettings, { staging })) log(`WARNING: ${warning}`);
+  for (const warning of configWarnings(primarySettings, { staging, secretNames: presentSecretNames })) log(`WARNING: ${warning}`);
 
   let release;
   try { release = await buildProject(root); }

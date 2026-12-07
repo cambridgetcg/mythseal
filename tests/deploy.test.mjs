@@ -154,6 +154,47 @@ test('O2: production config today needs only the publishable key, so the current
   assert.ok(configWarnings({ vars: { ACCOUNT_CONTROLS_ENABLED: 'true' } }).some(w => /20261212000000/.test(w)));
 });
 
+test('review D2, C5, C6, S1: deploy warnings name what the account Worker now does', () => {
+  const guard = { durable_objects: { bindings: [{ name: 'AUTH_GUARD', class_name: 'AuthGuard' }] } };
+  // Review D2: deletion refuses without ERASURE_LIST instead of skipping the restore record.
+  const noErasure = configWarnings(guard, { staging: true });
+  assert.ok(noErasure.includes('AUTH_GUARD is bound but ERASURE_LIST is not: account deletion answers 503 deletion_unavailable (review D2).'));
+  assert.ok(!noErasure.some(w => /re-applied after a restore/.test(w)));
+  assert.ok(!configWarnings({ ...guard, kv_namespaces: [{ binding: 'ERASURE_LIST', id: 'x' }] }).some(w => /ERASURE_LIST/.test(w)));
+
+  // Review C5: the purge flag needs 20261213000400; review C6: sign-out cleanup needs 20261213000500.
+  assert.deepEqual(configWarnings({ vars: { ACCOUNT_PURGE_ENABLED: 'true' } }).filter(w => /confirm/.test(w)), [
+    'ACCOUNT_PURGE_ENABLED is "true": confirm migration 20261213000400 is applied in production before this deploy.',
+  ]);
+  assert.ok(!configWarnings({ vars: { ACCOUNT_PURGE_ENABLED: 'false' } }).some(w => /ACCOUNT_PURGE_ENABLED/.test(w)));
+  assert.ok(!configWarnings({ vars: { ACCOUNT_PURGE_ENABLED: 'true' } }, { staging: true }).some(w => /ACCOUNT_PURGE_ENABLED/.test(w)));
+  assert.ok(configWarnings({ vars: { SESSION_REGISTRY_ENABLED: 'true' } }).includes(
+    'SESSION_REGISTRY_ENABLED is "true": confirm migrations 20261212000000 and 20261213000500 are applied in production before this deploy.',
+  ));
+
+  // Review S1: the App Review path counts wrong codes in AuthGuard, so its secrets need the binding.
+  const reviewSet = ['SUPABASE_PUBLISHABLE_KEY', 'REVIEW_EMAIL', 'REVIEW_CODE_HMAC', 'REVIEW_PASSWORD', 'EMAIL_HMAC_KEY'];
+  const s1 = /REVIEW_\* secrets are set but AUTH_GUARD is not bound: .*503 guard_unavailable.*\(review S1\)/;
+  assert.ok(configWarnings({}, { secretNames: reviewSet }).some(w => s1.test(w)));
+  assert.ok(configWarnings({}, { secretNames: new Set(['REVIEW_EMAIL']) }).some(w => s1.test(w)));
+  assert.ok(!configWarnings(guard, { secretNames: reviewSet }).some(w => s1.test(w)));
+  assert.ok(!configWarnings({}, { secretNames: ['SUPABASE_PUBLISHABLE_KEY'] }).some(w => s1.test(w)));
+  assert.ok(!configWarnings({}).some(w => s1.test(w)));
+});
+
+test('review S1: a release whose Worker holds the review secrets but no AUTH_GUARD warns before deploying', async () => {
+  const f = fixture({ reply: ({ cli }) => cli[0] === 'secret'
+    ? JSON.stringify(['SUPABASE_PUBLISHABLE_KEY', 'REVIEW_EMAIL', 'REVIEW_CODE_HMAC', 'REVIEW_PASSWORD', 'EMAIL_HMAC_KEY']
+      .map(name => ({ name, type: 'secret_text' })))
+    : undefined });
+  await runDeploy(f.options);
+  assert.equal(deployments(f.calls).length, 2, 'a warning does not stop the deploy');
+  assert.ok(f.logs.some(line => /^WARNING: REVIEW_\* secrets are set but AUTH_GUARD is not bound/.test(line)));
+  const plain = fixture();
+  await runDeploy(plain.options);
+  assert.ok(!plain.logs.some(line => /REVIEW_\*/.test(line)));
+});
+
 test('O2: an incomplete review secret set stops the deploy before any hosted mutation', async () => {
   const f = fixture({ reply: ({ cli }) => cli[0] === 'secret'
     ? JSON.stringify([{ name: 'SUPABASE_PUBLISHABLE_KEY', type: 'secret_text' }, { name: 'REVIEW_EMAIL', type: 'secret_text' }])
