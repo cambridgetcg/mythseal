@@ -27,6 +27,41 @@ import {
 
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const REFRESH_MARGIN_SECONDS = 5 * 60;
+// Same rules as server/native-carrier.mjs on the account branch (config U4, review N1), kept
+// local so this module does not depend on that file's newer exports. The mutation margin scales
+// with the token's lifetime, so a short JWT expiry cannot make every fresh token "expiring";
+// the binding window also covers @supabase/auth-js's own 90 s refresh inside getUser().
+const SDK_REFRESH_MARGIN_SECONDS = 90;
+const REFRESH_BINDING_SLACK_SECONDS = 30;
+
+function jwtPayload(jwt) {
+  if (typeof jwt !== 'string') return null;
+  const parts = jwt.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    return JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+  } catch {
+    return null;
+  }
+}
+
+export function gatewayRefreshMarginSeconds(accessToken) {
+  const payload = jwtPayload(accessToken);
+  const exp = payload?.exp;
+  const iat = payload?.iat;
+  if (Number.isFinite(exp) && Number.isFinite(iat) && exp > iat) {
+    return Math.max(1, Math.min(REFRESH_MARGIN_SECONDS, Math.floor((exp - iat) / 2)));
+  }
+  return REFRESH_MARGIN_SECONDS;
+}
+
+/** True when the SDK might rotate this token during the request: no readable exp, or exp inside the binding window. */
+export function gatewayRefreshMayRotate(accessToken, nowSeconds) {
+  const exp = jwtPayload(accessToken)?.exp;
+  if (!Number.isFinite(exp)) return true;
+  const window = Math.max(gatewayRefreshMarginSeconds(accessToken), SDK_REFRESH_MARGIN_SECONDS + REFRESH_BINDING_SLACK_SECONDS);
+  return exp - nowSeconds <= window;
+}
 const DEFAULT_READ_LIMIT_PER_MIN = 120;
 const DEFAULT_WRITE_LIMIT_PER_MIN = 30;
 const DEFAULT_MAX_SSE_PER_ACCOUNT = 3;
@@ -297,7 +332,8 @@ async function authenticateNativeEnvelopeSession(request, env, createSupabaseCli
   const access = unsealed.payload.a;
   const refresh = unsealed.payload.r;
   const exp = jwtExpSeconds(access);
-  const needsRefresh = exp !== null && exp - nowSeconds <= REFRESH_MARGIN_SECONDS;
+  const needsRefresh = exp !== null && exp - nowSeconds <= gatewayRefreshMarginSeconds(access);
+  const mayRotate = gatewayRefreshMayRotate(access, nowSeconds);
   const method = request.method.toUpperCase();
 
   // §4.5 Refresh margin: mutating calls fail fast with 401 session_refresh_required without touching tokens.
@@ -306,7 +342,7 @@ async function authenticateNativeEnvelopeSession(request, env, createSupabaseCli
   }
 
   // §5.4a Binding proof: native refresh requires a fresh X-Mythseal-Binding signature over the envelope when bk is bound.
-  if (needsRefresh && unsealed.payload.bk) {
+  if (mayRotate && unsealed.payload.bk) {
     const sigHeader = request.headers.get('x-mythseal-binding');
     const url = new URL(request.url);
     const binding = await verifyDeviceSignature(unsealed.payload.bk, sigHeader, {
