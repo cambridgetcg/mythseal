@@ -22,7 +22,7 @@ begin
       raise exception '% is executable by PUBLIC', rec.sig;
     end if;
     if has_function_privilege('anon', rec.oid, 'EXECUTE')
-       and rec.proname not in ('mythseal_health', 'mythseal_db_usage', 'mythseal_deletion_status', 'mythseal_purge_expired') then
+       and rec.proname not in ('mythseal_health', 'mythseal_db_usage', 'mythseal_deletion_status') then
       raise exception '% is executable by anon', rec.sig;
     end if;
   end loop;

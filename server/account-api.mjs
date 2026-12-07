@@ -31,6 +31,7 @@ import {
 import {
   accountControlsMigrated,
   accountFeatures,
+  accountPurgeActive,
   deletionConfigured,
   emailSignInGaps,
   isWriteUpgradeRequired,
@@ -92,7 +93,8 @@ try {
  *   intent(h)           -> { open, alertOverdue?, intent? }   (holds the uid; deleter only)
  *   closeIntent(h)      -> { closed: true }
  *   configCheck()       -> { emailSignIn, accountFeatures, featureGaps, review: { state, window? },
- *                            problems: [string] }   needs no binding; never returns a secret.
+ *                            retentionPurge: { fromWorker }, problems: [string] }
+ *                            needs no binding; never returns a secret.
  *                            A non-empty `problems` is something the owner must fix, e.g.
  *                            review_code_stale after EMAIL_HMAC_KEY rotated (config W6).
  *
@@ -129,6 +131,9 @@ const NEW_ACCOUNT_AGE_MS = 24 * 60 * 60 * 1000;
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const DEVICE_COOKIE_SECONDS = 365 * 24 * 60 * 60;
 const AUTH_UPSTREAM_TIMEOUT_MS = 12000;
+// The Worker-triggered retention purge (review C5, config check D6) is asked for at most once
+// per this interval per isolate; the database runs it at most once an hour whoever asks.
+const PURGE_ATTEMPT_INTERVAL_MS = 15 * 60 * 1000;
 const TEXT_ENCODER = new TextEncoder();
 
 const WEB_ROUTES = new Map([
@@ -435,7 +440,11 @@ export function createAccountHandler({
   now = () => Date.now(),
   authGuardTimeoutMs = 2000,
   authUpstreamTimeoutMs = AUTH_UPSTREAM_TIMEOUT_MS,
+  purgeAttemptIntervalMs = PURGE_ATTEMPT_INTERVAL_MS,
 } = {}) {
+  // Per-isolate throttle for the best-effort retention purge; see GET account.
+  let lastPurgeAttemptMs = null;
+
   // supabase-js retries a failed refresh with backoff for up to 30 s, longer than the
   // client's 15 s abort. Bound each Supabase Auth call so the player gets a clear 503
   // instead of a dropped request (config check A1).
@@ -450,7 +459,7 @@ export function createAccountHandler({
     return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
   };
 
-  return async function handleAccount(request, env) {
+  return async function handleAccount(request, env, ctx) {
     let cookies = [];
     let sessionContext = null;
     let unsubscribe = () => {};
@@ -541,6 +550,17 @@ export function createAccountHandler({
       const client = () => {
         if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) failure(503, 'account_unavailable', 'Account service is not configured.');
         return createClient(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY, {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+          global: { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10000) }) },
+        });
+      };
+      // A client that carries only the player's current access token. It holds no session,
+      // so supabase-js can never refresh and spend the refresh token on its behalf: for work
+      // after the reply, when a rotated pair could no longer reach the player.
+      const tokenOnlyClient = accessToken => {
+        if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) failure(503, 'account_unavailable', 'Account service is not configured.');
+        return createClient(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY, {
+          accessToken: async () => accessToken,
           auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
           global: { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10000) }) },
         });
@@ -768,6 +788,8 @@ export function createAccountHandler({
           createdAt: typeof rawUser?.created_at === 'string' ? rawUser.created_at : null,
           lastSignInAt: typeof rawUser?.last_sign_in_at === 'string' ? rawUser.last_sign_in_at : null,
           sessionId: jwtSessionId(context.latest?.access_token ?? access),
+          // Never serialized into a reply; only for tokenOnlyClient.
+          accessToken: context.latest?.access_token ?? access,
           platform: isNative ? nativeMeta.platform : 'web',
           dk: isNative ? nativeMeta.dk : null,
           bk: isNative ? nativeMeta.bk : null,
@@ -778,6 +800,26 @@ export function createAccountHandler({
       // ---- GET account ----
       if (route.action === 'account') {
         const account = await authenticate({ optional: true, refreshAhead: isNative || Boolean(clientVersionHeader) });
+        // Global retention purge (review C5, config check D6; migration 20261213000400): with
+        // ACCOUNT_PURGE_ENABLED the signed-in player's access token asks the database, after
+        // the reply, to purge expired shelf copies, idle registry rows and old receipts for
+        // every player. Best effort; the database runs it at most once an hour. Without the
+        // flag a database that lacks the migration is never asked. It uses a token-only
+        // client: the session client could rotate the tokens after the cookies were sent.
+        if (
+          account
+          && accountPurgeActive(env)
+          && typeof ctx?.waitUntil === 'function'
+          && (lastPurgeAttemptMs === null || nowMs - lastPurgeAttemptMs >= purgeAttemptIntervalMs)
+        ) {
+          lastPurgeAttemptMs = nowMs;
+          const accessToken = account.accessToken;
+          ctx.waitUntil(
+            Promise.resolve()
+              .then(() => tokenOnlyClient(accessToken).rpc('mythseal_purge_expired', {}))
+              .catch(() => {}),
+          );
+        }
         const payload = {
           authenticated: Boolean(account),
           user: account?.user ?? null,
@@ -1641,8 +1683,8 @@ export function createAccountHandler({
 
 const handleAccount = createAccountHandler();
 export default {
-  async fetch(request, env) {
-    if (new URL(request.url).pathname.startsWith('/api/')) return handleAccount(request, env);
+  async fetch(request, env, ctx) {
+    if (new URL(request.url).pathname.startsWith('/api/')) return handleAccount(request, env, ctx);
     return env.ASSETS.fetch(request);
   },
 };

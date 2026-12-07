@@ -181,7 +181,7 @@ checks as (
     from public_functions f
   union all
   select 'anon execute only where intended on ' || f.sig,
-         f.proname in ('mythseal_health', 'mythseal_db_usage', 'mythseal_deletion_status', 'mythseal_purge_expired')
+         f.proname in ('mythseal_health', 'mythseal_db_usage', 'mythseal_deletion_status')
          or not pg_catalog.has_function_privilege('anon', f.oid, 'EXECUTE')
     from public_functions f
   union all

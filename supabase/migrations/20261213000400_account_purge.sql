@@ -7,22 +7,32 @@
 -- session rows and 2 years for receipts. This adds one purge for every player:
 --
 --   private_account.purge_expired_rows(p_source)  owner and pg_cron; returns counts only
---   public.mythseal_purge_expired()               the Worker (publishable key, no session)
---                                                 or any caller; runs at most once an hour
---                                                 and returns only {"ran": true|false}
+--   public.mythseal_purge_expired()               signed-in callers only (authenticated);
+--                                                 runs at most once an hour and returns
+--                                                 only {"ran": true|false}
 --   private_account.schedule_account_purge()      schedules the daily pg_cron job, only if
 --                                                 pg_cron is enabled; otherwise a no-op
 --
--- pg_cron is preloaded on hosted projects but not enabled (config check D6). This
--- migration does not enable it. To use it, the owner enables it on staging first
--- (Dashboard > Integrations > Cron, or
---   create extension pg_cron with schema pg_catalog;
---   grant usage on schema cron to postgres;
---   grant all privileges on all tables in schema cron to postgres;)
--- then runs: select private_account.schedule_account_purge();
--- Without pg_cron the purge still runs from the Worker route or from the owner's monthly
--- query: select private_account.purge_expired_rows('owner');
--- A cron job runs only while the project is active (not paused).
+-- Three ways the purge runs; any one is enough:
+--
+-- 1. pg_cron. Preloaded on hosted projects but not enabled (config check D6), and this
+--    migration does not enable it. The owner enables it on staging first (Dashboard >
+--    Integrations > Cron, or
+--      create extension pg_cron with schema pg_catalog;
+--      grant usage on schema cron to postgres;
+--      grant all privileges on all tables in schema cron to postgres;)
+--    then runs: select private_account.schedule_account_purge();
+--    A cron job runs only while the project is active (not paused).
+-- 2. The apex Worker, best effort. When the owner sets ACCOUNT_PURGE_ENABLED = "true"
+--    (with ACCOUNT_CONTROLS_ENABLED = "true") after applying this migration, GET
+--    /api/v1/account for a signed-in player calls mythseal_purge_expired() with that
+--    player's token after the reply (ctx.waitUntil), at most once per 15 minutes per
+--    Worker isolate. Without that flag the Worker never calls it, so a database without
+--    this migration is never asked for it.
+-- 3. The owner by hand, e.g. monthly: select private_account.purge_expired_rows('owner');
+--
+-- private_account.purge_state shows the last run, its caller kind and its counts
+-- (supabase/probes/account_catalogue.sql reports it).
 
 create index if not exists journey_shelf_expires_idx
   on private_backup.journey_shelf (expires_at);
@@ -114,7 +124,9 @@ begin
 end;
 $$;
 revoke all on function public.mythseal_purge_expired() from public, anon, authenticated;
-grant execute on function public.mythseal_purge_expired() to anon, authenticated;
+-- Signed-in callers only: the Worker calls it with a player's token. Not anon, so the
+-- public publishable key alone cannot reach a security-definer function that deletes rows.
+grant execute on function public.mythseal_purge_expired() to authenticated;
 
 -- Security definer so the job is recorded under the function owner (the migration owner),
 -- never under a temporary login role that ran the migration.

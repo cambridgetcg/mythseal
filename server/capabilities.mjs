@@ -140,6 +140,14 @@ export const authGuardConfigured = env => Boolean(
  */
 export const accountControlsMigrated = env => env?.ACCOUNT_CONTROLS_ENABLED === 'true';
 
+/**
+ * The owner's declaration that the global retention purge migration (20261213000400) is
+ * applied (review C5, config check D6). Only then does the Worker ask the database for
+ * mythseal_purge_expired, so a database without that migration is never asked. Needs the
+ * controls migration too, since the purge clears its shelf and registry tables.
+ */
+export const accountPurgeActive = env => accountControlsMigrated(env) && env?.ACCOUNT_PURGE_ENABLED === 'true';
+
 /** Sessions are written to the registry only when the controls migration is in and the registry is on. */
 export const sessionRegistryActive = env => accountControlsMigrated(env) && env?.SESSION_REGISTRY_ENABLED === 'true';
 

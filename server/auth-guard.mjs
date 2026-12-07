@@ -17,6 +17,7 @@ import {
 import {
   accountFeatureGaps,
   accountFeatures,
+  accountPurgeActive,
   authGuardConfigured,
   emailSignInGaps,
 } from './capabilities.mjs';
@@ -1004,6 +1005,9 @@ export async function accountConfigCheck(env = {}, { guard = createAuthGuardClie
     accountFeatures: accountFeatures(env, 'web'),
     featureGaps,
     review: reviewReport,
+    // Whether this Worker triggers the global retention purge (migration 20261213000400).
+    // false is not a problem by itself: pg_cron or the owner's query may run it instead.
+    retentionPurge: { fromWorker: accountPurgeActive(env) },
     problems,
   };
 }

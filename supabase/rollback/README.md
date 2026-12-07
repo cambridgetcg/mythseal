@@ -19,7 +19,7 @@ instead (design §5.3 "Rolling these back").
 | File | Refuses while | Before running |
 |---|---|---|
 | `20261213000500_session_end.down.sql` | — (no table) | Worker no longer calls `mythseal_session_end` |
-| `20261213000400_account_purge.down.sql` | `private_account.purge_state` has its row | delete that row (run times and counts only) |
+| `20261213000400_account_purge.down.sql` | `private_account.purge_state` has its row | Worker with `ACCOUNT_PURGE_ENABLED` off; delete that row (run times and counts only) |
 | `20261213000300_db_usage_disk_limit.down.sql` | `private_account.db_usage_limit` has a row | delete the owner setting |
 | `20261213000200_shelf_known_writer_only.down.sql` | account controls missing | — |
 | `20261213000100_retire_v2_writes.down.sql` | v2 RPCs missing | — (re-grants v2 writes; also needed before ever enabling `JOURNEY_V2_ENABLED`) |

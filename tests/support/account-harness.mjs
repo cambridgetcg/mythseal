@@ -68,11 +68,28 @@ export function createAccountHarness({ nowMs = Date.UTC(2026, 11, 3, 18, 0, 0), 
     ...authOverrides,
   };
 
-  const h = { calls, mailer, erasure, authGuard, now, defaultAccess };
-  const rpcHandler = async (name, params) => {
-    calls.push(['rpc', name, params]);
+  // Each createClient call: 'session' (the handler's session client) or 'token' (a client
+  // built with the accessToken option, which has no auth and so can never refresh).
+  const clients = [];
+  const h = { calls, clients, mailer, erasure, authGuard, now, defaultAccess };
+  const rpcHandler = async (name, params, meta) => {
+    calls.push(meta ? ['rpc', name, params, meta] : ['rpc', name, params]);
     if (Object.prototype.hasOwnProperty.call(rpc, name)) return rpc[name](params, h);
     return { data: null, error: null };
+  };
+  const tokenOnlyAuth = new Proxy({}, {
+    get(_target, prop) { throw new Error(`token-only client has no auth.${String(prop)}`); },
+  });
+  const createClient = (_url, _key, options = {}) => {
+    if (typeof options.accessToken === 'function') {
+      clients.push('token');
+      return {
+        auth: tokenOnlyAuth,
+        rpc: async (name, params) => rpcHandler(name, params, { accessToken: await options.accessToken() }),
+      };
+    }
+    clients.push('session');
+    return { auth, rpc: rpcHandler };
   };
 
   const limiter = name => ({ limit: async value => { calls.push([`limit:${name}`, value]); return { success: true }; } });
@@ -97,9 +114,11 @@ export function createAccountHarness({ nowMs = Date.UTC(2026, 11, 3, 18, 0, 0), 
     else env[key] = value;
   }
 
-  const handle = createAccountHandler({ createClient: () => ({ auth, rpc: rpcHandler }), now });
+  const handle = createAccountHandler({ createClient, now });
   const cookie = `__Host-mythseal-access=${defaultAccess}; __Host-mythseal-refresh=refresh_token_1`;
-  const send = (path, { method = 'GET', body, cookie: cookieHeader = '', ip = '192.0.2.10', headers = {} } = {}) => handle(
+  // `ctx` is the Worker's execution context; pass one (see waitUntilContext) to collect
+  // work the handler defers with ctx.waitUntil.
+  const send = (path, { method = 'GET', body, cookie: cookieHeader = '', ip = '192.0.2.10', headers = {}, ctx } = {}) => handle(
     new Request(`${ORIGIN}${path}`, {
       method,
       headers: {
@@ -111,6 +130,7 @@ export function createAccountHarness({ nowMs = Date.UTC(2026, 11, 3, 18, 0, 0), 
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     }),
     env,
+    ctx,
   );
 
   return Object.assign(h, {
@@ -120,6 +140,17 @@ export function createAccountHarness({ nowMs = Date.UTC(2026, 11, 3, 18, 0, 0), 
     advanceMs: delta => { clock += delta; },
     rpcCalls: name => calls.filter(call => call[0] === 'rpc' && call[1] === name),
   });
+}
+
+/** A Worker execution context that records ctx.waitUntil promises; `settle()` awaits them. */
+export function waitUntilContext() {
+  const pending = [];
+  return {
+    pending,
+    waitUntil(promise) { pending.push(promise); },
+    passThroughOnException() {},
+    settle: () => Promise.all(pending.splice(0)),
+  };
 }
 
 export function cookieFrom(response, name) {

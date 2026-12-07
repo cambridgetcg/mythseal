@@ -16,6 +16,8 @@ set local lock_timeout = '4s';
 -- only); to proceed, first run in the same transaction:
 --   delete from private_account.purge_state;
 -- After this, expired shelf copies and idle sessions are again purged only per player.
+-- Turn ACCOUNT_PURGE_ENABLED off on the Worker first; otherwise its best-effort call
+-- fails quietly until it is turned off.
 
 do $$ begin
   if pg_catalog.to_regclass('private_account.purge_state') is not null then

@@ -22,7 +22,8 @@ do $$ begin
   if not (select relrowsecurity from pg_class where oid = 'private_account.purge_state'::regclass) then
     raise exception 'RLS missing on purge_state';
   end if;
-  if not has_function_privilege('anon', 'public.mythseal_purge_expired()', 'EXECUTE')
+  -- Signed-in callers only (the Worker uses a player's token); never anon or PUBLIC.
+  if has_function_privilege('anon', 'public.mythseal_purge_expired()', 'EXECUTE')
      or not has_function_privilege('authenticated', 'public.mythseal_purge_expired()', 'EXECUTE')
      or has_function_privilege('public', 'public.mythseal_purge_expired()', 'EXECUTE') then
     raise exception 'mythseal_purge_expired grants are wrong';
@@ -85,7 +86,18 @@ end $$;
 insert into private_backup.journey_shelf (user_id, format, snapshot, bytes, reason, shelved_at, expires_at)
 values ('de73b050-00b6-4f47-966c-abcd00000052', 1, '{"format":"mythseal.offline-journey","version":1,"profile":{"version":3,"pending":null,"marker":"b-expired-2"}}', 100, 'chooser', now() - interval '40 days', now() - interval '1 hour');
 
+-- anon (the publishable key alone) cannot call it at all.
 set local role anon;
+do $$ begin
+  begin
+    perform public.mythseal_purge_expired();
+    raise exception 'anon reached mythseal_purge_expired';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'de73b050-00b6-4f47-966c-abcd00000052', true);
 do $$ begin
   if public.mythseal_purge_expired() <> '{"ran": false}'::jsonb then
     raise exception 'Purge ran again within the hour';
@@ -99,7 +111,7 @@ do $$ begin
 end $$;
 
 update private_account.purge_state set last_run_at = now() - interval '61 minutes';
-set local role anon;
+set local role authenticated;
 do $$ begin
   if public.mythseal_purge_expired() <> '{"ran": true}'::jsonb then
     raise exception 'Purge did not run after the hour';
@@ -115,12 +127,12 @@ do $$ begin
   end if;
 end $$;
 
--- Signed-in callers get the same throttle.
+-- Another signed-in player gets the same throttle.
 set local role authenticated;
 select set_config('request.jwt.claim.sub', 'de73b050-00b6-4f47-966c-abcd00000051', true);
 do $$ begin
   if public.mythseal_purge_expired() <> '{"ran": false}'::jsonb then
-    raise exception 'Authenticated caller bypassed the throttle';
+    raise exception 'Second caller bypassed the throttle';
   end if;
 end $$;
 reset role;
@@ -165,5 +177,5 @@ begin
   end if;
 end $$;
 
-select 'account_purge: global shelf/session/receipt purge, throttled client wrapper, optional pg_cron schedule' as result;
+select 'account_purge: global shelf/session/receipt purge, throttled signed-in wrapper (no anon), optional pg_cron schedule' as result;
 rollback;
