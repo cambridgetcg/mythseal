@@ -296,7 +296,7 @@ exit 0
         encoding: 'utf8',
         stdio: ['pipe', 'pipe', 'pipe'],
         env: {
-          PATH: `${bin}:/usr/bin:/bin`, HOME: dir, TMPDIR: tmp, STUB_LOG: log, STUB_DRY: dry, STUB_HISTORY: history,
+          PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`, HOME: dir, TMPDIR: tmp, STUB_LOG: log, STUB_DRY: dry, STUB_HISTORY: history,
           STUB_UP_TO: APPLY.upTo, SUPABASE_WORKDIR: '/elsewhere',
         },
       });
