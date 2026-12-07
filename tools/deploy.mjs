@@ -89,9 +89,9 @@ export function configWarnings(settings, { staging = false } = {}) {
 /** Inline probe run as a child Node process through the deploy helper's `execute` seam, so tests
  * stub it like every other hosted contact. It resolves the SUPABASE_URL host and requests
  * /auth/v1/health (with SUPABASE_PUBLISHABLE_KEY from the environment as `apikey` when set), and
- * prints only { resolved, status } (config A5). */
+ * prints only { resolved, status, keyed } (config A5). */
 export const SUPABASE_PROBE_SCRIPT = `
-const out = { resolved: false, status: null };
+const out = { resolved: false, status: null, keyed: Boolean(process.env.SUPABASE_PUBLISHABLE_KEY) };
 try {
   const url = new URL(process.argv[1]);
   const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
@@ -109,9 +109,10 @@ try {
 process.stdout.write(JSON.stringify(out));
 `;
 
-/** Classifies a probe result: healthy (200), reachable (401/403: the gateway answered but needs a
- * key to report auth health), unresolved (no DNS: deleted or, on Free, paused), unreachable
- * (connection failed), unhealthy (any other status), unknown (no usable result). */
+/** Classifies a probe result: healthy (200), reachable (401/403 without a key: the gateway
+ * answered but needs one to report auth health), key_rejected (401/403 with a key), unresolved
+ * (no DNS: deleted or, on Free, paused), unreachable (connection failed), unhealthy (any other
+ * status), unknown (no usable result). */
 export function classifySupabaseProbe(raw) {
   let result;
   try { result = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return { state: 'unknown', ok: false }; }
@@ -119,7 +120,11 @@ export function classifySupabaseProbe(raw) {
   if (!result.resolved) return { state: 'unresolved', ok: false };
   if (!Number.isInteger(result.status)) return { state: 'unreachable', ok: false };
   if (result.status === 200) return { state: 'healthy', ok: true, status: 200 };
-  if (result.status === 401 || result.status === 403) return { state: 'reachable', ok: true, status: result.status };
+  if (result.status === 401 || result.status === 403) {
+    return result.keyed === true
+      ? { state: 'key_rejected', ok: false, status: result.status }
+      : { state: 'reachable', ok: true, status: result.status };
+  }
   return { state: 'unhealthy', ok: false, status: result.status };
 }
 export const PRODUCTION_TARGETS = Object.freeze([
@@ -295,6 +300,7 @@ export async function runDeploy({
       unresolved: 'Supabase project host does not resolve: the project may be paused or deleted. Check the dashboard.',
       unreachable: 'Supabase project host resolves but the request failed: check the network and the dashboard.',
       unhealthy: `Supabase auth health answered ${probe.status}: the project may be paused, restoring or down. Check the dashboard.`,
+      key_rejected: `Supabase answered ${probe.status} to the SUPABASE_PUBLISHABLE_KEY in the environment: that key is wrong or revoked (check it matches the Worker's).`,
       unknown: 'Supabase reachability could not be checked.',
     }[probe.state];
     if (!probe.ok && requireSupabase) stop(`${probeText} --require-supabase was given; no deployment attempted.`);

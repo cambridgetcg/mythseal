@@ -38,7 +38,7 @@ const RPC_PROOF_KEY_RE = /^[A-Za-z0-9+/=_-]{32,512}$/;
 
 /** First match wins. `--flag=value` is accepted for value flags. */
 const GLOBAL_FLAGS = Object.freeze({
-  '--debug': 'bool', '--yes': 'bool', '--experimental': 'bool',
+  '--debug': 'bool', '--yes': 'bool', '--experimental': 'bool', '--help': 'bool', '-h': 'bool',
   '-o': 'value', '--output': 'value', '--output-format': 'value',
   '--agent': 'value', '--network-id': 'value', '--dns-resolver': 'value',
 });
@@ -314,6 +314,7 @@ export function validateSupabaseCliCommand(
 
   const { spec, flags, positionals } = parsed;
   const result = { allowed: true, subcommand, targetKind: 'none', ...(spec.native ? { native: true } : {}) };
+  if ((flags.has('--help') || flags.has('-h')) && !spec.native) return { ...result, help: true };
 
   if (subcommand === 'migration:repair') {
     if (!positionals.length || positionals.some(v => !VERSION_RE.test(v))) refuse('migration repair needs one or more 14-digit versions.');

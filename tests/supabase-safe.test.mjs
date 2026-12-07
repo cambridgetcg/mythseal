@@ -149,6 +149,9 @@ test('staging --db-url must be the wrangler.staging.jsonc project; loopback and 
   assert.equal(check(['migration', 'up', '--db-url', 'postgresql://postgres:pw@[::1]:54322/postgres']).targetKind, 'loopback-db-url');
   assert.equal(check(['status']).targetKind, 'none');
   assert.equal(check(['help']).subcommand, 'help');
+  assert.deepEqual(check(['db', 'push', '--help']), { allowed: true, subcommand: 'db:push', targetKind: 'none', help: true });
+  assert.throws(() => check(['config', 'push', '--help']), /config push/);
+  assert.throws(() => check(['db', 'push', '--help', '--linked']), /--linked/);
 
   // Another project, a pooler URL without the ref username, or an unknown host is not staging.
   assert.throws(() => check(['db', 'push', '--db-url', `postgresql://postgres:pw@db.${OTHER}.supabase.co:5432/postgres`]), /not the staging project/);

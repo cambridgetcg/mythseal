@@ -184,6 +184,7 @@ test('O2: a production config that binds AUTH_GUARD or MAILER stops when their s
 test('A5: classifySupabaseProbe distinguishes paused, unreachable, reachable and healthy', () => {
   assert.deepEqual(classifySupabaseProbe('{"resolved":true,"status":200}'), { state: 'healthy', ok: true, status: 200 });
   assert.deepEqual(classifySupabaseProbe('{"resolved":true,"status":401}'), { state: 'reachable', ok: true, status: 401 });
+  assert.deepEqual(classifySupabaseProbe('{"resolved":true,"status":401,"keyed":true}'), { state: 'key_rejected', ok: false, status: 401 });
   assert.deepEqual(classifySupabaseProbe('{"resolved":true,"status":540}'), { state: 'unhealthy', ok: false, status: 540 });
   assert.deepEqual(classifySupabaseProbe('{"resolved":true,"status":null}'), { state: 'unreachable', ok: false });
   assert.deepEqual(classifySupabaseProbe('{"resolved":false,"status":null}'), { state: 'unresolved', ok: false });
@@ -232,13 +233,13 @@ test('A5: the probe script reports only resolution and status (loopback server, 
     import('node:child_process').then(({ execFile }) => execFile(process.execPath, ['--input-type=module', '-e', SUPABASE_PROBE_SCRIPT, url], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' }, (error, stdout) => (error ? reject(error) : resolve(stdout))));
   });
   try {
-    assert.equal(await run(base), '{"resolved":true,"status":200}');
+    assert.equal(await run(base), '{"resolved":true,"status":200,"keyed":false}');
     assert.equal(seenKey, null);
     status = 401;
-    assert.equal(await run(base, { SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_value' }), '{"resolved":true,"status":401}');
+    assert.equal(await run(base, { SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_value' }), '{"resolved":true,"status":401,"keyed":true}');
     assert.equal(seenKey, 'sb_publishable_test_value');
-    assert.equal(await run('http://example.invalid'), '{"resolved":false,"status":null}', 'plain http off loopback is never fetched');
-    assert.equal(await run('not a url'), '{"resolved":false,"status":null}');
+    assert.equal(await run('http://example.invalid'), '{"resolved":false,"status":null,"keyed":false}', 'plain http off loopback is never fetched');
+    assert.equal(await run('not a url'), '{"resolved":false,"status":null,"keyed":false}');
   } finally {
     server.close();
   }
