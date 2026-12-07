@@ -46,7 +46,12 @@ older lines in this file that call v0.5.1 live, the repository private, or
   allowlist hook off; the staging Worker and both mailer Workers are not
   deployed.
 - **2026-12-07:** the owner logged out of the Supabase CLI and Wrangler on the
-  Mac the agents use (OD13 step 4, config S1). Agents hold no hosted login.
+  Mac the agents use (OD13 step 4, config S1). Agents hold no Supabase or
+  Wrangler login (OD13b (a)). Still owner steps: revoking the old CLI token,
+  unlinking the original checkout, rotating the database password and the
+  Resend SMTP key whose copies sit in that checkout, and logging out of the
+  Resend CLI ([HOSTING.md](HOSTING.md#credentials-and-rotation)). The logout
+  covered those two CLIs only.
 
 **What changed in the repo (one PR set, landing together; nothing deployed)**
 

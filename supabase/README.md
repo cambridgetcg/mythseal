@@ -55,7 +55,7 @@ A fresh clone has no `.env.local` and no CLI link state, and should keep it that
 way:
 
 - **Never link a checkout to any project** (`supabase link`; design OD13b).
-  Agents hold no Supabase login.
+  Agents hold no Supabase CLI login (the owner logged it out on 2026-12-07).
 - **Staging** migration work goes through the wrapper with an explicit target:
   `npm run supabase -- <subcommand> --db-url "$STAGING_DB_URL"`.
   `tools/supabase-safe.mjs` refuses production in any form, `--linked`,
