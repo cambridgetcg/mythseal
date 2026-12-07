@@ -23,6 +23,7 @@
     "JOURNEY_V2_ENABLED": "false",
     "ACCOUNT_CONTROLS_ENABLED": "false",
     "SESSION_REGISTRY_ENABLED": "false",
+    "ACCOUNT_PURGE_ENABLED": "false",
     "NATIVE_ENABLED": "false"
   },
   "ratelimits": [
