@@ -33,12 +33,14 @@ import {
 } from './capabilities.mjs';
 import {
   applyNativeCorsHeaders,
+  accessTokenRefreshDue,
   checkNativeOrigin,
   extractNativeEnvelope,
   handleNativePreflight,
   isValidP256PublicKeyEncoding,
   parseNativeSessionKeys,
   platformFromNativeRequest,
+  refreshMayRotate,
   sealNativeEnvelope,
   unsealNativeEnvelope,
   verifyDeviceSignature,
@@ -110,7 +112,6 @@ const NEW_ACCOUNT_SNAPSHOT_LIMIT = 1024 * 1024;
 const NEW_ACCOUNT_AGE_MS = 24 * 60 * 60 * 1000;
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const DEVICE_COOKIE_SECONDS = 365 * 24 * 60 * 60;
-const REFRESH_MARGIN_SECONDS = 5 * 60;
 const TEXT_ENCODER = new TextEncoder();
 
 const WEB_ROUTES = new Map([
@@ -292,11 +293,6 @@ function clientIpBucket(request, config) {
   const bucket = normalizeIpBucket(raw);
   if (!bucket) failure(503, 'account_unavailable', 'Account protection is temporarily unavailable.');
   return bucket;
-}
-
-function jwtExpiringWithin(token, marginSeconds, nowSeconds) {
-  const payload = decodeJwtPayload(token);
-  return Number.isFinite(payload?.exp) && payload.exp <= nowSeconds + marginSeconds;
 }
 
 function jwtSessionId(token) {
@@ -574,28 +570,31 @@ export function createAccountHandler({
             platform: unsealed.payload.p,
             dk: unsealed.payload.dk ?? null,
             bk: unsealed.payload.bk ?? null,
+            bindingVerified: false,
           };
 
-          // Refresh binding (§4.3): when access JWT is expired (or refreshing ahead) and bk is bound,
-          // require a valid X-Mythseal-Binding signature within 60s before touching refresh token.
-          const payload = decodeJwtPayload(access);
-          const willRefresh = Boolean(payload?.exp && payload.exp <= nowSeconds)
-            || (refreshAhead && jwtExpiringWithin(access, REFRESH_MARGIN_SECONDS, nowSeconds));
-          if (willRefresh && nativeMeta.bk) {
-            const bindingCheck = await verifyDeviceSignature(
-              nativeMeta.bk,
-              request.headers.get('x-mythseal-binding'),
-              {
+          // Refresh binding (§4.3, account review N1). Any route may refresh: the Worker does
+          // when the token has expired or on GET account's refresh-ahead, and supabase-js does
+          // on its own inside getUser() in the token's last 90 s. So whenever a refresh is
+          // possible on this request and bk is bound, a valid X-Mythseal-Binding signature
+          // (60 s window) is required before the refresh token is touched. A signature that
+          // is sent when none is required is checked too, so a later rotation can be trusted.
+          if (nativeMeta.bk) {
+            const bindingHeader = request.headers.get('x-mythseal-binding');
+            const mustBind = refreshMayRotate(access, nowSeconds);
+            if (bindingHeader || mustBind) {
+              const bindingCheck = await verifyDeviceSignature(nativeMeta.bk, bindingHeader, {
                 kind: 'binding',
                 method: request.method,
                 pathAndQuery,
                 bodyBytes: rawBodyBytes,
                 envelope: rawEnvelope,
                 nowSeconds,
-              },
-            );
-            if (!bindingCheck.valid) {
-              failure(401, 'sign_in_required', 'Device binding signature is required to refresh this session.');
+              });
+              nativeMeta.bindingVerified = bindingCheck.valid;
+              if (mustBind && !bindingCheck.valid) {
+                failure(401, 'sign_in_required', 'Device binding signature is required to refresh this session.');
+              }
             }
           }
         } else {
@@ -641,7 +640,7 @@ export function createAccountHandler({
         if (
           refreshAhead
           && restored.data?.session?.access_token === access
-          && jwtExpiringWithin(access, REFRESH_MARGIN_SECONDS, nowSeconds)
+          && accessTokenRefreshDue(access, nowSeconds)
           && typeof supabase.auth.refreshSession === 'function'
         ) {
           const refreshed = await supabase.auth.refreshSession({ refresh_token: refresh });
@@ -669,8 +668,16 @@ export function createAccountHandler({
         context.latest ??= restored.data.session;
         context.verified = true;
 
-        // On token rotation, touch session registry (if active) and honor §4.6 fallback revocation.
         const rotated = context.latest.access_token !== access || context.latest.refresh_token !== refresh;
+        // Fail closed (N1): tokens of a bk-bound envelope rotated on a request that did not
+        // prove the binding. The rotated pair is never resealed; the session is ended, since
+        // the old refresh token is already spent.
+        if (isNative && rotated && nativeMeta.bk && !nativeMeta.bindingVerified) {
+          await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+          return clearCarrierAndExit({ emitClear: true });
+        }
+
+        // On token rotation, touch session registry (if active) and honor §4.6 fallback revocation.
         if (rotated && controlsActive && env.SESSION_REGISTRY_ENABLED === 'true') {
           const touch = await touchSessionRegistry(supabase, {
             platform: isNative ? nativeMeta.platform : 'web',
@@ -1349,6 +1356,7 @@ export function createAccountHandler({
         }
         // Refresh margin (§4.5): for clients announcing Mythseal-Client (both web and native),
         // request a refresh before writing so a slow upload cannot lose a rotated token pair.
+        // The margin scales with the token's lifetime (config check U4).
         if (clientVersionHeader) {
           let accessForMargin = null;
           if (isNative) {
@@ -1360,7 +1368,7 @@ export function createAccountHandler({
           } else {
             accessForMargin = cookieValue(request, `${config.prefix}access`);
           }
-          if (accessForMargin && jwtExpiringWithin(accessForMargin, REFRESH_MARGIN_SECONDS, nowSeconds)) {
+          if (accessForMargin && accessTokenRefreshDue(accessForMargin, nowSeconds)) {
             failure(401, 'session_refresh_required', 'Refresh the session before retrying this backup write.');
           }
         }
