@@ -57,7 +57,8 @@ test('initial account lookup only reads cloud backup and never replaces or uploa
   const game = signedIn();
   const original = structuredClone(game.profile);
   assert.equal(await game.controller.init(), true);
-  assert.deepEqual(game.requests.map(request => request.method), ['GET', 'GET']);
+  // The account, the newest (v3) journey, and the older (v1) namespace a restore can still offer.
+  assert.deepEqual(game.requests.map(request => `${request.method} ${request.url}`), ['GET /api/v1/account', 'GET /api/v3/journey', 'GET /api/v1/journey']);
   assert.equal(game.controller.getState().backup.snapshot.profile.coins, 420);
   assert.deepEqual(game.profile, original);
   assert.equal(game.restores.length, 0);
@@ -121,7 +122,7 @@ test('restore needs confirmation and refuses a cloud revision changed since conf
   const game = signedIn(saved(1), [reply(saved(2, 650)), reply(saved(2, 650))]);
   await game.controller.init();
   assert.equal(await game.controller.restore(), false);
-  assert.equal(game.requests.length, 2);
+  assert.equal(game.requests.length, 3);
   assert.equal(game.controller.setConfirmation('restore'), true);
   assert.equal(await game.controller.restore(), false);
   assert.equal(game.restores.length, 0);
@@ -253,7 +254,7 @@ test('pending battles block backup and restore without dropping any local state'
   game.profile = beginBattle(game.profile, { kind: 'arena', now }).profile;
   assert.equal(await game.controller.upload(), false);
   assert.equal(game.controller.setConfirmation('restore'), false);
-  assert.equal(game.requests.length, 2);
+  assert.equal(game.requests.length, 3);
   assert.ok(game.profile.pending);
   assert.match(accountMarkup(game.controller.getState(), game.profile), /對局或活動旅程尚未結束/);
 });
@@ -263,7 +264,7 @@ test('session invalidation permits fresh account lookup rather than reusing the 
   await game.controller.init();
   game.controller.invalidateSession();
   assert.equal(await game.controller.init(), true);
-  assert.equal(game.requests.length, 3);
+  assert.equal(game.requests.length, 4);
   assert.equal(game.controller.getState().account, null);
 });
 
@@ -285,7 +286,7 @@ test('session invalidation while waiting for the session lock prevents the queue
   let calls = 0;
   const withSessionLock = async operation => {
     calls += 1;
-    if (calls === 3) { waiting.resolve(); await release.promise; }
+    if (calls === 4) { waiting.resolve(); await release.promise; }
     return operation();
   };
   const game = signedIn(saved(), [], { withSessionLock });
@@ -295,7 +296,7 @@ test('session invalidation while waiting for the session lock prevents the queue
   game.controller.invalidateSession();
   release.resolve();
   assert.equal(await uploading, false);
-  assert.equal(game.requests.length, 2);
+  assert.equal(game.requests.length, 3);
   assert.equal(game.controller.getState().account, null);
 });
 
@@ -437,7 +438,8 @@ test('v3 falls back to v2 before v1 without reusing the older namespace revision
   assert.equal(game.controller.getState().backupVersion, 2);
   assert.equal(game.controller.getState().revision, 44);
   assert.equal(game.controller.getState().writeRevision, 2);
-  assert(!game.requests.some(request => request.url === '/api/v1/journey'));
+  // v1 is read too and listed as an older backup, restore only; its revision never reaches a write.
+  assert.deepEqual(game.controller.getState().olderBackups.map(entry => [entry.version, entry.revision]), [[1, 99]]);
   assert.equal(game.controller.setConfirmation('delete'), false);
   assert.equal(await game.controller.upload(), true);
   const request = game.requests.at(-1);
@@ -453,7 +455,7 @@ test('between-stage activity run blocks cloud upload and restore without changin
   assert.equal(game.profile.pending, null);
   assert.equal(await game.controller.upload(), false);
   assert.equal(game.controller.setConfirmation('restore'), false);
-  assert.equal(game.requests.length, 2); assert.deepEqual(game.profile, original);
+  assert.equal(game.requests.length, 3); assert.deepEqual(game.profile, original);
   const html = accountMarkup(game.controller.getState(), game.profile);
   assert.match(html, /data-action="account-upload" disabled/);
   assert.match(html, /data-action="account-confirm-restore" disabled/);

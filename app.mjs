@@ -230,6 +230,7 @@ const account = createAccountController({
   getLocalProfile: loadProfile,
   restoreLocalProfile: restoreCloudJourney,
   eraseLocalProfile: eraseLocalJourney,
+  storage: localStorage,
   onChange: () => {
     if (screen === 'account') render();
     else {
@@ -1724,6 +1725,7 @@ document.addEventListener('click', event=>{
     'account-refresh': () => account.refreshCloud(),
     'account-upload': () => account.upload().then(saved => { if (saved) backupMade(); }),
     'account-confirm-restore': () => account.setConfirmation('restore'),
+    'account-confirm-restore-older': () => account.setConfirmation('restore', { version: Number(id) }),
     'account-confirm-delete': () => account.setConfirmation('delete'),
     'account-confirm-delete-account': () => account.setConfirmation('delete-account'),
     'account-cancel-confirmation': () => {account.cancelConfirmation();viewport.selectModule({key:viewKey(),moduleId:'cloud'});},
