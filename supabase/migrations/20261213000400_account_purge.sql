@@ -116,16 +116,19 @@ $$;
 revoke all on function public.mythseal_purge_expired() from public, anon, authenticated;
 grant execute on function public.mythseal_purge_expired() to anon, authenticated;
 
+-- Security definer so the job is recorded under the function owner (the migration owner),
+-- never under a temporary login role that ran the migration.
 create or replace function private_account.schedule_account_purge()
 returns jsonb
 language plpgsql
+security definer
 set search_path = ''
 as $$
 begin
   if pg_catalog.to_regprocedure('cron.schedule(text,text,text)') is null then
     return pg_catalog.jsonb_build_object('scheduled', false, 'reason', 'pg_cron is not enabled');
   end if;
-  -- Same job name replaces an existing schedule. The job runs as the caller (the owner).
+  -- Same job name replaces an existing schedule. The job runs as the function owner.
   execute 'select cron.schedule($1, $2, $3)'
     using 'mythseal-account-purge', '17 3 * * *', 'select private_account.purge_expired_rows(''cron'')';
   return pg_catalog.jsonb_build_object('scheduled', true, 'job', 'mythseal-account-purge', 'schedule', '17 3 * * *');
@@ -133,6 +136,17 @@ end;
 $$;
 revoke all on function private_account.schedule_account_purge() from public, anon, authenticated;
 
-select private_account.schedule_account_purge();
+-- Best effort: a pg_cron permission problem must not block the rest of the push. The probe
+-- (supabase/probes/account_catalogue.sql) reports whether the job exists.
+do $$
+declare
+  v_result jsonb;
+begin
+  v_result := private_account.schedule_account_purge();
+  raise notice 'mythseal account purge schedule: %', v_result;
+exception
+  when others then
+    raise warning 'mythseal account purge was not scheduled (%); fix pg_cron access, then run: select private_account.schedule_account_purge();', sqlerrm;
+end $$;
 
 notify pgrst, 'reload schema';
