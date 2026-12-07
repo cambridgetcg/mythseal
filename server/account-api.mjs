@@ -799,9 +799,12 @@ export function createAccountHandler({
           failure(400, 'invalid_request', 'Invalid sign-out scope.');
         }
         const supabaseScope = requestedScope === 'all' ? 'global' : requestedScope === 'others' ? 'others' : 'local';
-        // Drop the matching device-list rows before Supabase ends the sessions (review C6):
-        // after signOut the token can no longer call the RPC. Best effort; the list also
-        // drops rows whose Supabase session is gone (migration 20261213000500).
+        // Drop the matching device-list rows (review C6; migration 20261213000500). Best
+        // effort; the list also drops rows whose Supabase session is gone. 'others' ends the
+        // rows only AFTER signOut succeeds, so a failed signOut never hides a session that is
+        // still signed in (supabase-js keeps the current session for that scope, so the token
+        // can still call the RPC). 'this' and 'all' end them BEFORE signOut: afterwards the
+        // token can no longer call it.
         const endRegistryRows = async supabase => {
           if (!registryActive) return;
           try {
@@ -813,11 +816,11 @@ export function createAccountHandler({
 
         if (requestedScope === 'others') {
           const account = await authenticate({ optional: false, rawBodyBytes: rawBytes });
-          await endRegistryRows(account.supabase);
           const result = await account.supabase.auth.signOut({ scope: 'others' });
           if (result.error && !invalidSession(result.error)) {
             failure(503, 'sign_out_incomplete', 'Other sessions could not be signed out right now.');
           }
+          if (!result.error) await endRegistryRows(account.supabase);
           return await finalizeAndReply({ signedOut: 'others' }, 200);
         }
 

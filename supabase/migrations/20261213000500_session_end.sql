@@ -7,9 +7,16 @@
 --
 -- 1. public.mythseal_session_end(p_scope) removes the caller's own registry rows for a
 --    sign-out: 'this' = the calling session's row, 'others' = every other row, 'all' =
---    every row. The Worker calls it with the player's token BEFORE supabase-js signOut,
---    best effort; it never touches auth.sessions (signOut does that). Granted to
---    authenticated only. Reply: {"ended": <rows removed>}.
+--    every row. It never touches auth.sessions (signOut does that). Granted to
+--    authenticated only. Reply: {"ended": <rows removed>}. The Worker calls it best
+--    effort with the player's token:
+--      'others'       AFTER a successful signOut({scope:'others'}) (supabase-js keeps the
+--                     current session for that scope), so a failed signOut leaves the
+--                     still-signed-in sessions listed;
+--      'this', 'all'  BEFORE signOut, since afterwards the token can no longer call it.
+--    Rows carrying a §4.6 fallback revoke marker (revoke_requested_at) are kept: the list
+--    already hides them, and the marker must survive until that session rotates and is
+--    signed out, or its Supabase session is gone (item 2) or idle for 90 days.
 -- 2. public.mythseal_session_list() also drops the caller's rows whose Supabase session
 --    no longer exists, so sessions ended by any route (signOut scopes, expiry, admin
 --    action) leave the list even if (1) was never called. It trusts auth.sessions only
@@ -35,18 +42,22 @@ begin
     raise exception using errcode = '22023', message = 'Invalid sign-out scope';
   end if;
 
+  -- A row with a revoke marker is never removed here (see item 1 above).
   if p_scope = 'this' then
     delete from private_account.sessions
      where user_id = actor
-       and session_id = v_session;
+       and session_id = v_session
+       and revoke_requested_at is null;
   elsif p_scope = 'others' then
     -- Without a session claim there is no current row, so every row is "other".
     delete from private_account.sessions
      where user_id = actor
-       and session_id is distinct from v_session;
+       and session_id is distinct from v_session
+       and revoke_requested_at is null;
   else
     delete from private_account.sessions
-     where user_id = actor;
+     where user_id = actor
+       and revoke_requested_at is null;
   end if;
   get diagnostics v_ended = row_count;
 

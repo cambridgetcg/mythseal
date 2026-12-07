@@ -150,5 +150,61 @@ begin
 end $$;
 reset role;
 
-select 'session_end: this/others/all remove only the caller''s registry rows; the list drops ended sessions when auth.sessions is visible' as result;
+-- 6. A §4.6 fallback revoke marker (set when the definer could not delete the auth session)
+--    survives every sign-out scope: the row stays hidden from the list, and the marked
+--    session is still told revoked=true when it next rotates (review C6 follow-up).
+delete from private_account.sessions where user_id = 'de73b050-00b6-4f47-966c-abcd00000061';
+insert into auth.sessions (id, user_id)
+values ('61616161-6161-4161-8161-616161616161', 'de73b050-00b6-4f47-966c-abcd00000061')
+on conflict do nothing;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"de73b050-00b6-4f47-966c-abcd00000061","session_id":"61616161-6161-4161-8161-616161616161"}', true);
+select public.mythseal_session_touch('web', 'safari-mac');
+select set_config('request.jwt.claims', '{"sub":"de73b050-00b6-4f47-966c-abcd00000061","session_id":"61616161-6161-4161-8161-616161616162"}', true);
+select public.mythseal_session_touch('ios', 'iphone');
+select set_config('request.jwt.claims', '{"sub":"de73b050-00b6-4f47-966c-abcd00000061","session_id":"61616161-6161-4161-8161-616161616163"}', true);
+select public.mythseal_session_touch('android', 'tablet');
+reset role;
+update private_account.sessions
+   set revoke_requested_at = now()
+ where session_id = '61616161-6161-4161-8161-616161616162';
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"de73b050-00b6-4f47-966c-abcd00000061","session_id":"61616161-6161-4161-8161-616161616161"}', true);
+do $$
+declare
+  res jsonb;
+begin
+  res := public.mythseal_session_end('others');
+  if (res ->> 'ended')::integer <> 1 then raise exception 'others with a marker ended %', res; end if;
+  res := public.mythseal_session_list();
+  if jsonb_array_length(res -> 'sessions') <> 1 or res #>> '{sessions,0,device}' <> 'safari-mac' then
+    raise exception 'Marked row listed, or the wrong rows left: %', res;
+  end if;
+  res := public.mythseal_session_end('all');
+  if (res ->> 'ended')::integer <> 1 then raise exception 'all with a marker ended %', res; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"de73b050-00b6-4f47-966c-abcd00000061","session_id":"61616161-6161-4161-8161-616161616162"}', true);
+do $$
+declare
+  res jsonb;
+begin
+  res := public.mythseal_session_end('this');
+  if (res ->> 'ended')::integer <> 0 then raise exception 'this removed a marked row: %', res; end if;
+  res := public.mythseal_session_touch('ios', 'iphone');
+  if res ->> 'revoked' <> 'true' then
+    raise exception 'Revoke marker lost across sign-outs: %', res;
+  end if;
+end $$;
+reset role;
+do $$ begin
+  if (select count(*) from private_account.sessions
+       where user_id = 'de73b050-00b6-4f47-966c-abcd00000061') <> 1
+     or not exists (select 1 from private_account.sessions
+                     where session_id = '61616161-6161-4161-8161-616161616162'
+                       and revoke_requested_at is not null) then
+    raise exception 'Expected only the marked row to remain';
+  end if;
+end $$;
+
+select 'session_end: this/others/all remove only the caller''s unmarked registry rows; revoke markers survive; the list drops ended sessions when auth.sessions is visible' as result;
 rollback;

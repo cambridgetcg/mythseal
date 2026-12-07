@@ -1,7 +1,8 @@
 // Account review C3 and C6 (server side): the device list never presents "no registry" as "no
 // other device", web sessions are registered (no Mythseal-Client needed), the asking device
 // always appears, and signing out removes the matching rows through mythseal_session_end
-// (migration 20261213000500) before Supabase ends the sessions.
+// (migration 20261213000500): for 'others' only after Supabase confirms the sign-out, for
+// 'this' and 'all' before it (afterwards the token can no longer call the RPC).
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -62,8 +63,8 @@ test('C3: a session revoked through the §4.6 fallback is signed out when it ope
   assert.deepEqual(h.rpcCalls('mythseal_session_list'), []);
 });
 
-test('C6: each sign-out scope ends its registry rows before Supabase ends the sessions', async () => {
-  for (const [scope, supabaseScope] of [['others', 'others'], ['this', 'local'], ['all', 'global']]) {
+test('C6: "this" and "all" end their registry rows before Supabase ends the sessions', async () => {
+  for (const [scope, supabaseScope] of [['this', 'local'], ['all', 'global']]) {
     const h = registryHarness({
       auth: {
         signOut: async value => {
@@ -78,6 +79,62 @@ test('C6: each sign-out scope ends its registry rows before Supabase ends the se
     assert.equal(res.status, 200, scope);
     assert.deepEqual(h.signOuts, [{ scope: supabaseScope }], scope);
   }
+});
+
+test('C6: "others" ends the other rows only after Supabase signed those sessions out', async () => {
+  const h = registryHarness({
+    auth: {
+      signOut: async value => {
+        assert.deepEqual(h.rpcCalls('mythseal_session_end'), [], 'rows are kept until signOut succeeds');
+        h.signOuts.push(value);
+        return { error: null };
+      },
+    },
+  });
+  const res = await h.send('/api/v1/auth/logout', { method: 'POST', cookie: h.cookie, body: { scope: 'others' } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { signedOut: 'others' });
+  assert.deepEqual(h.signOuts, [{ scope: 'others' }]);
+  assert.deepEqual(h.rpcCalls('mythseal_session_end').map(call => call[2]), [{ p_scope: 'others' }]);
+});
+
+test('C6: a failed "others" sign-out (Supabase Auth 5xx) leaves the still-signed-in sessions listed', async () => {
+  // The registry as the database holds it: this device, another device still signed in, and
+  // a third whose §4.6 fallback revoke is pending (hidden from the list, marker kept).
+  const rows = [
+    { id: 'current', platform: 'web', device: 'web-browser', current: true },
+    { id: 'other', platform: 'ios', device: 'iphone', current: false },
+    { id: 'marked', platform: 'android', device: 'pixel', current: false, revokeRequested: true },
+  ];
+  const visible = () => rows.filter(row => !row.revokeRequested).map(({ revokeRequested, ...row }) => row);
+  const h = registryHarness({
+    rpc: {
+      mythseal_session_list: async () => ({ data: { sessions: visible() }, error: null }),
+      // Models the SQL: 'others' removes unmarked rows other than the caller's.
+      mythseal_session_end: async () => {
+        for (let i = rows.length - 1; i >= 0; i -= 1) {
+          if (!rows[i].current && !rows[i].revokeRequested) rows.splice(i, 1);
+        }
+        return { data: { ended: 1 }, error: null };
+      },
+    },
+    auth: {
+      signOut: async value => {
+        h.signOuts.push(value);
+        return { error: Object.assign(new Error('upstream failure'), { name: 'AuthApiError', status: 502 }) };
+      },
+    },
+  });
+  const res = await h.send('/api/v1/auth/logout', { method: 'POST', cookie: h.cookie, body: { scope: 'others' } });
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).error.code, 'sign_out_incomplete');
+  assert.deepEqual(h.signOuts, [{ scope: 'others' }]);
+  assert.deepEqual(h.rpcCalls('mythseal_session_end'), [], 'no registry row ended after a failed signOut');
+
+  const list = await h.send('/api/v1/account/sessions', { cookie: h.cookie });
+  assert.equal(list.status, 200);
+  assert.deepEqual((await list.json()).sessions.map(row => row.id), ['current', 'other']);
+  assert.ok(rows.some(row => row.id === 'marked' && row.revokeRequested), 'the revoke marker survives');
 });
 
 test('C6: sign-out never depends on the registry: a missing RPC or a registry that is off still signs out', async () => {
