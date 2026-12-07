@@ -18,7 +18,12 @@
   "vars": {
     "APP_ORIGIN": "https://mythseal.com",
     "SUPABASE_URL": "https://puiuevggytoxyyearkcq.supabase.co",
-    "OTP_ENABLED": "true"
+    "OTP_ENABLED": "true",
+    "JOURNEY_V3_ENABLED": "false",
+    "JOURNEY_V2_ENABLED": "false",
+    "ACCOUNT_CONTROLS_ENABLED": "false",
+    "SESSION_REGISTRY_ENABLED": "false",
+    "NATIVE_ENABLED": "false"
   },
   "ratelimits": [
     { "name": "AUTH_RATE_LIMIT", "namespace_id": "26092101", "simple": { "limit": 5, "period": 60 } },
