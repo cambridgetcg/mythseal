@@ -1,7 +1,15 @@
 #!/usr/bin/env node
 // Owner-only post-restore erasure re-apply helper (PLATFORM-AUTH-DESIGN-2026-12.md §5.5a).
-// Lists sha256(uid) keys from ERASURE_LIST KV (or a JSON key file) and deletes
-// matching auth.users rows from a restored database via --db-url. Never run in CI.
+// Lists sha256(uid) keys from the remote ERASURE_LIST KV namespace (or a JSON key file) and
+// deletes matching auth.users rows from a restored database via --db-url. Never run in CI.
+//
+//   node tools/erasure-reapply.mjs --kv-namespace-id <ERASURE_LIST id> --db-url <restored db> [--dry-run]
+//   node tools/erasure-reapply.mjs --keys-file <keys.json> --db-url <restored db> [--dry-run]
+//
+// Review D3: Wrangler lists LOCAL (Miniflare) storage unless --remote is passed, so the list is
+// always read with --remote. An empty list stops with an error, because after a restore it more
+// likely means the wrong namespace or login than "nothing to re-apply"; pass --allow-empty when
+// an empty list is expected. The key count is printed before anything is deleted.
 
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -11,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const HEX64_RE = /^[a-f0-9]{64}$/;
+const KV_NAMESPACE_ID_RE = /^[a-f0-9]{32}$/;
 
 export class ErasureReapplyError extends Error {}
 const stop = message => { throw new ErasureReapplyError(message); };
@@ -53,10 +62,11 @@ select count(*)::bigint as affected from deleted;
 }
 
 export function parseArgs(argv) {
-  const opts = { dryRun: false, dbUrl: null, keysFile: null, kvNamespaceId: null };
+  const opts = { dryRun: false, allowEmpty: false, dbUrl: null, keysFile: null, kvNamespaceId: null };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--dry-run') opts.dryRun = true;
+    else if (arg === '--allow-empty') opts.allowEmpty = true;
     else if (arg === '--db-url') opts.dbUrl = argv[++i] ?? '';
     else if (arg === '--keys-file') opts.keysFile = argv[++i] ?? '';
     else if (arg === '--kv-namespace-id') opts.kvNamespaceId = argv[++i] ?? '';
@@ -71,6 +81,7 @@ export async function runErasureReapply({
   root = ROOT,
   execute = execFileSync,
   readText = path => readFile(path, 'utf8'),
+  log = message => console.error(message),
 } = {}) {
   if (env.CI || env.GITHUB_ACTIONS) {
     stop('tools/erasure-reapply.mjs is owner-only and must never run in CI.');
@@ -83,6 +94,9 @@ export async function runErasureReapply({
   if (opts.keysFile && opts.kvNamespaceId) {
     stop('Pass only one of --kv-namespace-id or --keys-file.');
   }
+  if (opts.kvNamespaceId && !KV_NAMESPACE_ID_RE.test(opts.kvNamespaceId)) {
+    stop('--kv-namespace-id must be the 32-character hex id of the ERASURE_LIST namespace.');
+  }
 
   let keysRaw;
   if (opts.keysFile) {
@@ -94,6 +108,7 @@ export async function runErasureReapply({
         join(resolve(root), 'node_modules/wrangler/bin/wrangler.js'),
         'kv', 'key', 'list',
         '--namespace-id', opts.kvNamespaceId,
+        '--remote',
         '--env', '', '--env-file', devNull,
       ],
       {
@@ -105,10 +120,22 @@ export async function runErasureReapply({
     );
   }
 
-  const keys = parseErasureKeys(keysRaw);
+  let keys;
+  try {
+    keys = parseErasureKeys(keysRaw);
+  } catch (error) {
+    if (error instanceof ErasureReapplyError) throw error;
+    stop('The erasure key list is not valid JSON; check the namespace id and the Wrangler login.');
+  }
+  const source = opts.keysFile ? 'the key file' : 'the remote ERASURE_LIST namespace';
   if (keys.length === 0) {
+    if (!opts.allowEmpty) {
+      stop(`No erasure keys found in ${source}. After a restore that usually means the wrong namespace id, account or login, not that nothing needs re-applying; nothing was deleted. Pass --allow-empty if an empty list is expected.`);
+    }
+    log(`Found 0 erasure keys in ${source} (--allow-empty); nothing to re-apply.`);
     return { checkedKeys: 0, affectedUsers: 0, dryRun: opts.dryRun };
   }
+  log(`Found ${keys.length} erasure key${keys.length === 1 ? '' : 's'} in ${source}; ${opts.dryRun ? 'counting matching accounts (dry run)' : 'deleting matching accounts'}.`);
 
   const sql = buildErasureSql(keys, { dryRun: opts.dryRun });
   let parsedUrl;

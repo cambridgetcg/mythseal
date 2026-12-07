@@ -63,6 +63,54 @@ export function readProductionSupabaseRef(rootDir = DEFAULT_ROOT) {
   return readProductionConfig(rootDir).ref;
 }
 
+/** Reads { ref, supabaseUrl, appOrigin } from wrangler.staging.jsonc, or null when it is absent,
+ * unparseable, still a placeholder, or (defensively) equal to production. */
+export function readStagingConfig(rootDir = DEFAULT_ROOT) {
+  let parsed;
+  try {
+    parsed = JSON.parse(stripJsoncComments(readFileSync(join(rootDir, 'wrangler.staging.jsonc'), 'utf8')));
+  } catch {
+    return null;
+  }
+  const supabaseUrl = parsed?.vars?.SUPABASE_URL;
+  const ref = extractSupabaseRefFromUrl(typeof supabaseUrl === 'string' ? supabaseUrl : '');
+  if (!ref || ref === readProductionSupabaseRef(rootDir)) return null;
+  const appOrigin = parsed?.vars?.APP_ORIGIN;
+  return { ref, supabaseUrl, appOrigin: typeof appOrigin === 'string' ? appOrigin : null };
+}
+
+/** Parses a wrangler JSONC config file (comments allowed). Throws on unreadable or invalid JSON. */
+export function readWranglerConfig(path) {
+  return JSON.parse(stripJsoncComments(readFileSync(path, 'utf8')));
+}
+
+const MASKED_KEY_RE = /[•*·…]/;
+
+/**
+ * Picks the staging project's publishable and secret API keys from a Management API
+ * `GET /v1/projects/{ref}/api-keys?reveal=true` listing (config W5). Prefers the new-style
+ * `publishable` and `secret` keys and falls back to the legacy `anon`/`service_role` JWTs only
+ * when no usable new-style key is listed. Returns { publishable, secret, secretKind } or
+ * { error } with a fixed code; never echoes key material.
+ */
+export function selectProjectApiKeys(keys) {
+  if (!Array.isArray(keys)) return { error: 'project_keys_shape' };
+  const usable = value => typeof value === 'string' && value.length >= 20 && !MASKED_KEY_RE.test(value) && !/\s/.test(value);
+  const legacyJwt = value => usable(value) && value.split('.').length === 3;
+  const publishableNew = keys.find(key => key?.type === 'publishable' && usable(key.api_key))?.api_key;
+  const publishableLegacy = keys.find(key => key?.name === 'anon' && legacyJwt(key.api_key))?.api_key;
+  const secretEntry = keys.find(key => key?.type === 'secret');
+  const secretNew = usable(secretEntry?.api_key) && secretEntry.api_key.startsWith('sb_secret_') ? secretEntry.api_key : null;
+  const secretLegacy = keys.find(key => key?.name === 'service_role' && legacyJwt(key.api_key))?.api_key;
+  const publishable = publishableNew ?? publishableLegacy;
+  const secret = secretNew ?? secretLegacy;
+  if (!publishable) return { error: 'project_publishable_key_missing' };
+  if (!secret) {
+    return { error: secretEntry && !secretNew ? 'project_secret_key_masked' : 'project_secret_key_missing' };
+  }
+  return { publishable, secret, secretKind: secretNew ? 'secret' : 'legacy_service_role' };
+}
+
 /** Extracts a 20-char Supabase project ref from HTTPS API URLs, direct db.<ref>.supabase.co URLs, or pooler usernames. */
 export function extractSupabaseRefFromUrl(raw) {
   if (typeof raw !== 'string') return null;

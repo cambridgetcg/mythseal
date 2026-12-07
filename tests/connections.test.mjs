@@ -159,3 +159,28 @@ test('dotenv rejects symlinks and does not override explicit environment values'
     assert.equal(target.PINATA_JWT, 'existing');
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test('A5: Supabase summary reports the status of the Mythseal production and staging projects', async () => {
+  const { knownMythsealProjects, summarizeProjectStatus } = await import('../tools/connections.mjs');
+  const known = knownMythsealProjects();
+  assert.match(known.production, /^[a-z0-9]{20}$/);
+  assert.match(known.staging, /^[a-z0-9]{20}$/);
+  const secret = 'PROJECT_NAME_AND_DB_HOST_MUST_NOT_APPEAR';
+  const listed = [
+    { id: known.production, name: secret, status: 'INACTIVE', database: { host: secret } },
+    { id: known.staging, name: secret, status: 'ACTIVE_HEALTHY' },
+    { id: 'other', status: `weird ${secret}` },
+  ];
+  const summary = summarizeSupabase({ code: 0, stdout: JSON.stringify(listed) }, known.production, known);
+  assert.deepEqual(summary, {
+    status: 'verified', projectCount: 3, projectMatched: true, projectStatus: 'INACTIVE', projectActive: false,
+    projects: {
+      production: { found: true, projectStatus: 'INACTIVE', active: false },
+      staging: { found: true, projectStatus: 'ACTIVE_HEALTHY', active: true },
+    },
+  });
+  assert.ok(!JSON.stringify(summary).includes(secret));
+  assert.deepEqual(summarizeProjectStatus(listed, 'other'), { found: true, projectStatus: 'unrecognized', active: false });
+  assert.deepEqual(summarizeProjectStatus(listed, 'absent'), { found: false });
+  assert.deepEqual(summarizeSupabase({ code: 0, stdout: JSON.stringify(listed) }, '', known).projects.production.projectStatus, 'INACTIVE');
+});

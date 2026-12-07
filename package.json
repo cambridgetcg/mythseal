@@ -31,6 +31,7 @@
     "verify:hosting": "node tools/verify-hosting.mjs",
     "connect": "python3 tools/connect.py",
     "connections:check": "node tools/connections.mjs",
+    "supabase": "node tools/supabase-safe.mjs",
     "test:connections": "node --test tests/connections.test.mjs && python3 -m unittest discover -s tests -p '*_test.py'",
     "test:contracts": "forge test --root contracts",
     "test:wx01": "node tools/wx01-presentation-smoke.mjs && node tools/profile-recovery-smoke.mjs && BROWSER=webkit node tools/wx01-presentation-smoke.mjs && BROWSER=webkit node tools/profile-recovery-smoke.mjs && node tools/wx01-box-smoke.mjs && BROWSER=webkit node tools/wx01-box-smoke.mjs",
