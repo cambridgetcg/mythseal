@@ -725,8 +725,11 @@ no staging exists, record an explicit acceptance of the risk and continue.
    This Mac has no Docker, Colima or Podman ([cmd] `which docker colima
    podman`, exit 1; §6). **Corrected 2026-12-07 (config M8):** no checkout is
    linked any more, so wherever (a) or (b) below say `--linked`, use
-   `--db-url` with the session-mode pooler URL
-   (`postgres.<ref>@aws-0-eu-west-2.pooler.supabase.com:5432`, `sslmode=require`);
+   `--db-url "$PROD_DB_URL"` with the session-mode pooler URL
+   (`postgres.<ref>@aws-0-eu-west-2.pooler.supabase.com:5432`, `sslmode=require`),
+   read with input hidden as in
+   [the restore runbook](PRODUCTION-RESTORE-2026-12.md#entering-the-production-password),
+   never typed into the command;
    for (c), copy the dashboard's **session pooler** string, not the direct
    `db.<ref>.supabase.co` one, which needs IPv6. Method (c) with `pg_dump` 17 is
    the one [PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2026-12.md) step B4
@@ -1208,17 +1211,21 @@ are empty):
    The files have no `begin`/`commit` of their own; `--single-transaction`
    supplies them. Their emptiness checks abort the whole transaction if either
    table has rows ([supabase/rollback/README.md](../supabase/rollback/README.md)).
-3. Repair the history: `npx --no-install supabase migration repair --db-url
-   "<same address, with the password>" --status reverted 20260923000000
-   20260922210000` (never `--linked`; OD13). Without this,
-   `supabase_migrations.schema_migrations` still records both as applied, so
-   a later `db push` would not recreate them. A later V3 enable would then
-   return 503 `cloud_unavailable` for every v3 call
+3. Repair the history. The CLI needs the password inside the URL, so read
+   the whole URL with input hidden, never on the command line, where shell
+   history keeps it for any process running as the owner, agents included
+   (OD13; [the restore runbook's recipe](PRODUCTION-RESTORE-2026-12.md#entering-the-production-password)):
+   `printf 'Production DB URL (session pooler, with password): '; stty -echo; IFS= read -r PROD_DB_URL; stty echo; echo`,
+   then `npx --no-install supabase migration repair --db-url "$PROD_DB_URL"
+   --status reverted 20260923000000 20260922210000` (never `--linked`).
+   Without this, `supabase_migrations.schema_migrations` still records both as
+   applied, so a later `db push` would not recreate them. A later V3 enable
+   would then return 503 `cloud_unavailable` for every v3 call
    (`server/account-api.mjs:240-245`).
-4. Verify: `npx --no-install supabase migration list --db-url "<same address>"`
-   shows both files as local-only again. The A4(b) probe
-   (`supabase/probes/account_catalogue.sql`) shows both migrations `absent`. Anonymous
-   `/api/v1/account` still answers.
+4. Verify: `npx --no-install supabase migration list --db-url "$PROD_DB_URL"`
+   shows both files as local-only again, then `unset PROD_DB_URL`. The A4(b)
+   probe (`supabase/probes/account_catalogue.sql`) shows both migrations
+   `absent`. Anonymous `/api/v1/account` still answers.
 
 ## 9. Payload problem and proposed derivative pipeline
 
