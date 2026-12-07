@@ -194,7 +194,12 @@ export function accountFeatureGaps(env = {}, platform = 'web') {
   // Export: shelf and session RPCs from the controls migration.
   need('export', accountControlsMigrated(env), 'ACCOUNT_CONTROLS_ENABLED');
   need('export', hasRateLimiter(env.ACCOUNT_SENSITIVE), 'ACCOUNT_SENSITIVE');
-  // Shelf: list, open, put and discard.
+  // Shelf: list, open, put and discard. CAP_OFF_SHELF_WRITES removes the journey-shelf
+  // capability above, so it turns shelf off. CAP_OFF_BACKUP_WRITES is the disk and migration
+  // write freeze, which should leave reads and restores working (PLATFORM-AUTH-DESIGN §5.3, Disk
+  // guard). It pauses only shelf put and discard (503 cloud_unavailable). List and open keep
+  // working, so shelf stays true and players can still reach their shelved journeys. The client
+  // treats the put's 503 as a refusal and the restore goes on.
   need('shelf', accountControlsMigrated(env), 'ACCOUNT_CONTROLS_ENABLED');
   need('shelf', hasRateLimiter(env.BACKUP_RATE_LIMIT), 'BACKUP_RATE_LIMIT');
   return gaps;

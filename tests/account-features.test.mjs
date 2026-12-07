@@ -110,6 +110,42 @@ test('L2: each prerequisite switches off exactly the features whose routes need 
   }
 });
 
+test('L2: the CAP_OFF_BACKUP_WRITES freeze keeps shelf on: list and open work, put and discard answer 503', async () => {
+  const shelved = { id: 7, format: 3, reason: 'chooser', createdAt: '2026-12-07T12:00:00Z', expiresAt: '2027-01-06T12:00:00Z' };
+  const h = createAccountHarness({
+    env: { ...PHASE4, CAP_OFF_BACKUP_WRITES: 'true' },
+    rpc: {
+      mythseal_shelf_list: async () => ({ data: { items: [shelved], used: 5139, max: 8388608 }, error: null }),
+      mythseal_shelf_get: async () => ({ data: { ...shelved, snapshot: createSnapshot(createProfile({ now: '2026-12-07T12:00:00Z' })) }, error: null }),
+    },
+  });
+  // Only shelf writes pause, so no feature changes; GET account reports the same as accountFeatures.
+  assert.deepEqual(accountFeatures(h.env, 'web'), ALL_ON);
+  assert.deepEqual(accountFeatureGaps(h.env, 'web').shelf, []);
+  const account = await h.send('/api/v1/account', { cookie: h.cookie });
+  assert.deepEqual((await account.json()).accountFeatures, ALL_ON);
+
+  const list = await h.send('/api/v3/shelf', { cookie: h.cookie });
+  assert.equal(list.status, 200);
+  assert.deepEqual((await list.json()).items, [shelved]);
+  const open = await h.send('/api/v3/shelf/7', { cookie: h.cookie });
+  assert.equal(open.status, 200);
+  assert.equal((await open.json()).id, 7);
+
+  const put = await h.send('/api/v3/shelf', {
+    method: 'POST',
+    cookie: h.cookie,
+    body: { format: 3, snapshot: createSnapshot(createProfile({ now: '2026-12-07T12:00:00Z' })), clientKey: '11111111-2222-4333-8444-555555555555', reason: 'chooser' },
+  });
+  assert.equal(put.status, 503);
+  assert.deepEqual((await put.json()).error, { code: 'cloud_unavailable', message: 'Cloud shelf writes are temporarily paused.' });
+  const discard = await h.send('/api/v3/shelf/7', { method: 'DELETE', cookie: h.cookie, headers: { origin: ORIGIN } });
+  assert.equal(discard.status, 503);
+  assert.deepEqual((await discard.json()).error, { code: 'cloud_unavailable', message: 'Cloud shelf writes are temporarily paused.' });
+  assert.deepEqual(h.rpcCalls('mythseal_shelf_put'), []);
+  assert.deepEqual(h.rpcCalls('mythseal_shelf_delete'), []);
+});
+
 test('L2: without the controls migration flag the shelf, export and device routes fail closed before any RPC', async () => {
   const prod = productionWorker();
   const snapshot = createSnapshot(createProfile({ now: '2026-12-07T12:00:00Z' }));
