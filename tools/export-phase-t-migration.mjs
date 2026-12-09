@@ -39,7 +39,7 @@ const REQUIRED_GATE_MARKERS = Object.freeze([
     pattern: /create trigger market_trade_history_account_age_trg/i,
     label: '24 h account age before any trade settles',
   },
-  { gate: 'Decision 3', pattern: /create trigger accounts_pin_created_at_trg/i, label: 'API role cannot forge account age' },
+  { gate: 'Decision 3', pattern: /create trigger accounts_pin_created_at_trg/i, label: 'API role cannot change an account creation time' },
   {
     gate: 'Decision 4',
     pattern: /create table if not exists game_ledger\.daily_claims/i,

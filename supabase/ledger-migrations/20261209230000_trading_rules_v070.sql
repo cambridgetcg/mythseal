@@ -6,8 +6,13 @@
 --    enforce it for both parties, so no code path can trade with a younger account. App Review sandbox
 --    accounts (review_sandbox) are exempt: OD9 already confines them to the owner-run counterparty under a
 --    coin cap, and the review account is usually first signed in during review.
---  - The API role cannot forge an account's age: an insert by game_api always takes the database clock,
---    and game_api cannot change created_at afterwards. The owner (SQL editor) still can.
+--  - The API role cannot change an account's creation time: an insert by game_api always takes the database
+--    clock, and game_api cannot change created_at afterwards. The owner (SQL editor) still can. game_api can
+--    still set the monotonic review_sandbox flag (OD9 needs it to), and a flagged account skips the age rule;
+--    only markReviewSandbox sets it, for the REVIEW_EMAIL identity, the API confines flagged accounts to the
+--    owner-run counterparty, and the flag stays listed. game_api also moves coins and cards in every
+--    settlement (UPDATE on accounts and card_assets), so these triggers stop a code path from trading a young
+--    account; they are not a defence against a compromised API role.
 --  - Decision 4 (c): a small capped daily claim, once per UTC day per account, of
 --    game_ledger.daily_claim_coins() coins and one card from game_ledger.daily_claim_pool(). The amount and
 --    pool are PROVISIONAL (chosen by an agent from the economy rerun in docs/MARKET-ECONOMY-REPORT.md); the
