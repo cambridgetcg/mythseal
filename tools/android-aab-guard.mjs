@@ -1,12 +1,15 @@
 /** Deterministic guard for Mythseal Android App Bundles (unsigned or locally Keychain-signed).
  * Verifies offline-guest bundle invariants, DEX size ceiling, empty native libs, signature state,
- * and merged AndroidManifest hardening without requiring any secrets. */
+ * and merged AndroidManifest hardening without requiring any secrets. In either mode the bundle
+ * must leave out the Stage (stage.html, stage/*: web only by URL, the owner's Decision 1 (a) of
+ * 2026-12-09) and carry i18n.mjs's store scope (zh-Hant only, Decision 27 (b)). */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createHash } from 'node:crypto';
+import { isStoreExcluded, localeScopeOf } from './build.mjs';
 
 export const MAX_DEX_BYTES = 8 * 1024 * 1024;
 export const EXPECTED_APP_ID = 'com.mythseal.game';
@@ -18,6 +21,7 @@ export const EXCLUDED_NATIVE_FILES = Object.freeze([
 ]);
 
 const SIGNATURE_ENTRY_RE = /^META-INF\/.+\.(?:RSA|DSA|EC|SF)$/i;
+const PUBLIC_PREFIX = 'base/assets/public/';
 
 export function parseZipListing(unzipVerboseOutput) {
   const entries = [];
@@ -30,9 +34,26 @@ export function parseZipListing(unzipVerboseOutput) {
   return entries;
 }
 
-export function checkBundleEntries({ entries, releaseJson, expectSigned, mode = 'offline' }) {
+/** i18nText: the bundle's base/assets/public/i18n.mjs, null when it could not be read, or
+ * undefined to skip the language check (callers that only have the listing). */
+export function checkBundleEntries({ entries, releaseJson, expectSigned, mode = 'offline', i18nText }) {
   const problems = [];
   const names = new Set(entries.map(e => e.name));
+
+  const stageEntries = entries
+    .filter(e => e.name.startsWith(PUBLIC_PREFIX) && isStoreExcluded(e.name.slice(PUBLIC_PREFIX.length)))
+    .map(e => e.name);
+  if (stageEntries.length) {
+    problems.push(`Stage files present in store AAB (web only, Decision 1): ${stageEntries.slice(0, 5).join(', ')}${stageEntries.length > 5 ? ` and ${stageEntries.length - 5} more` : ''}`);
+  }
+  if (i18nText !== undefined) {
+    const scope = i18nText === null ? null : localeScopeOf(i18nText);
+    if (scope !== 'store') {
+      problems.push(i18nText === null
+        ? `Missing or unreadable ${PUBLIC_PREFIX}i18n.mjs`
+        : `${PUBLIC_PREFIX}i18n.mjs must carry LOCALE_SCOPE 'store' (zh-Hant only, Decision 27), found ${scope ?? 'none'}`);
+    }
+  }
 
   if (!names.has('BundleConfig.pb')) problems.push('Missing BundleConfig.pb (not a valid AAB)');
   if (!names.has('base/manifest/AndroidManifest.xml')) problems.push('Missing base/manifest/AndroidManifest.xml');
@@ -228,7 +249,14 @@ function main(argv) {
     releaseJson = null;
   }
 
-  const { problems, totalDex, sigEntries } = checkBundleEntries({ entries, releaseJson, expectSigned, mode: values.mode });
+  let i18nText = null;
+  try {
+    i18nText = execFileSync('unzip', ['-p', aabPath, `${PUBLIC_PREFIX}i18n.mjs`], { encoding: 'utf8' });
+  } catch {
+    i18nText = null;
+  }
+
+  const { problems, totalDex, sigEntries } = checkBundleEntries({ entries, releaseJson, expectSigned, mode: values.mode, i18nText });
 
   const mergedXml = readMergedManifest(aabPath, values.manifest);
   if (mergedXml !== null) {

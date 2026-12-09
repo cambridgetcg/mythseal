@@ -1,12 +1,12 @@
 /** Preflight checks, cross-OS depot verification, deterministic SteamPipe VDF generation,
  * job summary rendering and local doctor checks for .github/workflows/steam.yml.
  * Prints secret names, never values. Zero npm dependencies. */
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { NATIVE_EXCLUDED } from './build.mjs';
+import { NATIVE_EXCLUDED, isStoreExcluded, localeScopeOf } from './build.mjs';
 
 const STEAM_ID_MAX = 2147483647;
 const DEPOT_KEYS = Object.freeze(['win', 'mac', 'linux']);
@@ -202,6 +202,8 @@ export function renderAppBuildVdf({ appId, desc, buildOutput, contentRoot, setLi
 /** Verify all three packaged OS depots before VDF generation or upload:
  * - Each expected executable exists as a non-empty regular file.
  * - Each depot embeds a `target: "native"` release.json with zero excluded account files.
+ * - Each depot leaves out the Stage (stage.html, stage/*: web only by URL, the owner's Decision 1 (a)
+ *   of 2026-12-09) and carries i18n.mjs's store scope (zh-Hant only, Decision 27 (b)).
  * - All three depots agree identically on clientVersion, gitCommit and assetsManifestSHA256. */
 export function verifyDepots({ depots, config = loadSteamConfig(), expectedVersion = null }) {
   const inspected = {};
@@ -236,6 +238,19 @@ export function verifyDepots({ depots, config = loadSteamConfig(), expectedVersi
       if (existsSync(path.join(webRoot, excluded))) {
         throw new Error(`${key} depot contains excluded account file: ${excluded}`);
       }
+    }
+    // The Stage sits at the top of the web root; reading the folder catches any letter case.
+    const stageEntries = [
+      ...(existsSync(webRoot) ? readdirSync(webRoot) : []).filter(name => isStoreExcluded(name) || isStoreExcluded(`${name}/`)),
+      ...(Array.isArray(release.assets) ? release.assets.map(asset => asset?.path).filter(isStoreExcluded) : []),
+    ];
+    if (stageEntries.length) {
+      throw new Error(`${key} depot contains the Stage, which store builds leave out (web only, Decision 1): ${[...new Set(stageEntries)].slice(0, 5).join(', ')}`);
+    }
+    const i18nPath = path.join(webRoot, 'i18n.mjs');
+    const localeScope = existsSync(i18nPath) ? localeScopeOf(readFileSync(i18nPath, 'utf8')) : null;
+    if (localeScope !== 'store') {
+      throw new Error(`${key} depot i18n.mjs must carry LOCALE_SCOPE 'store' (zh-Hant only, Decision 27), found ${localeScope ?? 'none'}`);
     }
 
     const summary = {
