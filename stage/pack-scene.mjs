@@ -433,7 +433,7 @@ export class PackOpeningScene {
 
     // Top Pack Banner (Set Title + Pity Counter)
     this.bannerText = new PIXI.Text({
-      text: 'WX-01 西行奇譚 · 啟封試抽',
+      text: 'WX-01 西行奇譚 · 弈境試抽',
       style: { fontFamily: SERIF, fontSize: 22, fontWeight: '700', letterSpacing: 4, fill: '#f5dd9d' },
     });
     this.bannerText.anchor.set(0.5);
@@ -455,12 +455,16 @@ export class PackOpeningScene {
     });
     this.hud.addChild(this.primaryBtn.group);
 
-    // Secondary Showcase Button: Guaranteed GOD PACK (試演萬象神包)
-    this.godBtn = this._makeCanvasButton('試演萬象神包 (G)', 166, () => {
-      this.stage.audio.unlock();
-      this.openGodPackShowcase();
-    }, true);
-    this.hud.addChild(this.godBtn.group);
+    // Developer-only showcase that forces the rarest pack (萬象神包). Offered only with an
+    // explicit ?dev flag (stageDevMode in sandbox.mjs); its cards still stay in the sandbox.
+    this.godBtn = null;
+    if (this.stage.devMode) {
+      this.godBtn = this._makeCanvasButton('開發 · 萬象神包 (G)', 166, () => {
+        this.stage.audio.unlock();
+        this.openGodPackShowcase();
+      }, true);
+      this.hud.addChild(this.godBtn.group);
+    }
   }
 
   _makeCanvasButton(label, width, onClick, secondary = false) {
@@ -490,7 +494,7 @@ export class PackOpeningScene {
       ? (p.lightMode ? '#b8291d' : '#ffcf5c')
       : p.hudSubFill;
 
-    for (const b of [this.primaryBtn, this.godBtn]) {
+    for (const b of [this.primaryBtn, this.godBtn].filter(Boolean)) {
       b.bg.clear();
       if (b.secondary) {
         // Tier B: Carved beveled secondary button
@@ -582,7 +586,10 @@ export class PackOpeningScene {
     this.pityText.position.set(cx, bannerY + (narrow ? 34 : 36));
 
     const btnY = Math.min(narrow ? h * 0.86 : h * 0.865, h - safe.bottom - (narrow ? 56 : 52));
-    if (narrow) {
+    if (!this.godBtn) {
+      this.primaryBtn.group.position.set(cx, btnY);
+      this.primaryBtn.group.scale.set(narrow ? 0.88 : 1);
+    } else if (narrow) {
       this.primaryBtn.group.position.set(cx, btnY - 24);
       this.primaryBtn.group.scale.set(0.88);
       this.godBtn.group.position.set(cx, btnY + 24);
@@ -620,7 +627,7 @@ export class PackOpeningScene {
 
   prepareFreshPack({ godShowcase = false } = {}) {
     this.seq++;
-    this.forceGodNext = godShowcase;
+    this.forceGodNext = Boolean(godShowcase && this.stage.devMode);
     this.phase = 'sealed';
     this.tearProgress = 0;
     this.tearingDrag = false;
@@ -646,10 +653,11 @@ export class PackOpeningScene {
 
     this._updatePityLabel();
     this.applyLocale();
-    this.stage._announce('新的西行奇譚卡包已就位，向右劃開頂部金帶或按空白鍵啟封。');
+    this.stage._announce('新的西行奇譚卡包已就位（弈境試抽，所得只留在弈境），向右劃開頂部金帶或按空白鍵啟封。');
   }
 
   openGodPackShowcase() {
+    if (!this.stage.devMode) return;
     this.prepareFreshPack({ godShowcase: true });
     this.triggerAutoTear();
   }
@@ -677,11 +685,11 @@ export class PackOpeningScene {
       this.tearCue.style.letterSpacing = en ? 1 : 2;
     }
     if (this.bannerText) {
-      this.bannerText.text = en ? 'WX-01 Journey Westward · Unseal Booster' : 'WX-01 西行奇譚 · 啟封試抽';
+      this.bannerText.text = en ? 'WX-01 Journey Westward · Stage practice pulls' : 'WX-01 西行奇譚 · 弈境試抽';
       this.bannerText.style.letterSpacing = en ? 1.4 : 4;
     }
     if (this.godBtn) {
-      this.godBtn.txt.text = en ? 'God Pack Demo (G)' : '試演萬象神包 (G)';
+      this.godBtn.txt.text = en ? 'Dev · God Pack (G)' : '開發 · 萬象神包 (G)';
       this.godBtn.txt.style.letterSpacing = en ? 0.6 : 2;
     }
     if (this.primaryBtn) {
@@ -705,10 +713,10 @@ export class PackOpeningScene {
     this.pityText.text = en
       ? (nextIsPity
           ? `Special Pity Ready (${this.dryCount}/${WX01_DRY_LIMIT}) · Guaranteed AA+! · Opened ${this.packsOpened}`
-          : `Special Pity: ${this.dryCount} / ${WX01_DRY_LIMIT} · Opened ${this.packsOpened} · ${this.stage.collectedPrints.size} Prints`)
+          : `Special Pity: ${this.dryCount} / ${WX01_DRY_LIMIT} · Opened ${this.packsOpened} · ${this.stage.collectedPrints.size} Stage prints`)
       : (nextIsPity
           ? `異畫保底就緒 (${this.dryCount}/${WX01_DRY_LIMIT}) · 本包必出異畫以上！ · 已啟 ${this.packsOpened} 包`
-          : `異畫保底進度：${this.dryCount} / ${WX01_DRY_LIMIT} · 已啟 ${this.packsOpened} 包 · 已收 ${this.stage.collectedPrints.size} 款版本`);
+          : `異畫保底：${this.dryCount} / ${WX01_DRY_LIMIT} · 已啟 ${this.packsOpened} 包 · 弈境已收 ${this.stage.collectedPrints.size} 款`);
     this._paintControls();
   }
 
@@ -758,7 +766,7 @@ export class PackOpeningScene {
 
     // Draw real WX-01 pack via wx01-pack.mjs (or deterministic God Pack showcase when requested!)
     let rng = Math.random;
-    if (this.forceGodNext) {
+    if (this.forceGodNext && this.stage.devMode) {
       let first = true;
       rng = () => {
         if (first) {
@@ -1006,7 +1014,7 @@ export class PackOpeningScene {
 
   handleKey(e) {
     if (!this.active) return false;
-    if (e.key === 'g' || e.key === 'G') {
+    if ((e.key === 'g' || e.key === 'G') && this.stage.devMode) {
       this.stage.audio.unlock();
       this.openGodPackShowcase();
       return true;

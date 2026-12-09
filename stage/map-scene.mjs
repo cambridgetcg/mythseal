@@ -85,7 +85,7 @@ const EN_NODES = Object.freeze({
     opp: 'Ferryman of No Shore · Duying',
     lore: 'A lone lantern sways over the shoreless river. Duying slides the Blank Scroll across the boat table: "Play four rounds and hear the voices left behind."',
     epilogue: 'Chronicle: The mist parts into two paths—north to Jade Forest & Ember Pass, south across Moon Lake.',
-    tactic: 'Practice pill ramp & clan resonance; watch Duying’s power reduction.',
+    tactic: 'Practice pill allocation & clan resonance; watch Duying’s power reduction.',
   },
   'jade-forest': {
     title: 'Jade Forest', branch: 'North · Gale', source: 'Four Clans · Grove Timber',
@@ -106,7 +106,7 @@ const EN_NODES = Object.freeze({
     opp: 'Star Arbiter · Qingxiao',
     lore: 'Stairs of cloud rise like an inverted Milky Way. Qingxiao weighs pills like starlight across a calm four-round trial.',
     epilogue: 'Chronicle: The Cloud Arbiter stamps your Blank Scroll with starlight—the northern road stands open to the Abyss Throne.',
-    tactic: 'Cloud healing and ability locks; lean on late-round pill ramp to close out.',
+    tactic: 'Cloud healing and ability locks; keep pills for the last rounds to close out.',
   },
   'moon-lake': {
     title: 'Moon Lake', branch: 'South · Inquiry', source: 'Four Clans · Moon Reflection',
@@ -239,7 +239,7 @@ const EN_NODES = Object.freeze({
     opp: 'Pagoda Guardian · Guanyin Aspect',
     lore: 'Sunset gilds West Lake before one last eternal lamp: "Will you spend your final pills to conquer, or to leave a path home?"',
     epilogue: 'Chronicle: The oiled-paper umbrella returns to waiting hands—and the story keeps one unlocked door.',
-    tactic: 'Guanyin & Lin Daiyu pair dual damage reduction with locks; use 5-pick-4 to ambush Round 4.',
+    tactic: 'Guanyin & Lin Daiyu pair dual damage reduction with locks; hold your key card back to ambush Round 4.',
   },
   'dream-daiyu': {
     title: 'Bamboo Pavilion', branch: 'Start', source: 'Dream of the Red Chamber (Ch. 3)',
@@ -345,7 +345,7 @@ export const STAGE_REALMS = [
         opponentPrints: {},
         lore: '沒有岸的河上孤燈微晃。渡影將一冊《萬象無字卷》推過船案：「先落四子，看你能否在進退間聽見他人的聲音。」',
         epilogue: '行者手記：霧散處分出南北兩道——北赴青玉森庭與赤燼關，南渡鏡月澤。古卷扉頁浮現第一枚印記。',
-        tactic: '初試漸丹節奏與同族共鳴；留意渡影的減力效果。',
+        tactic: '初試仙丹分配與同族共鳴；留意渡影的減力效果。',
         matKey: 'obsidian',
         sleeveKey: 'ming-gold',
         rewardCoins: 120,
@@ -408,7 +408,7 @@ export const STAGE_REALMS = [
         opponentPrints: {},
         lore: '雲端長階如星河倒懸。青霄執丹秤量天意，邀你在星輝共鳴間較量四局定力。',
         epilogue: '行者手記：雲闕司星為無字卷蓋下星印，北路三境全通，直指歸墟王座。',
-        tactic: '雲闕回復與封鎖兼備；善用漸丹後期優勢鎖定勝局。',
+        tactic: '雲闕回復與封鎖兼備；為後兩局保留仙丹，鎖定勝局。',
         matKey: 'jade',
         sleeveKey: 'ming-gold',
         rewardCoins: 170,
@@ -878,7 +878,7 @@ export const STAGE_REALMS = [
         opponentPrints: { guanyin: 'wx01-003-aa1' },
         lore: '夕照染金湖面，塔前只剩最後一盞長明燈。護燈人問你：「最後兩枚仙丹，是要贏盡眼前，還是替等待的人留一條歸路？」',
         epilogue: '行者手記：油紙傘終回到等它的人手中。塔影雖長，故事卻留下一扇未曾上鎖的門。',
-        tactic: '觀音與林黛玉雙減傷配封技；善用五選四留牌在終局打出錯位奇襲！',
+        tactic: '觀音與林黛玉雙減傷配封技；把關鍵一張留到終局，打出錯位奇襲！',
         matKey: 'indigo',
         sleeveKey: 'liaozhai-moon',
         rewardCoins: 270,
@@ -2299,11 +2299,11 @@ export class WorldMapScene {
     this.encLore.text = cleared && enc.epilogue ? enc.epilogue : enc.lore;
     this.encReward.text = ownsMat
       ? (en
-          ? `Tactic: ${enc.tactic} (+${enc.rewardCoins} Coins)`
-          : `戰術提示：${enc.tactic}（勝賞 ${enc.rewardCoins} 靈錢）`)
+          ? `Tactic: ${enc.tactic} (+${enc.rewardCoins} Stage coins)`
+          : `戰術提示：${enc.tactic}（弈境勝賞 ${enc.rewardCoins} 靈錢）`)
       : (en
-          ? `★ First-Clear Unlock: "${matLabel}" Mat + "${sleeveLabel}" Sleeve + ${enc.rewardCoins} Coins`
-          : `★ 首破解鎖「${matLabel}」弈席 ＋「${sleeveLabel}」卡背 ＋ ${enc.rewardCoins} 靈錢`);
+          ? `★ Stage first clear: "${matLabel}" Mat + "${sleeveLabel}" Sleeve + ${enc.rewardCoins} Stage coins (kept on the Stage)`
+          : `★ 弈境首破：「${matLabel}」弈席 ＋「${sleeveLabel}」卡背 ＋ ${enc.rewardCoins} 弈境靈錢（只留在弈境）`);
 
     const print = getPrintForCard(enc.bossId, enc.bossPrintId);
     const tex = getPrintTexture(print);

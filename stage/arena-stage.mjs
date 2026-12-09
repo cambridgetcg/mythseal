@@ -22,11 +22,16 @@ import {
 } from '../engine.mjs';
 import { getPrintForCard } from '../printing-catalogue.mjs';
 import { PRINT_TREATMENTS, cardPresentation } from '../card-presentation.mjs';
-import { createProfileStore } from '../profile-store.mjs';
-import { createProfile, saveDeck, getHeroLevel } from '../progression.mjs';
-import { mintInstance, getActiveDeck, getPreferredInstance, awardInstanceXP } from '../collection.mjs';
-import { createSnapshot, restoreSnapshot, fingerprintProfile } from '../cloud-save.mjs';
-import { initLocale, setActiveLocale, getActiveLocale, registerCatalog, t } from '../i18n.mjs';
+import { getHeroLevel } from '../progression.mjs';
+import { getPreferredInstance } from '../collection.mjs';
+import { initLocale, setActiveLocale, registerCatalog, t } from '../i18n.mjs';
+// The Stage is a sandbox (Decision 2 (a), 2026-12-09): it reads the journey through a
+// view with no write methods and records everything else under one Stage-only key.
+import {
+  browserStorage, readOnlyStorage, readJourney, openSandboxStore,
+  recordPractice, recordPull, setSandboxDeck, setSandboxRuleset, setSandboxChronicler, setSandboxLocale,
+  ownedCount, stageDeckIds, stagePrintMap, sandboxCopies, resolveRuleset, applyRuleset, stageDevMode,
+} from './sandbox.mjs';
 import { StageAudio } from './audio.mjs';
 import { StageVfx } from './vfx.mjs';
 import { CardEntity, CARD_W, CARD_H, preloadPrintTextures } from './card-entity.mjs';
@@ -53,18 +58,18 @@ registerCatalog({
   'stage.preset.custom': ['我的牌組', 'My Deck', '我的牌组'],
   'stage.preset.westward': ['天宮試劍', 'Westward', '天宫试剑'],
   'stage.preset.classics': ['千古群英', 'Classics', '千古群英'],
-  'stage.rules.v07': ['漸丹 · 五選四', 'Ramp · 5-4', '渐丹 · 五选四'],
-  'stage.rules.v07Full': ['v0.7 漸丹五選四', 'v0.7 Pill Ramp · 5-Pick-4', 'v0.7 渐丹五选四'],
-  'stage.rules.v07Hint': ['起手 6 仙丹 · 每局 +2 丹 · 手牌五選四', 'Start 6 Pills · +2/Round · Draw 5, Play 4', '起手 6 仙丹 · 每局 +2 丹 · 手牌五选四'],
+  'stage.rules.lab': ['實驗 · 漸丹五選四', 'Lab · Ramp 5-4', '实验 · 渐丹五选四'],
+  'stage.rules.labFull': ['實驗規則 · 漸丹五選四（未定案）', 'Lab rules · Pill Ramp 5-Pick-4 (experimental)', '实验规则 · 渐丹五选四（未定案）'],
+  'stage.rules.labHint': ['起手 6 仙丹 · 每局 +2 丹 · 手牌五選四；只在弈境試玩', 'Start 6 Pills · +2/Round · Draw 5, Play 4; Stage-only experiment', '起手 6 仙丹 · 每局 +2 丹 · 手牌五选四；只在弈境试玩'],
   'stage.rules.classic': ['原規 · 12丹', 'Classic · 12', '原规 · 12丹'],
-  'stage.rules.classicFull': ['原規 · 12 仙丹', 'Classic · 12 Pills', '原规 · 12 仙丹'],
-  'stage.rules.classicHint': ['起手 12 仙丹 · 四牌對決', 'Start 12 Pills · 4-Card Clash', '起手 12 仙丹 · 四牌对决'],
+  'stage.rules.classicFull': ['原規 · 12 生命 · 12 仙丹 · 四回合', 'Classic · 12 Life · 12 Pills · 4 Rounds', '原规 · 12 生命 · 12 仙丹 · 四回合'],
+  'stage.rules.classicHint': ['與靜室相同的對決規則；按 V 可試實驗規則', 'The same rules as the Sanctuary; press V to try the lab rules', '与静室相同的对决规则；按 V 可试实验规则'],
   'stage.sound.on': ['聲 · 開', 'SFX On', '声 · 开'],
   'stage.sound.off': ['聲 · 靜', 'Muted', '声 · 静'],
   'stage.rematch': ['新局', 'Deal', '新局'],
   'stage.newPack': ['新包', 'New Pack', '新包'],
   'stage.binder.prefix': ['典藏', 'Mat', '典藏'],
-  'stage.binder.eyebrow': ['MYTHSEAL v0.7 · 牌組與典藏', 'MYTHSEAL v0.7 · DECK & BINDER', 'MYTHSEAL v0.7 · 牌组与典藏'],
+  'stage.binder.eyebrow': ['弈境練習沙盒 · 牌組與典藏', 'STAGE SANDBOX · DECK & BINDER', '弈境练习沙盒 · 牌组与典藏'],
   'stage.binder.title': ['牌組與典藏匣', 'Deck & Binder', '牌组与典藏匣'],
   'stage.binder.sync': ['隨牌組自動切換主題弈席', 'Auto-match playmat to deck', '随牌组自动切换主题弈席'],
   'stage.binder.shortcuts': ['D 牌組 · M 典藏 · L 語系', 'D Deck · M Binder · L Lang', 'D 牌组 · M 典藏 · L 语系'],
@@ -72,29 +77,46 @@ registerCatalog({
   'stage.tab.mats': ['弈席', 'Mats', '弈席'],
   'stage.tab.sleeves': ['卡背', 'Sleeves', '卡背'],
   'stage.tab.pulls': ['卡冊', 'Prints', '卡册'],
-  'stage.backup.export': ['匯出備份', 'Export Save', '导出备份'],
-  'stage.backup.restore': ['匯入還原', 'Restore Save', '导入还原'],
-  'stage.backup.meta': [
-    (lv, cards) => `v5 存檔 · Lv.${lv} · ${cards} 張藏卡`,
-    (lv, cards) => `v5 Save · Lv.${lv} · ${cards} cards`,
-    (lv, cards) => `v5 存档 · Lv.${lv} · ${cards} 张藏卡`,
+  'stage.sandbox.badge': ['練習沙盒', 'Sandbox', '练习沙盒'],
+  'stage.sandbox.note': [
+    '弈境是練習沙盒：開包、弈境靈錢、對局、通關與解鎖只留在弈境，不寫入你的旅程存檔。',
+    'The Stage is a practice sandbox: packs, Stage coins, matches, clears and unlocks stay on the Stage and never touch your journey save.',
+    '弈境是练习沙盒：开包、弈境灵钱、对局、通关与解锁只留在弈境，不写入你的旅程存档。',
   ],
-  'stage.whisper.v07': [
-    '漸丹五選四：起手 6 丹每局 +2 · D 牌組 · V 換規 · L 語系',
-    'Ramp 5-Pick-4: 6 Pills +2/rnd · D Deck · V Rules · L Lang',
-    '渐丹五选四：起手 6 丹每局 +2 · D 牌组 · V 换规 · L 语系',
+  'stage.sandbox.coins': [
+    (n) => `弈境靈錢 ${n}：只在弈境累計，不入旅程存檔`,
+    (n) => `${n} Stage coins: earned and kept on the Stage only, never in your journey save`,
+    (n) => `弈境灵钱 ${n}：只在弈境累计，不入旅程存档`,
+  ],
+  'stage.sandbox.meta': [
+    (lv, cards, played, pulls) => `旅程（只讀）Lv.${lv} · ${cards} 張 ｜ 弈境：練習 ${played} 局 · 開包所得 ${pulls} 張`,
+    (lv, cards, played, pulls) => `Journey (read only) Lv.${lv} · ${cards} cards | Stage: ${played} practice matches · ${pulls} pack cards`,
+    (lv, cards, played, pulls) => `旅程（只读）Lv.${lv} · ${cards} 张 ｜ 弈境：练习 ${played} 局 · 开包所得 ${pulls} 张`,
+  ],
+  'stage.sandbox.reset': ['清空弈境', 'Reset Stage', '清空弈境'],
+  'stage.sandbox.resetConfirm': [
+    '清空弈境沙盒？弈境的開包所得、靈錢、牌組與通關會清除；你的旅程存檔不受影響。',
+    'Reset the Stage sandbox? Its pack cards, coins, deck and clears are cleared; your journey save is not affected.',
+    '清空弈境沙盒？弈境的开包所得、灵钱、牌组与通关会清除；你的旅程存档不受影响。',
+  ],
+  'stage.sandbox.resetDone': ['已清空弈境沙盒；旅程存檔未有更改。', 'Stage sandbox reset; your journey save was not changed.', '已清空弈境沙盒；旅程存档未有更改。'],
+  'stage.sandbox.localeNote': ['只套用於弈境', 'Stage only', '只套用于弈境'],
+  'stage.whisper.lab': [
+    '實驗規則：起手 6 丹每局 +2 · 五選四 · V 回原規 · D 牌組 · L 語系',
+    'Lab rules: 6 Pills +2/rnd · 5-pick-4 · V Classic · D Deck · L Lang',
+    '实验规则：起手 6 丹每局 +2 · 五选四 · V 回原规 · D 牌组 · L 语系',
   ],
   'stage.whisper.classic': [
-    '拖曳戰卡至弈壇 · D 牌組 · V 漸丹五選四 · L 語系',
-    'Drag card to altar · D Deck · V Ramp 5-4 · L Lang',
-    '拖曳战卡至弈坛 · D 牌组 · V 渐丹五选四 · L 语系',
+    '拖曳戰卡至弈壇 · D 牌組 · V 實驗規則 · L 語系',
+    'Drag card to altar · D Deck · V Lab rules · L Lang',
+    '拖曳战卡至弈坛 · D 牌组 · V 实验规则 · L 语系',
   ],
   'stage.deck.lead': [
-    '從已擁有的 v5 藏卡中編組 8 張戰卡（總星數 ≤ 25★）；開包抽中的新卡會即時入庫！',
-    'Build an 8-card deck (<= 25★) from your saved v5 collection. Pack pulls join immediately!',
-    '从已拥有的 v5 藏卡中编组 8 张战卡（总星数 ≤ 25★）；开包抽中的新卡会即时入库！',
+    '從你的旅程藏卡（只讀）與弈境開包所得編組 8 張戰卡（總星數 ≤ 25★）；牌組只存於弈境。',
+    'Build an 8-card deck (<= 25★) from your journey cards (read only) and your Stage pack cards. The deck is kept on the Stage only.',
+    '从你的旅程藏卡（只读）与弈境开包所得编组 8 张战卡（总星数 ≤ 25★）；牌组只存于弈境。',
   ],
-  'stage.deck.savePlay': ['儲存並出戰', 'Save & Deal', '保存并出战'],
+  'stage.deck.savePlay': ['存入弈境並出戰', 'Keep on Stage & Deal', '存入弈境并出战'],
   'stage.deck.allClans': ['全部', 'All', '全部'],
   'stage.hud.playerHp': ['我方生命', 'Your HP', '我方生命'],
   'stage.hud.enemyHp': ['敵方生命', 'Enemy HP', '敌方生命'],
@@ -159,33 +181,6 @@ const PRESETS = {
   },
 };
 
-const MAT_STORAGE_KEY = 'mythseal-stage-mats-v1';
-const SLEEVE_STORAGE_KEY = 'mythseal-stage-sleeves-v1';
-const PULLS_STORAGE_KEY = 'mythseal-stage-pulls-v1';
-const PROGRESS_STORAGE_KEY = 'mythseal-stage-progress-v1';
-const RULES_STORAGE_KEY = 'mythseal-stage-rules-v1';
-
-const RULES_MODES = {
-  v07: {
-    key: 'v07',
-    shortLabel: '漸丹 · 五選四',
-    fullLabel: 'v0.7 漸丹五選四',
-    handSize: 5,
-    startPills: 6,
-    dripPills: 2,
-    hint: '起手 6 仙丹 · 每局 +2 丹 · 手牌五選四',
-  },
-  classic: {
-    key: 'classic',
-    shortLabel: '原規 · 12丹',
-    fullLabel: '原規 · 12 仙丹',
-    handSize: 4,
-    startPills: RULES.pills,
-    dripPills: 0,
-    hint: '起手 12 仙丹 · 四牌對決',
-  },
-};
-
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function makeRadialCanvas(size, stops) {
@@ -209,23 +204,25 @@ class MythsealStage {
     this.palette = STAGE_PALETTES[DEFAULT_PALETTE];
     this.sleeveKey = DEFAULT_SLEEVE;
     this.sleeve = CARD_SLEEVES[DEFAULT_SLEEVE];
-    this.ownedMats = this._loadOwnedMats();
-    this.ownedSleeves = this._loadOwnedSleeves();
-    this.collectedPrints = this._loadCollectedPrints();
+    // Sandbox (Decision 2 (a)): the journey is read once through a view with no write
+    // methods; everything the Stage records goes to its own key through sandboxStore.
+    const storage = browserStorage(window);
+    this.journeyView = readOnlyStorage(storage);
+    this.sandboxStore = openSandboxStore(storage);
+    this.sandbox = this.sandboxStore.load();
+    this.journey = readJourney(storage);
+    this.profile = this.journey.profile; // read only: the Stage never saves it
+    this.devMode = stageDevMode(window.location.search);
+    this._syncFromSandbox();
 
-    // Canonical Mythseal v5 persistent profile (profile-store.mjs + cloud-save.mjs)
-    this.profileStore = this._initProfileStore();
-    this.profile = this._loadCanonicalProfile();
     this.deckFilter = 'all';
     this.draftDeckIds = [...this._getCustomDeckIds()];
-
-    const prog = this._loadProgress();
-    this.clearedNodes = prog.cleared;
-    this.coins = this.profile.coins;
     this.activeEncounter = null;
-    this.preferredPrints = this._getOwnedPrintMap();
-    this.rulesMode = this._loadRulesMode();
-    this.locale = initLocale({ window, document, storage: this._safeStorage() });
+    this.locale = initLocale({ window, document, storage: this.journeyView });
+    const queryLocale = new URLSearchParams(window.location.search).has('locale');
+    if (this.sandbox.locale && !queryLocale) {
+      this.locale = setActiveLocale(this.sandbox.locale, { storage: null, document, persist: false });
+    }
     this.mode = 'battle'; // 'map' | 'battle' | 'pack'
     this.binderTab = 'deck'; // 'deck' | 'mats' | 'sleeves' | 'pulls'
     this.deckSync = false;
@@ -263,7 +260,6 @@ class MythsealStage {
     this.shakeDirX = 0;
     this.shakeDirY = 0;
     this.pillTrayPulse = 0;
-    this.chroniclerForm = this._loadChroniclerForm();
     this.displayedPlayerHp = RULES.life;
     this.displayedOpponentHp = RULES.life;
     this.displayedPlayerAtk = 0;
@@ -275,18 +271,46 @@ class MythsealStage {
     this.layout = {};
   }
 
-  _loadChroniclerForm() {
-    try {
-      const raw = localStorage.getItem('shanhai.stage.chronicler.v1');
-      if (raw === 'lantern' || raw === 'piying' || raw === 'crane') return raw;
-    } catch {}
-    return 'lantern';
+  /** Derives the Stage's working state from the sandbox record. */
+  _syncFromSandbox() {
+    const sb = this.sandbox;
+    this.ownedMats = new Set([...PALETTE_ORDER.filter((k) => STAGE_PALETTES[k].ownedByDefault), ...sb.mats]);
+    this.ownedSleeves = new Set([...SLEEVE_ORDER.filter((k) => CARD_SLEEVES[k].ownedByDefault), ...sb.sleeves]);
+    this.collectedPrints = new Map(sb.prints.map((entry) => [entry.printId, { ...entry }]));
+    this.clearedNodes = new Set(sb.cleared);
+    this.coins = sb.coins;
+    this.rulesMode = resolveRuleset(sb.ruleset).key;
+    this.chroniclerForm = sb.chronicler;
+    this.preferredPrints = { ...this._getOwnedPrintMap(), ...(this.preferredPrints || {}) };
+  }
+
+  /** Records the next sandbox state under the Stage's own key; never the journey's. */
+  _commitSandbox(next) {
+    this.sandbox = next;
+    this.sandboxStore.save(next);
+    this._syncFromSandbox();
+    this._updateCoinHud();
+    this._updateSaveMeta();
+    return next;
+  }
+
+  resetSandbox() {
+    this.sandbox = this.sandboxStore.reset();
+    this.preferredPrints = {};
+    this._syncFromSandbox();
+    this.draftDeckIds = [...this._getCustomDeckIds()];
+    this._updateCoinHud();
+    this._updateSaveMeta();
+    this._syncRulesUi();
+    if (this.packScene) this.packScene.syncChroniclerForm?.(this.chroniclerForm);
+    if (this.mapScene) this.mapScene.applyLocale?.(this.locale);
+    if (this.binderOpen) this._renderMatBinder();
+    this._announce(t('stage.sandbox.resetDone', [], this.locale));
   }
 
   setChroniclerForm(formKey) {
     if (formKey !== 'lantern' && formKey !== 'piying' && formKey !== 'crane') return;
-    this.chroniclerForm = formKey;
-    try { localStorage.setItem('shanhai.stage.chronicler.v1', formKey); } catch {}
+    this._commitSandbox(setSandboxChronicler(this.sandbox, formKey));
     if (this.packScene) this.packScene.syncChroniclerForm?.(formKey);
   }
 
@@ -364,153 +388,25 @@ class MythsealStage {
     window.__mythsealStage = this;
   }
 
-  _safeStorage() {
-    try { return window.localStorage; } catch { return null; }
-  }
-
-  _initProfileStore() {
-    const storage = this._safeStorage();
-    if (!storage) return null;
-    try { return createProfileStore({ storage }); } catch { return null; }
-  }
-
-  _loadCanonicalProfile() {
-    try {
-      if (this.profileStore) {
-        const loaded = this.profileStore.load();
-        return this.profileStore.save(loaded);
-      }
-    } catch (err) {
-      console.warn('Profile store load fallback:', err);
-    }
-    return createProfile();
-  }
-
-  _persistProfile(nextProfile) {
-    this.profile = nextProfile;
-    this.coins = nextProfile.coins;
-    this.preferredPrints = { ...this._getOwnedPrintMap(), ...this.preferredPrints };
-    try {
-      if (this.profileStore) this.profile = this.profileStore.save(nextProfile);
-    } catch (err) {
-      console.warn('Profile save warning:', err);
-    }
-    this._updateCoinHud();
-    this._updateSaveMeta();
-    return this.profile;
-  }
-
   _getCustomDeckIds() {
-    const active = getActiveDeck(this.profile);
-    if (active?.instanceIds?.length === 8) {
-      const ids = active.instanceIds
-        .map((uid) => this.profile.instances.find((item) => item.uid === uid)?.cardId)
-        .filter(Boolean);
-      if (ids.length === 8 && validateDeck(ids).valid) return ids;
-    }
-    if (Array.isArray(this.profile?.deck) && this.profile.deck.length === 8 && validateDeck(this.profile.deck).valid) {
-      return [...this.profile.deck];
-    }
-    return [...PRESETS.custom.playerDeck];
+    return stageDeckIds(this.profile, this.sandbox, PRESETS.custom.playerDeck);
   }
 
   _getOwnedPrintMap() {
-    const map = {};
-    const rank = { ink: 4, treasure: 3, leader: 2, aa: 1, base: 0 };
-    for (const inst of this.profile?.instances || []) {
-      const print = getPrintForCard(inst.cardId, inst.printId);
-      if (print.treatment === 'base') continue;
-      const prev = map[inst.cardId] ? getPrintForCard(inst.cardId, map[inst.cardId]) : null;
-      if (!prev || (rank[print.treatment] ?? 0) > (rank[prev.treatment] ?? 0)) {
-        map[inst.cardId] = print.id;
-      }
-    }
-    return map;
+    return stagePrintMap(this.profile, this.sandbox);
   }
 
   _updateSaveMeta() {
     const el = document.getElementById('stage-save-meta');
     if (!el || !this.profile) return;
-    el.textContent = t('stage.backup.meta', [getHeroLevel(this.profile), this.profile.instances.length], this.locale);
-  }
-
-  _recordProfileBattleResult(state, coinGain) {
-    if (!this.profile) return;
-    const won = state.winner === 'player';
-    let next = structuredClone(this.profile);
-    next.coins = Math.min(1_000_000_000, (next.coins || 0) + (coinGain || 0));
-    next.xp = Math.min(1_000_000_000, (next.xp || 0) + (won ? 40 : 15));
-    next.stats.played = Math.min(1_000_000_000, (next.stats.played || 0) + 1);
-    if (won) next.stats.won = Math.min(next.stats.played, (next.stats.won || 0) + 1);
-    if (this.presetKey === 'custom') {
-      const active = getActiveDeck(next);
-      if (active?.instanceIds?.length) {
-        try {
-          next = awardInstanceXP(next, active.instanceIds, won ? 35 : 15, { win: won }).profile;
-        } catch {}
-      }
-    }
-    this._persistProfile(next);
-  }
-
-  exportBackupJson() {
-    const snap = createSnapshot(this.profile);
-    const json = `${JSON.stringify(snap, null, 2)}\n`;
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `mythseal-journey-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    this._announce('已匯出 v5 旅程備份 JSON 檔案。');
-    if (this.layout.cx) {
-      this.vfx.floatingStamp(this.layout.cx, this.layout.h * 0.28, t('stage.backup.export', [], this.locale), {
-        color: this.palette.lightMode ? '#2f5d3e' : '#9cf5d2',
-        strokeColor: this.palette.lightMode ? '#f5ecda' : '#070605',
-        size: 24,
-        subtext: `v5 · ${this.profile.instances.length} cards`,
-        duration: 1.0,
-        rise: 20,
-      });
-    }
-  }
-
-  async restoreBackupFile(file) {
-    if (!file) return;
-    const text = await file.text();
-    const parsed = JSON.parse(text);
-    const restored = restoreSnapshot(parsed);
-    const savedAt = new Date().toISOString();
-    const next = this.profileStore
-      ? this.profileStore.restore(restored, {
-          expectedFingerprint: fingerprintProfile(this.profile),
-          savedAt,
-          busy: false,
-        })
-      : restored;
-    this.profile = next;
-    this.coins = next.coins;
-    this.preferredPrints = this._getOwnedPrintMap();
-    this.draftDeckIds = [...this._getCustomDeckIds()];
-    this._updateCoinHud();
-    this._updateSaveMeta();
-    if (this.binderOpen) this._renderMatBinder();
-    this._announce('已成功還原 v5 旅程備份。');
-    if (this.layout.cx) {
-      this.vfx.floatingStamp(this.layout.cx, this.layout.h * 0.28, t('stage.backup.restore', [], this.locale), {
-        color: this.palette.lightMode ? '#2f5d3e' : '#9cf5d2',
-        strokeColor: this.palette.lightMode ? '#f5ecda' : '#070605',
-        size: 24,
-        subtext: `${next.instances.length} cards · ${next.coins} coins`,
-        duration: 1.1,
-        rise: 20,
-      });
-    }
+    const pulls = this.sandbox.prints.reduce((sum, entry) => sum + entry.count, 0);
+    el.textContent = t('stage.sandbox.meta', [getHeroLevel(this.profile), this.profile.instances.length, this.sandbox.played, pulls], this.locale);
   }
 
   applyLocale(nextLocale, { persist = true, announce = false } = {}) {
-    this.locale = setActiveLocale(nextLocale, { storage: this._safeStorage(), document, persist });
+    // The Sanctuary's language key is read, never written: a choice made here stays on the Stage.
+    this.locale = setActiveLocale(nextLocale, { storage: null, document, persist: false });
+    if (persist && this.sandbox.locale !== this.locale) this._commitSandbox(setSandboxLocale(this.sandbox, this.locale));
     const locBtn = document.getElementById('stage-locale');
     if (locBtn) locBtn.textContent = LOCALE_BADGE[this.locale] || '繁';
 
@@ -524,6 +420,9 @@ class MythsealStage {
     document.querySelectorAll('[data-i18n]').forEach((el) => {
       el.textContent = t(el.dataset.i18n, [], this.locale);
     });
+    const sandboxBadge = document.getElementById('stage-sandbox-badge');
+    if (sandboxBadge) sandboxBadge.title = t('stage.sandbox.note', [], this.locale);
+    this._updateCoinHud();
 
     const binderTitle = document.getElementById('mat-binder-title');
     if (binderTitle) binderTitle.textContent = t('stage.binder.title', [], this.locale);
@@ -559,173 +458,86 @@ class MythsealStage {
         color: this.palette.lightMode ? '#3b2412' : this.palette.hudTitleFill,
         strokeColor: this.palette.lightMode ? '#f5ecda' : '#070605',
         size: 26,
-        subtext: 'i18n · shanhai.locale.v1',
+        subtext: t('stage.sandbox.localeNote', [], this.locale),
         duration: 0.9,
         rise: 20,
       });
     }
   }
 
-  _loadProgress() {
-    let coins = 600;
-    const cleared = new Set();
-    try {
-      const saved = JSON.parse(window.localStorage.getItem(PROGRESS_STORAGE_KEY) || 'null');
-      if (saved && typeof saved === 'object') {
-        if (Number.isFinite(saved.coins)) coins = Math.max(0, Math.floor(saved.coins));
-        if (Array.isArray(saved.cleared)) {
-          for (const id of saved.cleared) if (typeof id === 'string') cleared.add(id);
-        }
-      }
-    } catch {}
-    return { coins, cleared };
-  }
-
-  _saveProgress() {
-    try {
-      window.localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify({
-        coins: this.coins,
-        cleared: [...this.clearedNodes],
-      }));
-    } catch {}
-    this._updateCoinHud();
-  }
-
   _updateCoinHud() {
-    const el = document.querySelector('#stage-coins b');
+    const pill = document.getElementById('stage-coins');
+    const el = pill?.querySelector('b');
     if (el) el.textContent = String(this.coins);
-  }
-
-  _loadRulesMode() {
-    try {
-      const saved = window.localStorage.getItem(RULES_STORAGE_KEY);
-      if (saved && RULES_MODES[saved]) return saved;
-    } catch {}
-    return 'v07';
-  }
-
-  _saveRulesMode() {
-    try {
-      window.localStorage.setItem(RULES_STORAGE_KEY, this.rulesMode);
-    } catch {}
+    if (pill) {
+      const label = t('stage.sandbox.coins', [this.coins], this.locale);
+      pill.title = label;
+      pill.setAttribute('aria-label', label);
+    }
   }
 
   _getRulesConfig() {
-    return RULES_MODES[this.rulesMode] || RULES_MODES.v07;
+    return resolveRuleset(this.rulesMode);
+  }
+
+  _rulesCopy(cfg = this._getRulesConfig()) {
+    const base = cfg.experimental ? 'stage.rules.lab' : 'stage.rules.classic';
+    return {
+      short: t(base, [], this.locale),
+      full: t(`${base}Full`, [], this.locale),
+      hint: t(`${base}Hint`, [], this.locale),
+    };
   }
 
   _syncRulesUi() {
     const cfg = this._getRulesConfig();
-    const isV07 = cfg.key === 'v07';
+    const isLab = cfg.experimental;
+    const copy = this._rulesCopy(cfg);
     const btn = document.getElementById('stage-rules');
     if (btn) {
-      btn.textContent = t(isV07 ? 'stage.rules.v07' : 'stage.rules.classic', [], this.locale);
-      btn.classList.toggle('is-v07', isV07);
-      btn.setAttribute('aria-pressed', String(isV07));
-      btn.title = `${t(isV07 ? 'stage.rules.v07Full' : 'stage.rules.classicFull', [], this.locale)} (${t(isV07 ? 'stage.rules.v07Hint' : 'stage.rules.classicHint', [], this.locale)}) · V`;
+      btn.textContent = copy.short;
+      btn.classList.toggle('is-lab', isLab);
+      btn.setAttribute('aria-pressed', String(isLab));
+      btn.title = `${copy.full} (${copy.hint}) · V`;
     }
     if (this.whisper && !this.whisperDimmed) {
-      this.whisper.textContent = t(isV07 ? 'stage.whisper.v07' : 'stage.whisper.classic', [], this.locale);
+      this.whisper.textContent = t(isLab ? 'stage.whisper.lab' : 'stage.whisper.classic', [], this.locale);
     }
   }
 
   setRulesMode(nextMode, { announce = true } = {}) {
-    const key = RULES_MODES[nextMode] ? nextMode : 'v07';
+    const key = resolveRuleset(nextMode).key;
     if (this.rulesMode === key) return;
-    this.rulesMode = key;
-    this._saveRulesMode();
+    this._commitSandbox(setSandboxRuleset(this.sandbox, key));
     this._syncRulesUi();
-    const cfg = this._getRulesConfig();
+    const copy = this._rulesCopy();
     if (announce && this.layout.cx) {
-      this.vfx.floatingStamp(this.layout.cx, this.layout.h * 0.28, cfg.fullLabel, {
+      this.vfx.floatingStamp(this.layout.cx, this.layout.h * 0.28, copy.full, {
         color: this.palette.lightMode ? '#3b2412' : this.palette.hudTitleFill,
         strokeColor: this.palette.lightMode ? '#f5ecda' : '#070605',
         size: 28,
-        subtext: cfg.hint,
+        subtext: copy.hint,
         duration: 1.25,
         rise: 24,
       });
     }
-    this._announce(`已切換規則為${cfg.fullLabel}：${cfg.hint}。`);
+    this._announce(`${copy.full}：${copy.hint}。`);
     if (this.mode === 'battle') {
       this.startMatch(this.presetKey, { encounter: this.activeEncounter });
     }
   }
 
-  _loadOwnedMats() {
-    const defaults = new Set(PALETTE_ORDER.filter((k) => STAGE_PALETTES[k].ownedByDefault));
-    try {
-      const saved = JSON.parse(window.localStorage.getItem(MAT_STORAGE_KEY) || 'null');
-      if (Array.isArray(saved)) {
-        for (const k of saved) if (STAGE_PALETTES[k]) defaults.add(k);
-      }
-    } catch {}
-    return defaults;
-  }
-
-  _saveOwnedMats() {
-    try {
-      window.localStorage.setItem(MAT_STORAGE_KEY, JSON.stringify([...this.ownedMats]));
-    } catch {}
-  }
-
-  _loadOwnedSleeves() {
-    const defaults = new Set(SLEEVE_ORDER.filter((k) => CARD_SLEEVES[k].ownedByDefault));
-    try {
-      const saved = JSON.parse(window.localStorage.getItem(SLEEVE_STORAGE_KEY) || 'null');
-      if (Array.isArray(saved)) {
-        for (const k of saved) if (CARD_SLEEVES[k]) defaults.add(k);
-      }
-    } catch {}
-    return defaults;
-  }
-
-  _saveOwnedSleeves() {
-    try {
-      window.localStorage.setItem(SLEEVE_STORAGE_KEY, JSON.stringify([...this.ownedSleeves]));
-    } catch {}
-  }
-
-  _loadCollectedPrints() {
-    const map = new Map();
-    try {
-      const saved = JSON.parse(window.localStorage.getItem(PULLS_STORAGE_KEY) || 'null');
-      if (Array.isArray(saved)) {
-        for (const entry of saved) {
-          if (entry?.printId && entry?.cardId) {
-            map.set(entry.printId, entry);
-          }
-        }
-      }
-    } catch {}
-    return map;
-  }
-
-  _saveCollectedPrints() {
-    try {
-      window.localStorage.setItem(PULLS_STORAGE_KEY, JSON.stringify([...this.collectedPrints.values()]));
-    } catch {}
-  }
-
+  /** A card revealed from a Stage pack joins the sandbox only (Decision 2 (a)). */
   recordPulledPrint(cardId, printId, treatment) {
-    const existing = this.collectedPrints.get(printId);
-    const isNew = !existing;
-    const count = (existing?.count || 0) + 1;
-    this.collectedPrints.set(printId, { cardId, printId, treatment, count });
-    if (treatment !== 'base') {
-      // Automatically equip newly pulled special prints in battle!
-      this.preferredPrints[cardId] = printId;
+    const result = recordPull(this.sandbox, { cardId, printId });
+    if (!result.print) return false;
+    if (result.print.treatment !== 'base') {
+      // Equip a newly pulled special print in Stage battles.
+      this.preferredPrints[cardId] = result.print.printId;
     }
-    this._saveCollectedPrints();
-    // Mint pulled copy directly into canonical v5 profile so it joins your Deckbuilder!
-    try {
-      const minted = mintInstance(this.profile, cardId, { source: 'pack:wx01', printId });
-      this._persistProfile(minted.profile);
-    } catch (err) {
-      console.warn('Canonical pack mint warning:', err);
-    }
+    this._commitSandbox(result.state);
     if (this.binderOpen && (this.binderTab === 'pulls' || this.binderTab === 'deck')) this._renderMatBinder();
-    return isNew;
+    return result.isNew;
   }
 
   applySleeve(key, { announce = false } = {}) {
@@ -770,7 +582,7 @@ class MythsealStage {
       this.finishOverlay.group.visible = false;
       this.packScene.show();
       this.vfx.unrollSweep(this.palette.matBorderColor || 0xf0c975, this.palette.lightMode);
-      this._announce('已切換至 WX-01 西行奇譚啟封開包。');
+      this._announce('已切換至 WX-01 西行奇譚弈境試抽；所得只留在弈境，不入旅程存檔。');
     } else if (target === 'map') {
       this.vfx.clearStamps();
       this.packScene.hide();
@@ -834,7 +646,7 @@ class MythsealStage {
     });
 
     if (this.binderTab === 'deck') {
-      const ownedIds = CARDS.filter((c) => (this.profile?.inventory?.[c.id] || 0) > 0);
+      const ownedIds = CARDS.filter((c) => ownedCount(this.profile, this.sandbox, c.id) > 0);
       const validation = validateDeck(this.draftDeckIds);
       const starSum = this.draftDeckIds.reduce((sum, id) => sum + getCard(id).stars, 0);
       const clanCounts = {};
@@ -871,14 +683,15 @@ class MythsealStage {
         const pref = getPreferredInstance(this.profile, c.id);
         const printId = this.preferredPrints[c.id] || pref?.printId;
         const pres = cardPresentation(c.id, { printId, size: 'thumb' });
-        const copies = this.profile.inventory[c.id] || 1;
+        const copies = ownedCount(this.profile, this.sandbox, c.id) || 1;
+        const stageCopies = sandboxCopies(this.sandbox, c.id);
         const lv = pref?.level || 1;
         return `<div class="deck-card${slotted ? ' is-slotted' : ''}" role="listitem" data-deck-toggle="${c.id}" tabindex="0">
           <div class="deck-card-thumb" style="${pres.artStyle}"></div>
           <div class="deck-card-info">
             <strong>${c.name} ${slotted ? '✓' : ''}</strong>
             <span>${'★'.repeat(c.stars)} · 力${c.power} 傷${c.damage}</span>
-            <small>Lv.${lv} ×${copies} · ${c.ability.label}</small>
+            <small>Lv.${lv} ×${copies}${stageCopies ? ` (弈境 ${stageCopies})` : ''} · ${c.ability.label}</small>
           </div>
         </div>`;
       }).join('');
@@ -934,8 +747,7 @@ class MythsealStage {
       grid.querySelector('#deck-save-apply')?.addEventListener('click', () => {
         this.audio.unlock();
         try {
-          const next = saveDeck(this.profile, this.draftDeckIds);
-          this._persistProfile(next);
+          this._commitSandbox(setSandboxDeck(this.sandbox, this.profile, this.draftDeckIds));
           this.audio.healChime();
           this.presetKey = 'custom';
           document.querySelectorAll('.stage-deck-switch button').forEach((b) => {
@@ -944,9 +756,9 @@ class MythsealStage {
           this._toggleBinder(false);
           if (this.mode !== 'battle') this.setMode('battle');
           this.startMatch('custom', { encounter: this.activeEncounter });
-          this._announce('已儲存自訂牌組至 v5 存檔並發牌出戰！');
+          this._announce('已把牌組存入弈境（不改旅程牌組）並發牌出戰。');
         } catch (err) {
-          console.warn('saveDeck error:', err);
+          this._announce(err?.message || '牌組未能存入弈境。');
         }
       });
       return;
@@ -954,12 +766,12 @@ class MythsealStage {
 
     if (this.binderTab === 'mats') {
       if (countEl) countEl.textContent = `弈席 ${this.ownedMats.size} / ${PALETTE_ORDER.length}`;
-      if (leadEl) leadEl.textContent = '每套卡池皆配專屬弈席；純屬收藏與對局氛圍，點選即可實時鋪席試用。';
+      if (leadEl) leadEl.textContent = '每套卡池皆配專屬弈席，點選即可試鋪；星圖首破所得的弈席只留在弈境。';
       grid.innerHTML = PALETTE_ORDER.map((key) => {
         const m = STAGE_PALETTES[key];
         const owned = this.ownedMats.has(key);
         const equipped = this.paletteKey === key;
-        const badge = equipped ? (owned ? '鋪設中' : '試鋪中') : (owned ? '已收藏' : '試鋪預覽');
+        const badge = equipped ? (owned ? '鋪設中' : '試鋪中') : (owned ? '弈境已收' : '試鋪預覽');
         return `<div class="mat-card${equipped ? ' is-equipped' : ''}${owned ? ' is-owned' : ' is-locked'}" role="listitem" data-mat-select="${m.key}" tabindex="0">
           <div class="mat-thumb" style="--mat-bg:${m.cssBg};--mat-accent:${m.swatch}">
             <span class="mat-set-tag">${m.setCode}</span>
@@ -975,7 +787,6 @@ class MythsealStage {
             <h3 class="mat-title">${m.shortTitle}</h3>
             <p class="mat-unlock">${m.unlockHint}</p>
           </div>
-          ${!owned ? `<button type="button" class="mat-collect-btn" data-mat-unlock="${m.key}">模擬收藏解鎖</button>` : ''}
         </div>`;
       }).join('');
 
@@ -989,40 +800,23 @@ class MythsealStage {
           this.applyPalette(key, { announce: true, sweep: true });
           this._renderMatBinder();
         };
-        cardEl.addEventListener('click', (e) => {
-          if (e.target.closest('[data-mat-unlock]')) return;
-          equip();
-        });
+        cardEl.addEventListener('click', equip);
         cardEl.addEventListener('keydown', (e) => {
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); equip(); }
         });
       });
 
-      grid.querySelectorAll('[data-mat-unlock]').forEach((btn) => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this.audio.unlock();
-          const key = btn.dataset.matUnlock;
-          if (!STAGE_PALETTES[key]) return;
-          this.ownedMats.add(key);
-          this._saveOwnedMats();
-          this.audio.healChime();
-          this.applyPalette(key, { announce: true, sweep: true });
-          this._renderMatBinder();
-          this._announce(`已將「${STAGE_PALETTES[key].fullName}」收入典藏匣並鋪設。`);
-        });
-      });
       return;
     }
 
     if (this.binderTab === 'sleeves') {
       if (countEl) countEl.textContent = `卡背 ${this.ownedSleeves.size} / ${SLEEVE_ORDER.length}`;
-      if (leadEl) leadEl.textContent = '裝備於「啟封開包」覆蓋戰卡與牌組卡背；切換即時生效。';
+      if (leadEl) leadEl.textContent = '裝備於「啟封開包」覆蓋戰卡與牌組卡背，點選即可試用；星圖首破所得的卡背只留在弈境。';
       grid.innerHTML = SLEEVE_ORDER.map((key) => {
         const sl = CARD_SLEEVES[key];
         const owned = this.ownedSleeves.has(key);
         const equipped = this.sleeveKey === key;
-        const badge = equipped ? (owned ? '裝備中' : '試用中') : (owned ? '已收藏' : '試用預覽');
+        const badge = equipped ? (owned ? '裝備中' : '試用中') : (owned ? '弈境已收' : '試用預覽');
         return `<div class="mat-card${equipped ? ' is-equipped' : ''}" role="listitem" data-sleeve-select="${sl.key}" tabindex="0">
           <div class="sleeve-thumb" style="--mat-bg:${sl.cssBg};--mat-accent:${sl.swatch}">
             <span class="mat-set-tag">${sl.setCode}</span>
@@ -1034,7 +828,6 @@ class MythsealStage {
             <h3 class="mat-title">${sl.name}</h3>
             <p class="mat-unlock">${sl.unlockHint}</p>
           </div>
-          ${!owned ? `<button type="button" class="mat-collect-btn" data-sleeve-unlock="${sl.key}">模擬收藏解鎖</button>` : ''}
         </div>`;
       }).join('');
 
@@ -1047,28 +840,12 @@ class MythsealStage {
           this.applySleeve(key, { announce: true });
           this._renderMatBinder();
         };
-        cardEl.addEventListener('click', (e) => {
-          if (e.target.closest('[data-sleeve-unlock]')) return;
-          equip();
-        });
+        cardEl.addEventListener('click', equip);
         cardEl.addEventListener('keydown', (e) => {
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); equip(); }
         });
       });
 
-      grid.querySelectorAll('[data-sleeve-unlock]').forEach((btn) => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this.audio.unlock();
-          const key = btn.dataset.sleeveUnlock;
-          if (!CARD_SLEEVES[key]) return;
-          this.ownedSleeves.add(key);
-          this._saveOwnedSleeves();
-          this.audio.healChime();
-          this.applySleeve(key, { announce: true });
-          this._renderMatBinder();
-        });
-      });
       return;
     }
 
@@ -1077,10 +854,10 @@ class MythsealStage {
     const order = { ink: 0, treasure: 1, leader: 2, aa: 3, base: 4 };
     entries.sort((a, b) => (order[a.treatment] ?? 9) - (order[b.treatment] ?? 9));
     if (countEl) countEl.textContent = `已收 ${entries.length} 款`;
-    if (leadEl) leadEl.textContent = '於「啟封開包」抽得的所有 WX-01 版本都會收錄於此；抽中異畫 / 墨卷後重開牌局會自動套用！';
+    if (leadEl) leadEl.textContent = '於弈境「啟封開包」抽得的 WX-01 版本收錄於此，只留在弈境；抽中異畫 / 墨卷後，弈境牌局會自動套用。';
 
     if (!entries.length) {
-      grid.innerHTML = `<div class="pull-empty">尚無開包收錄。<br>前往「啟封開包」劃開西行奇譚卡包，或直接試演萬象神包！<br><button type="button" id="go-open-pack-btn">前往啟封開包</button></div>`;
+      grid.innerHTML = `<div class="pull-empty">弈境尚無開包收錄。<br>前往「啟封開包」劃開西行奇譚卡包；所得只留在弈境。<br><button type="button" id="go-open-pack-btn">前往啟封開包</button></div>`;
       grid.querySelector('#go-open-pack-btn')?.addEventListener('click', () => {
         this.audio.unlock();
         this._toggleBinder(false);
@@ -1993,7 +1770,7 @@ class MythsealStage {
     document.getElementById('stage-rules')?.addEventListener('click', () => {
       this.audio.unlock();
       this.audio.cardSnap();
-      this.setRulesMode(this.rulesMode === 'v07' ? 'classic' : 'v07');
+      this.setRulesMode(this.rulesMode === 'lab' ? 'classic' : 'lab');
     });
 
     document.getElementById('stage-locale')?.addEventListener('click', () => {
@@ -2004,28 +1781,12 @@ class MythsealStage {
       this.applyLocale(next, { persist: true, announce: true });
     });
 
-    document.getElementById('stage-backup-export')?.addEventListener('click', () => {
+    document.getElementById('stage-sandbox-reset')?.addEventListener('click', () => {
       this.audio.unlock();
+      if (!window.confirm(t('stage.sandbox.resetConfirm', [], this.locale))) return;
+      this.resetSandbox();
       this.audio.cardSnap();
-      this.exportBackupJson();
-    });
-
-    const backupInput = document.getElementById('stage-backup-input');
-    document.getElementById('stage-backup-restore')?.addEventListener('click', () => {
-      this.audio.unlock();
-      backupInput?.click();
-    });
-    backupInput?.addEventListener('change', async () => {
-      const file = backupInput.files?.[0];
-      backupInput.value = '';
-      if (!file) return;
-      try {
-        await this.restoreBackupFile(file);
-        this.audio.healChime();
-      } catch (err) {
-        this._announce(err?.message || '備份還原失敗。');
-        alert(err?.message || '備份還原失敗。');
-      }
+      if (this.mode === 'battle') this.startMatch(this.presetKey);
     });
 
     const soundBtn = document.getElementById('stage-sound');
@@ -2161,7 +1922,7 @@ class MythsealStage {
       if (e.key === 'v' || e.key === 'V') {
         this.audio.unlock();
         this.audio.cardSnap();
-        this.setRulesMode(this.rulesMode === 'v07' ? 'classic' : 'v07');
+        this.setRulesMode(this.rulesMode === 'lab' ? 'classic' : 'lab');
         return;
       }
       if (this.inspectedCard || this.binderOpen) return;
@@ -2533,28 +2294,10 @@ class MythsealStage {
       mode: 'practice',
     });
 
-    // Optional v0.7 Lab Ruleset overlay (strictly in stage harness — zero edits to engine.mjs):
-    // Start at 6 pills + 2 pills/round drip + Draw 5, Play 4 so Round 4 stays a real 2-card showdown!
+    // Classic rules are engine.mjs as it is (Decision 19 (a)). The opt-in lab ruleset
+    // (漸丹·五選四) is applied here on the Stage only; engine.mjs is unchanged.
     const rulesCfg = this._getRulesConfig();
-    if (rulesCfg.handSize > this.state.player.hand.length) {
-      const pickExtra = (deck, hand) => {
-        const pool = deck.filter((id) => !hand.includes(id));
-        if (!pool.length) return null;
-        return pool[Math.floor(Math.random() * pool.length)];
-      };
-      const extraP = pickExtra(playerDeck, this.state.player.hand);
-      const extraO = pickExtra(oppDeck, this.state.opponent.hand);
-      if (extraP) this.state.player.hand.push(extraP);
-      if (extraO) this.state.opponent.hand.push(extraO);
-      // Fairly recompute initial initiative from the full 5-card hand star sums
-      const starSum = (hand) => hand.reduce((sum, id) => sum + getCard(id).stars, 0);
-      const diff = starSum(this.state.player.hand) - starSum(this.state.opponent.hand);
-      this.state.initiative = diff === 0 ? (Math.random() < 0.5 ? 'player' : 'opponent') : (diff > 0 ? 'player' : 'opponent');
-    }
-    if (rulesCfg.startPills !== RULES.pills) {
-      this.state.player.pills = rulesCfg.startPills;
-      this.state.opponent.pills = rulesCfg.startPills;
-    }
+    applyRuleset(this.state, rulesCfg, { playerDeck, opponentDeck: oppDeck });
 
     this.displayedPlayerHp = this.state.player.hp;
     this.displayedOpponentHp = this.state.opponent.hp;
@@ -2711,15 +2454,15 @@ class MythsealStage {
     this._syncCardTargets();
 
     const rulesCfg = this._getRulesConfig();
-    const roundSub = r === 1 && rulesCfg.key === 'v07'
-      ? `${playerLeads ? '我方先手' : '敵方先手'} · 漸丹 6+2 · 五選四`
+    const roundSub = r === 1 && rulesCfg.experimental
+      ? `${playerLeads ? '我方先手' : '敵方先手'} · 實驗規則 · 漸丹 6+2 · 五選四`
       : (playerLeads ? '我方先手' : '敵方先手');
     this.vfx.floatingStamp(this.layout.cx, this.layout.cy - 18, `第 ${r} 回合`, {
       color: '#f5dd9d',
       strokeColor: '#07130d',
       size: 40,
       subtext: roundSub,
-      duration: r === 1 && rulesCfg.key === 'v07' ? 1.35 : 1.05,
+      duration: r === 1 && rulesCfg.experimental ? 1.35 : 1.05,
       rise: 24,
     });
 
@@ -3357,32 +3100,24 @@ class MythsealStage {
     this.finishOverlay.title.style.dropShadow.alpha = p.lightMode ? 0.12 : 0.9;
     this.finishOverlay.score.text = `我方生命 ${state.player.hp}  ·  對手生命 ${state.opponent.hp}`;
 
-    // Award campaign rewards into canonical v5 profile + unlock realm Playmat & Sleeve!
-    let rewardLine = '';
+    // Practice results stay in the Stage sandbox (Decision 2 (a)): Stage coins, atlas clears
+    // and Stage-only cosmetics. The journey's coins, XP, stats and clears are never touched.
     const enc = this.activeEncounter;
-    const gain = state.winner === 'player' ? (enc ? enc.rewardCoins : 60) : 20;
-    this._recordProfileBattleResult(state, gain);
+    const result = recordPractice(this.sandbox, { winner: state.winner, encounter: enc });
+    this._commitSandbox(result.state);
+    const gain = result.coins;
+    let rewardLine = '';
     if (state.winner === 'player') {
       const unlockedParts = [];
-      if (enc) {
-        this.clearedNodes.add(enc.id);
-        if (enc.matKey && STAGE_PALETTES[enc.matKey] && !this.ownedMats.has(enc.matKey)) {
-          this.ownedMats.add(enc.matKey);
-          this._saveOwnedMats();
-          unlockedParts.push(`「${STAGE_PALETTES[enc.matKey].shortTitle}」弈席`);
-        }
-        if (enc.sleeveKey && CARD_SLEEVES[enc.sleeveKey] && !this.ownedSleeves.has(enc.sleeveKey)) {
-          this.ownedSleeves.add(enc.sleeveKey);
-          this._saveOwnedSleeves();
-          unlockedParts.push(`「${CARD_SLEEVES[enc.sleeveKey].name}」卡背`);
-        }
-      }
-      this._saveProgress();
+      if (result.unlocked.mat) unlockedParts.push(`「${STAGE_PALETTES[result.unlocked.mat].shortTitle}」弈席`);
+      if (result.unlocked.sleeve) unlockedParts.push(`「${CARD_SLEEVES[result.unlocked.sleeve].name}」卡背`);
       rewardLine = unlockedParts.length
-        ? `★ 解鎖 ${unlockedParts.join(' ＋ ')} · ＋${gain} 靈錢`
-        : `獲得 ＋${gain} 靈錢`;
+        ? `★ 弈境解鎖 ${unlockedParts.join(' ＋ ')} · ＋${gain} 弈境靈錢（只留在弈境）`
+        : `弈境練習 ＋${gain} 弈境靈錢（只留在弈境）`;
     } else {
-      rewardLine = this.activeEncounter ? `「${this.activeEncounter.title}」尚未破關 · 獲歷練 ＋${gain} 靈錢` : `獲歷練 ＋${gain} 靈錢`;
+      rewardLine = enc
+        ? `「${enc.title}」尚未破關 · 弈境練習 ＋${gain} 弈境靈錢（只留在弈境）`
+        : `弈境練習 ＋${gain} 弈境靈錢（只留在弈境）`;
     }
     this.finishOverlay.epilogue.text = state.winner === 'player' && this.activeEncounter?.epilogue
       ? this.activeEncounter.epilogue

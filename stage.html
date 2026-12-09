@@ -28,12 +28,13 @@
         <button type="button" data-preset="westward" class="is-active" data-i18n="stage.preset.westward">天宮試劍</button>
         <button type="button" data-preset="classics" data-i18n="stage.preset.classics">千古群英</button>
       </div>
-      <button type="button" id="stage-rules" class="stage-pill-btn stage-rules-btn is-v07" aria-pressed="true" title="切換對局規則 (V)：漸丹五選四 (起手6丹+每局+2丹·5牌選4) ⇄ 原規12丹">漸丹 · 五選四</button>
+      <button type="button" id="stage-rules" class="stage-pill-btn stage-rules-btn" aria-pressed="false" title="原規 · 12 生命 · 12 仙丹 · 四回合（按 V 可試實驗規則：漸丹五選四，未定案）">原規 · 12丹</button>
     </div>
   </nav>
 
   <div class="stage-corner stage-corner-tr" role="group" aria-label="弈境控制">
-    <span id="stage-coins" class="stage-coin-pill" title="旅途靈錢（與 v5 本機存檔同步）"><i aria-hidden="true">◉</i> <b>1200</b></span>
+    <span id="stage-sandbox-badge" class="stage-sandbox-badge" data-i18n="stage.sandbox.badge" title="弈境是練習沙盒：開包、弈境靈錢、對局、通關與解鎖只留在弈境，不寫入你的旅程存檔。">練習沙盒</span>
+    <span id="stage-coins" class="stage-coin-pill" title="弈境靈錢：只在弈境累計，不入旅程存檔"><i aria-hidden="true">◉</i> <b>0</b></span>
     <button type="button" id="stage-mat-trigger" class="stage-mat-btn" aria-expanded="false" aria-controls="mat-binder" title="開啟牌組與典藏匣 (D 牌組 · M 典藏 · C 快速換席)">
       <i class="mat-swatch-dot" aria-hidden="true"></i>
       <span id="stage-mat-label">典藏 · 玄漆金墨</span>
@@ -46,11 +47,11 @@
   <!-- 5-Realm Classical Literature PvE Atlas Switcher (visible in World Map mode) -->
   <nav id="stage-realm-bar" class="stage-realm-bar" aria-label="五卷古典星圖切換"></nav>
 
-  <!-- Unified 4-Tab Deckbuilder, Collectible Playmat, Sleeve & v5 Backup Drawer -->
+  <!-- Unified 4-Tab Deckbuilder, Playmat and Sleeve drawer. Everything recorded here stays in the Stage sandbox. -->
   <aside id="mat-binder" class="mat-binder" aria-label="牌組與典藏匣" aria-hidden="true">
     <div class="mat-binder-head">
       <div>
-        <p class="mat-eyebrow" data-i18n="stage.binder.eyebrow">MYTHSEAL v0.7 · 牌組與典藏</p>
+        <p class="mat-eyebrow" data-i18n="stage.binder.eyebrow">弈境練習沙盒 · 牌組與典藏</p>
         <h2><span id="mat-binder-title">典藏匣</span> <span id="mat-owned-count" class="mat-count">3 / 6</span></h2>
       </div>
       <button type="button" id="mat-binder-close" class="mat-close" aria-label="關閉典藏匣">✕</button>
@@ -70,12 +71,11 @@
       </label>
       <span class="mat-shortcut" data-i18n="stage.binder.shortcuts">D 牌組 · M 典藏 · L 語系</span>
     </div>
-    <div class="stage-backup-bar">
-      <span id="stage-save-meta" class="stage-save-meta">v5 本機存檔</span>
-      <div class="stage-backup-actions">
-        <button type="button" id="stage-backup-export" class="stage-mini-btn" data-i18n="stage.backup.export">匯出備份</button>
-        <button type="button" id="stage-backup-restore" class="stage-mini-btn" data-i18n="stage.backup.restore">匯入還原</button>
-        <input type="file" id="stage-backup-input" accept="application/json,.json" hidden>
+    <div class="stage-sandbox-bar">
+      <p id="stage-sandbox-note" class="stage-sandbox-note" data-i18n="stage.sandbox.note">弈境是練習沙盒：開包、弈境靈錢、對局、通關與解鎖只留在弈境，不寫入你的旅程存檔。</p>
+      <div class="stage-sandbox-row">
+        <span id="stage-save-meta" class="stage-save-meta">旅程（只讀）</span>
+        <button type="button" id="stage-sandbox-reset" class="stage-mini-btn" data-i18n="stage.sandbox.reset">清空弈境</button>
       </div>
     </div>
   </aside>
