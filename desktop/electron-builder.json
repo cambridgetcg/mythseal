@@ -16,7 +16,7 @@
     {
       "from": "../dist",
       "to": "app-web",
-      "filter": ["**/*"]
+      "filter": ["**/*", "!stage.html", "!stage/**"]
     }
   ],
   "win": {
