@@ -438,3 +438,26 @@ test('Decision 30 (b): the Stage presents 執令者 as the player and 執卷人 
   }
   assert.match(read('stage/pack-scene.mjs'), /'WX-01 · CHRONICLER POUCH' : 'WX-01 · 執卷秘匣'/);
 });
+
+test('Decision 30 (b): the Blank Scroll and its record belong to 執卷人 in both languages, never to the player', () => {
+  const map = read('stage/map-scene.mjs');
+  // English text (realm arcs, lore, epilogues): the player is addressed as the Sealbearer and is
+  // never the one who holds the scroll or the Chronicler's lantern.
+  const english = [...map.matchAll(/^\s+(?:arc|lore|epilogue|tactic): '([^']+)'/gm)].map((match) => match[1]).filter((line) => /^[\x20-\x7e’—–]+$/.test(line));
+  assert.ok(english.length >= 60, `found ${english.length} English lines`);
+  for (const line of english) {
+    assert.doesNotMatch(line, /\byour (?:own )?(?:blank )?scroll\b|\byour (?:own )?lantern\b/i, line);
+    assert.doesNotMatch(line, /^Chronicle: [^.]*\.\s*You (?:note|record|write)\b|\bYou record\b/, line);
+  }
+  // The opening scene hands the scroll to the Chronicler and speaks to the Sealbearer, in both languages.
+  assert.match(map, /lore: 'A lone lantern sways over the shoreless river\. Duying hands the Chronicler the Blank Scroll: "Sealbearer, /);
+  assert.match(map, /lore: '沒有岸的河上孤燈微晃。渡影將《萬象無字卷》交到執卷人手上，對執令者說：/);
+  // Traditional Chinese epilogues: what is written in the scroll is written by 執卷人, not by 你.
+  for (const epilogue of map.matchAll(/epilogue: '(行者手記：[^']+)'/g)) {
+    assert.doesNotMatch(epilogue[1], /你(?:在無字卷|在卷中)?記下|你的(?:無字)?卷/, epilogue[1]);
+  }
+  assert.match(map, /執卷人記下赤翎一句話/);
+  assert.match(map, /執卷人在無字卷記下「和而不同」，執令者舉步前往牧野/);
+  // The default rules deal four cards, so no line promises a five-card hand.
+  assert.doesNotMatch(map, /5-card|five-card|五張手牌/i);
+});

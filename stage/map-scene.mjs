@@ -91,7 +91,7 @@ const EN_NODES = Object.freeze({
   'mist-gate': {
     title: 'Misty Ferry', branch: 'Start', source: 'Mythseal Original · Awakening',
     opp: 'Ferryman of No Shore · Duying',
-    lore: 'A lone lantern sways over the shoreless river. Duying slides the Blank Scroll across the boat table: "Play four rounds and hear the voices left behind."',
+    lore: 'A lone lantern sways over the shoreless river. Duying hands the Chronicler the Blank Scroll: "Sealbearer, play four rounds; hear the voices left behind."',
     epilogue: 'Chronicle: The mist parts into two paths—north to Jade Forest & Ember Pass, south across Moon Lake.',
     tactic: 'Practice pill allocation & clan resonance; watch Duying’s power reduction.',
   },
@@ -106,28 +106,28 @@ const EN_NODES = Object.freeze({
     title: 'Ember Pass', branch: 'North · Gale', source: 'Four Clans · Ember Beacon',
     opp: 'Pass Keeper · Chiling',
     lore: 'Basalt stones radiate furnace heat as Chiling spreads cinder wings: "If you cannot answer straight flame, how will you cross Westward fires?"',
-    epilogue: 'Chronicle: The embers bow aside. You note Chiling’s lesson: fire yields to those who keep pills for the counter-strike.',
+    epilogue: 'Chronicle: The embers bow aside. The Chronicler notes Chiling’s lesson: fire yields to those saving pills to strike back.',
     tactic: 'High-damage Ember rush; protect your HP or win ties with lower stars.',
   },
   'sky-palace': {
     title: 'Cloud Steps', branch: 'North · Gale', source: 'Four Clans · Cloud Astrolabe',
     opp: 'Star Arbiter · Qingxiao',
     lore: 'Stairs of cloud rise like an inverted Milky Way. Qingxiao weighs pills like starlight across a calm four-round trial.',
-    epilogue: 'Chronicle: The Cloud Arbiter stamps your Blank Scroll with starlight—the northern road stands open to the Abyss Throne.',
+    epilogue: 'Chronicle: The Cloud Arbiter stamps the Blank Scroll with starlight—the northern road stands open to the Abyss Throne.',
     tactic: 'Cloud healing and ability locks; keep pills for the last rounds to close out.',
   },
   'moon-lake': {
     title: 'Moon Lake', branch: 'South · Inquiry', source: 'Four Clans · Moon Reflection',
     opp: 'Mirror Questioner · Shuangli',
     lore: 'Starlight ripples on dark water. Shuangli seals card abilities with a sweep of frost: "Stripped of tricks, what remains of your resolve?"',
-    epilogue: 'Chronicle: The lake reflects your own lantern—the Blank Scroll records the move you kept steady under silence.',
+    epilogue: 'Chronicle: The lake mirrors the Sealbearer’s face—the Blank Scroll records the move you kept steady under silence.',
     tactic: 'Shuangli & Xuanjian lock abilities; base Power and clean pill math decide the clash.',
   },
   'sea-throne': {
     title: 'Abyss Throne', branch: 'Finale', source: 'Shanhai Finale · Gate of Classics',
     opp: 'Throne Watcher · Xuanjian',
     lore: 'Four currents converge before an empty throne and four glowing literary gates. Xuanjian unrolls a fragment: "Pass here to enter the Classics."',
-    epilogue: 'Chronicle: The Abyss Gate swings wide—Westward, Investiture, White Snake, and Red Chamber resonate in your scroll.',
+    epilogue: 'Chronicle: The Abyss Gate swings wide—Westward, Investiture, White Snake, and Red Chamber resonate in the Blank Scroll.',
     tactic: 'All-clan elites; pace your pills for Rounds 3 and 4.',
   },
   'west-huaguo': {
@@ -148,7 +148,7 @@ const EN_NODES = Object.freeze({
     title: 'White Bone Ridge', branch: 'North · Inquiry', source: 'Journey to the West (Ch. 27)',
     opp: 'Witness of Three Forms · Baigu',
     lore: 'Three contradictory accounts meet on the cold ridge. Baigu lays all three side by side, asking you not to erase them into one verdict.',
-    epilogue: 'Chronicle: Three silhouettes stand distinct in your scroll. Mountain winds carry echoes toward Six-Eared Woods.',
+    epilogue: 'Chronicle: Three silhouettes stand distinct in the Blank Scroll. Mountain winds carry echoes toward Six-Eared Woods.',
     tactic: 'Pill refunds, damage reduction, and locks overlap; count remaining pills before Round 4.',
   },
   'west-liuer': {
@@ -204,7 +204,7 @@ const EN_NODES = Object.freeze({
     title: 'Apricot Altar', branch: 'South · Mortal', source: 'Shiji · House of Confucius',
     opp: 'Sage of the Altar · Confucius',
     lore: 'Soft rain falls on apricot blossoms. Confucius sets the stones: "Never mind omens—show me how you weigh advance and restraint."',
-    epilogue: 'Chronicle: Low-star harmony rivals titans. You record "Harmony Without Uniformity" and march toward Muye.',
+    epilogue: 'Chronicle: Low-star harmony rivals titans. The Chronicler records "Harmony Without Uniformity" as you march toward Muye.',
     tactic: 'All low-star tactical roster—lower stars win Attack ties, with constant heals & debuffs.',
   },
   'gods-muye': {
@@ -239,7 +239,7 @@ const EN_NODES = Object.freeze({
     title: 'Lanruo Lantern', branch: 'South · Tide', source: 'Strange Tales (Liaozhai) · Lanruo Temple',
     opp: 'Dream Weaver · Zhimeng',
     lore: 'A quiet lantern flickers in the ruined shrine as lute notes drift past paper screens: "Between spirit and mortal, whose oath outlasts dawn?"',
-    epilogue: 'Chronicle: The lamp sparks and stamps a moonlit Liaozhai seal onto your scroll. Leifeng Pagoda looms by the lake.',
+    epilogue: 'Chronicle: The lamp sparks and stamps a moonlit Liaozhai seal onto the Blank Scroll. Leifeng Pagoda looms by the lake.',
     tactic: 'Moon clan synergy stacks debuffs; track the enemy’s banked late-round pills.',
   },
   'snake-pagoda': {
@@ -260,7 +260,7 @@ const EN_NODES = Object.freeze({
     title: 'Phoenix Ledger', branch: 'North · Garden', source: 'Dream of the Red Chamber (Ch. 3)',
     opp: 'Master of Accounts · Wang Xifeng',
     lore: 'Laughter arrives before her crimson-gold phoenix hairpin. Wang Xifeng flicks an abacus: "Lose one round? I’ll bill the pills right back!"',
-    epilogue: 'Chronicle: Even the sharpest ledger bends before an unpredictable 5-card hand. Lute music rises deeper in the court.',
+    epilogue: 'Chronicle: Even the sharpest ledger bends before a Sealbearer who holds cards back. Lute music rises deeper in the court.',
     tactic: 'Multiple refund-on-loss cards—never overbid into a card that refunds 2 pills.',
   },
   'dream-diaochan': {
@@ -288,7 +288,7 @@ const EN_NODES = Object.freeze({
     title: 'Wolong’s Board', branch: 'Finale', source: 'Three Kingdoms (Ch. 38) · Grand Assembly',
     opp: 'Sleeping Dragon · Zhuge Liang',
     lore: 'Bamboo shadows sway as Zhuge Liang sweeps his feather fan across all five realms’ legends: "Sign your own Mythseal with this final match."',
-    epilogue: 'Chronicle: The feather fan closes under a sky of stars—all five literary volumes live inside your Blank Scroll.',
+    epilogue: 'Chronicle: The feather fan closes under a sky of stars—all five literary volumes live inside the Blank Scroll.',
     tactic: 'All-star Classics finale mixing debuffs, locks, refunds, mitigation, and healing.',
   },
 });
@@ -351,7 +351,7 @@ export const STAGE_REALMS = [
         opponentName: '無岸舟人 · 渡影',
         opponentDeck: ['duying', 'qingxiao', 'yaoheng', 'cuixian', 'yunya', 'yanxin', 'shuangli', 'cangjiao'], // 23★
         opponentPrints: {},
-        lore: '沒有岸的河上孤燈微晃。渡影將一冊《萬象無字卷》推過船案：「先落四子，看你能否在進退間聽見他人的聲音。」',
+        lore: '沒有岸的河上孤燈微晃。渡影將《萬象無字卷》交到執卷人手上，對執令者說：「先落四子，看你能否在進退間聽見他人的聲音。」',
         epilogue: '行者手記：霧散處分出南北兩道——北赴青玉森庭與赤燼關，南渡鏡月澤。古卷扉頁浮現第一枚印記。',
         tactic: '初試仙丹分配與同族共鳴；留意渡影的減力效果。',
         matKey: 'obsidian',
@@ -394,7 +394,7 @@ export const STAGE_REALMS = [
         opponentDeck: ['chiling', 'jinlin', 'yanxin', 'qingxiao', 'cuixian', 'yunya', 'duying', 'yaoheng'], // 24★
         opponentPrints: {},
         lore: '玄石炙熱如炭，赤翎張開燼羽擋住關隘：「若連這把直火都接不住，又如何踏進西行與封神的烈焰？」',
-        epilogue: '行者手記：赤燼關火勢收斂。你記下赤翎一句話——「敢於留丹反擊者，火亦讓路。」',
+        epilogue: '行者手記：赤燼關火勢收斂。執卷人記下赤翎一句話——「敢於留丹反擊者，火亦讓路。」',
         tactic: '赤燼高傷快攻；保留血線或以低星同攻奪回先手。',
         matKey: 'vermilion',
         sleeveKey: 'fire-phoenix',
@@ -736,7 +736,7 @@ export const STAGE_REALMS = [
         opponentDeck: ['kongzi', 'zhugeliang', 'yaoheng', 'lindaiyu', 'diaochan', 'yunya', 'cuixian', 'tangsanzang'], // 18★
         opponentPrints: {},
         lore: '杏花微雨，琴聲徐徐。夫子推來棋案：「不語怪力亂神，唯看四局之間，君子如何取捨進退。」',
-        epilogue: '行者手記：低星齊心亦能勝巨靈。你在無字卷記下「和而不同」，舉步前往牧野。',
+        epilogue: '行者手記：低星齊心亦能勝巨靈。執卷人在無字卷記下「和而不同」，執令者舉步前往牧野。',
         tactic: '全低星技巧陣：同攻時低星先勝，且回血與減力頻仍！',
         matKey: 'jade',
         sleeveKey: 'ming-gold',
