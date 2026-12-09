@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareFeeScenarios, runEconomySimulation } from '../tools/simulate-market-economy.mjs';
+import { DAILY_CLAIM_CARD_POOL, DAILY_CLAIM_COINS } from '../market-core.mjs';
+import { compareFeeScenarios, runDailyClaimSimulation, runEconomySimulation } from '../tools/simulate-market-economy.mjs';
 
 test('90-day TCG economy simulator is strictly deterministic and conserves 100% of coins & cards across 0%/5%/8% sinks', () => {
   const cmp = compareFeeScenarios({ days: 90, players: 60, seed: 20261202 });
@@ -37,4 +38,31 @@ test('90-day TCG economy simulator is strictly deterministic and conserves 100% 
   const repeat = runEconomySimulation({ days: 30, players: 40, feeBps: 500, seed: 777 });
   const repeat2 = runEconomySimulation({ days: 30, players: 40, feeBps: 500, seed: 777 });
   assert.deepEqual(repeat, repeat2);
+});
+
+test('Decisions 4 and 18: the daily-claim rerun conserves coins and cards, mints only claims, and keeps the 20-coin floor non-binding at the chosen claim', () => {
+  const chosen = runDailyClaimSimulation({ days: 45, players: 40, seed: 20261209 });
+  assert.equal(chosen.config.claimCoins, DAILY_CLAIM_COINS);
+  assert.equal(chosen.config.poolSize, DAILY_CLAIM_CARD_POOL.length);
+  assert.equal(chosen.audit.coinsConserved, true);
+  assert.equal(chosen.audit.cardsConserved, true);
+  assert.equal(chosen.audit.duplicateEscrowAssets, 0);
+  // The claim is the only faucet: every minted coin came from a whole claim.
+  assert.equal(chosen.summary.mintedCoinsTotal % DAILY_CLAIM_COINS, 0);
+  assert.ok(chosen.summary.totalTrades > 100, `expected trading to happen (got ${chosen.summary.totalTrades})`);
+  assert.equal(chosen.summary.floorPriceSharePct, 0, 'at the chosen claim, honest sales clear above the 20-coin floor');
+  assert.ok(chosen.summary.burnShareOfMintedPct > 0 && chosen.summary.burnShareOfMintedPct < 10);
+  // The sybil farm moves its claims to one account; the wash window flags the buy-back legs.
+  assert.ok(chosen.summary.farm.coinsMoved > 0);
+  assert.ok(chosen.summary.farm.mainVsHonestAvg > 2, 'the report must show the farm risk the claim creates');
+  assert.ok(chosen.summary.washFlaggedCount > chosen.summary.farm.buybacks);
+
+  const small = runDailyClaimSimulation({ days: 45, players: 40, seed: 20261209, claimCoins: 10 });
+  assert.ok(small.summary.floorPriceSharePct > 0, 'a 10-coin claim pushes honest sales onto the 20-coin floor');
+
+  // Deterministic for a seed.
+  assert.deepEqual(
+    runDailyClaimSimulation({ days: 20, players: 20, seed: 5 }),
+    runDailyClaimSimulation({ days: 20, players: 20, seed: 5 }),
+  );
 });
