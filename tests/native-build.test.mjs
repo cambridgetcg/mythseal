@@ -1,7 +1,8 @@
 // The native target (store builds) leaves out the Cloudflare-only _headers file and every
 // account file (App Review 2.5.19: no hidden or dormant features), swaps their imports for
 // account-offline.mjs, and declares no runtime-gated account features; the web target is
-// unchanged, byte for byte.
+// unchanged, byte for byte. Every store target (native, ios, android) also leaves out the Stage
+// (Decision 1 (a)) and switches i18n.mjs to its single language (Decision 27 (b)).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, mkdir, readdir, readFile, lstat, rm, writeFile } from 'node:fs/promises';
@@ -12,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import {
   build, BUILD_TARGETS, DEFAULT_IOS_API_ORIGIN, DEFAULT_ANDROID_API_ORIGIN, PUBLIC_FILES, NATIVE_EXCLUDED, NATIVE_EDITS, NATIVE_OFFLINE,
   localReferences, importedNames, exportedNames, parseBuildArgs, validateApiOrigin, generateIosCsp, generateNativeCsp,
+  isStoreExcluded, localeScopeOf,
 } from '../tools/build.mjs';
 
 const HEADERS_FIXTURE = "/*\n  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\n";
@@ -23,7 +25,9 @@ const OFFLINE = "export function createOfflineAccount() { return {}; }\nexport c
 const PRIVACY = '<!doctype html>\n<head>\n  <title>Privacy</title>\n</head>\n';
 const STAGE = '<!doctype html>\n<head>\n  <title>Stage</title>\n</head>\n';
 const NATIVE_TRANSPORT = 'export function createNativeAccountTransport() { return { fetch: globalThis.fetch, withSessionLock: fn => fn() }; }\n';
-const fixtureText = { 'app.mjs': APP, 'index.html': INDEX, 'privacy.html': PRIVACY, 'stage.html': STAGE, 'account-offline.mjs': OFFLINE, 'account-native-transport.mjs': NATIVE_TRANSPORT, 'hosting/_headers': HEADERS_FIXTURE };
+const I18N = "export const LOCALE_SCOPE = 'web';\n";
+const fixtureText = { 'app.mjs': APP, 'index.html': INDEX, 'privacy.html': PRIVACY, 'stage.html': STAGE, 'i18n.mjs': I18N, 'account-offline.mjs': OFFLINE, 'account-native-transport.mjs': NATIVE_TRANSPORT, 'hosting/_headers': HEADERS_FIXTURE };
+const STAGE_FILES = PUBLIC_FILES.filter(isStoreExcluded);
 
 async function fixture(t, { headers = true, text = {} } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'mythseal-native-'));
@@ -56,7 +60,9 @@ test('the build targets are web, native, ios and android, and native leaves out 
 test('a native build ships the allowlist without the account files or _headers, and declares no account features', async t => {
   const root = await fixture(t, { headers: false });
   const release = await build(root, { target: 'native' });
-  assert.deepEqual(await outputFiles(root), [...PUBLIC_FILES.filter(path => !NATIVE_EXCLUDED.includes(path)), 'release.json'].sort());
+  assert.deepEqual(await outputFiles(root), [...PUBLIC_FILES.filter(path => !NATIVE_EXCLUDED.includes(path) && !isStoreExcluded(path)), 'release.json'].sort());
+  assert.deepEqual(release.assets.map(asset => asset.path).filter(isStoreExcluded), [], 'no Stage file in the app');
+  assert.equal(localeScopeOf(await readFile(join(root, 'dist/i18n.mjs'), 'utf8')), 'store', 'zh-Hant only');
   assert.equal(release.target, 'native');
   assert.equal(release.hostingHeadersSHA256, null);
   assert.deepEqual(release.runtimeGatedFeatures, []);
@@ -74,7 +80,8 @@ test('a web build is unchanged: every file byte for byte, _headers, no target ke
   const root = await fixture(t);
   const release = await build(root);
   assert.deepEqual(await outputFiles(root), [...PUBLIC_FILES, '_headers', 'release.json', 'robots.txt'].sort());
-  for (const path of ['app.mjs', 'index.html', 'account-client.mjs']) assert.equal(await readFile(join(root, 'dist', path), 'utf8'), await readFile(join(root, path), 'utf8'), path);
+  for (const path of ['app.mjs', 'index.html', 'account-client.mjs', 'i18n.mjs', 'stage.html']) assert.equal(await readFile(join(root, 'dist', path), 'utf8'), await readFile(join(root, path), 'utf8'), path);
+  assert.ok(STAGE_FILES.length > 1 && STAGE_FILES.every(path => release.assets.some(asset => asset.path === path)), 'the web keeps every Stage file');
   assert.equal('target' in release, false);
   assert.match(release.hostingHeadersSHA256, /^[0-9a-f]{64}$/);
   assert.ok(release.enabledFeatures.includes('journey-archive-ui'));
@@ -184,7 +191,9 @@ test('iOS and Android build targets ship accounts, account-native-transport.mjs,
   for (const target of ['ios', 'android']) {
     const root = await fixture(t);
     const release = await build(root, { target, apiOrigin: 'https://staging.mythseal.com' });
-    assert.deepEqual(await outputFiles(root), [...PUBLIC_FILES, 'account-native-transport.mjs', 'build-config.mjs', 'release.json'].sort());
+    assert.deepEqual(await outputFiles(root), [...PUBLIC_FILES.filter(path => !isStoreExcluded(path)), 'account-native-transport.mjs', 'build-config.mjs', 'release.json'].sort());
+    assert.deepEqual(release.assets.map(asset => asset.path).filter(isStoreExcluded), [], `${target}: no Stage file`);
+    assert.equal(localeScopeOf(await readFile(join(root, 'dist/i18n.mjs'), 'utf8')), 'store', `${target}: zh-Hant only`);
     assert.equal(release.target, target);
     assert.equal(release.apiOrigin, 'https://staging.mythseal.com');
     assert.equal(release.accountsMode, 'native');
@@ -194,13 +203,11 @@ test('iOS and Android build targets ship accounts, account-native-transport.mjs,
     assert.deepEqual(release.runtimeGatedFeatures, ['email-login', 'private-journey-backup']);
     const html = await readFile(join(root, 'dist/index.html'), 'utf8');
     const privacyHtml = await readFile(join(root, 'dist/privacy.html'), 'utf8');
-    const stageHtml = await readFile(join(root, 'dist/stage.html'), 'utf8');
     const expectedCsp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://staging.mythseal.com; object-src 'none'; base-uri 'none'; form-action 'none'";
     assert.ok(html.includes(`<meta http-equiv="Content-Security-Policy" content="${expectedCsp}">`), `${target}: exact §7.2 meta CSP injected in index.html`);
     assert.ok(html.includes('<script type="module" src="build-config.mjs"></script>'), `${target}: build-config.mjs bootstrapped before bootstrap.mjs`);
     assert.ok(html.indexOf('src="build-config.mjs"') < html.indexOf('src="bootstrap.mjs"'), `${target}: build-config.mjs precedes bootstrap.mjs`);
     assert.ok(privacyHtml.includes(`<meta http-equiv="Content-Security-Policy" content="${expectedCsp}">`), `${target}: exact §7.2 meta CSP injected in sibling HTML pages`);
-    assert.ok(stageHtml.includes(`<meta http-equiv="Content-Security-Policy" content="${expectedCsp}">`), `${target}: exact §7.2 meta CSP injected in stage.html`);
     assert.doesNotMatch(html, /frame-ancestors/, 'frame-ancestors stripped from meta CSP');
     assert.match(html, /account\.css/, `${target} build keeps account stylesheet`);
     const cfg = await readFile(join(root, 'dist/build-config.mjs'), 'utf8');

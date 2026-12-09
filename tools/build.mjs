@@ -21,6 +21,9 @@ async function readRegular(root, relative) {
 
 export const BUILD_TARGETS = Object.freeze(['web', 'native', 'ios', 'android']);
 export const ONLINE_NATIVE_TARGETS = Object.freeze(['ios', 'android']);
+/** Every target that goes to a store: native (which the Steam desktop shell also packs), ios and
+ * android. Only web is not one. */
+export const STORE_TARGETS = Object.freeze(['native', ...ONLINE_NATIVE_TARGETS]);
 export const ONLINE_NATIVE_EXTRA_FILES = Object.freeze(['account-native-transport.mjs']);
 export const DEFAULT_IOS_API_ORIGIN = 'https://mythseal.com';
 export const DEFAULT_ANDROID_API_ORIGIN = 'https://mythseal.com';
@@ -187,6 +190,69 @@ export const NATIVE_EDITS = Object.freeze({
 });
 export const NATIVE_OFFLINE = 'account-offline.mjs';
 
+/** The Stage stays on the web by URL only: the owner's Decision 1 (a) of 2026-12-09
+ * (docs/GAME-DESIGN-V070.md §12, C1). No store build ships stage.html or anything under stage/,
+ * matched by prefix, so a file added under stage/ later is left out without editing this list.
+ * The web build keeps the Stage exactly as before. */
+export const STORE_EXCLUDED = Object.freeze(['stage.html']);
+export const STORE_EXCLUDED_PREFIXES = Object.freeze(['stage/']);
+export function isStoreExcluded(path) {
+  const lower = String(path ?? '').toLowerCase();
+  return STORE_EXCLUDED.includes(lower) || STORE_EXCLUDED_PREFIXES.some(prefix => lower.startsWith(prefix));
+}
+/** Text in a shipped file that would link to or load the Stage: the file name stage.html; a path
+ * into stage/ that starts a string or attribute (optionally after ./, ../ or /); the bare /stage
+ * route the website serves; or that route on any host. Nested folders that happen to be called
+ * stage (assets/x/stage/) and words such as 'stage' or sanctuary-stage.mjs do not match. */
+export const STAGE_REFERENCE_RE = /(?<![\w.-])stage\.html\b|(?<=(?:^|[\s"'`(=,])(?:\.{0,2}\/)?)stage\/|(?<=(?:^|[\s"'`(=,])\.{0,2}\/)stage(?![\w./-])|(?<=\/\/[\w.-]+(?::\d+)?\/)stage(?![\w.-])/m;
+const STORE_TEXT_RE = /\.(?:mjs|js|html|css|json|webmanifest|txt|xml|svg)$/;
+
+/** The one edit every store build makes to i18n.mjs, so the apps and Steam show 繁體中文 only:
+ * the owner's Decision 27 (b) of 2026-12-09 (C21). It must match exactly once, or the build stops
+ * rather than ship a language picker by a silent miss. */
+export const STORE_EDITS = Object.freeze({
+  'i18n.mjs': Object.freeze([["export const LOCALE_SCOPE = 'web';", "export const LOCALE_SCOPE = 'store';"]]),
+});
+
+/** The language scope a shipped i18n.mjs carries ('web' or 'store'), or null if it carries none. */
+export function localeScopeOf(text) {
+  const matches = [...String(text ?? '').matchAll(/^export const LOCALE_SCOPE = '([a-z]+)';$/gm)];
+  return matches.length === 1 ? matches[0][1] : null;
+}
+
+function applyStoreEdits(target, path, bytes) {
+  const edits = STORE_EDITS[path];
+  if (!edits) return bytes;
+  let text = bytes.toString('utf8');
+  for (const [from, to] of edits) {
+    const count = text.split(from).length - 1;
+    if (count !== 1) throw new Error(`${target} build: expected exactly one ${JSON.stringify(from)} in ${path}, found ${count}`);
+    text = text.replace(from, to);
+  }
+  return Buffer.from(text, 'utf8');
+}
+
+/** The last check on a store bundle before anything is written: no Stage file, nothing that
+ * refers to one, and i18n.mjs switched to the store's single language. */
+export function assertStoreLeavesOutStage(target, files) {
+  for (const { path, bytes } of files) {
+    if (isStoreExcluded(path)) throw new Error(`${target} build: ${path} is part of the Stage, which store builds leave out (web only, Decision 1)`);
+    if (!STORE_TEXT_RE.test(path)) continue;
+    const text = bytes.toString('utf8');
+    const reference = localReferences(path, text).find(isStoreExcluded);
+    if (reference) throw new Error(`${target} build: ${path} still refers to ${reference}, which store builds leave out (web only, Decision 1)`);
+    const hit = text.match(STAGE_REFERENCE_RE);
+    if (hit) {
+      const line = text.slice(0, hit.index).split('\n').length;
+      throw new Error(`${target} build: ${path}:${line} links to the Stage (${JSON.stringify(hit[0])}), which store builds leave out (web only, Decision 1)`);
+    }
+  }
+  const i18n = files.find(file => file.path === 'i18n.mjs');
+  if (i18n && localeScopeOf(i18n.bytes.toString('utf8')) !== 'store') {
+    throw new Error(`${target} build: i18n.mjs must carry LOCALE_SCOPE 'store' (zh-Hant only, Decision 27)`);
+  }
+}
+
 /** What `path` (a module) imports from the module at `target` (a path from the root, as
  * localReferences resolves it): each named import by the name it is exported under, plus
  * 'default' for a default import and '*' for a namespace import, which no export list can
@@ -244,6 +310,7 @@ export async function build(
 ) {
   if (!BUILD_TARGETS.includes(target)) throw new Error(`Unknown build target: ${target}`);
   const isOnlineNative = ONLINE_NATIVE_TARGETS.includes(target);
+  const isStore = STORE_TARGETS.includes(target);
   if (!isOnlineNative && (apiOrigin !== undefined || releaseGuard)) {
     throw new Error(`${target} build: apiOrigin and releaseGuard are only supported for --target ios and --target android`);
   }
@@ -267,13 +334,16 @@ export async function build(
   const webSeoFiles = target === 'web' && existsSync(join(root, 'hosting/seo-assets.json'))
     ? JSON.parse((await readRegular(root, 'hosting/seo-assets.json')).toString('utf8'))
     : [];
-  const shipped = target === 'native'
+  const shipped = (target === 'native'
     ? PUBLIC_FILES.filter(path => !NATIVE_EXCLUDED.includes(path))
     : isOnlineNative
       ? [...PUBLIC_FILES, ...ONLINE_NATIVE_EXTRA_FILES.filter(path => !PUBLIC_FILES.includes(path))]
-      : [...PUBLIC_FILES, ...webSeoFiles.filter(path => !PUBLIC_FILES.includes(path))];
+      : [...PUBLIC_FILES, ...webSeoFiles.filter(path => !PUBLIC_FILES.includes(path))])
+    // Store builds leave the Stage out (Decision 1 (a)); the web keeps it.
+    .filter(path => !isStore || !isStoreExcluded(path));
   const files = await Promise.all(shipped.map(async path => {
-    const bytes = await readRegular(root, path);
+    let bytes = await readRegular(root, path);
+    if (isStore) bytes = applyStoreEdits(target, path, bytes);
     if (target === 'native') return { path, bytes: applyNativeEdits(path, bytes) };
     if (isOnlineNative && path.endsWith('.html')) return { path, bytes: injectNativeHtml(path, bytes, nativeCsp, { target }) };
     if (isOnlineNative && path === 'app.mjs') return { path, bytes: applyOnlineNativeAppEdit(path, bytes) };
@@ -302,8 +372,9 @@ export async function build(
       bytes: Buffer.from(renderBuildConfig({ target, accounts: 'native', apiOrigin: resolvedApiOrigin, clientVersion: version }), 'utf8'),
     });
   }
-  if (target === 'native' || isOnlineNative) {
+  if (isStore) {
     assertStoreFirewall(target, files);
+    assertStoreLeavesOutStage(target, files);
   }
   // Only the web build ships _headers and robots.txt; native/ios/android shells serve dist/ locally.
   const headers = target === 'web' ? headersSource : null;
