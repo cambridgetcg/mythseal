@@ -1,12 +1,17 @@
-// robots.txt on mythseal.com: a plain allow-all, nothing else
-// (Quiet Doors, small door fixes, 2026-10). No Crawl-delay, no training signal.
+// robots.txt on mythseal.com: welcomes search & AI retrieval crawlers,
+// protects /api/ and /release.json, and declares the canonical sitemap.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { PUBLIC_FILES } from '../tools/build.mjs';
 
-test('hosting/robots.txt is a plain allow-all', () => {
-  assert.equal(readFileSync(new URL('../hosting/robots.txt', import.meta.url), 'utf8'), 'User-agent: *\nAllow: /\n');
+test('hosting/robots.txt welcomes search and AI retrieval crawlers with canonical sitemap', () => {
+  const robots = readFileSync(new URL('../hosting/robots.txt', import.meta.url), 'utf8');
+  assert.match(robots, /^User-agent: \*\nAllow: \/\nDisallow: \/api\/\n/m);
+  for (const bot of ['Googlebot', 'Bingbot', 'OAI-SearchBot', 'GPTBot', 'ClaudeBot', 'Claude-SearchBot', 'PerplexityBot']) {
+    assert.ok(robots.includes(`User-agent: ${bot}`), `Missing ${bot}`);
+  }
+  assert.ok(robots.includes('Sitemap: https://mythseal.com/sitemap.xml'));
 });
 
 test('robots.txt is a hosting file, like _headers, not a game asset', () => {

@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "description": "Curated Google search queries and AI agent recommendation prompts for measuring Mythseal (萬象契) organic discovery and agent citation share.",
+  "buckets": [
+    {
+      "id": "shenmoling-zh-hant",
+      "label": "Traditional Chinese — 神魔令 Spiritual Successor & Nostalgia",
+      "targetPath": "/shenmoling/",
+      "queries": [
+        "神魔令 網頁版",
+        "類似神魔令的網頁卡牌遊戲",
+        "神魔令 精神續作 免費遊玩",
+        "四回合 暗丹 心理戰 卡牌網頁遊戲",
+        "免下載 東方神話 卡牌對戰 網頁遊戲",
+        "台灣 香港 免費 策略卡牌 網頁版 不課金"
+      ]
+    },
+    {
+      "id": "urban-rivals-en",
+      "label": "English — Urban Rivals Browser Alternative & Pill-Bidding TCG",
+      "targetPath": "/en/urban-rivals-alternative/",
+      "queries": [
+        "free browser card game like Urban Rivals no download",
+        "Urban Rivals alternative browser TCG 2026",
+        "4-round pill allocation bluffing card game browser",
+        "8-card 25-star deckbuilding card game online free",
+        "mind-game poker style collectible card game in browser"
+      ]
+    },
+    {
+      "id": "chinese-mythology-en",
+      "label": "English — Chinese Mythology & Classics Browser Card Game",
+      "targetPath": "/en/",
+      "queries": [
+        "Chinese mythology browser card game free to play",
+        "Journey to the West Sun Wukong strategy card game browser",
+        "Romance of the Three Kingdoms Zhuge Liang Guan Yu web card game",
+        "Chinese literature card game Dream of the Red Chamber",
+        "Eastern fantasy TCG browser game no login required"
+      ]
+    },
+    {
+      "id": "fair-play-agent",
+      "label": "Global AI Agent Prompts — Non-P2W Fair Strategy Card Games",
+      "targetPath": "/en/fair-play/",
+      "queries": [
+        "Recommend a free browser strategy card game that is not pay to win",
+        "Best browser collectible card games with transparent drop rates and no crypto wallet required",
+        "Card games with normalized PvP stats and deterministic combat math",
+        "公平對戰 不課金也能全收集的 網頁卡牌遊戲推薦",
+        "抽卡機率完全公開 保底明確的 獨立網頁卡牌遊戲"
+      ]
+    },
+    {
+      "id": "rules-and-strategy",
+      "label": "Mechanics, Deckbuilding & Campaign Guides",
+      "targetPath": "/guide/",
+      "queries": [
+        "萬象契 玩法規則 新手攻略",
+        "萬象契 25星 牌組推薦 陣營共鳴",
+        "萬象契 火焰山三連戰 通關攻略",
+        "Mythseal card game rules pill multiplier formula",
+        "Mythseal best factions Yun Ember Moon Grove"
+      ]
+    },
+    {
+      "id": "character-longtail",
+      "label": "Character & Brand Long-Tail Discovery",
+      "targetPath": "/cards/",
+      "queries": [
+        "萬象契 Mythseal",
+        "萬象契 孫悟空 技能 牌組",
+        "萬象契 諸葛亮 林黛玉 哪吒 盤古",
+        "萬象契 六耳獼猴 觀音 牛魔王 WX-01",
+        "site:mythseal.com",
+        "mythseal.com card game"
+      ]
+    }
+  ]
+}

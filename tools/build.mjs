@@ -1,5 +1,5 @@
 import { lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { dirname, join, posix, resolve } from 'node:path';
@@ -263,11 +263,15 @@ export async function build(
   const nativeCsp = isOnlineNative ? generateNativeCsp(headersSource.toString('utf8'), resolvedApiOrigin, { target }) : null;
   const { version } = JSON.parse(await readRegular(root, 'package.json'));
   // Validate every source before replacing an earlier build. Never recurse through the repo.
+  // Web-only SEO/GEO static pages and feeds ship exclusively on target === 'web', never in mobile/desktop binaries.
+  const webSeoFiles = target === 'web' && existsSync(join(root, 'hosting/seo-assets.json'))
+    ? JSON.parse((await readRegular(root, 'hosting/seo-assets.json')).toString('utf8'))
+    : [];
   const shipped = target === 'native'
     ? PUBLIC_FILES.filter(path => !NATIVE_EXCLUDED.includes(path))
     : isOnlineNative
       ? [...PUBLIC_FILES, ...ONLINE_NATIVE_EXTRA_FILES.filter(path => !PUBLIC_FILES.includes(path))]
-      : PUBLIC_FILES;
+      : [...PUBLIC_FILES, ...webSeoFiles.filter(path => !PUBLIC_FILES.includes(path))];
   const files = await Promise.all(shipped.map(async path => {
     const bytes = await readRegular(root, path);
     if (target === 'native') return { path, bytes: applyNativeEdits(path, bytes) };

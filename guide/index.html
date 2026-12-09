@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#091411">
+  <title>萬象契玩法規則與四回合暗丹攻略｜Mythseal 新手教學</title>
+  <meta name="description" content="萬象契（Mythseal）完整規則指南：四回合明牌暗注、仙丹攻擊公式、怒擊、25星組牌、四大陣營共鳴與公平正規化對弈說明，免下載瀏覽器免費玩。">
+  <meta name="keywords" content="萬象契 玩法, 萬象契 攻略, Mythseal rules, 四回合暗丹, 25星牌組, 東方神話 網頁卡牌遊戲">
+  <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
+  <link rel="canonical" href="https://mythseal.com/guide/">
+  <link rel="alternate" hreflang="zh-Hant" href="https://mythseal.com/guide/">
+  <link rel="alternate" hreflang="en" href="https://mythseal.com/en/guide/">
+  <link rel="alternate" hreflang="x-default" href="https://mythseal.com/guide/">
+  <meta property="og:site_name" content="萬象契 · Mythseal">
+  <meta property="og:title" content="萬象契玩法規則與四回合暗丹攻略｜Mythseal 新手教學">
+  <meta property="og:description" content="萬象契（Mythseal）完整規則指南：四回合明牌暗注、仙丹攻擊公式、怒擊、25星組牌、四大陣營共鳴與公平正規化對弈說明，免下載瀏覽器免費玩。">
+  <meta property="og:url" content="https://mythseal.com/guide/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_TW">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:image" content="https://mythseal.com/social/og-mythseal.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="萬象契 · Mythseal — Eastern Mythic Four-Round Bluffing Browser Card Game">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="萬象契玩法規則與四回合暗丹攻略｜Mythseal 新手教學">
+  <meta name="twitter:description" content="萬象契（Mythseal）完整規則指南：四回合明牌暗注、仙丹攻擊公式、怒擊、25星組牌、四大陣營共鳴與公平正規化對弈說明，免下載瀏覽器免費玩。">
+  <meta name="twitter:image" content="https://mythseal.com/social/og-mythseal.png">
+  <link rel="icon" type="image/svg+xml" href="/assets/mark.svg">
+  <link rel="stylesheet" href="/seo.css">
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "萬象契首頁",
+      "item": "https://mythseal.com/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "玩法規則與攻略",
+      "item": "https://mythseal.com/guide/"
+    }
+  ]
+}
+  </script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "VideoGame",
+  "name": "萬象契 · Mythseal",
+  "alternateName": [
+    "萬象契",
+    "Mythseal",
+    "Wanxiangqi"
+  ],
+  "url": "https://mythseal.com/",
+  "image": "https://mythseal.com/social/og-mythseal.png",
+  "applicationCategory": "Game",
+  "genre": [
+    "Collectible Card Game",
+    "Strategy Card Game",
+    "Bluffing Card Game",
+    "Eastern Fantasy"
+  ],
+  "gamePlatform": [
+    "Web Browser",
+    "HTML5"
+  ],
+  "operatingSystem": "Any (Web Browser)",
+  "playMode": "SinglePlayer",
+  "inLanguage": [
+    "zh-Hant",
+    "en",
+    "zh-Hans"
+  ],
+  "isAccessibleForFree": true,
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD",
+    "availability": "https://schema.org/InStock"
+  },
+  "description": "原創東方神話四回合暗丹策略卡牌網頁遊戲：8張25星牌組、12命12丹、四大陣營共鳴與確定性戰鬥。"
+}
+  </script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "萬象契怎麼玩？一局需要多久？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "每局開始時從 8 張（總星數上限 25 星）牌組隨機抽出 4 張公開戰卡，雙方各有 12 點生命與 12 顆仙丹。雙方輪流先手亮卡、暗中分配仙丹與選擇是否怒擊，最多 4 回合決勝，一局約 2–4 分鐘。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "攻擊力公式怎麼算？0 丹也能出牌嗎？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "攻擊力＝有效力量 × (1 + 投入仙丹數) + 攻擊加成 − 敵方減攻（最低為 1）。即使投入 0 顆仙丹，仍有 1 倍基礎力量，因此零丹佯攻（虛張聲勢）是關鍵戰術。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "同攻（攻擊力相同）時怎麼判定勝負？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "攻擊力相同時先比星數，低星數卡牌獲勝；若星數也相同，則由該回合先手方獲勝。低星卡在同攻時具天然優勢。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "什麼是怒擊（Fury）？落敗時會退還仙丹嗎？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "怒擊額外消耗 3 顆仙丹，若該回合獲勝則傷害 +2；無論勝負，該回合投入的所有仙丹（含怒擊 3 丹）都會扣除，不會退還。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "同族共鳴（陣營加成）如何觸發？會被「封鎖技能」取消嗎？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "只要開場抽出的 4 張手牌裡包含至少 2 張同陣營且不同名的角色，該陣營整局所有手牌都享有同族共鳴。對手「封鎖技能」只封鎖角色個人技能，不會取消同族共鳴。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "萬象契需要下載、註冊或加密錢包嗎？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "不需要。打開瀏覽器進入 mythseal.com 即可免費免登入遊玩，進度儲存在本機瀏覽器；若想跨裝置保存，也可選擇以電子郵件六位數驗證碼登入「旅程閣」進行雲端備份，毋須加密錢包。"
+      }
+    }
+  ]
+}
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand-link" href="/">
+        <img src="/assets/mark.svg" alt="萬象契 Mythseal emblem" width="34" height="34">
+        <span>
+          <span class="brand-title">萬象契</span>
+          <span class="brand-sub">Mythseal</span>
+        </span>
+      </a>
+      <nav class="top-nav" aria-label="主導覽">
+        <a href="/guide/" aria-current="page">玩法攻略</a>
+        <a href="/shenmoling/">神魔令精神續作</a>
+        <a href="/cards/">萬象圖鑑</a>
+        <a href="/factions/">四大陣營</a>
+        <a href="/worlds/">遊歷關卡</a>
+        <a href="/fair-play/">公平與機率</a>
+        <a href="/en/">English</a>
+      </nav>
+      <a class="play-cta" href="/">立即免費開弈 →</a>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <nav class="crumbs" aria-label="目前位置"><a href="/">萬象契首頁</a><span aria-hidden="true">/</span><span aria-current="page">玩法規則與攻略</span></nav>
+
+<section class="hero-panel">
+  <p class="eyebrow">PLAYABLE BROWSER STRATEGY CARD GAME · 玩法指南</p>
+  <h1>萬象契玩法規則與四回合暗丹完全攻略</h1>
+  <p class="lead">四張公開手牌、十二枚仙丹、四回合明牌暗注。這份指南依據遊戲核心引擎規則整理完整計算公式、25 星組牌原則、四大陣營共鳴與進階實戰心理戰。</p>
+  <div class="cta-row">
+    <a class="play-cta" href="/">立即免費進入瀏覽器開弈 →</a>
+    <a class="ghost-cta" href="/cards/">瀏覽全 39 位角色圖鑑</a>
+    <a class="ghost-cta" href="/shenmoling/">《神魔令》老玩家對照指南</a>
+  </div>
+</section>
+
+<div class="fact-strip">
+  <div class="fact-box"><span class="fact-label">牌組規格</span><span class="fact-value">8 張 / ≤ 25 星</span><span class="fact-note">8 名不重複角色，高低星須取捨</span></div>
+  <div class="fact-box"><span class="fact-label">開局資源</span><span class="fact-value">12 命 · 12 丹</span><span class="fact-note">每局最多 4 回合，歸零即結束</span></div>
+  <div class="fact-box"><span class="fact-label">怒擊代價</span><span class="fact-value">+3 丹 → +2 傷</span><span class="fact-note">僅勝出結算傷害，敗局仍扣丹</span></div>
+  <div class="fact-box"><span class="fact-label">收錄內容</span><span class="fact-value">39 角色 · 66 關</span><span class="fact-note">4 陣營 · 29 張 WX-01 典藏版面</span></div>
+</div>
+
+<h2>一、核心對局流程（四回合明牌暗注）</h2>
+<div class="grid-2">
+  <div class="panel">
+    <h3>1. 公開手牌與先手判定</h3>
+    <p>雙方各自從 8 張牌組隨機抽 4 張公開手牌，雙方全程看得到彼此手牌與剩餘生命、仙丹。第一回合由<strong>四張手牌總星數較高者先手</strong>（若相同則各 50% 擲幣決定），之後每回合輪流先手。</p>
+  </div>
+  <div class="panel">
+    <h3>2. 先手亮卡、暗中押丹</h3>
+    <p>先手方先選定出戰卡牌（牌面公開），但投入的仙丹數與是否開啟怒擊完全保密。後手方看著先手亮出的卡牌，再挑選己方應戰卡牌與暗注，隨後雙方同時揭曉結算。</p>
+  </div>
+  <div class="panel">
+    <h3>3. 確定性勝負與同攻判定</h3>
+    <p>戰鬥結算完全確定、沒有隨機暴擊或閃避。最終攻擊力較高者勝出並造成傷害；<strong>攻擊相同時低星數勝出</strong>，若星數亦相同，則由<strong>該回合先手方獲勝</strong>。</p>
+  </div>
+  <div class="panel">
+    <h3>4. 勝敗條件與後續效果</h3>
+    <p>傷害結算後才觸發「勝利回復生命」（上限 12）與「敗北回丹」（上限 12）。任一方生命歸零即提前結束；打滿四回合則由剩餘生命較高者勝出（平血為和局，剩餘仙丹不破和）。</p>
+  </div>
+</div>
+
+<h2>二、精確戰鬥數學公式</h2>
+<div class="formula">有效力量 = max(1, 卡面力量 + 己方力量加成 − 敵方減力)
+最終攻擊 = max(1, 有效力量 × (1 + 投入仙丹數) + 己方攻擊加成 − 敵方減攻)
+最終傷害 = max(1, 卡面傷害 + 己方傷害加成 + (怒擊 ? 2 : 0) − 敵方減傷)</div>
+
+<div class="callout">
+  <strong>實戰範例：</strong>赤燼陣營共鳴啟動下，<strong>孫悟空</strong>（5★，力 7 / 傷 6，封鎖技能）投入 <strong>2 顆仙丹 + 怒擊（共 5 丹）</strong>，攻擊力 = <code>7 × (1 + 2) = 21</code>；若獲勝，造成 <code>6 + 1(赤燼) + 2(怒擊) = 9</code> 點傷害，直接把滿血 12 點壓到 3 點。若對手看穿並只用 0 丹的 <strong>白骨精</strong>（2★，敗北回丹 2）扛下這擊，孫悟空雖勝出卻已花掉 5 丹，對手反賺 2 丹掌控後三回合！
+</div>
+
+<h2>三、四大陣營共鳴一覽</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>陣營</th><th>共鳴條件</th><th>同族共鳴效果</th><th>戰術定位</th><th>詳解</th></tr></thead>
+    <tbody>
+      <tr><td><span class="badge badge-yun">☀ 雲闕</span></td><td>4 張手牌含 ≥ 2 名同陣營不同角色</td><td>天光 · 攻擊 +6</td><td>穩健控場、低丹爆發與生命續航</td><td><a href="/factions/yun/">查看 10 張卡與牌組 →</a></td></tr><tr><td><span class="badge badge-ember">焰 赤燼</span></td><td>4 張手牌含 ≥ 2 名同陣營不同角色</td><td>燎原 · 傷害 +1</td><td>高傷害壓迫、怒擊斬殺與進攻節奏</td><td><a href="/factions/ember/">查看 9 張卡與牌組 →</a></td></tr><tr><td><span class="badge badge-moon">☾ 月隱</span></td><td>4 張手牌含 ≥ 2 名同陣營不同角色</td><td>月蝕 · 敵攻擊 −6</td><td>反制對手重注、封鎖技能與敗北回丹</td><td><a href="/factions/moon/">查看 10 張卡與牌組 →</a></td></tr><tr><td><span class="badge badge-grove">❧ 森羅</span></td><td>4 張手牌含 ≥ 2 名同陣營不同角色</td><td>生息 · 受傷 −1</td><td>防禦減傷、長局資源拉扯與反打</td><td><a href="/factions/grove/">查看 10 張卡與牌組 →</a></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>四、25 星組牌與公平模式分流</h2>
+<div class="grid-2">
+  <div class="panel">
+    <h3>公平模式（正規化 Lv.1）</h3>
+    <p><strong>問道擂台（Arena）、自由切磋（Practice）與火焰山三連戰</strong>一律將所有卡牌正規化為 Lv.1 基礎數值，異畫（AA / LAA / TR / INK）只改變美術呈現，不提供任何額外數值。</p>
+    <p><a href="/fair-play/">查看完整公平機制與 300 金幣抽卡機率 →</a></p>
+  </div>
+  <div class="panel">
+    <h3>山海遊歷（Lv.1–5 同行修練）</h3>
+    <p>每張持有的卡牌都有獨立編號與《同行記》經驗紀錄。僅有實際上場的該張卡獲得經驗值，升至 Lv.2–Lv.5（80 / 200 / 400 / 700 EXP）可於山海與西遊 <strong>66 關</strong>遊歷中獲得額外力量與傷害加成（最高 +2/+2）。</p>
+    <p><a href="/worlds/">查看全 66 關遊歷與火焰山攻略 →</a></p>
+  </div>
+</div>
+
+<h2>五、常見問題（FAQ）</h2>
+<dl class="faq-list"><div class="faq-item"><dt>萬象契怎麼玩？一局需要多久？</dt><dd>每局開始時從 8 張（總星數上限 25 星）牌組隨機抽出 4 張公開戰卡，雙方各有 12 點生命與 12 顆仙丹。雙方輪流先手亮卡、暗中分配仙丹與選擇是否怒擊，最多 4 回合決勝，一局約 2–4 分鐘。</dd></div><div class="faq-item"><dt>攻擊力公式怎麼算？0 丹也能出牌嗎？</dt><dd>攻擊力＝有效力量 × (1 + 投入仙丹數) + 攻擊加成 − 敵方減攻（最低為 1）。即使投入 0 顆仙丹，仍有 1 倍基礎力量，因此零丹佯攻（虛張聲勢）是關鍵戰術。</dd></div><div class="faq-item"><dt>同攻（攻擊力相同）時怎麼判定勝負？</dt><dd>攻擊力相同時先比星數，低星數卡牌獲勝；若星數也相同，則由該回合先手方獲勝。低星卡在同攻時具天然優勢。</dd></div><div class="faq-item"><dt>什麼是怒擊（Fury）？落敗時會退還仙丹嗎？</dt><dd>怒擊額外消耗 3 顆仙丹，若該回合獲勝則傷害 +2；無論勝負，該回合投入的所有仙丹（含怒擊 3 丹）都會扣除，不會退還。</dd></div><div class="faq-item"><dt>同族共鳴（陣營加成）如何觸發？會被「封鎖技能」取消嗎？</dt><dd>只要開場抽出的 4 張手牌裡包含至少 2 張同陣營且不同名的角色，該陣營整局所有手牌都享有同族共鳴。對手「封鎖技能」只封鎖角色個人技能，不會取消同族共鳴。</dd></div><div class="faq-item"><dt>萬象契需要下載、註冊或加密錢包嗎？</dt><dd>不需要。打開瀏覽器進入 mythseal.com 即可免費免登入遊玩，進度儲存在本機瀏覽器；若想跨裝置保存，也可選擇以電子郵件六位數驗證碼登入「旅程閣」進行雲端備份，毋須加密錢包。</dd></div></dl>
+
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-grid">
+        <div>
+          <h4>萬象契 · Mythseal</h4>
+          <p>原創東方神話與中華經典網頁策略卡牌遊戲。四張戰卡、十二枚仙丹、四回合明牌暗注，免下載於瀏覽器免費開弈。</p>
+        </div>
+        <div>
+          <h4>規則與圖鑑</h4>
+          <ul>
+            <li><a href="/">開始遊玩萬象契</a></li>
+            <li><a href="/guide/">四回合暗丹玩法攻略</a></li>
+            <li><a href="/en/guide/">English Rules &amp; Strategy Guide</a></li>
+            <li><a href="/cards/">萬象圖鑑（全 39 角色）</a></li>
+            <li><a href="/factions/">四大陣營共鳴攻略</a></li>
+            <li><a href="/worlds/">山海與西遊 66 關遊歷</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>專題與透明公開</h4>
+          <ul>
+            <li><a href="/shenmoling/">《神魔令》精神續作對照</a></li>
+            <li><a href="/en/urban-rivals-alternative/">Urban Rivals Browser Alternative</a></li>
+            <li><a href="/fair-play/">公平對戰與抽卡機率公開</a></li>
+            <li><a href="/en/fair-play/">Fair Play &amp; Exact Odds (EN)</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>搜尋與 AI 索引資源</h4>
+          <ul>
+            <li><a href="/llms.txt">llms.txt (Agent Briefing)</a></li>
+            <li><a href="/llms-full.txt">llms-full.txt (Full Knowledge Pack)</a></li>
+            <li><a href="/catalog.json">catalog.json (Structured Game Data)</a></li>
+            <li><a href="/sitemap.xml">sitemap.xml</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© 萬象契 · Mythseal · mythseal.com</span>
+        <span>免下載瀏覽器免費遊玩 · 公平正規化擂台 · 毋須加密錢包</span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

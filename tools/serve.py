@@ -11,8 +11,10 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 # Explicit local art studies are reviewable here, but excluded from production builds.
+SEO_ALLOWLIST = ROOT / 'hosting/seo-assets.json'
 PUBLIC_FILES = frozenset(
     json.loads((ROOT / 'hosting/public-assets.json').read_text())
+    + (json.loads(SEO_ALLOWLIST.read_text()) if SEO_ALLOWLIST.exists() else [])
     + json.loads((ROOT / 'hosting/preview-assets.json').read_text())
 )
 
@@ -28,8 +30,27 @@ class GameHandler(SimpleHTTPRequestHandler):
         # Always read the current file, including edits within one mtime second.
         if 'If-Modified-Since' in self.headers:
             del self.headers['If-Modified-Since']
-        path = unquote(urlsplit(self.path).path)
-        relative = 'index.html' if path == '/' else path.removeprefix('/')
+        parsed = urlsplit(self.path)
+        path = unquote(parsed.path)
+        if path == '/robots.txt':
+            relative = 'hosting/robots.txt'
+            if not (Path(self.directory) / relative).is_file():
+                self.send_error(404, 'Not found')
+                return None
+            self.path = '/' + relative
+            return super().send_head()
+        if path == '/':
+            relative = 'index.html'
+        elif path.endswith('/'):
+            relative = path.removeprefix('/') + 'index.html'
+        else:
+            relative = path.removeprefix('/')
+            if relative not in PUBLIC_FILES and (relative + '/index.html') in PUBLIC_FILES:
+                location = path + '/' + (f'?{parsed.query}' if parsed.query else '')
+                self.send_response(308)
+                self.send_header('Location', location)
+                self.end_headers()
+                return None
         if relative not in PUBLIC_FILES:
             self.send_error(404, 'Not found')
             return None
