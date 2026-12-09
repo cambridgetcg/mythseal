@@ -1,32 +1,89 @@
-# Mythseal Stage Engine (`/stage.html`)
+# Mythseal Stage (`/stage.html`)
+
+> **Status:** web-only practice sandbox, reachable by URL. Updated 2026-12-09 for the owner's Decisions 1, 2, 15, 19 and 30 in [GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner). The design summary and open conflicts are in [§9](GAME-DESIGN-V070.md#9-the-stage-page).
 
 ## Overview
-`/stage.html` is Mythseal's 60fps PixiJS v8.23 sibling route uniting the **5-Realm Classical Literature PvE World Atlas** (`?mode=map`), the **Tactile Battle Altar** (`?mode=battle`, supporting both Classic 12-Pill and v0.7 6-Pill `+2/round` 5-Pick-4 ramp rules), and the **Crinkled-Foil Booster Pack Ripper** (`?mode=pack`).
 
-It reads and writes Mythseal's canonical v5 local profile (`profile-store.mjs` + `cloud-save.mjs`), executes authoritative local battles directly against `engine.mjs`, and draws packs directly from `wx01-pack.mjs`.
+`/stage.html` is a separate page built on a vendored copy of PixiJS 8.23. It has three scenes:
 
-## Sibling-Route & Payload-Budget Invariant
-- `stage.html` and `stage/*` are allowlisted in `hosting/public-assets.json` so Web (`npm run build`), Android/Steam (`npm run build:native`), and iOS (`npm run build:ios` / `npm run build:ios:staging`) all ship `/stage.html` automatically.
-- `index.html` never imports `stage/*`, so `tools/payload-budget.mjs` (`staticClosure(root, 'index.html')`) incurs **0 B** additional gzip payload on the classic Sanctuary first screen.
-- The Sanctuary return sigil (`#stage-sanctuary-link`) uses relative `href="index.html"` so returning to Sanctuary works identically on Web (`https://mythseal.com`), iOS WKWebView (`capacitor://localhost`), Android WebView (`https://localhost`), and Electron (`file://`).
+- **Atlas** (`?mode=map`): 5 realms over 4 painted maps with 29 practice encounters.
+- **Duel** (`?mode=battle`): a duel against the AI, played with `engine.mjs`.
+- **Pack opening** (`?mode=pack`): WX-01 packs drawn with `wx01-pack.mjs` at the real rates.
 
-## Strict CSP Compliance (Zero `'unsafe-eval'`, Zero `blob:` Workers)
-Both Web (`hosting/_headers`) and iOS (`tools/build.mjs --target ios` generated §7.2 `<meta http-equiv="Content-Security-Policy">`) enforce:
+The Sanctuary (`index.html`) never imports `stage/*`, so the Stage adds 0 B to the first screen. Nothing in the game links to the Stage.
+
+## Scope: web only (Decision 1 (a))
+
+The owner decided on 2026-12-09 that the Stage stays web only, by URL, and is kept out of store builds. The ios, android and native (Steam) targets must not ship `stage.html` or `stage/*` ([GAME-DESIGN-V070.md §3](GAME-DESIGN-V070.md#3-v070-release-scope), item 9). That build change is separate from the sandbox work. `tools/build.mjs` and `tests/stage-promotion.test.mjs` show what each target ships today.
+
+Before the Stage could enter any app, it needs the comfort settings: reduced motion, no default screen shake or hitstop, sound off at first run, a skip or fast path, and pinch zoom. This is Decision 15 (a), conflict C7. Today it has none of them: sound is on by default, the duel and the pack shake the screen, holo effects animate while idle and the viewport locks zoom. Entering an app would also need a new owner decision, because Decision 1 (a) keeps it out.
+
+## The sandbox (Decision 2 (a))
+
+The Stage is a practice sandbox. It writes nothing to the player's journey, stats, clears or cosmetics.
+
+- **It reads the journey once on load.** `readJourney` in [`stage/sandbox.mjs`](../stage/sandbox.mjs) parses `shanhai.profile.v5` (or an older journey key) into a detached copy, using the pure `hydrateProfile`. The journey is read through `readOnlyStorage`, a view with `getItem` only. The Stage uses the copy to offer the player's cards and their active deck. It never migrates, repairs or saves the journey.
+- **Everything it records goes to one key, `mythseal-stage-sandbox-v1`.** This covers cards from Stage packs, Stage coins (弈境靈錢), practice matches, atlas clears, Stage cosmetics won on the atlas, the Stage's own deck, the ruleset, the language and the guide's form. Rewards stay on the Stage. The record is rebuilt through a whitelist on every load and save.
+- **What changed from the earlier Stage:**
+  - The Stage used to save the v5 journey on load and after every match, without the save lock.
+  - It minted every revealed pack card into the journey.
+  - It paid journey coins and XP for practice, and counted Stage matches as finished battles (C3, C4, C5).
+  - It offered a backup restore that bypassed the fenced restore, and free "模擬收藏解鎖" unlock buttons (C12).
+
+  All of that is gone. Backups belong to the Sanctuary's 旅程存檔.
+- **The language.** The Stage reads the Sanctuary's language key. A language chosen on the Stage is stored in the sandbox and does not change the Sanctuary's.
+- **Reset.** The binder's 清空弈境 button clears the sandbox record only.
+- **Earlier Stage keys** (`mythseal-stage-*-v1`, `shanhai.stage.chronicler.v1`) are no longer read or written, and are left as they are.
+- **Imports.** No Stage module imports the Sanctuary's save writers (`profile-store.mjs`, `local-commands.mjs`, `cloud-save.mjs`, `profile-fence.mjs`, `save-ui.mjs`) or the account client. The Stage never calls `/api` (C27).
+- **The rarest-pack showcase** (萬象神包, the G key) is a developer tool. It is shown only with an explicit `?dev`, `?dev=1` or `?dev=true` in the URL, and its cards still stay in the sandbox.
+- **The page says so.** A 練習沙盒 badge, a note in the binder, the pack banner (弈境試抽) and the match results all say that rewards stay on the Stage.
+
+[`tests/stage-sandbox.test.mjs`](../tests/stage-sandbox.test.mjs) checks the sandbox:
+
+- It drives every sandbox write path against a fake `localStorage` that fails on any write to a key other than the sandbox key. The journey and the Sanctuary's other keys must come back byte-identical.
+- It checks that `stage.html`'s import closure contains no save writer, and that only `stage/sandbox.mjs` touches storage.
+- It checks the page copy, the dev flag and the rulesets.
+
+## Rules (Decision 19 (a))
+
+- **Classic is the default.** The duel defaults to the game's own rules: 12 life, 12 pills, 4 rounds, decks of 8 at no more than 25★. The match comes from `engine.mjs` `createMatch` exactly as dealt.
+- **漸丹·五選四 is an opt-in experiment.** The toggle is labelled 實驗 and the V key switches it. Both sides start at 6 pills and gain 2 a round, up to 12. Each side draws 5 cards and plays 4. Initiative is recomputed from the five-card hands.
+- **The lab rules are not part of the game.** They live only in `STAGE_RULESETS` and `applyRuleset` in `stage/sandbox.mjs`, with randomness injectable. They are not in `engine.mjs` or DESIGN.md, and nothing outside the Stage plays them.
+- **The choice stays on the Stage.** It is remembered in the sandbox only.
+
+## Narrative (Decision 30 (b))
+
+執令者 and the oaths in `story-journey.mjs` are the canon. On the Stage:
+
+- The player is 執令者, as in the Sanctuary. The atlas header reads 執令者 · 弈境練習.
+- 執卷人 is the Stage's chronicler-guide: the figurine who walks the atlas and records the 執令者's practice in the 萬象無字卷. 執卷人 is not the player.
+- Only text changed. The three figurines (`stage/art/chronicler-*.webp`) and the pouch art are unchanged.
+- The atlas has 29 encounters of its own, and only 9 of their ids match Sanctuary nodes. Their clears are sandbox clears and never count in the Sanctuary.
+
+## Strict CSP compliance (no `'unsafe-eval'`, no `blob:` workers)
+
+The web (`hosting/_headers`) and iOS (`tools/build.mjs --target ios` generated §7.2 `<meta http-equiv="Content-Security-Policy">`) policies are:
 
 ```text
 default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' [apiOrigin]; object-src 'none'; base-uri 'none'; form-action 'none'
 ```
 
-PixiJS v8.23 runs under this strict policy with zero relaxation via two mechanisms:
-1. **`stage/vendor/pixi-unsafe-eval.mjs`**: Official MIT-licensed `pixi.js@8.23.0/lib/unsafe-eval` polyfill wired directly to `./pixi.min.mjs`, replacing PixiJS's `new Function(...)` shader/UBO/uniform/particle codegen paths with interpreted JS.
-2. **`PIXI.loadTextures.config.preferWorkers = false`**: Set at module bootstrap in `stage/arena-stage.mjs` so texture loading never spawns `new Worker(URL.createObjectURL(new Blob(...)))`, avoiding `worker-src`/`script-src` CSP blocks across Web, iOS WKWebView, and Android WebView.
+PixiJS 8.23 runs under this policy unchanged because of two measures:
 
-## Studio Art & 2.5D Shader Pipeline
-- **Tabletop Miniature Figurines**: 3 hand-painted 2.5D Chronicler forms (`stage/art/chronicler-lantern.webp`, `chronicler-piying.webp`, `chronicler-crane.webp`) synced between World Atlas and Booster Pack scenes.
-- **Physical Booster Pack**: Crinkled metallic-foil pouch (`stage/art/wx01-foil-pack.webp`) sliced along its crimson woven tear ribbon with upward cap-peel and volumetric radial sunburst reveal.
-- **Map Lantern Relief (`LanternReliefFilter`)**: 4 `Depth-Anything-V2-Small` 2D tangent-space normal maps (`stage/art/normals/*.webp`) lit in real time by the Lantern-Bearing Chronicler's moving lantern pool.
-- **2.5D Card Holo Depth (`CardHoloDepthFilter`)**: 16 packed `(normalX, normalY, depth)` WebP maps (`stage/art/card-depth/*.webp`) driving true depth-parallax displacement and treatment-specific metallic foil glints (`TR` / `INK` / `LAA` / `AA`) on live pointer tilt.
+1. **`stage/vendor/pixi-unsafe-eval.mjs`.** The MIT-licensed `pixi.js@8.23.0/lib/unsafe-eval` polyfill, wired to `./pixi.min.mjs`. It replaces PixiJS's `new Function(...)` code generation for shaders, UBOs, uniforms and particles with interpreted JavaScript.
+2. **`PIXI.loadTextures.config.preferWorkers = false`.** Set when `stage/arena-stage.mjs` loads, so texture loading never creates a `blob:` worker.
 
-## iOS & Mobile Safe-Area Support
-- `stage.html` declares `viewport-fit=cover`, a single `<head>\n` line required by `tools/build.mjs` (`injectIosCspMeta`), and overridable `--safe-area-inset-{top,right,bottom,left}` custom properties matching `styles.css`.
-- `stage/stage.css` consumes `var(--safe-area-inset-*, 0px)` across all corner bars, the 5-realm switcher, the battle deck bar, and the collector binder drawer, while `stage/arena-stage.mjs`, `stage/map-scene.mjs`, and `stage/pack-scene.mjs` read those exact custom properties during `_relayout()`.
+## Art and the 2.5D shaders
+
+- **Figurines.** Three painted forms of 執卷人 (`stage/art/chronicler-lantern.webp`, `chronicler-piying.webp`, `chronicler-crane.webp`), shared by the atlas and the pack scene.
+- **Pack.** A foil WX-01 pouch (`stage/art/wx01-foil-pack.webp`) torn along its ribbon.
+- **Map lighting (`LanternReliefFilter`).** Four normal maps (`stage/art/normals/*.webp`), lit by the figurine's lantern.
+- **Card depth (`CardHoloDepthFilter`).** 16 packed depth maps (`stage/art/card-depth/*.webp`) for the special printings.
+- **Provenance is not recorded.** None of this art has an ART-* record. C8 and C11 track this; it is the art pod's work, not this page's.
+
+## iOS and mobile safe areas
+
+- `stage.html` declares `viewport-fit=cover`, a single `<head>` line (required by `tools/build.mjs` `injectIosCspMeta`), and `--safe-area-inset-{top,right,bottom,left}` custom properties matching `styles.css`.
+- `stage/stage.css` uses `var(--safe-area-inset-*, 0px)` for the corner bars, the realm switcher, the duel bar and the binder.
+- `stage/arena-stage.mjs`, `stage/map-scene.mjs` and `stage/pack-scene.mjs` read the same properties when they lay out.
+- These matter only if an app ever ships the Stage. Under Decision 1 (a) none does.

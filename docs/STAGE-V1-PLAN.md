@@ -1,10 +1,21 @@
 # Mythseal `v1.0` Stage Engine Migration Plan
 
-> Blueprint for evolving Mythseal from the `v0.6.1` DOM/CSS web-shell foundation (`app.mjs` + 22 stylesheets + modal reveal dialogs) to the **60fps PixiJS v8 Game Stage** proven in `/stage.html` — **without breaking a single game rule, player save, or store pipeline (Web, iOS, Android, Steam).**
+> **Status (2026-12-09):** an agent proposal, largely overtaken by the owner's decisions of 2026-12-09 ([GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner)). The current Stage is described in [STAGE-ENGINE.md](STAGE-ENGINE.md).
+>
+> - **Decision 1 (a): web only.** The Stage stays web only, reachable by URL, and is kept out of the ios, android and native (Steam) builds. There is no in-app doorway.
+> - **Decision 2 (a): a sandbox.** The Stage writes nothing to the journey, stats or clears; it records only its own key, `mythseal-stage-sandbox-v1`. Routing Stage matches and packs through `local-commands.mjs` (Decision 2 (b)) was not chosen.
+> - **Decision 15 (a): comfort first.** Reduced motion and the other comfort settings are required before the Stage could enter any app. They are not deferred to v0.9.
+> - **Decision 19 (a): classic by default.** The duel uses the game's classic rules. 漸丹·五選四 is an opt-in lab toggle labelled experimental.
+> - **Decision 20 (a): the DOM shell stays.** The DOM shell remains the primary game, and vendored PixiJS stays on separate pages. Replacing `index.html` with the Stage (Sections 1 and 3, Phases 2–4) is therefore not planned. Those sections are kept below as the original proposal.
+> - **Decision 30 (b): 執令者 is canon.** 執令者 and the oaths are the canon. On the Stage, 執卷人 is the chronicler-guide, not the player.
+>
+> The original text below dates from before these decisions. The test count, the payload figures and the release labels in it are not current.
+
+Original summary: a blueprint for evolving Mythseal from the `v0.6.1` DOM/CSS web-shell foundation (`app.mjs`, 22 stylesheets and modal reveal dialogs) to the 60fps PixiJS v8 game stage in `/stage.html`, without breaking a game rule, a player save or a store pipeline (Web, iOS, Android, Steam).
 
 ---
 
-## 1. Core Architectural Principle: Keep the Gold, Replace Only the Presentation Shell
+## 1. Core Architectural Principle: Keep the Gold, Replace Only the Presentation Shell (not planned: Decision 20 (a))
 
 Mythseal's existing domain & durability layer is already **100% pure, deterministic, and DOM-free**, covered by **782 unit tests** and live store pipelines:
 
@@ -34,7 +45,7 @@ Already built and verified across desktop (`1440×900`) and mobile (`390×844`):
 
 ---
 
-## 3. Payload Budget Math (Staying Well Under `1.50 MiB` Cap)
+## 3. Payload Budget Math (Staying Well Under `1.50 MiB` Cap) (not planned: Decision 20 (a); figures stale, see GAME-DESIGN-V070 C2)
 
 | Bundle Component | Current `v0.6.1` (gzip-6) | Projected `v1.0` Stage (gzip-6) |
 | --- | --- | --- |
@@ -48,34 +59,38 @@ Already built and verified across desktop (`1440×900`) and mobile (`390×844`):
 
 ## 4. Phased Rollout Roadmap (`v0.7` → `v1.0`)
 
-### Phase 1 — Profile & Command Ledger Bridge (`v0.7.0`)
-- [x] Promoted `/stage.html` + `stage/*` into `hosting/public-assets.json` across Web, iOS, Android, and Steam with `0 B` added to `index.html` first-screen gzip (`PR #74`, `45ba180`), strict-CSP PixiJS `pixi-unsafe-eval.mjs`, zero Blob WebWorkers, safe-area layout, and canonical `profile-store.mjs` / `cloud-save.mjs` v5 read/write + 25★ deckbuilder + EN/繁中/简中 i18n.
-- [ ] Route `stage/arena-stage.mjs` match commits, pack purchases (`drawWX01Pack`), coin deductions, XP/level grants, and Fire Mountain carry-over through `local-commands.mjs` & `progression.mjs` instead of parallel `localStorage` keys.
+### Phase 1 — Sandbox (replaces the Profile & Command Ledger Bridge)
+- [x] Promoted `/stage.html` and `stage/*` into `hosting/public-assets.json` with `0 B` added to `index.html`'s first screen (`PR #74`, `45ba180`). This also brought the strict-CSP PixiJS `pixi-unsafe-eval.mjs`, no Blob workers, the safe-area layout, the 25★ deckbuilder and EN/繁中/简中 i18n. Under Decision 1 (a) only the web build keeps it; the store targets must leave it out.
+- [x] Sandbox (Decision 2 (a), 2026-12-09). The Stage reads the journey through a read-only view and writes only `mythseal-stage-sandbox-v1`: packs, Stage coins, practice matches, atlas clears, Stage cosmetics, its deck, the ruleset and the language. The earlier read/write of the v5 profile through `profile-store.mjs` and `cloud-save.mjs`, which skipped the save lock, is removed, along with the Stage's backup restore and its free unlock buttons. Checked by `tests/stage-sandbox.test.mjs`.
+- [x] Classic rules by default; 漸丹·五選四 is an opt-in lab toggle labelled experimental (Decision 19 (a)).
+- ~~Route `stage/arena-stage.mjs` match commits, pack purchases (`drawWX01Pack`), coin deductions, XP/level grants, and Fire Mountain carry-over through `local-commands.mjs` & `progression.mjs` instead of parallel `localStorage` keys.~~ Not chosen: this was Decision 2 (b).
 
-### Phase 1.5 — Sanctuary (`index.html`) ↔ Stage (`/stage.html`) Unification (`v0.7.x` · Queued Next Track)
-> Queued directly behind the `v0.7.0` Phase 6 iOS & Staging Auth Cutover (owner direction, 2026-12-04): turn the Sanctuary shell and the promoted `/stage.html` PixiJS stage into **one cohesive game** across Web, iOS, Android, and Steam.
-- [ ] **In-App Cultural Artifact Doorway (`index.html` → `stage.html`):** Add a clean, localized relative doorway (`href="stage.html"`) from Sanctuary (`index.html`) into `弈境` so iOS, Android, and Steam players (who have no URL bar) can enter `/stage.html` directly — while adding **`0 B`** to `index.html`'s static closure (`tests/stage-promotion.test.mjs` invariant preserved).
-- [ ] **Unified Cosmetics & Canonical Progress Persistence:** Sync `/stage.html` Playmats, Card Sleeves, and Chronicler/atlas progression with `cultural-materials.mjs` (`shanhai.cosmetics.v1`) and canonical v5 `profile-store.mjs` / `local-commands.mjs` writes, retiring parallel `shanhai.stage.*` cosmetic/progress/pull storage keys so every battle and pack rip in `/stage.html` reflects live in Sanctuary and cloud backups.
-- [ ] **Shared Session-Lock Awareness (§7.1):** Wire `account-client.mjs` / `account-transport.mjs` session-lock coordination across `index.html` ↔ `/stage.html` so navigating between pages across an hourly token rotation never replays a single-use refresh token.
-- [ ] **Headless Browser Strict-CSP Smoke (`tools/stage-smoke.mjs`):** Add a Playwright smoke test rendering `/stage.html` under the exact §7.2 strict CSP (`script-src 'self'`, zero `'unsafe-eval'`, zero `blob:` workers) across desktop (`1440×900`) and mobile (`390×844` / `844×390`) covering World Atlas navigation, a live battle turn, booster pack rip, safe-area insets, and clean WebGL teardown.
+### Phase 1.5 — Sanctuary (`index.html`) ↔ Stage (`/stage.html`) Unification (retired by Decisions 1 (a) and 2 (a))
+> Originally queued behind the v0.7.0 iOS cutover, citing an unquoted "owner direction, 2026-12-04" (GAME-DESIGN-V070 C1). The owner's 2026-12-09 decisions keep the Stage web-only and sandboxed, so the doorway, the shared progress and the session-lock items below are retired. A web-only strict-CSP smoke test is still useful.
+- ~~**In-App Cultural Artifact Doorway (`index.html` → `stage.html`):**~~ Retired: Decision 1 (a) keeps the Stage web-only by URL. Add a clean, localized relative doorway (`href="stage.html"`) from Sanctuary (`index.html`) into `弈境` so iOS, Android, and Steam players (who have no URL bar) can enter `/stage.html` directly — while adding **`0 B`** to `index.html`'s static closure (`tests/stage-promotion.test.mjs` invariant preserved).
+- ~~**Unified Cosmetics & Canonical Progress Persistence:**~~ Retired: Decision 2 (a) keeps Stage progress in its sandbox. Sync `/stage.html` Playmats, Card Sleeves, and Chronicler/atlas progression with `cultural-materials.mjs` (`shanhai.cosmetics.v1`) and canonical v5 `profile-store.mjs` / `local-commands.mjs` writes, retiring parallel `shanhai.stage.*` cosmetic/progress/pull storage keys so every battle and pack rip in `/stage.html` reflects live in Sanctuary and cloud backups.
+- ~~**Shared Session-Lock Awareness (§7.1):**~~ Moot: the Stage has no account client and never calls `/api` (C27). Wire `account-client.mjs` / `account-transport.mjs` session-lock coordination across `index.html` ↔ `/stage.html` so navigating between pages across an hourly token rotation never replays a single-use refresh token.
+- [ ] **Headless Browser Strict-CSP Smoke (`tools/stage-smoke.mjs`, web only):** Add a Playwright smoke test rendering `/stage.html` under the exact §7.2 strict CSP (`script-src 'self'`, zero `'unsafe-eval'`, zero `blob:` workers) across desktop (`1440×900`) and mobile (`390×844` / `844×390`) covering World Atlas navigation, a live battle turn, booster pack rip, safe-area insets, and clean WebGL teardown.
 
-### Phase 2 — Full Campaign Chapters, Deck Forge & Collection Binder (`v0.8.0`)
+### Phase 2 — Full Campaign Chapters, Deck Forge & Collection Binder (`v0.8.0`) (not planned: Decisions 2 (a), 20 (a) and 30 (b))
 - Expand `stage/map-scene.mjs` to switch between all Mythseal scrolls (`world-map.webp`, `maps/westward.webp`, `maps/investiture.webp`, `maps/white-snake.webp`) covering all 6 original nodes, 12 story encounters, 48 `CAMPAIGN_NODES`, and the 3-stage `FIRE_MOUNTAIN` activity.
 - Build the tactile **Deck Forge (`整裝編隊`)** & **Full Collection Binder (`行囊 / 風物集`)** directly on the PixiJS stage: drag cards into your 8-slot / 25-star deck tray, choose preferred special printings (`AA` / `LAA` / `TR` / `INK`), bind per-deck Playmat + Card Sleeve + Clash Seal (`弈席 / 卡背 / 弈印`), and run `傳承` (Inheritance) with animated golden transfer VFX.
 
-### Phase 3 — Thin Accessible HTML Overlays & Native Shell Cutover (`v0.9.0`)
+### Phase 3 — Thin Accessible HTML Overlays & Native Shell Cutover (`v0.9.0`) (cutover not planned: Decisions 1 (a), 20 (a); comfort is now a precondition: Decision 15 (a))
 - Mount existing `account-ui.mjs` (`旅程閣` passwordless email + OTP), `save-ui.mjs` (`旅程存檔` native Filesystem/Share backup), `glossary.mjs`, and `privacy.html` as crisp translucent drawers over the live PixiJS stage — keeping `build:native` 100% free of web-account files.
 - Wire Capacitor Haptics (`experience.mjs` `haptic()`) directly into card snap, pill pour, Fury ignition, pack rip ticks, and clash hitstop.
-- Add reduced-motion mode (`prefers-reduced-motion` + `聲息與節奏` toggle) that disables screenshake/hitstop/parallax while keeping full crisp visual feedback.
+- Add reduced-motion mode (`prefers-reduced-motion` + `聲息與節奏` toggle) that disables screenshake/hitstop/parallax while keeping full crisp visual feedback. **Decision 15 (a):** this, sound off at first run, a skip or fast path and pinch zoom are required before the Stage could enter any app. They are not a v0.9 item.
 - Verify WebGL context loss recovery (`webglcontextlost` / `webglcontextrestored`) on iOS WKWebView backgrounding & Android task switching.
 
-### Phase 4 — `v1.0` Public Cutover & Store Releases (`v1.0.0`)
+### Phase 4 — `v1.0` Public Cutover & Store Releases (`v1.0.0`) (not planned: Decision 20 (a))
 - Promote `stage/` from `hosting/preview-assets.json` into `hosting/public-assets.json` as the primary `index.html` experience; archive or remove legacy 22-sheet DOM layout code once all browser/native/desktop smoke suites are green on the PixiJS stage.
 - Ship synchronized **`v1.0.0`** builds across Cloudflare Web, Apple App Store / TestFlight (`@orchard-ios`), Google Play (`@neon-android`), and Steam Electron (`@mythseal-steam`) using the unified brand icons and store capsules already landed in `v0.6.1`.
 
 ---
 
 ## 5. Non-Negotiable Guardrails
+- **Sandbox (Decision 2 (a))**: The Stage writes only `mythseal-stage-sandbox-v1`. It never imports `profile-store.mjs`, `local-commands.mjs` or `cloud-save.mjs`, and never writes `shanhai.*` keys (`tests/stage-sandbox.test.mjs`).
+- **Web only (Decision 1 (a))**: No store build ships `stage.html` or `stage/*`.
 - **Q1 Release Fence (`7a7d03e`)**: Never rebase/rewrite past the fence; merge cleanly onto `main`.
 - **Zero Pay-to-Win**: Playmats, Card Sleeves, Clash Seals, and special art treatments (`AA`/`LAA`/`TR`/`INK`) never alter Power, Damage, Stars, or RNG.
 - **Offline-First & Zero-CI-Native-Deps**: Committed `.webp` derivatives + vendored `stage/vendor/pixi.min.mjs` ensure Xcode Cloud, Android Release, and Steam CI builds require zero external build tools or network downloads.
