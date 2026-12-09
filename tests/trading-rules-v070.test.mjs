@@ -265,6 +265,15 @@ test('Decision 4: the provisional claim settings are one set of values, mirrored
     .split(',')
     .map(s => s.trim().replace(/^'|'$/g, ''));
   assert.deepEqual(sqlPool, [...DAILY_CLAIM_CARD_POOL], 'SQL pool order and contents match market-core.mjs');
+  // Postgres refuses any other printing, so its base-printing map must equal defaultPrintId for every pool card.
+  const printingBody = MIGRATION.match(/function game_ledger\.daily_claim_printing\(p_template text\)[\s\S]*?from \(values([\s\S]*?)\) as m\(template_id, printing_id\)/)[1];
+  const sqlPrintings = [...printingBody.matchAll(/\('([^']+)', '([^']+)'\)/g)].map(m => [m[1], m[2]]);
+  assert.deepEqual(sqlPrintings, DAILY_CLAIM_CARD_POOL.map(id => [id, defaultPrintId(id)]));
+  assert.match(
+    MIGRATION,
+    /if new\.printing_id is distinct from game_ledger\.daily_claim_printing\(new\.template_id\) then\s+raise exception 'DAILY_CLAIM_PRINTING_MISMATCH/,
+  );
+  assert.match(MIGRATION, /'game_ledger\.daily_claim_printing\(text\)'/, 'only game_api may call the printing map');
   assert.match(MIGRATION, /primary key \(player_id, claim_day\)/);
   assert.match(MIGRATION, /new\.claim_day := \(pg_catalog\.now\(\) at time zone 'UTC'\)::date/);
   assert.match(MIGRATION, /grant select, insert on game_ledger\.daily_claims to game_api;/);
@@ -524,6 +533,7 @@ test('LG10: the consolidated migration carries the v0.7.0 trading rules and refu
     /create trigger market_trade_history_account_age_trg/i,
     /create trigger accounts_pin_created_at_trg/i,
     /create table if not exists game_ledger\.daily_claims/i,
+    /new\.printing_id is distinct from game_ledger\.daily_claim_printing\(new\.template_id\)/i,
   ]) {
     assert.match(sql, needle);
   }
@@ -535,6 +545,13 @@ test('LG10: the consolidated migration carries the v0.7.0 trading rules and refu
     const file = join(root, 'supabase/ledger-migrations/20261209230000_trading_rules_v070.sql');
     writeFileSync(file, readFileSync(file, 'utf8').replace(/create trigger market_trade_history_account_age_trg/g, 'create trigger x_trg'));
     assert.throws(() => buildPhaseTMigration({ root, timestamp: '20261220000000' }), /Decision 3 gate/);
+    writeFileSync(
+      file,
+      readFileSync(file, 'utf8')
+        .replace(/create trigger x_trg/g, 'create trigger market_trade_history_account_age_trg')
+        .replace(/if new\.printing_id is distinct from game_ledger\.daily_claim_printing\(new\.template_id\) then/, 'if false then'),
+    );
+    assert.throws(() => buildPhaseTMigration({ root, timestamp: '20261220000000' }), /Decision 4 gate/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

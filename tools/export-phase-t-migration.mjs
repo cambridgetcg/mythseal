@@ -45,6 +45,11 @@ const REQUIRED_GATE_MARKERS = Object.freeze([
     pattern: /create table if not exists game_ledger\.daily_claims/i,
     label: 'once-per-UTC-day daily claim',
   },
+  {
+    gate: 'Decision 4',
+    pattern: /new\.printing_id is distinct from game_ledger\.daily_claim_printing\(new\.template_id\)/i,
+    label: 'daily claim mints only the base printing',
+  },
 ]);
 
 function sha256(text) {

@@ -264,10 +264,17 @@ begin
   if game_ledger.daily_claim_coins() <> 20 or cardinality(game_ledger.daily_claim_pool()) <> 39 then
     raise exception 'Decision 4: daily claim settings changed without updating this test';
   end if;
+  if game_ledger.daily_claim_printing('wukong') is distinct from 'legacy/wukong'
+     or game_ledger.daily_claim_printing('tangsanzang') is distinct from 'wx01-001-base'
+     or game_ledger.daily_claim_printing('not-in-pool') is not null
+     or (select count(*) from unnest(game_ledger.daily_claim_pool()) t where game_ledger.daily_claim_printing(t) is null) <> 0 then
+    raise exception 'Decision 4: the daily claim base printings do not cover the pool';
+  end if;
   insert into game_ledger.card_assets(asset_id, template_id, printing_id, owner_id, custody, origin)
     values ('ms-asset-000050', 'qingxiao', 'legacy/qingxiao', p2, 'owned', 'daily-claim'),
            ('ms-asset-000051', 'yaoheng', 'legacy/yaoheng', p2, 'owned', 'daily-claim'),
-           ('ms-asset-000052', 'qingxiao', 'legacy/qingxiao', p1, 'owned', 'daily-claim');
+           ('ms-asset-000052', 'qingxiao', 'legacy/qingxiao', p1, 'owned', 'daily-claim'),
+           ('ms-asset-000053', 'wukong', 'wx01-005-aa1', p1, 'owned', 'daily-claim');
   -- The caller's claim_day is ignored: the database uses today (UTC), then credits the coins with a ledger entry.
   insert into game_ledger.daily_claims(player_id, claim_day, coins, template_id, printing_id, asset_id)
     values (p2, date '2000-01-01', 20, 'qingxiao', 'legacy/qingxiao', 'ms-asset-000050');
@@ -308,6 +315,15 @@ begin
     denied := sqlerrm like 'DAILY_CLAIM_POOL_MISMATCH%';
   end;
   if not denied then raise exception 'Decision 4: a claim outside the pool was accepted'; end if;
+  -- The claimer's own daily-claim copy of a pool template is still refused unless it is the base printing.
+  denied := false;
+  begin
+    insert into game_ledger.daily_claims(player_id, claim_day, coins, template_id, printing_id, asset_id)
+      values (p1, claim_today, 20, 'wukong', 'wx01-005-aa1', 'ms-asset-000053');
+  exception when raise_exception then
+    denied := sqlerrm like 'DAILY_CLAIM_PRINTING_MISMATCH%';
+  end;
+  if not denied then raise exception 'Decision 4: a claim minting a non-base printing was accepted'; end if;
   denied := false;
   begin
     insert into game_ledger.daily_claims(player_id, claim_day, coins, template_id, printing_id, asset_id)
@@ -346,6 +362,13 @@ begin
     denied := true;
   end;
   if not denied then raise exception 'authenticated role executed game_ledger.trade_account_wait'; end if;
+  denied := false;
+  begin
+    perform game_ledger.daily_claim_printing('wukong');
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then raise exception 'authenticated role executed game_ledger.daily_claim_printing'; end if;
   execute 'reset role';
   execute 'set local role game_api';
 

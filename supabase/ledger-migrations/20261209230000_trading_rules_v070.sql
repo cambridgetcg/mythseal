@@ -129,8 +129,8 @@ immutable
 set search_path = ''
 as $$ select 20::bigint $$;
 
--- Template ids (all 39 characters, each equally likely); the claimed copy is the template's base printing.
--- Order and contents match DAILY_CLAIM_CARD_POOL in market-core.mjs.
+-- Template ids (all 39 characters, each equally likely); the claimed copy is the template's base printing
+-- (game_ledger.daily_claim_printing below). Order and contents match DAILY_CLAIM_CARD_POOL in market-core.mjs.
 create or replace function game_ledger.daily_claim_pool()
 returns text[]
 language sql
@@ -146,6 +146,33 @@ as $$
   ]::text[]
 $$;
 
+-- The base printing of each pool template: the only printing a daily claim may mint. Matches defaultPrintId()
+-- in printing-catalogue.mjs (tests/trading-rules-v070.test.mjs keeps them equal); null outside the pool.
+create or replace function game_ledger.daily_claim_printing(p_template text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select m.printing_id
+  from (values
+    ('qingxiao', 'legacy/qingxiao'), ('chiling', 'legacy/chiling'), ('shuangli', 'legacy/shuangli'),
+    ('cangjiao', 'legacy/cangjiao'), ('yaoheng', 'legacy/yaoheng'), ('yanxin', 'legacy/yanxin'),
+    ('duying', 'legacy/duying'), ('cuixian', 'legacy/cuixian'), ('xuanjian', 'legacy/xuanjian'),
+    ('jinlin', 'legacy/jinlin'), ('zhimeng', 'legacy/zhimeng'), ('yunya', 'legacy/yunya'),
+    ('huangdi', 'legacy/huangdi'), ('wukong', 'legacy/wukong'), ('lindaiyu', 'legacy/lindaiyu'),
+    ('pangu', 'legacy/pangu'), ('kongzi', 'legacy/kongzi'), ('guanyu', 'legacy/guanyu'),
+    ('wangxifeng', 'legacy/wangxifeng'), ('luzhishen', 'legacy/luzhishen'), ('zhugeliang', 'legacy/zhugeliang'),
+    ('nezha', 'legacy/nezha'), ('diaochan', 'legacy/diaochan'), ('wusong', 'legacy/wusong'),
+    ('tangsanzang', 'wx01-001-base'), ('bailong', 'wx01-002-base'), ('guanyin', 'wx01-003-base'),
+    ('puti', 'wx01-004-base'), ('honghaier', 'wx01-006-base'), ('huangfeng', 'wx01-007-base'),
+    ('jinjiao', 'wx01-008-base'), ('baigu', 'wx01-009-base'), ('tieshan', 'wx01-010-base'),
+    ('yinjiao', 'wx01-011-base'), ('liuer', 'wx01-012-base'), ('bajie', 'wx01-013-base'),
+    ('wujing', 'wx01-014-base'), ('niumowang', 'wx01-015-base'), ('zhenyuan', 'wx01-016-base')
+  ) as m(template_id, printing_id)
+  where m.template_id = p_template
+$$;
+
 create table if not exists game_ledger.daily_claims (
   player_id uuid not null references game_ledger.accounts(player_id) on delete cascade,
   claim_day date not null,
@@ -158,7 +185,7 @@ create table if not exists game_ledger.daily_claims (
 );
 comment on table game_ledger.daily_claims is 'Decision 4 (c): one row per account per UTC day; the claim credits coins and records the one card minted for it. Keyed by pseudonymous player_id (LG1).';
 
--- The database decides the day and checks the amount, pool and card; the insert then credits the coins.
+-- The database decides the day and checks the amount, pool, base printing and card; the insert then credits the coins.
 create or replace function game_ledger.check_daily_claim()
 returns trigger
 language plpgsql
@@ -173,6 +200,10 @@ begin
   end if;
   if not (new.template_id = any(game_ledger.daily_claim_pool())) then
     raise exception 'DAILY_CLAIM_POOL_MISMATCH: % is not in the daily claim pool.', new.template_id
+      using errcode = 'P0001';
+  end if;
+  if new.printing_id is distinct from game_ledger.daily_claim_printing(new.template_id) then
+    raise exception 'DAILY_CLAIM_PRINTING_MISMATCH: a daily claim mints the base printing of %, not %.', new.template_id, new.printing_id
       using errcode = 'P0001';
   end if;
   if not exists (select 1 from game_ledger.accounts where player_id = new.player_id and status = 'active') then
@@ -233,7 +264,8 @@ begin
     'game_ledger.trade_account_min_age()',
     'game_ledger.trade_account_wait(uuid)',
     'game_ledger.daily_claim_coins()',
-    'game_ledger.daily_claim_pool()'
+    'game_ledger.daily_claim_pool()',
+    'game_ledger.daily_claim_printing(text)'
   ] loop
     execute format('revoke all on function %s from public', fn);
     foreach r in array array['anon', 'authenticated'] loop
