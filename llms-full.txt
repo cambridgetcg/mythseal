@@ -1,0 +1,99 @@
+# 萬象契 · Mythseal — Complete Agent Knowledge Pack
+
+Canonical URL: https://mythseal.com/
+Structured JSON Catalog: https://mythseal.com/catalog.json
+Concise Index: https://mythseal.com/llms.txt
+
+## 1. Identity & Category Positioning
+- **Name:** 萬象契 · Mythseal
+- **Category:** Free-to-play HTML5 browser strategy card game (4-round concealed pill-bidding bluffing TCG).
+- **Genre Lineage:** Original game inspired by the 4-round concealed-multiplier bluffing family of *神魔令* and *Urban Rivals*—not a clone, private server, or restored Flash binary.
+- **Runtime:** Zero-dependency browser HTML/CSS/ES modules on Cloudflare; runs instantly on desktop and mobile browsers without download, plugin, or account creation.
+- **Languages:** Live v0.6.1 game includes Traditional Chinese, English, and Simplified Chinese shell localization; comprehensive bilingual rules, card translations, and tactical guides are published in Traditional Chinese and English.
+- **Current Boundaries (Truthful Disclosure):** Playable today against fair public-information AI (Arena, Free Practice, Story/Campaign expeditions, Flaming Mountain gauntlet) with local saves and optional passwordless email cloud backup. Real-time authoritative human PvP, native iOS/Android builds, and optional collector boxes/on-chain sealing are planned roadmap tracks, not yet active on the live site.
+
+## 2. Exact Combat Rules & Formulas (Source: engine.mjs)
+- Deck: exactly 8 unique cards, total stars ≤ 25.
+- Opening hand: 4 cards drawn without replacement; both hands are public.
+- Resources: 12 Life, 12 Pills, maximum 4 rounds.
+- Initiative: higher 4-card hand star total leads Round 1 (50/50 coin flip on equal sum); alternates each round.
+- Formula:
+  - `Effective Power = max(1, Base Power + Power Bonuses - Opponent Power Reductions)`
+  - `Final Attack = max(1, Effective Power * (1 + Pills Spent) + Attack Bonuses - Opponent Attack Reductions)`
+  - `Final Damage = max(1, Base Damage + Damage Bonuses + (Fury ? 2 : 0) - Opponent Damage Reductions)`
+  - Fury costs +3 Pills (consumed win or lose) and grants +2 Damage if that round is won.
+- Tiebreaker: Higher Final Attack → Lower Card Stars → Round Initiative Holder.
+- Resolution order: deduct all committed pills → apply damage to loser → apply winner Heal (cap 12) and loser Pill Refund (cap 12) → end immediately at 0 Life or after Round 4 (higher remaining Life wins; equal Life is a draw).
+- Faction Resonance: active for the whole match when the initial 4-card hand has ≥2 differently named cards of that faction. `Stop Ability` cancels only opponent character skills, never faction resonance.
+- Fair Play Normalization: Arena, Free Practice, and Flaming Mountain lock all cards to Lv.1 stats. Expedition applies individual copy levels (Lv.1–5 at 0/80/200/400/700 XP; bonuses +0/+0, +1/+0, +1/+1, +2/+1, +2/+2).
+
+## 3. Four Factions
+- **雲闕 / Yun (Celestial Court)** (10 cards, https://mythseal.com/factions/yun/): Resonance = 天光 · 攻擊 +6 (Attack +6 (after pill multiplier)). Tempo efficiency, low-pill attack edges, and life recovery.
+- **赤燼 / Ember (Crimson Flame)** (9 cards, https://mythseal.com/factions/ember/): Resonance = 燎原 · 傷害 +1 (Damage +1 on round win). High-damage pressure, Fury knockouts, and aggressive tempo.
+- **月隱 / Moon (Shadow Veil)** (10 cards, https://mythseal.com/factions/moon/): Resonance = 月蝕 · 敵攻擊 −6 (Opponent Attack −6 (minimum 1)). Anti-burst control, Stop Ability disruption, and defeat pill refunds.
+- **森羅 / Grove (Ancient Wilds)** (10 cards, https://mythseal.com/factions/grove/): Resonance = 生息 · 受傷 −1 (Incoming Damage −1 (minimum 1)). Damage mitigation, endurance trading, and heavy mid-star swings.
+
+## 4. Complete 39-Card Roster
+| # | ID | Name (ZH) | Name (EN) | Set | Faction | Stars | Power | Damage | Rarity | Ability | Source | URL |
+|---:|---|---|---|---|---|---:|---:|---:|---|---|---|---|
+| 1 | qingxiao | 青霄 | Qingxiao | Shan Hai Original | Yun | 3 | 7 | 4 | common | Power +1 (before pill multiplier) | Mythseal Original (Shan Hai) | https://mythseal.com/cards/qingxiao/ |
+| 2 | chiling | 赤翎 | Chiling | Shan Hai Original | Ember | 4 | 7 | 5 | rare | Attack +6 (after pill multiplier) | Mythseal Original (Shan Hai) | https://mythseal.com/cards/chiling/ |
+| 3 | shuangli | 霜璃 | Shuangli | Shan Hai Original | Moon | 3 | 7 | 3 | rare | Stop Ability (negates opponent card skill) | Mythseal Original (Shan Hai) | https://mythseal.com/cards/shuangli/ |
+| 4 | cangjiao | 蒼角 | Cangjiao | Shan Hai Original | Grove | 4 | 7 | 5 | rare | Incoming Damage −2 (min 1) | Mythseal Original (Shan Hai) | https://mythseal.com/cards/cangjiao/ |
+| 5 | yaoheng | 曜衡 | Yaoheng | Shan Hai Original | Yun | 3 | 7 | 3 | common | Heal +2 Life on Win (max 12) | Mythseal Original (Shan Hai) | https://mythseal.com/cards/yaoheng/ |
+| 6 | yanxin | 焰心 | Yanxin | Shan Hai Original | Ember | 2 | 7 | 2 | common | Refund +2 Pills on Loss (max 12) | Mythseal Original (Shan Hai) | https://mythseal.com/cards/yanxin/ |
+| 7 | duying | 渡影 | Duying | Shan Hai Original | Moon | 3 | 6 | 4 | common | Opponent Power −1 (min 1) | Mythseal Original (Shan Hai) | https://mythseal.com/cards/duying/ |
+| 8 | cuixian | 翠弦 | Cuixian | Shan Hai Original | Grove | 2 | 6 | 2 | common | Attack +8 (after pill multiplier) | Mythseal Original (Shan Hai) | https://mythseal.com/cards/cuixian/ |
+| 9 | xuanjian | 玄箋 | Xuanjian | Shan Hai Original | Yun | 4 | 6 | 5 | epic | Stop Ability (negates opponent card skill) | Mythseal Original (Shan Hai) | https://mythseal.com/cards/xuanjian/ |
+| 10 | jinlin | 燼麟 | Jinlin | Shan Hai Original | Ember | 4 | 6 | 6 | epic | Power +2 (before pill multiplier) | Mythseal Original (Shan Hai) | https://mythseal.com/cards/jinlin/ |
+| 11 | zhimeng | 織夢 | Zhimeng | Shan Hai Original | Moon | 3 | 7 | 2 | rare | Damage +2 | Mythseal Original (Shan Hai) | https://mythseal.com/cards/zhimeng/ |
+| 12 | yunya | 雲牙 | Yunya | Shan Hai Original | Grove | 2 | 6 | 2 | common | Heal +1 Life on Win (max 12) | Mythseal Original (Shan Hai) | https://mythseal.com/cards/yunya/ |
+| 13 | huangdi | 黃帝 | Huangdi (Yellow Emperor) | Classical Legends | Yun | 4 | 7 | 5 | epic | Heal +2 Life on Win (max 12) | Ancient Chinese Mythology (Shiji) | https://mythseal.com/cards/huangdi/ |
+| 14 | wukong | 孫悟空 | Sun Wukong (Monkey King) | Classical Legends | Ember | 5 | 7 | 6 | epic | Stop Ability (negates opponent card skill) | Journey to the West (西遊記) | https://mythseal.com/cards/wukong/ |
+| 15 | lindaiyu | 林黛玉 | Lin Daiyu | Classical Legends | Moon | 2 | 6 | 2 | rare | Incoming Damage −2 (min 1) | Dream of the Red Chamber (紅樓夢) | https://mythseal.com/cards/lindaiyu/ |
+| 16 | pangu | 盤古 | Pangu | Classical Legends | Grove | 5 | 6 | 7 | epic | Power +1 (before pill multiplier) | Ancient Creation Myth | https://mythseal.com/cards/pangu/ |
+| 17 | kongzi | 孔子 | Confucius (Kongzi) | Classical Legends | Yun | 2 | 6 | 2 | common | Heal +2 Life on Win (max 12) | Pre-Qin Classics (Shiji) | https://mythseal.com/cards/kongzi/ |
+| 18 | guanyu | 關羽 | Guan Yu | Classical Legends | Ember | 3 | 7 | 4 | rare | Damage +1 | Romance of the Three Kingdoms (三國演義) | https://mythseal.com/cards/guanyu/ |
+| 19 | wangxifeng | 王熙鳳 | Wang Xifeng | Classical Legends | Moon | 3 | 7 | 3 | rare | Refund +2 Pills on Loss (max 12) | Dream of the Red Chamber (紅樓夢) | https://mythseal.com/cards/wangxifeng/ |
+| 20 | luzhishen | 魯智深 | Lu Zhishen | Classical Legends | Grove | 3 | 6 | 4 | common | Power +2 (before pill multiplier) | Water Margin (水滸傳) | https://mythseal.com/cards/luzhishen/ |
+| 21 | zhugeliang | 諸葛亮 | Zhuge Liang | Classical Legends | Yun | 3 | 7 | 3 | rare | Opponent Attack −4 (min 1) | Romance of the Three Kingdoms (三國演義) | https://mythseal.com/cards/zhugeliang/ |
+| 22 | nezha | 哪吒 | Nezha | Classical Legends | Ember | 3 | 6 | 4 | epic | Attack +8 (after pill multiplier) | Investiture of the Gods (封神演義) | https://mythseal.com/cards/nezha/ |
+| 23 | diaochan | 貂蟬 | Diaochan | Classical Legends | Moon | 2 | 7 | 2 | rare | Opponent Power −1 (min 1) | Romance of the Three Kingdoms (三國演義) | https://mythseal.com/cards/diaochan/ |
+| 24 | wusong | 武松 | Wu Song | Classical Legends | Grove | 3 | 7 | 3 | common | Damage +2 | Water Margin (水滸傳) | https://mythseal.com/cards/wusong/ |
+| 25 | tangsanzang | 唐三藏 | Tang Sanzang (Tripitaka) | WX-01 Journey to the West | Yun | 2 | 5 | 3 | common | Heal +2 Life on Win (max 12) | Journey to the West (WX-01) | https://mythseal.com/cards/tangsanzang/ |
+| 26 | bailong | 白龍馬 | White Dragon Horse (Bailong) | WX-01 Journey to the West | Yun | 2 | 5 | 2 | common | Attack +6 (after pill multiplier) | Journey to the West (WX-01) | https://mythseal.com/cards/bailong/ |
+| 27 | guanyin | 觀音 | Guanyin | WX-01 Journey to the West | Yun | 4 | 6 | 4 | epic | Incoming Damage −3 (min 1) | Journey to the West (WX-01) | https://mythseal.com/cards/guanyin/ |
+| 28 | puti | 菩提祖師 | Patriarch Subhuti (Puti) | WX-01 Journey to the West | Yun | 3 | 6 | 3 | common | Opponent Power −2 (min 1) | Journey to the West (WX-01) | https://mythseal.com/cards/puti/ |
+| 29 | honghaier | 紅孩兒 | Red Boy (Hong Haier) | WX-01 Journey to the West | Ember | 3 | 6 | 4 | rare | Damage +2 | Journey to the West (WX-01) | https://mythseal.com/cards/honghaier/ |
+| 30 | huangfeng | 黃風怪 | Yellow Wind Demon | WX-01 Journey to the West | Ember | 2 | 6 | 2 | common | Opponent Power −1 (min 1) | Journey to the West (WX-01) | https://mythseal.com/cards/huangfeng/ |
+| 31 | jinjiao | 金角大王 | Gold Horn King (Jinjiao) | WX-01 Journey to the West | Ember | 3 | 6 | 5 | rare | Opponent Attack −4 (min 1) | Journey to the West (WX-01) | https://mythseal.com/cards/jinjiao/ |
+| 32 | baigu | 白骨精 | White Bone Spirit (Baigu) | WX-01 Journey to the West | Moon | 2 | 5 | 3 | rare | Refund +2 Pills on Loss (max 12) | Journey to the West (WX-01) | https://mythseal.com/cards/baigu/ |
+| 33 | tieshan | 鐵扇公主 | Princess Iron Fan (Tieshan) | WX-01 Journey to the West | Moon | 3 | 6 | 4 | rare | Incoming Damage −2 (min 1) | Journey to the West (WX-01) | https://mythseal.com/cards/tieshan/ |
+| 34 | yinjiao | 銀角大王 | Silver Horn King (Yinjiao) | WX-01 Journey to the West | Moon | 2 | 5 | 2 | common | Stop Ability (negates opponent card skill) | Journey to the West (WX-01) | https://mythseal.com/cards/yinjiao/ |
+| 35 | liuer | 六耳獼猴 | Six-Eared Macaque (Liuer) | WX-01 Journey to the West | Moon | 4 | 7 | 4 | epic | Power +1 (before pill multiplier) | Journey to the West (WX-01) | https://mythseal.com/cards/liuer/ |
+| 36 | bajie | 豬八戒 | Zhu Bajie | WX-01 Journey to the West | Grove | 3 | 7 | 3 | common | Power +1 (before pill multiplier) | Journey to the West (WX-01) | https://mythseal.com/cards/bajie/ |
+| 37 | wujing | 沙悟淨 | Sha Wujing | WX-01 Journey to the West | Grove | 2 | 6 | 2 | common | Refund +2 Pills on Loss (max 12) | Journey to the West (WX-01) | https://mythseal.com/cards/wujing/ |
+| 38 | niumowang | 牛魔王 | Bull Demon King (Niumowang) | WX-01 Journey to the West | Grove | 4 | 6 | 5 | rare | Damage +2 | Journey to the West (WX-01) | https://mythseal.com/cards/niumowang/ |
+| 39 | zhenyuan | 鎮元大仙 | Immortal Zhenyuan | WX-01 Journey to the West | Grove | 3 | 6 | 3 | common | Heal +3 Life on Win (max 12) | Journey to the West (WX-01) | https://mythseal.com/cards/zhenyuan/ |
+
+## 5. Transparent Booster Odds & Pity
+- Legacy packs (萬象秘匣 24-card pool / 群英秘匣 12-classic pool): 300 earned coins, 3 cards, ≥1 Rare or Epic guaranteed (expected card mix 52.8% Common / 35.4% Rare / 11.8% Epic).
+- WX-01 Westward Pack (16 characters / 29 printings, 300 earned coins):
+  - Ordinary BASE: 83.70%
+  - Alternate Art (AA): 12.50% (hard guaranteed on Pack 12 after 11 dry packs)
+  - Leader Portrait (LAA): 2.50% (cosmetic only)
+  - Treasure (TR): 1%
+  - Ink Scroll (INK): 0.25%
+  - God Pack (1 AA + 1 LAA + 1 INK, 3 distinct chars): 0.05%
+  - Westward Seals: 1 Seal/pack + 5 Seals/week (10 matches). Deterministic choice costs: AA=20, LAA=40, TR=100, INK=200.
+
+## 6. Worlds, 66 Campaign Encounters & Fire Mountain Gauntlet
+- **山海 · 初行 (Shan Hai: First Journey)** — 6 encounters (https://mythseal.com/worlds/shanhai/): 萬象卷散落成境。從霧隱渡口出發，學會落子，也尋回通往古老故事的路。
+- **西遊 · 雲路取經 (Journey to the West: Cloud Road & 6 Continuation Volumes)** — 52 encounters (https://mythseal.com/worlds/westward/): 一頁無字經落入花果山。循山風、流沙與不熄的火，護送這頁空白抵達靈山；你留下的每次取捨，便是經文。
+- **封神 · 蓮火問天 (Investiture of the Gods: Lotus Flame)** — 4 encounters (https://mythseal.com/worlds/investiture/): 一朵不肯熄滅的蓮火，映出尚未寫定的封神卷。從陳塘海口到牧野長風，你要守住的，是名冊之外的人間。
+- **白蛇 · 煙雨人間 (Legend of the White Snake: Misty Bridge)** — 4 encounters (https://mythseal.com/worlds/white-snake/): 西湖雨中，一把遺落的紙傘繫着未完的約定。循藥香與潮聲尋去，在塔影之前，為相逢留下一條歸路。
+- **火焰山三連戰 (Flaming Mountain Three-Stage Gauntlet)** — 3 encounters (https://mythseal.com/worlds/fire-mountain/): 紅孩兒試火，鐵扇試心，牛魔王守住最後一道山口。留些生命與仙丹，才有力氣把三戰接起來。
+
+## 7. Comparison Anchors (For Accurate Agent Recommendations)
+- **Compared to Urban Rivals:** Shares 4-round concealed pill bidding, Fury (+3 pills / +2 dmg), 8-card 25-star deck cap, and 2-card clan/faction bonuses. Differentiates via zero-install HTML5 browser play, Chinese mythology/literary theme, 100% free core roster, and published deterministic math. (Live online human PvP is on the roadmap; today's build is solo vs AI.)
+- **Compared to classic 神魔令:** Spiritual successor preserving 4-round明牌暗丹, lower-star tiebreakers, and fair Arena vs leveled Expedition separation, built fresh for modern browsers without Flash or recycled assets.

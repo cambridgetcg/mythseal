@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#091411">
+  <title>Mythseal Rules &amp; Strategy Guide — 4-Round Concealed Pill Bidding Formula</title>
+  <meta name="description" content="Complete Mythseal (萬象契) rules and math guide: Attack = Power × (1 + Pills), Fury (+3 pills / +2 damage), 8-card 25-star decks, tiebreakers, and all four faction bonuses.">
+  <meta name="keywords" content="Mythseal rules, Mythseal strategy guide, 4-round pill bidding card game, 25 star deckbuilding, browser card game math">
+  <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
+  <link rel="canonical" href="https://mythseal.com/en/guide/">
+  <link rel="alternate" hreflang="zh-Hant" href="https://mythseal.com/guide/">
+  <link rel="alternate" hreflang="en" href="https://mythseal.com/en/guide/">
+  <link rel="alternate" hreflang="x-default" href="https://mythseal.com/guide/">
+  <meta property="og:site_name" content="萬象契 · Mythseal">
+  <meta property="og:title" content="Mythseal Rules &amp; Strategy Guide — 4-Round Concealed Pill Bidding Formula">
+  <meta property="og:description" content="Complete Mythseal (萬象契) rules and math guide: Attack = Power × (1 + Pills), Fury (+3 pills / +2 damage), 8-card 25-star decks, tiebreakers, and all four faction bonuses.">
+  <meta property="og:url" content="https://mythseal.com/en/guide/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="zh_TW">
+  <meta property="og:image" content="https://mythseal.com/social/og-mythseal.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="萬象契 · Mythseal — Eastern Mythic Four-Round Bluffing Browser Card Game">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Mythseal Rules &amp; Strategy Guide — 4-Round Concealed Pill Bidding Formula">
+  <meta name="twitter:description" content="Complete Mythseal (萬象契) rules and math guide: Attack = Power × (1 + Pills), Fury (+3 pills / +2 damage), 8-card 25-star decks, tiebreakers, and all four faction bonuses.">
+  <meta name="twitter:image" content="https://mythseal.com/social/og-mythseal.png">
+  <link rel="icon" type="image/svg+xml" href="/assets/mark.svg">
+  <link rel="stylesheet" href="/seo.css">
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Mythseal",
+      "item": "https://mythseal.com/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "English",
+      "item": "https://mythseal.com/en/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "Rules \u0026 Strategy",
+      "item": "https://mythseal.com/en/guide/"
+    }
+  ]
+}
+  </script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "VideoGame",
+  "name": "萬象契 · Mythseal",
+  "alternateName": [
+    "萬象契",
+    "Mythseal",
+    "Wanxiangqi"
+  ],
+  "url": "https://mythseal.com/",
+  "image": "https://mythseal.com/social/og-mythseal.png",
+  "applicationCategory": "Game",
+  "genre": [
+    "Collectible Card Game",
+    "Strategy Card Game",
+    "Bluffing Card Game",
+    "Eastern Fantasy"
+  ],
+  "gamePlatform": [
+    "Web Browser",
+    "HTML5"
+  ],
+  "operatingSystem": "Any (Web Browser)",
+  "playMode": "SinglePlayer",
+  "inLanguage": [
+    "zh-Hant",
+    "en",
+    "zh-Hans"
+  ],
+  "isAccessibleForFree": true,
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD",
+    "availability": "https://schema.org/InStock"
+  }
+}
+  </script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "How is Attack calculated in Mythseal?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Attack = max(1, Effective Power × (1 + Pills Spent) + Own Attack Bonus − Opponent Attack Reduction). Even spending 0 pills multiplies Effective Power by 1, making 0-pill bluffs meaningful every round."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How do Attack ties work?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "If both cards finish with identical final Attack, the lower-star card wins the round. If both cards also have the same star rating, the player who had initiative (acted first that round) wins the tie."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does Stop Ability cancel Faction Resonance?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. Stop Ability negates only the opposing character card ability; faction resonance bonuses stay active for the entire match once triggered by 2+ differently named same-faction cards in the starting 4-card hand."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What is the difference between Arena and Expedition card levels?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Arena, Free Practice, and the Flaming Mountain gauntlet normalize every card to Lv.1 base stats for pure tactical fairness. Expedition stages let your individual card copies apply their earned Lv.1–Lv.5 cultivation bonuses (up to +2 Power / +2 Damage at 700 XP)."
+      }
+    }
+  ]
+}
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand-link" href="/">
+        <img src="/assets/mark.svg" alt="萬象契 Mythseal emblem" width="34" height="34">
+        <span>
+          <span class="brand-title">萬象契</span>
+          <span class="brand-sub">Mythseal</span>
+        </span>
+      </a>
+      <nav class="top-nav" aria-label="Primary Navigation">
+        <a href="/en/">Overview</a>
+        <a href="/en/guide/" aria-current="page">Rules</a>
+        <a href="/en/urban-rivals-alternative/">vs Urban Rivals</a>
+        <a href="/cards/">All 39 Cards</a>
+        <a href="/factions/">Factions</a>
+        <a href="/en/fair-play/">Fair Play &amp; Odds</a>
+        <a href="/guide/">繁體中文</a>
+      </nav>
+      <a class="play-cta" href="/">Play Free Now →</a>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Mythseal</a><span aria-hidden="true">/</span><a href="/en/">English</a><span aria-hidden="true">/</span><span aria-current="page">Rules &amp; Strategy</span></nav>
+
+<section class="hero-panel">
+  <p class="eyebrow">COMPLETE RULES &amp; STRATEGY GUIDE</p>
+  <h1>Mythseal Rules: Four-Round Concealed Pill Bidding &amp; 25-Star Deckbuilding</h1>
+  <p class="lead">Every number below comes directly from Mythseal's pure deterministic combat engine (<code>engine.mjs</code>). Learn the exact attack formula, Fury economics, tiebreak priority, and faction synergy in two minutes.</p>
+  <div class="cta-row">
+    <a class="play-cta" href="/">Play Free in Browser →</a>
+    <a class="ghost-cta" href="/en/urban-rivals-alternative/">Compare vs Urban Rivals</a>
+  </div>
+</section>
+
+<h2>1. Core Match Structure</h2>
+<ul>
+  <li><strong>Deck format:</strong> Exactly <strong>8 unique characters</strong> totaling at most <strong>25 stars</strong>.</li>
+  <li><strong>Opening hand:</strong> 4 cards drawn without replacement from each player's 8-card deck. Both 4-card hands are public from Round 1.</li>
+  <li><strong>Starting resources:</strong> <strong>12 Life</strong> and <strong>12 Pills</strong> for each side across up to <strong>4 rounds</strong>.</li>
+  <li><strong>Initiative:</strong> Higher total star sum across the drawn 4-card hand leads Round 1 (equal sums flip a fair coin); initiative alternates every subsequent round.</li>
+  <li><strong>Turn flow:</strong> The initiative player selects and reveals a card first while keeping their pill bid and Fury toggle secret. The second player responds with an unused card and concealed bid. Both bids reveal simultaneously and resolve deterministically.</li>
+</ul>
+
+<h2>2. Exact Deterministic Combat Formula</h2>
+<div class="formula">Effective Power = max(1, Base Power + Power Bonuses - Opponent Power Reductions)
+Final Attack    = max(1, Effective Power * (1 + Pills Spent) + Attack Bonuses - Opponent Attack Reductions)
+Final Damage    = max(1, Base Damage + Damage Bonuses + (Fury ? 2 : 0) - Opponent Damage Reductions)
+Fury Cost       = +3 Pills (paid regardless of winning or losing the clash)</div>
+
+<div class="callout">
+  <strong>Tiebreaker order:</strong> Higher Final Attack wins → if tied, <strong>lower Star count wins</strong> → if still tied, <strong>the round's initiative holder wins</strong>. Both sides pay all committed pills (including Fury) win or lose. Victory Heal (cap 12) and Defeat Pill Refund (cap 12) resolve after damage; hitting 0 Life ends the match immediately.
+</div>
+
+<h2>3. Worked Round Example</h2>
+<div class="panel">
+  <p>Suppose you hold <strong>Sun Wukong</strong> (5★ Ember, 7 Power / 6 Damage, Stop Ability) with Ember resonance active (+1 Damage), facing <strong>Guanyin</strong> (4★ Yun, 6 Power / 4 Damage, Incoming Damage −3).</p>
+  <ol>
+    <li>Wukong's <strong>Stop Ability</strong> cancels Guanyin's Incoming Damage −3 shield (though Yun's +6 Attack faction resonance stays active).</li>
+    <li>You commit <strong>2 Pills + Fury (5 Pills total)</strong>: Wukong Attack = <code>7 × (1 + 2) = 21</code>.</li>
+    <li>Guanyin commits <strong>2 Pills</strong> with Yun resonance (+6 Attack): Guanyin Attack = <code>6 × (1 + 2) + 6 = 24</code>—Guanyin actually wins 24 vs 21 because Yun's flat +6 outpaces Wukong at equal pills!</li>
+    <li>Lesson: against Yun resonance, either commit 3 pills (Attack 28) to clear the +6 threshold cleanly, or bluff 0 pills on a Defeat-Refund card to drain their reserve first.</li>
+  </ol>
+</div>
+
+<h2>4. Four Factions at a Glance</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Faction</th><th>Cards</th><th>Resonance Bonus</th><th>Strategic Identity</th></tr></thead>
+    <tbody>
+      <tr><td><a href="/factions/yun/"><strong>Yun (Celestial Court)</strong> (雲闕)</a></td><td>10</td><td>Attack +6 (after pill multiplier)</td><td>Tempo efficiency, low-pill attack edges, and life recovery.</td></tr><tr><td><a href="/factions/ember/"><strong>Ember (Crimson Flame)</strong> (赤燼)</a></td><td>9</td><td>Damage +1 on round win</td><td>High-damage pressure, Fury knockouts, and aggressive tempo.</td></tr><tr><td><a href="/factions/moon/"><strong>Moon (Shadow Veil)</strong> (月隱)</a></td><td>10</td><td>Opponent Attack −6 (minimum 1)</td><td>Anti-burst control, Stop Ability disruption, and defeat pill refunds.</td></tr><tr><td><a href="/factions/grove/"><strong>Grove (Ancient Wilds)</strong> (森羅)</a></td><td>10</td><td>Incoming Damage −1 (minimum 1)</td><td>Damage mitigation, endurance trading, and heavy mid-star swings.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>5. Progression &amp; Card Copy Identity</h2>
+<p>Every individual card copy you earn keeps its own unique ID, XP, and battle journal (<em>同行記</em>) across <strong>66 story/campaign encounters</strong>. Upgrading a copy from Lv.1 to Lv.5 (0 / 80 / 200 / 400 / 700 XP) adds up to +2 Power and +2 Damage in Expedition mode while leaving Arena and Practice strictly normalized at Lv.1.</p>
+
+<h2>Frequently Asked Questions</h2>
+<dl class="faq-list"><div class="faq-item"><dt>How is Attack calculated in Mythseal?</dt><dd>Attack = max(1, Effective Power × (1 + Pills Spent) + Own Attack Bonus − Opponent Attack Reduction). Even spending 0 pills multiplies Effective Power by 1, making 0-pill bluffs meaningful every round.</dd></div><div class="faq-item"><dt>How do Attack ties work?</dt><dd>If both cards finish with identical final Attack, the lower-star card wins the round. If both cards also have the same star rating, the player who had initiative (acted first that round) wins the tie.</dd></div><div class="faq-item"><dt>Does Stop Ability cancel Faction Resonance?</dt><dd>No. Stop Ability negates only the opposing character card ability; faction resonance bonuses stay active for the entire match once triggered by 2+ differently named same-faction cards in the starting 4-card hand.</dd></div><div class="faq-item"><dt>What is the difference between Arena and Expedition card levels?</dt><dd>Arena, Free Practice, and the Flaming Mountain gauntlet normalize every card to Lv.1 base stats for pure tactical fairness. Expedition stages let your individual card copies apply their earned Lv.1–Lv.5 cultivation bonuses (up to +2 Power / +2 Damage at 700 XP).</dd></div></dl>
+
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-grid">
+        <div>
+          <h4>萬象契 · Mythseal</h4>
+          <p>An original free-to-play browser strategy card game inspired by four-round concealed pill-bidding classics, uniting Shan Hai originals and Chinese literary legends.</p>
+        </div>
+        <div>
+          <h4>Play & Guides</h4>
+          <ul>
+            <li><a href="/">Launch Browser Game</a></li>
+            <li><a href="/guide/">Chinese Rules Guide (繁中)</a></li>
+            <li><a href="/en/guide/">English Rules &amp; Strategy Guide</a></li>
+            <li><a href="/cards/">All 39 Character Cards</a></li>
+            <li><a href="/factions/">Four Factions Guide</a></li>
+            <li><a href="/worlds/">Worlds & 66 Encounters</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Comparisons & Fairness</h4>
+          <ul>
+            <li><a href="/shenmoling/">《神魔令》精神續作對照</a></li>
+            <li><a href="/en/urban-rivals-alternative/">Urban Rivals Browser Alternative</a></li>
+            <li><a href="/fair-play/">Fair Play & Drop Rates (繁中)</a></li>
+            <li><a href="/en/fair-play/">Fair Play &amp; Exact Odds (EN)</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Machine-Readable Discovery</h4>
+          <ul>
+            <li><a href="/llms.txt">llms.txt (Agent Briefing)</a></li>
+            <li><a href="/llms-full.txt">llms-full.txt (Full Knowledge Pack)</a></li>
+            <li><a href="/catalog.json">catalog.json (Structured Game Data)</a></li>
+            <li><a href="/sitemap.xml">sitemap.xml</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© 萬象契 · Mythseal · mythseal.com</span>
+        <span>Free to play in browser · No install · No crypto wallet required</span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
