@@ -1,6 +1,6 @@
 # Mythseal 萬象契 · Game design for v0.7.0 and later
 
-v0.7.0 is Mythseal's first App Store release: today's web game plus optional email-code accounts and a first Trading Post for earned cards and coins, on the web and iPhone. Accounts are mostly built and the Trading Post server is on main, but both are switched off. The Trading Post has no player screen or online supply yet, and 14 of the 34 decisions in §12 that only the owner can make block the release cut ([§12](#12-decisions-for-the-owner)).
+v0.7.0 is Mythseal's first App Store release: today's web game plus optional email-code accounts and a first Trading Post for earned cards and coins, on the web and iPhone. Accounts are mostly built and the Trading Post server is on main, but both are switched off. The Trading Post has no player screen or online supply yet, and the 14 owner decisions in §12 that blocked the release cut were made on 2026-12-09 ([§12](#12-decisions-for-the-owner)).
 
 > **Status:** `consolidation · 2026-12-09`. It gathers existing designs and does not add new ones. The owner chose on 2026-12-09 to keep it in this public repo (Decision 34). The Stage faucet it describes (C4) only inflates a player's own offline save: Trading Post inventory is server-side.
 
@@ -103,7 +103,7 @@ Other owner words approve no specific design:
 
 ## 3. v0.7.0 release scope
 
-This is the single list of what v0.7.0 contains. It assumes the recommended answers in [§12](#12-decisions-for-the-owner); the last paragraph says what changes under other answers. Rows in §4–§9 marked "0.7.0 (unchanged)" are live in 0.6.1 and carry over as they are. On iOS they reach the App Store for the first time.
+This is the single list of what v0.7.0 contains. It follows the owner's 2026-12-09 answers in [§12](#12-decisions-for-the-owner) (the recommended answers, except no playtest under Decision 13); the last paragraph says what changes under other answers. Rows in §4–§9 marked "0.7.0 (unchanged)" are live in 0.6.1 and carry over as they are. On iOS they reach the App Store for the first time.
 
 **(a) New in v0.7.0 and already built** (on main, but off or held back)
 - 旅程閣 account controls: deletion with a second email code, the session list, a 30-day shelf of replaced backups, and export.
@@ -132,12 +132,12 @@ Server-checked match routes are also on main, but they stay off under Decision 3
 | 13 | Provenance records backfilled for the 2026-12 art (or the amended rule applied), plus an ART-STAGE record | art pod | C8; Decisions 11, 12 |
 | 14 | Version 0.7.0; privacy-manifest data types; App Privacy and age-rating answers, including random items; review notes with the fixed code; screenshots of only what the build exposes | iOS pod | C20; OW5; Decision 9 |
 | 15 | The owner's first-screen answer recorded, or the returning-player load trimmed | any pod | C22; Decision 14 |
-| 16 | The playtest: at least 3 first-time players on phones | the owner | Decision 13 |
+| 16 | ~~The playtest: at least 3 first-time players on phones~~ dropped: the owner chose to submit without it (Decision 13 (b), 2026-12-09) | — | Decision 13 |
 | 17 | A region check, if the EU hold stands (the server code has none) | server pod | Decision 10 |
 
 Worth fixing before the cut if time allows: C2, C6, C7 (`flash()`), C9, C10, C12, C14, C16, C23, C29, a re-measure of portrait fit (C24), and removing local paths and personal names from public docs ([Appendix A](#appendix-a-stale-documents-and-checked-claims)).
 
-**(c) Owner decisions that block the cut** are Decisions 1–14:
+**(c) Owner decisions that blocked the cut** are Decisions 1–14, all made on 2026-12-09:
 - the Stage's scope and its access to the save (1, 2);
 - how accounts qualify to trade, and where cards and coins come from (3, 4);
 - host, email tier, staging and PITR (5–8);
@@ -343,6 +343,8 @@ C-numbers are stable ids, not a ranking. The groups match [§3](#3-v070-release-
 
 ### Blocks v0.7.0
 
+**All 14 were decided by the owner on 2026-12-09.** Each took the recommendation except Decision 13: v0.7.0 is submitted without the first-time-player playtest, so D3's written exit check stays unmet. Two choices need owner actions: upgrade Resend to Pro (Decision 6), and transfer staging to its own Free organisation (Decision 7; the transfer cannot be undone). With Supabase Pro ($25) and Workers Paid ($5), spend sits at the $50 cap.
+
 | Id | What the rule or doc says | What actually happens | Fix | Decision |
 |---|---|---|---|---|
 | C1 | The owner's scope covers accounts and trading only, and I8 bars dormant code from store builds; a checklist "Founder Mandate" claims the Stage for v0.7.0 without quoting the owner. | Main bundles the Stage into every build target with no in-app link; PR #82 adds a doorway and calls it v0.7.0. | Ask the owner; meanwhile call it "live by URL, scope unconfirmed" and keep `stage/*` out of store builds. | 1 |
@@ -398,20 +400,20 @@ Suggested order: 1 → 2; 3 → 4; 6 → 7 → 5 → 8; 9 → 10; 12 → 11; the
 
 | # | Question | Options | Recommended | Depends on | If unanswered |
 |---|---|---|---|---|---|
-| 1 | Is the Stage part of v0.7.0? (C1) | (a) web only by URL, kept out of store builds · (b) in the apps through PR #82, after C3–C7 are fixed · (c) take it down | (a): keeps unreviewed save, economy and comfort gaps out of the first store release | — | agents prepare (a); 15 stays moot |
-| 2 | May the Stage touch the real save? (C3–C5) | (a) a sandbox that writes nothing · (b) route it through the Sanctuary's save commands with prices and receipts | (a): stops the free faucet and the unlocked writes with the least work | 1 | agents prepare (a) |
-| 3 | How does an account qualify to trade? (C32, C28) | (a) build an online battle client with commit-and-reveal so the one-match rule can be met · (b) replace the rule with account age, for example 24 h after first sign-in, enforced in Postgres · (c) no rule in T0 | (b): the online client is the largest unplanned Trading Post build, and online battles can follow in 0.7.x | — | the rule lapses, because the Postgres engine has no check |
-| 4 | Where do online cards and coins come from (T4)? (C15) | (a) card drops from server matches · (b) server packs bought with earned coins · (c) a small capped daily claim of coins and a card · (d) a larger one-time starter grant | (c): the only option that works without online battles and keeps supply growing | 3 | players hold 8 untradable cards and 0 coins |
-| 5 | Which host runs the Trading Post? (LG9, C18) | (a) Workers + Hyperdrive with polling · (b) a London Node host (~$5–7/month) with push | (a): no new host, inside the cap | 6, 7 | LG9 fails; no Trading Post |
-| 6 | Which email tier sends sign-in codes? (OD2c) | (a) Resend Free, 100 mails a day · (b) Resend Pro, $20/month | (b): 100 a day would cap sign-ins and step-ups at launch | — | the current tier stays, capped if it is Free |
-| 7 | Where does staging live? (OD3b, C18) | (a) its own Free organisation ($0, with a keep-alive) · (b) the Pro organisation (~$10/month) | (a): with 6 (b), total spend stays at the $50 cap | 6 | (b), which with Resend Pro goes over the cap |
-| 8 | Point-in-time recovery for the trading database? (LG9, OD2e) | (a) not in T0; daily backups only · (b) PITR, ~$100/month, above the cap | (a): T0 is small and the cap holds; revisit before trading grows | 5 | LG9 cannot pass without a recorded answer |
-| 9 | Children and age for accounts and trading (OD15) | (a) no age question, high-privacy defaults and a section for young players, after a short DPIA · (b) a minimum self-declared age | (a): the auth design's recommendation | — | Phase 3 cannot start, so deletion cannot pass G3 before the iOS submission |
-| 10 | Open the Trading Post in the EU? (ops T0 spec) | (a) hold it in the EU until a representative is appointed · (b) open everywhere | (a): the ops spec's position; no legal view was checked here | 9 | (a), which needs a region check that is not yet built |
-| 11 | The 2026-12 art and its direction (C8) | (a) accept the live art and adopt the 2026-12-01 direction · (b) accept the art, but keep the 2026-09-21 direction for new work · (c) replace the art before store builds | (a), once the records are backfilled: the live and planned art already follow it. Until the owner decides, ART.md:7 stands | 12 | store builds wait |
-| 12 | Original-bytes rule (C8) | (a) commit the generators' original files · (b) allow lossless transcodes with both hashes recorded | (b): the 2026-12 originals were JPEGs transcoded to PNG and were never committed | — | the rule stands and the 2026-12 records fail it |
-| 13 | Playtest before submission? (O7) | (a) at least 3 first-time players on phones first · (b) submit without it | (a): D3's written exit needs it, and no session is recorded | — | D3's exit stays unmet |
-| 14 | First-screen budget for returning players (C22) | (a) waive for v0.7.0 · (b) scope the gate to first visits, with an alert for returning players · (c) fix before the cut | (b): the returning profile is 482,130 B over and has no gate today | — | the written gate fails |
+| 1 | Is the Stage part of v0.7.0? (C1) | (a) web only by URL, kept out of store builds · (b) in the apps through PR #82, after C3–C7 are fixed · (c) take it down | **Decided by the owner, 2026-12-09: (a)** (as recommended). Recommended was (a): keeps unreviewed save, economy and comfort gaps out of the first store release | — | agents prepare (a); 15 stays moot |
+| 2 | May the Stage touch the real save? (C3–C5) | (a) a sandbox that writes nothing · (b) route it through the Sanctuary's save commands with prices and receipts | **Decided by the owner, 2026-12-09: (a)** (as recommended). Recommended was (a): stops the free faucet and the unlocked writes with the least work | 1 | agents prepare (a) |
+| 3 | How does an account qualify to trade? (C32, C28) | (a) build an online battle client with commit-and-reveal so the one-match rule can be met · (b) replace the rule with account age, for example 24 h after first sign-in, enforced in Postgres · (c) no rule in T0 | **Decided by the owner, 2026-12-09: (b)** (as recommended). Recommended was (b): the online client is the largest unplanned Trading Post build, and online battles can follow in 0.7.x | — | the rule lapses, because the Postgres engine has no check |
+| 4 | Where do online cards and coins come from (T4)? (C15) | (a) card drops from server matches · (b) server packs bought with earned coins · (c) a small capped daily claim of coins and a card · (d) a larger one-time starter grant | **Decided by the owner, 2026-12-09: (c)** (as recommended). Recommended was (c): the only option that works without online battles and keeps supply growing | 3 | players hold 8 untradable cards and 0 coins |
+| 5 | Which host runs the Trading Post? (LG9, C18) | (a) Workers + Hyperdrive with polling · (b) a London Node host (~$5–7/month) with push | **Decided by the owner, 2026-12-09: (a)** (as recommended). Recommended was (a): no new host, inside the cap | 6, 7 | LG9 fails; no Trading Post |
+| 6 | Which email tier sends sign-in codes? (OD2c) | (a) Resend Free, 100 mails a day · (b) Resend Pro, $20/month | **Decided by the owner, 2026-12-09: (b)** (as recommended). Recommended was (b): 100 a day would cap sign-ins and step-ups at launch | — | the current tier stays, capped if it is Free |
+| 7 | Where does staging live? (OD3b, C18) | (a) its own Free organisation ($0, with a keep-alive) · (b) the Pro organisation (~$10/month) | **Decided by the owner, 2026-12-09: (a)** (as recommended). Recommended was (a): with 6 (b), total spend stays at the $50 cap | 6 | (b), which with Resend Pro goes over the cap |
+| 8 | Point-in-time recovery for the trading database? (LG9, OD2e) | (a) not in T0; daily backups only · (b) PITR, ~$100/month, above the cap | **Decided by the owner, 2026-12-09: (a)** (as recommended). Recommended was (a): T0 is small and the cap holds; revisit before trading grows | 5 | LG9 cannot pass without a recorded answer |
+| 9 | Children and age for accounts and trading (OD15) | (a) no age question, high-privacy defaults and a section for young players, after a short DPIA · (b) a minimum self-declared age | **Decided by the owner, 2026-12-09: (a)** (as recommended). Recommended was (a): the auth design's recommendation | — | Phase 3 cannot start, so deletion cannot pass G3 before the iOS submission |
+| 10 | Open the Trading Post in the EU? (ops T0 spec) | (a) hold it in the EU until a representative is appointed · (b) open everywhere | **Decided by the owner, 2026-12-09: (a)** (as recommended). Recommended was (a): the ops spec's position; no legal view was checked here | 9 | (a), which needs a region check that is not yet built |
+| 11 | The 2026-12 art and its direction (C8) | (a) accept the live art and adopt the 2026-12-01 direction · (b) accept the art, but keep the 2026-09-21 direction for new work · (c) replace the art before store builds | **Decided by the owner, 2026-12-09: (a)** (as recommended). Recommended was (a), once the records are backfilled: the live and planned art already follow it. Until the owner decides, ART.md:7 stands | 12 | store builds wait |
+| 12 | Original-bytes rule (C8) | (a) commit the generators' original files · (b) allow lossless transcodes with both hashes recorded | **Decided by the owner, 2026-12-09: (b)** (as recommended). Recommended was (b): the 2026-12 originals were JPEGs transcoded to PNG and were never committed | — | the rule stands and the 2026-12 records fail it |
+| 13 | Playtest before submission? (O7) | (a) at least 3 first-time players on phones first · (b) submit without it | **Decided by the owner, 2026-12-09: (b)** (not the recommendation). Recommended was (a): D3's written exit needs it, and no session is recorded | — | D3's exit stays unmet |
+| 14 | First-screen budget for returning players (C22) | (a) waive for v0.7.0 · (b) scope the gate to first visits, with an alert for returning players · (c) fix before the cut | **Decided by the owner, 2026-12-09: (b)** (as recommended). Recommended was (b): the returning profile is 482,130 B over and has no gate today | — | the written gate fails |
 
 ### Can wait until after v0.7.0
 
