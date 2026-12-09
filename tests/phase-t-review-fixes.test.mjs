@@ -360,7 +360,7 @@ test('T2: notifications, passports, snapshots, profiles and errors carry no UUID
   // Engine error text that interpolates an id is scrubbed before it leaves the API.
   const err = await handle(
     makeReq('/api/v1/ledger/matches', { method: 'POST', actor: COUNTERPARTY, key: 't2-err', body: {} }),
-    env,
+    { ...env, SERVER_MATCHES_ENABLED: 'true' },
   );
   assert.equal(err.status, 404);
   assert.doesNotMatch(await err.text(), UUID_RE);

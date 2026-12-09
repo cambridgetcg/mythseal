@@ -971,6 +971,7 @@ async function run() {
       await httpGet(`/api/v1/ledger/market/profile/${pub[uSteam]}`, uIos),
       await httpGet('/api/v1/ledger/account', uIos),
       await httpGet('/api/v1/ledger/listings', uIos),
+      await httpGet('/api/v1/ledger/daily-claim', uIos),
     ];
     for (const text of seenTexts) assert.doesNotMatch(text, UUID_RE, 'LG2: no UUID in any public response');
     const rawProfile = await handle(

@@ -471,25 +471,31 @@ test('Phase 5 Native Carrier + I1 + LG3 + I3 Store Firewall on /api/native/v1/le
   const createdListing = await listRes.json();
   assert.equal(createdListing.sellerPlatform, 'ios');
 
-  // 5. Store Firewall (I3): native iOS/Android sessions are blocked (403 STORE_FIREWALL_BLOCKED) on Web3 wallet/seal routes.
+  // 5. C17: with the Trading Post on, wallet/seal routes stay off (503 WALLET_SEAL_DISABLED) until their own flag
+  // is set; then the Store Firewall (I3) still blocks native iOS/Android sessions (403 STORE_FIREWALL_BLOCKED).
   for (const [route, payload] of [
     ['/api/native/v1/ledger/wallet/challenge', { address: '0x000000000000000000000000000000000000dead' }],
     ['/api/native/v1/ledger/wallet/link', { nonce: 'abc', message: 'msg', signature: '0x00' }],
     ['/api/native/v1/ledger/seal', { assetId: wukong.assetId, editionId: 1, recipientWallet: '0x000000000000000000000000000000000000dead' }],
   ]) {
-    const blocked = await gateway.handleRequest(
-      new Request(`${ORIGIN}${route}`, {
-        method: 'POST',
-        headers: {
-          Origin: 'capacitor://localhost',
-          Authorization: `Mythseal ${freshSealed.envelope}`,
-          'Content-Type': 'application/json',
-          'Idempotency-Key': `fw-${route}`,
-        },
-        body: JSON.stringify(payload),
-      }),
-      baseNativeEnv,
-    );
+    const send = env =>
+      gateway.handleRequest(
+        new Request(`${ORIGIN}${route}`, {
+          method: 'POST',
+          headers: {
+            Origin: 'capacitor://localhost',
+            Authorization: `Mythseal ${freshSealed.envelope}`,
+            'Content-Type': 'application/json',
+            'Idempotency-Key': `fw-${route}`,
+          },
+          body: JSON.stringify(payload),
+        }),
+        env,
+      );
+    const off = await send(baseNativeEnv);
+    assert.equal(off.status, 503, `Expected 503 on ${route} without WALLET_SEAL_ENABLED`);
+    assert.equal((await off.json()).error.code, 'WALLET_SEAL_DISABLED');
+    const blocked = await send({ ...baseNativeEnv, WALLET_SEAL_ENABLED: 'true' });
     assert.equal(blocked.status, 403, `Expected 403 on ${route}`);
     assert.equal((await blocked.json()).error.code, 'STORE_FIREWALL_BLOCKED');
     assert.equal(blocked.headers.get('access-control-allow-origin'), 'capacitor://localhost');

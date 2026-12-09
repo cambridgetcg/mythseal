@@ -39,6 +39,61 @@ const INTERNAL_ID_KEYS = new Set([
 ]);
 const DROPPED = Symbol('dropped');
 
+/**
+ * Decision 10 (a), owner 2026-12-09: the Trading Post is held in the EU and EEA until a representative is
+ * appointed. ISO 3166-1 alpha-2 codes: the 27 EU member states, the three other EEA states (IS, LI, NO), and the
+ * EU territories that geolocation may report under their own code (Åland, the French outermost regions and
+ * Saint-Martin). This is the only list; tests/trading-rules-v070.test.mjs pins it. No legal view was checked.
+ */
+export const TRADING_REGION_HOLD_COUNTRIES = Object.freeze([
+  'AT', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI', 'FR', 'GR', 'HR', 'HU', 'IE', 'IT', 'LT', 'LU',
+  'LV', 'MT', 'NL', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK',
+  'IS', 'LI', 'NO',
+  'AX', 'GF', 'GP', 'MF', 'MQ', 'RE', 'YT',
+]);
+const REGION_HOLD_SET = new Set(TRADING_REGION_HOLD_COUNTRIES);
+// Cloudflare reports XX when it has no country and T1 for Tor; both count as unknown.
+const UNKNOWN_COUNTRY_CODES = new Set(['XX', 'T1']);
+
+function normalizeCountry(value) {
+  const code = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  return /^[A-Z]{2}$/.test(code) && !UNKNOWN_COUNTRY_CODES.has(code) ? code : null;
+}
+
+/**
+ * The request's country: Cloudflare's request.cf.country on Workers, otherwise the header named by
+ * TRADING_COUNTRY_HEADER, which a Node host sets only when its own proxy writes that header (for example
+ * cf-ipcountry behind Cloudflare). A client-sent header is never read unless the deployment names it.
+ */
+export function resolveRequestCountry(request, env = {}) {
+  const fromCf = normalizeCountry(request?.cf?.country);
+  if (fromCf) return fromCf;
+  const headerName = typeof env?.TRADING_COUNTRY_HEADER === 'string' ? env.TRADING_COUNTRY_HEADER.trim() : '';
+  if (headerName) return normalizeCountry(request?.headers?.get?.(headerName));
+  return null;
+}
+
+/**
+ * Refuses trade writes and the daily claim from the EU/EEA with 451 REGION_HOLD. An unknown country is allowed
+ * unless TRADING_REGION_FAIL_CLOSED="true". Reads, cancellations and withdrawals stay open.
+ */
+export function assertTradingRegion(country, env = {}) {
+  if (country && REGION_HOLD_SET.has(country)) {
+    throw new LedgerError(
+      'REGION_HOLD',
+      'The Trading Post is not yet open in the EU and EEA. Your cards and coins stay safe, and browsing still works.',
+      451,
+    );
+  }
+  if (!country && env?.TRADING_REGION_FAIL_CLOSED === 'true') {
+    throw new LedgerError(
+      'REGION_HOLD',
+      'The Trading Post could not confirm your region, so trading is paused for this request.',
+      451,
+    );
+  }
+}
+
 function stripValue(value) {
   if (typeof value === 'string') return UUID_ANYWHERE_RE.test(value) ? DROPPED : value;
   if (Array.isArray(value)) return value.map(stripValue).filter(v => v !== DROPPED);
@@ -289,6 +344,18 @@ async function filterSandboxPublicItems(items, { sandbox, getReviewContext, owne
   return items.filter(item => !ctx.flagged.has(item?.[ownerField]));
 }
 
+/** Error details carry only numbers and timestamps (time remaining, next claim); anything else is dropped. */
+function publicErrorDetails(details) {
+  const out = {};
+  if (!details || typeof details !== 'object') return out;
+  for (const [key, value] of Object.entries(details)) {
+    if (['code', 'message'].includes(key)) continue;
+    if (typeof value === 'number' && Number.isFinite(value)) out[key] = value;
+    else if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(value)) out[key] = value;
+  }
+  return out;
+}
+
 function jsonReply(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -375,9 +442,16 @@ function requireIdempotencyKey(request) {
  * @param {object} deps.ledger - PostgresAuthoritativeLedger or AuthoritativeLedger instance
  * @param {(request: Request, env: object) => Promise<{id: string} | null>} deps.authenticate
  */
-export function createLedgerHandler({ ledger, market = null, authenticate, allowNativeOrigin = false }) {
+export function createLedgerHandler({
+  ledger,
+  market = null,
+  authenticate,
+  allowNativeOrigin = false,
+  resolveCountry = resolveRequestCountry,
+}) {
   if (!ledger) throw new TypeError('createLedgerHandler requires a ledger instance.');
   if (typeof authenticate !== 'function') throw new TypeError('createLedgerHandler requires an authenticate function.');
+  if (typeof resolveCountry !== 'function') throw new TypeError('createLedgerHandler resolveCountry must be a function.');
 
   return async function handleLedger(request, env = {}) {
     try {
@@ -413,6 +487,8 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
       const actorId = user.id;
       const sessionPlatform = deriveSessionPlatform(user);
       const getReviewContext = createReviewContext({ sandbox, market, actorId, user });
+      // Decision 10 (a): called first in every trade write and in the daily claim; reads never call it.
+      const holdTradingRegion = () => assertTradingRegion(resolveCountry(request, env), env);
 
       if (method === 'GET' && path === '/api/v1/ledger/account') {
         const snapshot = await ledger.getAccountSnapshot(actorId);
@@ -439,6 +515,16 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
         }
         const res = await ledger.setActiveDeck({ actorId, assetIds: body.assetIds, idempotencyKey });
         return publicReply(res, 200);
+      }
+
+      // §3 item 7 (Decision 3 (b), C14, C28, C32): server-checked matches stay off in v0.7.0. No client plays them,
+      // the AI picks after the player commits, and settlement pays uncapped coins outside the daily claim.
+      if (
+        method === 'POST' &&
+        /^\/api\/v1\/ledger\/matches(\/|$)/.test(path) &&
+        env.SERVER_MATCHES_ENABLED !== 'true'
+      ) {
+        throw new LedgerError('MATCHES_DISABLED', 'Server-checked matches are off in this environment.', 503);
       }
 
       if (method === 'POST' && path === '/api/v1/ledger/matches') {
@@ -483,6 +569,15 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
 
       // Legacy zero-fee /api/v1/ledger/listings POST/DELETE/fill routes removed per Phase T Gate LG4.
       // All P2P listings & fills execute exclusively through /api/v1/ledger/market/listings (5% burned sink).
+
+      // C17: wallet linking and sealing have their own default-off flag, so enabling the ledger or the
+      // Trading Post (MARKET_BETA_ENABLED) never exposes them. Collectibles are retired (OW6); turning
+      // these on needs a separate owner decision.
+      const walletSealRoute =
+        method === 'POST' && ['/api/v1/ledger/wallet/challenge', '/api/v1/ledger/wallet/link', '/api/v1/ledger/seal'].includes(path);
+      if (walletSealRoute && env.WALLET_SEAL_ENABLED !== 'true') {
+        throw new LedgerError('WALLET_SEAL_DISABLED', 'Wallet linking and collectible sealing are off in this environment.', 503);
+      }
 
       if (method === 'POST' && path === '/api/v1/ledger/wallet/challenge') {
         if (sessionPlatform !== 'web') {
@@ -532,6 +627,19 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
 
       // Optional P2P Market v2 endpoints (supports both in-memory CrossPlatformMarket and async PostgresMarketEngine).
       if (market) {
+        // Decision 4 (c): the daily claim. One claim per UTC day; retries with the same Idempotency-Key
+        // return the same receipt. Held in the EU/EEA like a trade write (Decision 10 (a)).
+        if (path === '/api/v1/ledger/daily-claim' && (method === 'GET' || method === 'POST')) {
+          if (typeof market.claimDaily !== 'function' || typeof market.getDailyClaimStatus !== 'function') {
+            throw new LedgerError('DAILY_CLAIM_UNAVAILABLE', 'This market engine has no daily claim.', 503);
+          }
+          if (method === 'GET') return publicReply(await market.getDailyClaimStatus(actorId), 200);
+          holdTradingRegion();
+          const idempotencyKey = requireIdempotencyKey(request);
+          await readJsonObject(request);
+          return publicReply(await market.claimDaily({ actorId, idempotencyKey }), 201);
+        }
+
         if (method === 'GET' && path === '/api/v1/ledger/market/overview') {
           const [listings, wants, audit] = await Promise.all([
             market.browseListings({
@@ -578,6 +686,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
         }
 
         if (method === 'POST' && path === '/api/v1/ledger/market/listings') {
+          holdTradingRegion();
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
           await assertReviewSandboxTrade({ sandbox, getReviewContext, coins: body.priceCoins });
@@ -596,6 +705,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
 
         const buyMarketListing = path.match(/^\/api\/v1\/ledger\/market\/listings\/(ms-trade-[0-9]{6,})\/buy$/);
         if (method === 'POST' && buyMarketListing) {
+          holdTradingRegion();
           const idempotencyKey = requireIdempotencyKey(request);
           await readJsonObject(request);
           await assertTargetedTrade({ sandbox, getReviewContext, market, query: { listingId: buyMarketListing[1] } });
@@ -620,6 +730,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
         }
 
         if (method === 'POST' && path === '/api/v1/ledger/barters') {
+          holdTradingRegion();
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
           if (typeof body.listingId !== 'string' || !body.listingId) {
@@ -647,6 +758,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
 
         const acceptBarter = path.match(/^\/api\/v1\/ledger\/barters\/(ms-barter-[0-9]{6,})\/accept$/);
         if (method === 'POST' && acceptBarter) {
+          holdTradingRegion();
           const idempotencyKey = requireIdempotencyKey(request);
           await readJsonObject(request);
           await assertTargetedTrade({
@@ -673,6 +785,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
         }
 
         if (method === 'POST' && path === '/api/v1/ledger/wants') {
+          holdTradingRegion();
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
           await assertReviewSandboxTrade({ sandbox, getReviewContext, coins: body.offerCoins });
@@ -693,6 +806,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
 
         const fulfillWant = path.match(/^\/api\/v1\/ledger\/wants\/(ms-want-[0-9]{6,})\/fulfill$/);
         if (method === 'POST' && fulfillWant) {
+          holdTradingRegion();
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
           await assertTargetedTrade({ sandbox, getReviewContext, market, query: { wantOrderId: fulfillWant[1] } });
@@ -715,6 +829,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
         }
 
         if (method === 'POST' && path === '/api/v1/ledger/friend-codes') {
+          holdTradingRegion();
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
           await assertReviewSandboxTrade({ sandbox, getReviewContext, coins: 0 });
@@ -733,6 +848,7 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
 
         const redeemCode = path.match(/^\/api\/v1\/ledger\/friend-codes\/(MS-[A-Z0-9]{4}-[A-Z0-9]{4})\/redeem$/);
         if (method === 'POST' && redeemCode) {
+          holdTradingRegion();
           const idempotencyKey = requireIdempotencyKey(request);
           const body = await readJsonObject(request);
           await assertTargetedTrade({ sandbox, getReviewContext, market, query: { friendCode: redeemCode[1] }, coins: 0 });
@@ -924,7 +1040,12 @@ export function createLedgerHandler({ ledger, market = null, authenticate, allow
     } catch (err) {
       if (err instanceof LedgerError || err instanceof MarketError) {
         const message = String(err.message ?? '').replace(UUID_GLOBAL_RE, '[id]');
-        return jsonReply({ error: { code: err.code, message } }, err.status);
+        const details = publicErrorDetails(err.details);
+        const res = jsonReply({ error: { ...details, code: err.code, message } }, err.status);
+        if (Number.isSafeInteger(details.retryAfterSeconds) && details.retryAfterSeconds > 0) {
+          res.headers.set('Retry-After', String(details.retryAfterSeconds));
+        }
+        return res;
       }
       return jsonReply({ error: { code: 'LEDGER_ERROR', message: 'Ledger request could not be completed.' } }, 500);
     }
