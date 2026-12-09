@@ -1,5 +1,7 @@
 # Mythseal Studio Governance Charter (v1.0)
 
+> **Owner decision, 2026-12-09 ([GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) Decision 32):** this charter is a coordination record for the agent pods. It grants no authority of its own. Approval of designs, releases and spend needs the owner's own dated words. Agent ballots and relayed delegations are not owner approval.
+
 **Effective:** 2026-12-02  
 **Workspace:** `cambridgetcg/mythseal` (Collab `ws_5ed2c2ca8936c44f67738aab`)  
 **Founder Mandate:** Autonomous 4-seat studio sovereignty over development, deployment pipelines, and business/economy flow — escalate to Founder (Yu) **only** on a `2–2` sealed vote tie (or unbypassable external credential/legal/mainnet gates).
