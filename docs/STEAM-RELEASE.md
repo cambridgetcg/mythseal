@@ -26,7 +26,7 @@ Steam reuses `npm run build:native` (`tools/build.mjs --target native`) unchange
 
 Two of the owner's decisions of 2026-12-09 ([GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner)) hold for that bundle, so they hold on Steam:
 
-- **The Stage stays on the web, by URL only** (Decision 1 (a)). The build leaves out `stage.html` and everything under `stage/`, and stops if anything it ships refers to them. `verify-depots` refuses a depot whose web root or `release.json` carries a Stage file; `desktop/electron-builder.json` skips `stage.html` and `stage/**` when it copies `dist/`; and `desktop/src/protocol.mjs` refuses `mythseal://app/stage.html` and `mythseal://app/stage/*` even if a file were there.
+- **The Stage stays on the web, by URL only** (Decision 1 (a)). The build leaves out `stage.html` and everything under `stage/`, and stops if anything it ships refers to them. `verify-depots` refuses a depot whose web root or `release.json` carries a Stage file; `desktop/electron-builder.json` skips `stage.html` and `stage/**` when it copies `dist/`; and `desktop/src/protocol.mjs` refuses `mythseal://app/stage.html` and `mythseal://app/stage/*` even if a file were there. `npm run steam:doctor` marks a native `dist/` READY only without the Stage and in the zh-Hant scope, checks that the packing filter skips the Stage, and holds any local pack under `build/desktop/` to the same rules as `verify-depots`.
 - **繁體中文 only** (Decision 27 (b)). The build switches `i18n.mjs` to its store scope: no language field in 聲息與節奏, and a saved preference or `?locale=` is ignored. `verify-depots` refuses a depot whose `i18n.mjs` does not carry that scope.
 
 Store screenshots and the Steam page's media show only what this build exposes: the zh-Hant interface, no Stage.
@@ -102,7 +102,7 @@ Nothing below has been executed yet.
 ## Local commands
 
 ```sh
-npm run steam:doctor        # Read-only rung-by-rung readiness check
+npm run steam:doctor        # Read-only rung-by-rung readiness check (incl. no Stage, zh-Hant only in dist/ and local packs)
 npm run test:desktop        # Build native bundle + 2-launch real Electron smoke test
 npm run desktop:dev         # Build native bundle + launch Electron locally
 npm run desktop:pack:mac    # Package macOS Universal depot locally (build/desktop/mac-universal/)
