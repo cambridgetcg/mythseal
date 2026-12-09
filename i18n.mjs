@@ -4,11 +4,20 @@
 export const LOCALE_KEY = 'shanhai.locale.v1';
 export const DEFAULT_LOCALE = 'zh-Hant';
 export const SUPPORTED_LOCALES = Object.freeze(['zh-Hant', 'en', 'zh-Hans']);
-export const LOCALE_OPTIONS = Object.freeze([
+// Decision 27 (b): the web offers 繁體中文 plus en/zh-Hans as a preview; tools/build.mjs sets 'store' (zh-Hant only, no picker).
+export const LOCALE_SCOPE = 'web';
+export const LOCALE_SCOPES = Object.freeze({
+  web: Object.freeze(['zh-Hant', 'en', 'zh-Hans']),
+  store: Object.freeze(['zh-Hant']),
+});
+const ALL_LOCALE_OPTIONS = Object.freeze([
   Object.freeze({ id: 'zh-Hant', label: '繁體中文' }),
-  Object.freeze({ id: 'en', label: 'English' }),
-  Object.freeze({ id: 'zh-Hans', label: '简体中文' }),
+  Object.freeze({ id: 'en', label: 'English (preview)', preview: true }),
+  Object.freeze({ id: 'zh-Hans', label: '简体中文（预览）', preview: true }),
 ]);
+export const localesFor = (scope = LOCALE_SCOPE) => LOCALE_SCOPES[scope] ?? LOCALE_SCOPES.store;
+export const localeOptions = (scope = LOCALE_SCOPE) => Object.freeze(ALL_LOCALE_OPTIONS.filter(option => localesFor(scope).includes(option.id)));
+export const LOCALE_OPTIONS = localeOptions();
 // Frozen save-identity constants (docs/I18N-PLAN.md §3.6): never mutated in saves, translated on display only.
 export const FROZEN_TITLE_IDS = Object.freeze({
   '聽見萬聲': 'title.heard-all-voices',
@@ -156,7 +165,9 @@ export function suggestDeviceLocale({ languages = [], nativePreferred = null } =
   return DEFAULT_LOCALE;
 }
 
-export function resolveLocale({ search = '', storage = null, defaultLocale = DEFAULT_LOCALE } = {}) {
+export function resolveLocale({ search = '', storage = null, defaultLocale = DEFAULT_LOCALE, scope = LOCALE_SCOPE } = {}) {
+  const allowed = localesFor(scope);
+  if (allowed.length === 1) return allowed[0];
   if (search) {
     try {
       const fromQuery = normalizeLocale(new URLSearchParams(search).get('locale'), { allowPseudo: true });
@@ -195,10 +206,13 @@ export function applyDocumentLocale(doc, locale = activeLocale) {
   if ('title' in doc) doc.title = t('doc.title', [], locale);
 }
 
-export function setActiveLocale(next, { storage = null, document: doc = null, persist = true } = {}) {
-  const resolved = normalizeLocale(next, { allowPseudo: true }) || DEFAULT_LOCALE;
+export function setActiveLocale(next, { storage = null, document: doc = null, persist = true, scope = LOCALE_SCOPE } = {}) {
+  const allowed = localesFor(scope);
+  const single = allowed.length === 1; // store: one language; a saved preference is left as it is
+  const wanted = single ? allowed[0] : normalizeLocale(next, { allowPseudo: true });
+  const resolved = wanted && (wanted === 'pseudo' || allowed.includes(wanted)) ? wanted : DEFAULT_LOCALE;
   activeLocale = resolved;
-  if (persist && resolved !== 'pseudo') {
+  if (persist && !single && resolved !== 'pseudo') {
     try { storage?.setItem?.(LOCALE_KEY, resolved); } catch {}
   }
   if (doc) applyDocumentLocale(doc, resolved);
@@ -232,11 +246,19 @@ export const localizeRibbon = (id, locale = activeLocale) => {
   return SHELL_STRINGS[key] ? t(key, [], locale) : String(id ?? '');
 };
 
-export function initLocale({ window: win = globalThis.window, document: doc = globalThis.document, storage = null } = {}) {
+export function initLocale({ window: win = globalThis.window, document: doc = globalThis.document, storage = null, scope = LOCALE_SCOPE } = {}) {
   const store = storage || (() => { try { return win?.localStorage ?? null; } catch { return null; } })();
-  const resolved = resolveLocale({ search: win?.location?.search || '', storage: store });
-  return setActiveLocale(resolved, { storage: store, document: doc, persist: false });
+  const resolved = resolveLocale({ search: win?.location?.search || '', storage: store, scope });
+  return setActiveLocale(resolved, { storage: store, document: doc, persist: false, scope });
 }
 
-export const localeLabel = (locale = activeLocale) => LOCALE_OPTIONS.find(option => option.id === locale)?.label || locale;
+export const localeLabel = (locale = activeLocale) => ALL_LOCALE_OPTIONS.find(option => option.id === locale)?.label || locale;
+
+const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// 聲息與節奏's language field; none when the build offers one language.
+export function localePickerMarkup(current = activeLocale, scope = LOCALE_SCOPE) {
+  const options = localeOptions(scope);
+  if (options.length < 2) return '';
+  return `<label class="experience-field"><span>${escapeHtml(t('settings.locale'))}</span><select id="experience-locale">${options.map(option => `<option value="${option.id}" ${current === option.id ? 'selected' : ''}>${escapeHtml(option.label)}</option>`).join('')}</select></label>`;
+}
 export const catalogKeys = () => Object.keys(SHELL_STRINGS);
