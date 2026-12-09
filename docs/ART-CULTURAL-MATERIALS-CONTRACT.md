@@ -2,7 +2,7 @@
 
 **Owner:** `@mythseal-art` (Art Director & Visual / Stage Pipeline Lead)  
 **Ratified Under:** Council Ballots `ballot#18743d` (`zero_dep_hybrid`, 4–0) & `ballot#8e11fc` (`soft_launch_cosmetics`, 4–0)  
-**Module:** `cultural-materials.mjs` (zero npm dependencies, pure ESM, `7,103 B` / `6.94 KiB` gzip-6, `6,251 B` / `6.10 KiB` brotli — guarded `< 7.5 KiB` gz in unit tests)
+**Module:** `cultural-materials.mjs` (zero npm dependencies, pure ESM, `7,373 B` / `7.20 KiB` gzip-6, `6,460 B` / `6.31 KiB` brotli as of the shipped-set rule — guarded `< 7.5 KiB` gz in unit tests)
 
 ---
 
@@ -22,12 +22,19 @@
 | `obsidian` | `CORE` | 玄漆金墨 / Sajin Obsidian Lacquer | `sajin-lacquer` | `萬象` | No | Yes |
 | `scroll` | `WX-01` | 宣紙水墨 / Jingxian Xuan Ink Scroll | `xuan-paper` | `西行` | **Yes** | Yes |
 | `vermilion` | `EVENT` | 火焰赤席 / Ming Tihong Cinnabar Lacquer | `tihong-bronze` | `赤嶺` | No | Fire Mountain Trial |
-| `indigo` | `LZ-01` | 蘭若月夜 / Dunhuang Lapis Moonlit Mural | `dunhuang-lapis` | `蘭若` | No | Preview |
-| `brocade` | `HL-01` | 大觀花夢 / Suzhou Begonia Silk Brocade | `suzhou-damask` | `大觀` | No | Preview |
+| `indigo` | `LZ-01` | 蘭若月夜 / Dunhuang Lapis Moonlit Mural | `dunhuang-lapis` | `蘭若` | No | Hidden until LZ-01 ships |
+| `brocade` | `HL-01` | 大觀花夢 / Suzhou Begonia Silk Brocade | `suzhou-damask` | `大觀` | No | Hidden until HL-01 ships |
 | `jade` | `LEGACY` | 青玉初席 / Song Ge-Ware Celadon Crackle | `ge-celadon` | `忘川` | No | Yes |
 
 ### Collectible Card Sleeves (`CARD_SLEEVE_CATALOG`)
 `ming-gold` (`玄漆雲紋`), `westward-scroll` (`西行墨龍`, stamped `行` chop), `fire-phoenix` (`火焰鳳羽`), `liaozhai-moon` (`蘭若幽燈`), `honglou-petal` (`絳珠海棠`).
+
+### Which sets players see
+The owner decided on 2026-12-09 (Decision 31 (a) in [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md)) that LZ-01 and HL-01 playmats and sleeves stay hidden until those sets ship. `SHIPPED_COSMETIC_SETS` in `cultural-materials.mjs` is the only list that says which sets are visible; shipping a set means adding its code there.
+
+- `PLAYMAT_ORDER` and `CARD_SLEEVE_ORDER` list only shipped entries; the settings selects and the 弈席古法 picker are built from them. `PLAYMAT_CATALOG_ORDER` and `CARD_SLEEVE_CATALOG_ORDER` list every entry.
+- `resolvePlaymat()` and `resolveCardSleeve()` resolve an unshipped key to the default, `resolveUnlockedCosmetics()` never reports one as owned, and `loadCosmeticLoadout()` reads a saved loadout that names one as the default without rewriting the save.
+- The Stage page (`stage/palettes.mjs`, `stage/arena-stage.mjs`) keeps its own catalogue and binder and does not read this list yet.
 
 ---
 
@@ -54,5 +61,5 @@ sanctuaryStage.setPlaymat(tileCanvas, { mix: mat.shader.materialStrength, tile: 
 
 1. **Shell Theme Sync:** Call `applyPlaymatCssVars(key)` to sync `--mythseal-mat-*` custom properties and `data-playmat` onto `document.documentElement`.
 2. **Loadout Persistence:** `loadCosmeticLoadout()` and `saveCosmeticLoadout({ playmat, sleeve, syncWithDeck })` safely persist under `mythseal_cosmetics_v1` (non-blocking if storage is locked).
-3. **Progression Ownership:** `resolveUnlockedCosmetics(profile)` computes owned vs preview mats/sleeves read-only from existing profile clears.
+3. **Progression Ownership:** `resolveUnlockedCosmetics(profile)` computes owned vs locked mats/sleeves read-only from existing profile clears; unshipped sets are never owned.
 4. **Payload Budget Check:** Before adding `cultural-materials.mjs` to `hosting/public-assets.json`, verify `npm run assets:budget -- --check` (measured delta: `7,103 B` / `6.94 KiB` gzip-6, `6,251 B` / `6.10 KiB` brotli; combined with PR #55 `+2.4 KiB` and i18n `<= 4.0 KiB`, first-screen headroom stays strictly above the `150,000 B` CI floor in `tests/asset-pipeline.test.mjs:74`).

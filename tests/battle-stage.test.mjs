@@ -106,4 +106,10 @@ test('resolveBattleCraftAttrs maps Playmats and Card Sleeves to Yin-Ni chops and
   const vermilion = resolveBattleCraftAttrs({ playmat: 'vermilion', sleeve: 'fire-phoenix' });
   assert.equal(vermilion.chopGlyph, '赤嶺');
   assert.equal(vermilion.sleeveBorder, '#f2a65a');
+
+  // Decision 31 (a): unshipped LZ-01 / HL-01 cosmetics never dress the battle table.
+  const hidden = resolveBattleCraftAttrs({ playmat: 'brocade', sleeve: 'honglou-petal' });
+  assert.equal(hidden.playmat, 'obsidian');
+  assert.equal(hidden.sleeve, 'ming-gold');
+  assert.equal(hidden.chopGlyph, '萬象');
 });
