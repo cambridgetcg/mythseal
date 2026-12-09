@@ -63,8 +63,9 @@ allowlist hook **off**; the allowlist has 0 rows; `mythseal-staging` and
 Do this before §2 and again before §6. On the Free plan staging pauses after
 about 7 quiet days (around 2026-12-11 at the earliest; activity restarts the
 clock). In the dashboard, read the project status; if it is paused, press
-**Resume project** and wait for `ACTIVE_HEALTHY`. Data is kept. Pausing stops
-for good if staging's organization moves to Pro (§1).
+**Resume project** and wait for `ACTIVE_HEALTHY`. Data is kept. Staging stays on
+Free in its own organization (OD3b, decided 2026-12-09), so this check stays
+necessary.
 
 ---
 
@@ -80,7 +81,9 @@ for good if staging's organization moves to Pro (§1).
    The alternative is to transfer it to its own Free organization ($0; it
    pauses; a transfer keeps data, URL and keys and cannot be undone). Do not
    delay production's Pro upgrade for this. Record the outcome here:
-   *OD3b: undecided (2026-12-07).*
+   *OD3b: decided by the owner on 2026-12-09: staging was transferred to its own
+   Free organization the same day (Decision 7 in
+   [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md)). Its ref and URL are unchanged.*
 3. Record (outside git, in your password manager):
    - Staging Project Ref: `rhmteqszqzufendlqxtu`
    - Staging URL: `https://rhmteqszqzufendlqxtu.supabase.co`
