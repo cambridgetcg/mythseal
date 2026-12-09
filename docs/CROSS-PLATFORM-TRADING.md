@@ -1,6 +1,6 @@
 # Cross-Platform P2P Trading & Market Design (`萬象集市`)
 
-Status: `current · 2026-12-02` (design specification + runnable core [`market-core.mjs`](../market-core.mjs) + Postgres schema [`20261202103000_p2p_market_v2.sql`](../supabase/migrations/20261202103000_p2p_market_v2.sql) + standalone Web preview [`/market-proto.html`](../market-proto.html)).
+Status: `current · 2026-12-02, rules updated 2026-12-09` (the owner's decisions of 2026-12-09 on account age, supply and the EU are in §4 and [PHASE-T-HOSTING-AND-GATES.md §2a](PHASE-T-HOSTING-AND-GATES.md); design specification + runnable core [`market-core.mjs`](../market-core.mjs) + Postgres schema [`20261202103000_p2p_market_v2.sql`](../supabase/migrations/20261202103000_p2p_market_v2.sql) + standalone Web preview [`/market-proto.html`](../market-proto.html)).
 
 This document specifies how players on **Web, iOS, Android, and Steam** trade individual trained Mythseal cards with each other while honoring every store policy, UK legal boundary, and Mythseal's anti-FOMO collector ethos.
 
@@ -21,7 +21,7 @@ Mythseal solves this cleanly by separating **Cross-Platform Closed-Loop P2P Trad
 
 ### Why T0 Works Across All Four Platforms
 1. **Unified first-party identity (`Supabase Auth` 6-digit email OTP):** Not tied to Apple Game Center, Google Play Games, or Steam ID — so an iPhone player and a Steam Deck player share the exact same server account model (`auth.users.id`). Because Mythseal uses its own email-code auth (no third-party social login), Apple Guideline `4.8` ("Sign in with Apple") does not trigger; making login optional with in-app Account Deletion satisfies `5.1.1(v)`.
-2. **Zero real money in or out:** Market coins are **earned strictly through server-settled gameplay** (never bought with IAP, never redeemable for fiat/crypto). That keeps T0 completely clear of Steam's blockchain ban, Apple/Google IAP bypass rules, FCA MLR Reg 14A, and HMRC CARF.
+2. **Zero real money in or out:** Market coins come only from the server's capped daily claim in v0.7.0 (Decision 4 (c); server-settled matches stay off), and are never bought with IAP or redeemable for fiat/crypto. That keeps T0 completely clear of Steam's blockchain ban, Apple/Google IAP bypass rules, FCA MLR Reg 14A, and HMRC CARF.
 3. **One-way partition to Web collectibles:** Ordinary server copies (`ms-asset-*`) live in `game_ledger.card_assets` and move freely across Web, iOS, Android, and Steam via T0. If a verified adult later opts in on Web to seal an eligible fixed-content copy into an ERC-721 (`ms-collectible-*`), the ordinary copy permanently transitions to `custody = 'sealed'`, exiting all mobile/Steam decks so Steam/iOS/Android binaries never observe or depend on on-chain ownership.
 
 ---
@@ -54,7 +54,7 @@ sequenceDiagram
 
 ### Offline vs. Online Inventory Boundary
 - **Local offline saves (`shanhai.profile.v5`)** stay 100% playable without sign-in on every platform and **never** convert into tradable server cards or coins (`assertNotUntrustedClientSave` + Postgres regex constraint `asset_id ~ '^ms-asset-[0-9]{6,}$'`).
-- **Online Sanctuary inventory (`game_ledger.*`)** starts with a server-issued starter roster and grows solely from server-settled battles, daily/weekly quests, and P2P trades.
+- **Online Sanctuary inventory (`game_ledger.*`)** starts with a server-issued starter roster (in the active deck, so not tradable) and, in v0.7.0, grows from the daily claim (20 coins and one card per UTC day, provisional values) and P2P trades. Server-settled battles stay off until an online client exists (C14, C32).
 - Every native store binary (`dist/` `--target native`) ships strictly offline in `v0.6.x`. Enabling T0 online sync in `v0.7+` is a deliberate per-platform rollout step after updating privacy disclosures and in-app account deletion.
 
 ---
@@ -73,15 +73,17 @@ Every card copy in Mythseal has unique **XP, level, printing treatment (`本畫`
 
 ## 4. Economy Health & Anti-Abuse Safeguards
 
-1. **Gentle Inflation Sink (`5%` burned on coin trades, `0%` on pure barter):** Because all coins are minted by gameplay rewards, a modest 5% burn on coin trades removes excess currency from circulation while keeping pure card-for-card collector swaps free.
+1. **Gentle Inflation Sink (`5%` burned on coin trades, `0%` on pure barter):** A modest 5% burn on coin trades removes some currency while keeping pure card-for-card collector swaps free. With the daily claim as the only faucet, the 2026-12-09 rerun found it burns about 2% of minted coins: it works as friction more than as a sink ([MARKET-ECONOMY-REPORT.md §0.5](MARKET-ECONOMY-REPORT.md)). The owner confirmed the fee and limits provisionally (Decision 18 (a)).
 2. **Post-Trade Re-List Cooldown (`24h` default, playable immediately):** When you acquire a card via stall, barter, or want order, it gets a `tradeLockUntil` timestamp. You can **immediately slot it into a deck and battle with it**, but you cannot re-list or re-trade it until the cooldown expires — neutralizing automated buy-low/flip-high arbitrage bots without hurting real players.
-3. **Play Maturity Gate:** An account must complete at least `1` server-settled battle before listing, bartering, or posting want orders (prevents disposable bot accounts farming starter rosters).
+3. **Account age gate (Decision 3 (b), 2026-12-09):** An account may create or accept trades only once its ledger account is 24 hours old. It replaced the "one server-settled battle first" rule, which no client could meet. Postgres enforces it with triggers on every order and settled trade; the error names the time remaining. App Review sandbox accounts are exempt because they already trade only with the owner-run counterparty. It slows disposable accounts by a day; it does not stop an account farm collecting daily claims ([MARKET-ECONOMY-REPORT.md §0.6](MARKET-ECONOMY-REPORT.md)).
 4. **Anti-Wash-Trading Reference Band (`近期成交中位價`):**
    - Self-trades are rejected unconditionally at both app and Postgres constraint layers (`buyer_id <> seller_id`).
    - Reciprocal `A → B` then `B → A` trades within the wash window (`72h`) are tagged `washFlag = true` and **excluded** from public reference median calculations so bad actors cannot spoof market prices.
    - No candle charts, no "up 40%!" speculation tickers, no countdown panic banners — only calm, honest recent median and min/max band from verified distinct-party trades.
 5. **Deck, Match & Escrow Protection:** A card currently in an active 8-card deck (`activeDeckAssetIds`), an active battle (`custody = 'in_match'`), an open listing (`custody = 'listed'`), or an active barter escrow (`custody = 'escrowed'`) cannot be double-committed anywhere else. Declining, withdrawing, or expiring an offer/want order atomically releases all escrowed cards and refunds 100% of escrowed coins.
 6. **Preserved Card Soul (`歷戰履歷`):** Every completed trade appends a structured provenance record (`type`, `fromHandle`, `toHandle`, `platformPair`, `priceCoins` / `swappedWith`, `xpAtTrade`, `levelAtTrade`, `at`) while keeping `assetId`, `xp`, `level`, `appearances`, and `wins` completely intact.
+7. **EU/EEA hold (Decision 10 (a), 2026-12-09):** Until an EU representative is appointed, trade writes and the daily claim answer `451 REGION_HOLD` from the EU and EEA; browsing, cancelling and withdrawing stay open. An unknown country is allowed unless the host sets `TRADING_REGION_FAIL_CLOSED`.
+8. **No wallet by default (C17):** Wallet linking and sealing stay off unless `WALLET_SEAL_ENABLED` is set; turning on the Trading Post never exposes them.
 
 ---
 
