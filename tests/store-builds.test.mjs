@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, mkdir, readdir, readFile, lstat, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, readdir, readFile, lstat, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -20,6 +20,7 @@ import {
 import { checkBundleEntries } from '../tools/android-aab-guard.mjs';
 import { checkStoreDist } from '../tools/android-release-doctor.mjs';
 import { summaryMarkdown as mobileSummary } from '../tools/mobile-release.mjs';
+import { LOCAL_PACK_DIRS, STAGE_PACK_FILTER, loadSteamConfig, packFilterSkipsStage, runDoctor as runSteamDoctor } from '../tools/steam-release.mjs';
 
 const repository = new URL('../', import.meta.url);
 const STAGE_FILES = PUBLIC_FILES.filter(isStoreExcluded);
@@ -218,6 +219,69 @@ test('the Android doctor holds a store dist/ to no Stage and zh-Hant only, and o
   assert.deepEqual(web.storeProblems, [], 'the web build serves the Stage by design');
   assert.match(web.note, /web build/);
   assert.deepEqual(checkStoreDist(join(root, 'missing')), { checked: false, leaks: [], storeProblems: [], note: '' });
+});
+
+test('the Steam doctor holds a native dist/ and a local pack to no Stage and 繁體中文 only, and the packing filter to skipping the Stage', async t => {
+  const root = await realRoot(t);
+  for (const path of ['steam/steam.config.json', 'desktop/electron-builder.json']) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), await readFile(new URL(path, repository)));
+  }
+  const doctor = id => runSteamDoctor(root).find(check => check.id === id);
+  const dist = join(root, 'dist');
+
+  await build(root, { target: 'native' });
+  assert.equal(doctor('web.native-bundle').status, 'READY');
+  assert.match(doctor('web.native-bundle').detail, /native bundle .*no Stage, 繁體中文 only/);
+  assert.equal(doctor('desktop.stage-filter').status, 'READY', 'the real electron-builder.json skips the Stage');
+  assert.equal(doctor('desktop.packed-web').status, 'UNKNOWN', 'nothing packed yet');
+
+  await mkdir(join(dist, 'Stage'), { recursive: true });
+  await writeFile(join(dist, 'Stage/arena-stage.mjs'), 'export {};');
+  await writeFile(join(dist, 'stage.html'), '<!doctype html>');
+  const leaked = doctor('web.native-bundle');
+  assert.equal(leaked.status, 'BLOCKED', 'a native dist/ that carries the Stage is not READY');
+  assert.match(leaked.detail, /^dist\/ contains the Stage, which store builds leave out \(web only, Decision 1\): /);
+  assert.match(leaked.detail, /\bStage\b.*stage\.html|stage\.html.*\bStage\b/, 'any letter case');
+
+  await build(root, { target: 'native' });
+  const i18n = await readFile(join(dist, 'i18n.mjs'), 'utf8');
+  await writeFile(join(dist, 'i18n.mjs'), i18n.replace("LOCALE_SCOPE = 'store'", "LOCALE_SCOPE = 'web'"));
+  assert.equal(doctor('web.native-bundle').status, 'BLOCKED');
+  assert.match(doctor('web.native-bundle').detail, /^dist\/ i18n\.mjs must carry LOCALE_SCOPE 'store' \(zh-Hant only, Decision 27\), found web\.$/);
+
+  await build(root);
+  assert.equal(doctor('web.native-bundle').status, 'BLOCKED');
+  assert.match(doctor('web.native-bundle').detail, /is a web bundle, not native/);
+
+  // A local pack: the native bundle where electron-builder leaves each OS's unpacked depot.
+  await build(root, { target: 'native' });
+  const config = loadSteamConfig(root);
+  const webRootOf = key => join(root, LOCAL_PACK_DIRS[key], config.depots[key].webRoot);
+  for (const key of ['mac', 'linux']) await cp(dist, webRootOf(key), { recursive: true });
+  assert.equal(doctor('desktop.packed-web').status, 'READY');
+  assert.match(doctor('desktop.packed-web').detail, /^build\/desktop\/mac-universal, build\/desktop\/linux-unpacked: no Stage, 繁體中文 only\.$/);
+  await mkdir(join(webRootOf('linux'), 'stage/vendor'), { recursive: true });
+  await writeFile(join(webRootOf('linux'), 'stage/vendor/pixi.min.mjs'), 'export {};');
+  await writeFile(join(webRootOf('mac'), 'i18n.mjs'), "export const LOCALE_SCOPE = 'web';\n");
+  const packed = doctor('desktop.packed-web');
+  assert.equal(packed.status, 'BLOCKED');
+  assert.match(packed.detail, /build\/desktop\/mac-universal i18n\.mjs must carry LOCALE_SCOPE 'store'.*found web/);
+  assert.match(packed.detail, /build\/desktop\/linux-unpacked contains the Stage, which store builds leave out \(web only, Decision 1\): stage/);
+
+  // The packing filter: every Stage exclusion, after the last inclusion.
+  assert.deepEqual([...STAGE_PACK_FILTER], ['!stage.html', '!stage/**']);
+  for (const filter of [['**/*', '!stage.html', '!stage/**'], ['!stage.html', '!stage/**'], ['**/*', '!stage/**', '!stage.html', '!**/*.map']]) {
+    assert.equal(packFilterSkipsStage(filter), true, JSON.stringify(filter));
+  }
+  for (const filter of [['**/*'], ['**/*', '!stage.html'], ['!stage.html', '!stage/**', '**/*'], undefined, '**/*']) {
+    assert.equal(packFilterSkipsStage(filter), false, JSON.stringify(filter));
+  }
+  const builderPath = join(root, 'desktop/electron-builder.json');
+  const builder = JSON.parse(await readFile(builderPath, 'utf8'));
+  builder.extraResources.find(resource => resource.to === 'app-web').filter = ['**/*'];
+  await writeFile(builderPath, JSON.stringify(builder));
+  assert.equal(doctor('desktop.stage-filter').status, 'BLOCKED', 'a filter that would pack the Stage from a web dist/');
 });
 
 test('the AAB guard refuses a bundle that carries the Stage or a web-scope i18n.mjs, in either mode', async t => {

@@ -6,10 +6,51 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { NATIVE_EXCLUDED, isStoreExcluded, localeScopeOf } from './build.mjs';
+import { NATIVE_EXCLUDED, STORE_EXCLUDED, STORE_EXCLUDED_PREFIXES, isStoreExcluded, localeScopeOf } from './build.mjs';
 
 const STEAM_ID_MAX = 2147483647;
 const DEPOT_KEYS = Object.freeze(['win', 'mac', 'linux']);
+/** Where `npm --prefix desktop run pack:*` leaves each unpacked depot (electron-builder's output
+ * directory; .github/workflows/steam.yml archives these same folders). */
+export const LOCAL_PACK_DIRS = Object.freeze({
+  win: 'build/desktop/win-unpacked',
+  mac: 'build/desktop/mac-universal',
+  linux: 'build/desktop/linux-unpacked',
+});
+/** The exclusions desktop/electron-builder.json's app-web filter must carry so packing skips the
+ * Stage even from a web dist/: derived from tools/build.mjs, so a new Stage path there is
+ * demanded here too. */
+export const STAGE_PACK_FILTER = Object.freeze([
+  ...STORE_EXCLUDED.map(file => `!${file}`),
+  ...STORE_EXCLUDED_PREFIXES.map(prefix => `!${prefix}**`),
+]);
+
+/** What a store web root (a depot's app-web, or dist/ before packing) is held to: no Stage file
+ * at its top (stage.html, stage/: web only by URL, the owner's Decision 1 (a) of 2026-12-09), none
+ * listed in its release.json, and an i18n.mjs in the store's single-language scope (zh-Hant only,
+ * Decision 27 (b)). Reading the folder catches any letter case. Returns the problems, each
+ * phrased to follow the root's name. */
+export function storeWebRootProblems(webRoot, release) {
+  const stage = [...new Set([
+    ...(existsSync(webRoot) ? readdirSync(webRoot) : []).filter(name => isStoreExcluded(name) || isStoreExcluded(`${name}/`)),
+    ...(Array.isArray(release?.assets) ? release.assets.map(asset => asset?.path).filter(isStoreExcluded) : []),
+  ])];
+  const problems = [];
+  if (stage.length) problems.push(`contains the Stage, which store builds leave out (web only, Decision 1): ${stage.slice(0, 5).join(', ')}`);
+  const i18nPath = path.join(webRoot, 'i18n.mjs');
+  const scope = existsSync(i18nPath) ? localeScopeOf(readFileSync(i18nPath, 'utf8')) : null;
+  if (scope !== 'store') problems.push(`i18n.mjs must carry LOCALE_SCOPE 'store' (zh-Hant only, Decision 27), found ${scope ?? 'none'}`);
+  return problems;
+}
+
+/** Whether an electron-builder `filter` list skips the Stage: every STAGE_PACK_FILTER exclusion is
+ * there, after the last inclusion (electron-builder applies the list in order, so an inclusion
+ * after an exclusion would bring the files back). */
+export function packFilterSkipsStage(filter) {
+  if (!Array.isArray(filter)) return false;
+  const lastInclusion = filter.findLastIndex(pattern => typeof pattern === 'string' && !pattern.startsWith('!'));
+  return STAGE_PACK_FILTER.every(pattern => filter.indexOf(pattern) > lastInclusion);
+}
 const STAGES = Object.freeze(['build', 'sign-mac', 'upload']);
 
 const MAC_SIGNING_SECRETS = Object.freeze([
@@ -239,19 +280,8 @@ export function verifyDepots({ depots, config = loadSteamConfig(), expectedVersi
         throw new Error(`${key} depot contains excluded account file: ${excluded}`);
       }
     }
-    // The Stage sits at the top of the web root; reading the folder catches any letter case.
-    const stageEntries = [
-      ...(existsSync(webRoot) ? readdirSync(webRoot) : []).filter(name => isStoreExcluded(name) || isStoreExcluded(`${name}/`)),
-      ...(Array.isArray(release.assets) ? release.assets.map(asset => asset?.path).filter(isStoreExcluded) : []),
-    ];
-    if (stageEntries.length) {
-      throw new Error(`${key} depot contains the Stage, which store builds leave out (web only, Decision 1): ${[...new Set(stageEntries)].slice(0, 5).join(', ')}`);
-    }
-    const i18nPath = path.join(webRoot, 'i18n.mjs');
-    const localeScope = existsSync(i18nPath) ? localeScopeOf(readFileSync(i18nPath, 'utf8')) : null;
-    if (localeScope !== 'store') {
-      throw new Error(`${key} depot i18n.mjs must carry LOCALE_SCOPE 'store' (zh-Hant only, Decision 27), found ${localeScope ?? 'none'}`);
-    }
+    const storeProblems = storeWebRootProblems(webRoot, release);
+    if (storeProblems.length) throw new Error(storeProblems.map(problem => `${key} depot ${problem}`).join('; '));
 
     const summary = {
       dir: root,
@@ -343,6 +373,9 @@ export function summaryMarkdown({ upload, signMac, version, number, branch, ids,
   ].join('\n');
 }
 
+/** The local, read-only readiness check (npm run steam:doctor). A native dist/ and any local pack
+ * under build/desktop are held to the store rules verify-depots holds CI's depots to (no Stage,
+ * 繁體中文 only), and desktop/electron-builder.json must skip the Stage when it packs. */
 export function runDoctor(root = fileURLToPath(new URL('../', import.meta.url))) {
   const config = loadSteamConfig(root);
   const checks = [];
@@ -366,11 +399,16 @@ export function runDoctor(root = fileURLToPath(new URL('../', import.meta.url)))
     add('web', 'git.release-fence', 'BLOCKED', `HEAD does not contain Q1 release fence ${config.releaseFence}.`, 'Merge from main with a merge commit.');
   }
 
-  const distReleasePath = path.resolve(root, 'dist/release.json');
+  const distDir = path.resolve(root, 'dist');
+  const distReleasePath = path.join(distDir, 'release.json');
   if (existsSync(distReleasePath)) {
     const release = JSON.parse(readFileSync(distReleasePath, 'utf8'));
-    if (release.target === 'native') {
-      add('web', 'web.native-bundle', 'READY', `dist/release.json is a native bundle (${release.clientVersion}, ${release.assetsManifestSHA256.slice(0, 12)}).`);
+    // A native dist/ is what the desktop shell packs, so it is held to the store rules here too.
+    const storeProblems = release.target === 'native' ? storeWebRootProblems(distDir, release) : [];
+    if (storeProblems.length) {
+      add('web', 'web.native-bundle', 'BLOCKED', `dist/ ${storeProblems.join('; dist/ ')}.`, 'Rebuild with npm run build:native, which leaves the Stage out and shows 繁體中文 only.');
+    } else if (release.target === 'native') {
+      add('web', 'web.native-bundle', 'READY', `dist/release.json is a native bundle (${release.clientVersion}, ${release.assetsManifestSHA256.slice(0, 12)}), no Stage, 繁體中文 only.`);
     } else {
       add('web', 'web.native-bundle', 'BLOCKED', 'dist/release.json is a web bundle, not native.', 'Run npm run build:native.');
     }
@@ -400,6 +438,35 @@ export function runDoctor(root = fileURLToPath(new URL('../', import.meta.url)))
 
   const iconPath = path.resolve(root, 'desktop/icons/icon.png');
   add('packaged-app', 'desktop.icon', existsSync(iconPath) ? 'READY' : 'BLOCKED', existsSync(iconPath) ? 'desktop/icons/icon.png present.' : 'desktop/icons/icon.png missing.');
+
+  let builder = null;
+  try { builder = JSON.parse(readFileSync(path.resolve(root, 'desktop/electron-builder.json'), 'utf8')); } catch {}
+  const webResource = Array.isArray(builder?.extraResources) ? builder.extraResources.find(resource => resource?.to === 'app-web') : null;
+  if (packFilterSkipsStage(webResource?.filter)) {
+    add('packaged-app', 'desktop.stage-filter', 'READY', `desktop/electron-builder.json skips the Stage when it packs dist/ (${STAGE_PACK_FILTER.join(', ')}).`);
+  } else {
+    add('packaged-app', 'desktop.stage-filter', 'BLOCKED', 'desktop/electron-builder.json does not skip the Stage when it packs dist/ into app-web.', `End the app-web filter with ${STAGE_PACK_FILTER.map(pattern => `"${pattern}"`).join(', ')}.`);
+  }
+
+  // Unpacked depots from a local pack, if any, are held to what verify-depots will hold them to.
+  const packed = DEPOT_KEYS.filter(key => existsSync(path.resolve(root, LOCAL_PACK_DIRS[key])));
+  if (!packed.length) {
+    add('packaged-app', 'desktop.packed-web', 'UNKNOWN', 'No local pack under build/desktop.', 'Run npm --prefix desktop run pack:<os> after npm run build:native; CI verify-depots checks every packed depot.');
+  } else {
+    const problems = packed.flatMap(key => {
+      const webRoot = path.resolve(root, LOCAL_PACK_DIRS[key], config.depots[key].webRoot);
+      let release = null;
+      try { release = JSON.parse(readFileSync(path.join(webRoot, 'release.json'), 'utf8')); } catch {}
+      return storeWebRootProblems(webRoot, release).map(problem => `${LOCAL_PACK_DIRS[key]} ${problem}`);
+    });
+    add(
+      'packaged-app',
+      'desktop.packed-web',
+      problems.length ? 'BLOCKED' : 'READY',
+      problems.length ? `${problems.join('; ')}.` : `${packed.map(key => LOCAL_PACK_DIRS[key]).join(', ')}: no Stage, 繁體中文 only.`,
+      problems.length ? 'Rebuild with npm run build:native, then pack again.' : null,
+    );
+  }
 
   const workflowPath = path.resolve(root, '.github/workflows/steam.yml');
   add('steampipe-staged', 'ci.workflow', existsSync(workflowPath) ? 'READY' : 'BLOCKED', existsSync(workflowPath) ? '.github/workflows/steam.yml present.' : '.github/workflows/steam.yml missing.');
