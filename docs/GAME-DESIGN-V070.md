@@ -1,0 +1,637 @@
+# Mythseal 萬象契 · Game design for v0.7.0 and later
+
+v0.7.0 is Mythseal's first App Store release: today's web game plus optional email-code accounts and a first Trading Post for earned cards and coins, on the web and iPhone. Accounts are mostly built and the Trading Post server is on main, but both are switched off. The Trading Post has no player screen or online supply yet, and 14 of the 34 decisions in §12 that only the owner can make block the release cut ([§12](#12-decisions-for-the-owner)).
+
+> **Status:** `consolidation · 2026-12-09`. It gathers existing designs and does not add new ones. The owner chose on 2026-12-09 to keep it in this public repo (Decision 34). The Stage faucet it describes (C4) only inflates a player's own offline save: Trading Post inventory is server-side.
+
+## 1. At a glance
+
+This document gathers the current design for v0.7.0 and later: game mechanics, the economy and trading, UI, animation, the Stage page and assets. It is not a new design. Each item links to the document that owns the detail, and disagreements go to [§11](#11-conflicts). Terms are explained in [§2](#2-how-to-read-this).
+
+- **Scope (the owner, 2026-12-03).** Optional email-code accounts and the first Trading Post. The Trading Post opens only after its safety checks pass, first on a test copy of the backend and then in production. Web and iOS are required. Android and Steam join only if they pass the same checks by the cut; otherwise they follow in 0.7.x (OW1, OW4).
+- **Live today (v0.6.1).** Email-code sign-in and cloud backup are live. Account controls, session lists, account purge and the app door are off (OW9). Much work labelled "v0.6.2", "v0.6.3" or "v0.7" is already live on the web: the Cultural Artifact skin, playmats and sleeves, the Card Passport, the English and 简体 shell, the agents' WebGL effects and the separate Stage page.
+- **Built but off.** Account deletion, sessions, export and the app door are built but switched off. The Trading Post server is on main, but its database scripts are held back, its screens exist only on a preview page, and its dress rehearsal has not run.
+- **Not built.**
+  - A Trading Post screen in the game.
+  - Any online source of tradable cards or coins.
+  - A way to meet the Trading Post's "play one match first" rule. The rule needs online matches, and no client plays them (Decision 3).
+  - The 0.7.0 version number, the privacy-manifest entries and the store screenshots.
+  - The test pass on a physical iPhone.
+
+  The full list is in [§3](#3-v070-release-scope).
+- **Battle rules are unchanged:** 12 life, 12 pills, 4 rounds, decks of 8 at no more than 25★. A second ruleset exists only on the Stage page.
+- **The Stage page is the biggest open question** ([§9](#9-the-stage-page)). It is live by URL and bundled in every app build, but the owner never put it in v0.7.0. It:
+  - writes the real save without the save lock;
+  - hands out free packs, and one key forces the rarest pack;
+  - pays coins and XP for practice;
+  - ignores the comfort settings;
+  - uses art with no provenance record.
+- **Art.** The 2026-12 art is live without complete provenance records or the owner's selection. Its direction was proposed by agents; the owner's recorded direction is still the one from 2026-09-21 (C8).
+- **Authority.** Many "approved" labels in the repo come from agent ballots or unquoted relays. This document relabels them (C9, C10).
+- **Stale docs.** About 50 repo and ops docs have stale lines, including the docs index, ROADMAP and HANDOVER ([Appendix A](#appendix-a-stale-documents-and-checked-claims)).
+
+## 2. How to read this
+
+**Baseline.** Live on mythseal.com: main `250d17d` (v0.6.1), deployed 2026-12-09. origin/main `81ff047` (PR #93) changes docs only: 6 files, including the auth design's status line. Also read: PRs #82 and #61, the pod worktrees, the ops repo and its branches, and the agents' journal since 2026-11-28.
+
+| Status | Meaning |
+|---|---|
+| shipped-live | In `250d17d`, live on mythseal.com. Two sets of deploys carried it: the agent deploy of 2026-12-04 (`e04e740`), which the owner later approved, and the owner-run deploys of 2026-12-09. Those approvals cover the deploys, not the designs they carried. |
+| on-main | Merged, but off, held back or preview-only. |
+| branch/PR | Not merged. |
+| doc-only | Designed, not built. |
+| retired | Explicitly retired or superseded. Do not build. |
+| unknown | Could not be established. |
+
+Targets: **0.7.0 (new)**; **0.7.0 (unchanged)**, meaning live in 0.6.1 and carried over as it is; **0.7.x**; **0.8+**; **unscheduled**; **unknown**.
+
+| Approval | Meaning |
+|---|---|
+| owner-approved (OWn) | One of the owner decisions below. |
+| owner-recorded (date) | A repo doc records the owner's choice with a date. Not re-verified here. |
+| owner-quoted (report) | An agent report quotes the owner's words. The approval covers only what the words say. |
+| agent-ratified (not owner) | Passed an agent ballot or a peer accept. |
+| agent-relayed | The agents' journal says the owner approved, without quoting the owner's words. |
+| agent-proposed | Written or built by an agent pod, with no ballot. |
+| unknown | No approval found. |
+
+| Id | Date | The owner's decision |
+|---|---|---|
+| OW1 | 2026-12-03 | Online accounts and the T0 Trading Post are in v0.7.0. The Trading Post ships only after its gates. |
+| OW2 | 2026-12-03 | "Your design owns auth": [PLATFORM-AUTH-DESIGN-2026-12.md](PLATFORM-AUTH-DESIGN-2026-12.md) is the design of record for identity, sessions, the native door, deletion and auth hosting. |
+| OW3 | 2026-12-03 | Supabase Pro and Workers Paid, under a $50/month cap. |
+| OW4 | 2026-12-03 | Web and iOS are required for v0.7.0. Android and Steam join only if they pass the same gates by the cut, else 0.7.x. |
+| OW5 | 2026-12-03 | App Review signs in with a fixed review code (OD9 b). |
+| OW6 | 2026-09/10 | Commercialization, paid acquisition and collectible (NFT) issuance are retired delivery objectives (`AGENTS.md:16`). |
+| OW7 | 2026-10-10 | ArtCraft was not used. New art goes through [CONTENT-RELEASE-PIPELINE.md](CONTENT-RELEASE-PIPELINE.md), with provenance in `docs/ART-*.md`. |
+| OW8 | 2026-10-13 | D1, N1, D2 and D3 approved for v0.6.0, which must contain the save-lock commit `7a7d03e`. |
+| OW9 | 2026-12-09 | Production restored: `250d17d` (v0.6.1) live with cloud backup v3 on and the other account features off. |
+
+Other owner words approve no specific design:
+- "Yes I approved those" (2026-12-04) covered the `e04e740` deploy and the creation of the staging project (PLATFORM-AUTH-DESIGN:20).
+- "I trust your taste, so feel free to take a bolder sovereignty in decision of design" (2026-12-03, quoted in report_8af2c10e) gives general latitude only.
+- Per the agents' journal, the owner authorised the account fixes in PRs #84–#88 on 2026-12-07 (report_2e07263b).
+
+**Glossary**
+
+| Term | Meaning |
+|---|---|
+| Sanctuary | The main game at `index.html`: the DOM shell with five destinations. |
+| Stage | The separate PixiJS page `/stage.html`: atlas, duels and pack opening. |
+| Pods, seats | Agent sessions that each own an area: the server pod (neon-android), the iOS pod (orchard-ios), the art pod and the Stage pod (PR #82). "Seats" are the four pods named in the agents' charter. |
+| Council, ballot | A vote among agent pods. Never owner approval. |
+| report_… | An entry in the agents' shared journal. It records agents' claims, not the owner's word. |
+| OWn · Cn · Decision n | An owner decision (§2) · a conflict in §11 (a stable id, not a rank) · a question in §12. |
+| ODn, In | A decision row and an invariant in the auth design. OD9 b is the fixed review code. I8: nothing dormant in a store binary. I10: every restore uses the strict fenced restore. |
+| D1, D2, D3, D5 | Design packets. D1: the Back model (Back closes one layer; leaving from home needs no confirm). D2: save durability. D3: first-battle teaching. D5: the owner's 2026-12-01 offline-first iOS plan, since superseded. |
+| N1, N2 | The mobile shell; narrow-landscape layouts. |
+| O1, O4, O6, O7, T1, T2 | Onboarding packets, in order: gentle first guardian; all destinations open; no telemetry; the playtest record; first-visit hints; an illustrated primer. |
+| Q0–Q6 | Experience packets ([EXPERIENCE-MODULES.md](EXPERIENCE-MODULES.md)). Q0: one-table battle layout. Q1: the save lock. Q2/Q3: a care planner. |
+| Save lock (Q1 fence, PROFILE_LOCK) | Every save write runs under one browser lock (`shanhai-profile-v3`) and is read back from IndexedDB before it counts. This stops two tabs overwriting each other. |
+| T0, T4 | T0: the first Trading Post. Earned coins and cards only; no cash-out, no wallets. T4, called "Trading Post supply" here: how online players get tradable cards and coins. |
+| LG1–LG11 | The Trading Post's launch gates in the auth design. Examples: LG4, no client-reported battle results; LG9, a host chosen and a PITR answer recorded; LG11, no other player's free text in store apps. |
+| G3–G6, G-T | Phase checks in the auth design. G3: web deletion. G4: account controls. G5: the app door. G6: tests on a physical iPhone. G-T: the Trading Post dress rehearsal, on staging and then in production with an owner-to-owner trade. |
+| Staging, PITR | A separate test copy of the backend; point-in-time recovery for the database (about $100/month). |
+| Hyperdrive, SSE, Resend | Cloudflare's database connection pool; server-sent events (push, as opposed to polling); the provider that emails sign-in codes. |
+| Path A+, Path B, Phase 1.5 | The agents' WebGL2/Canvas2D effects layer in the Sanctuary; the agents' name for putting the Stage in v0.7.0; PR #82's doorway and bridge. |
+| Ring 1, Ring 2 | Retired release rings: an offline store build; a web-only market beta. |
+| L0–L4, LQA | Localization steps. LQA is the owner's review of each language. |
+| BASE, AA, LAA, TR, INK | Card printings: 本畫, 異畫, 領契, 天工, 墨卷. |
+| 修為 · 歷練 · 金幣 · 靈砂 · 西行印 | Player total XP · card XP · coins · dust · WX-01 seals. |
+| C2PA | An embedded signature recording which tool made an image. |
+| DSA, OSA, AADC, DPIA | EU Digital Services Act; UK Online Safety Act; UK Age-Appropriate Design Code; data protection impact assessment. |
+
+## 3. v0.7.0 release scope
+
+This is the single list of what v0.7.0 contains. It assumes the recommended answers in [§12](#12-decisions-for-the-owner); the last paragraph says what changes under other answers. Rows in §4–§9 marked "0.7.0 (unchanged)" are live in 0.6.1 and carry over as they are. On iOS they reach the App Store for the first time.
+
+**(a) New in v0.7.0 and already built** (on main, but off or held back)
+- 旅程閣 account controls: deletion with a second email code, the session list, a 30-day shelf of replaced backups, and export.
+- The app door: the native envelope transport, the `MythsealSession` plugin (PR #76) and the online `ios` and `android` build targets.
+- The Trading Post server: stalls, barter, friend codes, the want board, the social layer, conservation audits, the App Review sandbox and the code for LG1–LG11. Its SQL is held back and nothing is deployed.
+- Trading Post screens, on a preview page only (`market-proto.html`).
+
+Server-checked match routes are also on main, but they stay off under Decision 3 (b).
+
+**(b) Still to build or fix before the cut**
+
+| # | Work | Who | Refs |
+|---|---|---|---|
+| 1 | Web account deletion passes G3 (the deletion test) in production before the iOS submission | server pod | OD4a, recorded as the owner's 2026-12-03 decision; needs Decision 9 first |
+| 2 | Account controls pass G4; the app door passes G5 | server pod | auth design phases 4–5 |
+| 3 | The iOS build with accounts passes G6 on a physical iPhone | iOS pod | auth design phase 6 |
+| 4 | Trading Post gates LG1–LG6 and LG9–LG11 pass, then G-T (the dress rehearsal) on staging and in production | server pod | C18; Decisions 5–8 |
+| 5 | A Trading Post screen inside 市集 in the web and ios builds, with no wallet UI | iOS pod (ios); web unassigned | OW1 |
+| 6 | Wallet and seal routes get their own default-off flag | server pod | C17 |
+| 7 | The match route stays off, and the new trading rule is enforced in the Postgres engine | server pod | C32; Decision 3 |
+| 8 | Online supply as decided, then the economy simulation rerun against the real code | server pod | C15; Decisions 4, 18 |
+| 9 | `stage/*` left out of the ios, android and steam builds | Stage pod | C1; Decision 1 |
+| 10 | The Stage writes nothing to the real save, stats or clears | Stage pod | C3, C4, C5; Decision 2 |
+| 11 | Store builds show zh-Hant only until the owner reviews English and 简体 | iOS pod | C21; Decision 27 |
+| 12 | `color-mix()` fallbacks, or an iOS 16.2 minimum | iOS pod | C24 |
+| 13 | Provenance records backfilled for the 2026-12 art (or the amended rule applied), plus an ART-STAGE record | art pod | C8; Decisions 11, 12 |
+| 14 | Version 0.7.0; privacy-manifest data types; App Privacy and age-rating answers, including random items; review notes with the fixed code; screenshots of only what the build exposes | iOS pod | C20; OW5; Decision 9 |
+| 15 | The owner's first-screen answer recorded, or the returning-player load trimmed | any pod | C22; Decision 14 |
+| 16 | The playtest: at least 3 first-time players on phones | the owner | Decision 13 |
+| 17 | A region check, if the EU hold stands (the server code has none) | server pod | Decision 10 |
+
+Worth fixing before the cut if time allows: C2, C6, C7 (`flash()`), C9, C10, C12, C14, C16, C23, C29, a re-measure of portrait fit (C24), and removing local paths and personal names from public docs ([Appendix A](#appendix-a-stale-documents-and-checked-claims)).
+
+**(c) Owner decisions that block the cut** are Decisions 1–14:
+- the Stage's scope and its access to the save (1, 2);
+- how accounts qualify to trade, and where cards and coins come from (3, 4);
+- host, email tier, staging and PITR (5–8);
+- children and the EU (9, 10);
+- the 2026-12 art and the original-bytes rule (11, 12);
+- the playtest (13);
+- the first-screen budget (14).
+
+**Under other answers:**
+- 1 (b): add the C3–C7 and C27 fixes and a WebKit Stage smoke test. Decision 15 becomes blocking.
+- 2 (b): route Stage packs, matches and rewards through `progression.mjs` and `local-commands.mjs`, with prices and receipts.
+- 3 (a): add an online battle client with commit-and-reveal (C28). Decision 16 becomes blocking.
+- 6 (b) with 7 (b): the owner raises the $50 cap.
+- 11 (c): replace the eight live 2026-12 images before store builds.
+- 27 (a): item 11 drops.
+- If Android joins, it also needs a native Back listener (C24) and a rebased PR #61 (C25).
+
+## 4. Game mechanics
+
+The battle core is the v0.6.x engine and does not change. Under the recommended answers, v0.7.0 adds no new mechanic: the server-checked match path stays off until an online client exists (Decision 3). The Stage's ruleset is in [§9](#9-the-stage-page).
+
+| Item | Design | Status | Target | Approval | Doc · notes |
+|---|---|---|---|---|---|
+| Battle rules core | 12 life, 12 仙丹 pills, 4 rounds, decks of 8 distinct cards at ≤25★, public hands. The leader reveals first and only the loser takes damage. 怒擊 Fury costs 3 extra pills for +2 damage, paid even on a loss. | shipped-live | 0.7.0 (unchanged) | unknown | [DESIGN.md](DESIGN.md) · agent prototype choices |
+| Catalogue and factions | 39 characters in four factions with one bonus each; nine ability types; rarity never changes combat. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-09-22/23 | [CHARACTERS.md](CHARACTERS.md) · direction only; stats agent-chosen |
+| Modes, card rank and AI | Practice, arena and activities play at Lv1, while expeditions add rank bonuses. The AI sees only public information and picks among near-best plans. | shipped-live | 0.7.0 (unchanged) | unknown | [DESIGN.md](DESIGN.md) |
+| O1 gentle first guardian | In the first-ever battle the guardian commits at most 2 pills a round, and says so. | shipped-live | 0.7.0 (unchanged) | agent-ratified (not owner) | [GENTLE-GUARDIAN-O1.md](GENTLE-GUARDIAN-O1.md) · merged without the review it asked for: C10 |
+| D3 first-battle teaching | Four coach marks; 跳過 or Back ends them all. Advancing never skips ② (pills), and a commit from ① leaves ② owed for round 2. | shipped-live | 0.7.0 (unchanged) | owner-approved (OW8) | [BATTLE-LAYOUT-PLAN.md](BATTLE-LAYOUT-PLAN.md) · Stage play turns it off: C5 |
+| T1 first visit | A first visit routes to the 霧隱渡口 ferry. Nine hints show for players with under 10 battles, plus a 20-term glossary. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-10-20/21 | [TUTORIAL-T1.md](TUTORIAL-T1.md) · routing and post-result hint agent-picked: C10 |
+| O4 (A) and O6 | All five destinations open from the start. Onboarding is judged by human playtests, never telemetry. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-10-21 | [BENCHMARKS-HABBY-SUPERCELL.md](BENCHMARKS-HABBY-SUPERCELL.md) · current behaviour (`navigation-ui.mjs`, `privacy.html:53`) |
+| O7 playtest record | One hand-written form per tester, aliases only. D3's exit needs at least 3 first-time players on phones. | doc-only | 0.7.0 (new) | owner-recorded 2026-10-21 | [PLAYTEST-RECORD.md](PLAYTEST-RECORD.md) · no sessions yet; Decision 13 |
+| Local progression and card XP | 金幣, 靈砂 and 修為, with tasks that reset at London midnight and no stamina. Only cards actually played earn XP, up to 700 (Lv5). | shipped-live | 0.7.0 (unchanged) | unknown | [PROGRESSION.md](PROGRESSION.md) · numbers by agents; schedules: C14 |
+| Story and campaign | 66 nodes across five volumes, with fixed milestones and optional mastery marks. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-09-22 | [CAMPAIGN-AND-EVENTS.md](CAMPAIGN-AND-EVENTS.md) · direction only |
+| 火焰山三連戰 | Three linked Lv1 battles with partial recovery, seeded loot and a guaranteed BASE on the 20th win. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-09-22 | [CAMPAIGN-AND-EVENTS.md](CAMPAIGN-AND-EVENTS.md) · part of the approved expansion; tuning by agents |
+| Protagonist oaths | Three device-local oaths with realm mandates and guardian replies. Narrative only. | shipped-live | 0.7.0 (unchanged) | agent-proposed | [story-journey.mjs](../story-journey.mjs) · C26 |
+| Save lock and D2 saves | Every save write runs under the save lock. Restores and imports use the strict fenced path. | shipped-live | 0.7.0 (unchanged) | owner-approved (OW8) | [LOCAL-COMMANDS.md](LOCAL-COMMANDS.md) · its §15 questions are open; the Stage bypasses the lock: C3 |
+| Saves and device keys | Profile v5 and cloud snapshot v3. The coach, locale, oath and cosmetics keys stay on the device. | shipped-live | 0.7.0 (unchanged) | owner-approved (OW9) | [ACCOUNTS.md](ACCOUNTS.md) |
+| Server-checked matches | Starter, deck and match routes where the server settles XP and coins. | on-main | 0.7.x | agent-proposed | [server/authoritative-ledger.mjs](../server/authoritative-ledger.mjs) · held back; no client plays them; in 0.7.0 only if Decision 3 = (a): C14, C28, C32 |
+| PvP and ranked | Friend rooms, then an unranked queue, then ranked seasons. | doc-only | unscheduled | owner-recorded 2026-09-22 | [STORIES-AND-MODES.md](STORIES-AND-MODES.md) · deferred by the owner |
+| Later extensions | Harder activity modes, boss AI and puzzles, plus a Q2/Q3 care planner with batch previews. | doc-only | unscheduled | agent-proposed | [CAMPAIGN-AND-EVENTS.md](CAMPAIGN-AND-EVENTS.md), [EXPERIENCE-MODULES.md](EXPERIENCE-MODULES.md) · Q2/Q3 await owner review |
+| Literary-set mechanics | LZ-01's 餘願 keyword and HL-01's conversation play, inside the 4-faction, 8-card, 25★ frame. | doc-only | unscheduled | owner-recorded 2026-09-23 | [EXPANSION-LZ01.md](EXPANSION-LZ01.md), [EXPANSION-HL01.md](EXPANSION-HL01.md) · previews on main |
+
+## 5. Economy, collection and trading
+
+The offline economy has been live since 2026-12-04 and carries over unchanged. v0.7.0 adds a separate server economy for the T0 Trading Post. Its code and gates are on main, but it cannot yet give an ordinary player anything to trade (C15, C32). The Stage's free economy is in [§9](#9-the-stage-page).
+
+| Item | Design | Status | Target | Approval | Doc · notes |
+|---|---|---|---|---|---|
+| Offline currencies | Earned 金幣, 靈砂, 修為, 西行印 and box tickets. No purchasable currency, IAP or cash-out. | shipped-live | 0.7.0 (unchanged) | owner-approved (OW6) | [PROGRESSION.md](PROGRESSION.md) · numbers by agents |
+| Faucets, sinks, legacy packs | Tasks and campaign rewards bring currency in. Packs, boxes, training, the NPC shop and buyback take it out. Two frozen legacy packs have published slot odds. | shipped-live | 0.7.0 (unchanged) | unknown | [PROGRESSION.md](PROGRESSION.md) · arithmetic budgets, not observed play |
+| WX-01 西行秘匣 | 300 coins for 3 copies, with one published whole-pack outcome and 12-pack dry protection, all saved before the reveal. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-09-22 | [WX01-DROP-RATES.md](WX01-DROP-RATES.md) · rates by agents; the Stage bypasses it: C4 |
+| In-game odds | Odds panels for WX-01, the legacy packs and Fire Mountain loot, in zh-Hant. | shipped-live | 0.7.0 (unchanged) | unknown | [WX01-DROP-RATES.md](WX01-DROP-RATES.md) · age-rating answers: §3 item 14 |
+| Public odds portal | A generated odds page and JSON file, archived by rules version. | branch/PR | unscheduled | agent-ratified (not owner) | ops `transparency/WX01-ODDS-PORTAL-SPEC.md` · spec on ops main; drafts on unmerged `ops/trust-init`: C31 |
+| Exact-copy collection | Each copy has its own id and can be locked. Up to 3 decks. Nothing is deleted automatically. | shipped-live | 0.7.0 (unchanged) | unknown | [BACKPACK.md](BACKPACK.md) |
+| 同名傳承 inheritance | Up to 9 chosen BASE duplicates feed one copy, with protections and a confirm step. | shipped-live | 0.7.0 (unchanged) | unknown | [DESIGN.md](DESIGN.md) |
+| Card Passport (offline) | Lifetime XP, clutch wins, temperament, mastery and ribbons. Ribbons: one offline stamp (fire-mountain-victor), five derived, two trade-only (oathbound-traveler, cross-realm-voyager). | shipped-live | 0.7.0 (unchanged) | agent-ratified (not owner) | [collection.mjs](../collection.mjs) · PRs #63, #66 |
+| Card Passport (trade state) | Bond, a ×1.5 XP boost for traded cards and a Realm Obedience cap. | on-main | unknown | agent-ratified (not owner) | [CARD-PROGRESSION-AND-TRADING-STATE.md](CARD-PROGRESSION-AND-TRADING-STATE.md) · only a preview button reaches it: C14, C16 |
+| 領契 Leader Art | Four cosmetic leader printings, shown as a lobby portrait. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-09-22 | [WX01-DROP-RATES.md](WX01-DROP-RATES.md) · battle rules unscheduled |
+| Cosmetic unlocks | Default playmats and sleeves are owned. Fire Mountain and literary-set items should unlock. | shipped-live | 0.7.0 (unchanged) | agent-ratified (not owner) | [ART-CULTURAL-MATERIALS-CONTRACT.md](ART-CULTURAL-MATERIALS-CONTRACT.md) · unlocks broken: C12 |
+| LZ-01 燈下秘匣 | 12 characters and 19 printings. Price, odds, pity and a free route are unapproved. | on-main | unscheduled | owner-recorded 2026-09-23 | [EXPANSION-LZ01.md](EXPANSION-LZ01.md) · preview only |
+| HL-01 and boosters | An HL-01 preview, then full boosters, story packs and seasonal sets, with 封神 next. | doc-only | unscheduled | owner-recorded 2026-09-23 | [BOOSTER-SERIES.md](BOOSTER-SERIES.md) · HL-01 preview on main |
+| Atelier and playtest gift | A special-art demo and a one-off 10,000-coin owner playtest gift. | on-main | unscheduled | owner-recorded 2026-09-22 | [EXPANSION-WX01.md](EXPANSION-WX01.md) · preview only |
+| T0 Trading Post scope | A closed loop of earned coins and cards in a fresh server inventory. Offline saves never convert; no wallet. | on-main | 0.7.0 (new) | owner-approved (OW1, OW2) | [PLATFORM-AUTH-DESIGN-2026-12.md](PLATFORM-AUTH-DESIGN-2026-12.md) · SQL held back; not deployed |
+| Trading primitives | 寄售攤位 stalls, 以契易契 barter, 契書暗號 friend codes and a 求購懸賞 want board. 5% of every coin trade is burned. | on-main | 0.7.0 (new) | agent-ratified (not owner) | [MARKET-ECONOMY-REPORT.md](MARKET-ECONOMY-REPORT.md) · Decision 18 |
+| Trading Post social layer | A wishlist (20 items, 3 featured), alerts and notifications, a 3-card showcase and a preset profile. | on-main | 0.7.0 (new) | agent-proposed | [CROSS-PLATFORM-TRADING.md](CROSS-PLATFORM-TRADING.md) · `market-core.mjs:21-23`; held-back migrations `20261202153000`, `20261202161500` (PRs #46, #52); push or polling depends on Decision 5 |
+| Anti-abuse and conservation | Self-trades refused, a relist cooldown, wash quarantine, custody states, conservation audits, rate limits and a "play one match first" rule. | on-main | 0.7.0 (new) | agent-proposed | [CROSS-PLATFORM-TRADING.md](CROSS-PLATFORM-TRADING.md) · the match rule is enforced only in the in-memory engine: C32 |
+| Trading Post supply (T4) | Undecided. The server grants 8 starter cards and 0 coins, and all 8 cards sit in the active deck, so none can be traded. | doc-only | 0.7.0 (new) | unknown | [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md) · C15; Decision 4 |
+| Launch gates (LG1–LG11, G-T) | Checks the Trading Post must pass, ending with the dress rehearsal on staging and then in production. | on-main | 0.7.0 (new) | owner-approved (OW1, OW2) | [PLATFORM-AUTH-DESIGN-2026-12.md](PLATFORM-AUTH-DESIGN-2026-12.md) · G-T not run; LG1 unverified on staging |
+| Hosting (LG9) | One gateway, either on Workers + Hyperdrive with polling or on a London Node host with push. | doc-only | 0.7.0 (new) | agent-proposed | [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md) · spend cap owner-approved (OW3); C18; Decisions 5–8 |
+| Review sandbox, preset text (LG11) | Store apps show no other player's free text. The App Review account trades only with an owner-run account, under a 500-coin cap, and fails closed. | on-main | 0.7.0 (new) | owner-approved (OW5, OW2) | [PLATFORM-AUTH-DESIGN-2026-12.md](PLATFORM-AUTH-DESIGN-2026-12.md) · `server/ledger-api.mjs:14`; `market-core.mjs:2377-2410`; agent-written presets at `:36-105` |
+| Moderation, region, age | No chat; report forms; DSA and OSA statements; UK OSA and AADC assessments; the Trading Post held back in the EU until a representative is appointed. | doc-only | 0.7.0 (new) | agent-ratified (not owner) | ops `trust-safety/T0-MODERATION-DSA-OSA-SPEC.md` · Decisions 9, 10 |
+| GM console and live ops | An operator console that needs two people per action, with kill switches, capped compensation, a monthly Almanac and a London cadence. | branch/PR | 0.7.x | agent-ratified (not owner) | ops `editorial/GAME-MANAGEMENT-ALMANAC-SPEC.md` · specs on ops main; prototypes on unmerged `ops/liveops-init` and `ops/community-init` |
+| Online economy beyond trading | Server daily claims, server-rolled packs and online upgrades, with one authority per balance. | doc-only | 0.8+ | agent-proposed | [BACKEND-STACK.md](BACKEND-STACK.md) · Decision 4 may pull a claim forward |
+
+## 6. UI and navigation
+
+The live UI is the Sanctuary's DOM shell, with the owner-approved D1 and N1 packets and the agent-ratified Cultural Artifact skin on top. v0.7.0 adds the 旅程閣 account controls and needs a Trading Post screen. Stage UI is in [§9](#9-the-stage-page).
+
+| Item | Design | Status | Target | Approval | Doc · notes |
+|---|---|---|---|---|---|
+| Shell, header, dock | A persistent shell with a fixed five-destination dock (洞府 遊歷 對弈 藏卡 市集), hidden in battle. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-09-22 | [NAVIGATION.md](NAVIGATION.md) |
+| Viewport scenes | Full-height scenes with no page scroll, paged modules and 44 px controls. | shipped-live | 0.7.0 (unchanged) | unknown | [NAVIGATION.md](NAVIGATION.md) |
+| D1 Back model | Back closes one layer at a time and leaves from 洞府 without a confirm. | shipped-live | 0.7.0 (unchanged) | owner-approved (OW8) | [NAVIGATION.md](NAVIGATION.md) · no Android listener: C24 |
+| N1 mobile shell | Safe areas, zoom kept, 16 px inputs, and no sideways overflow from 302 to 734 px. | shipped-live | 0.7.0 (unchanged) | owner-approved (OW8) | [NAVIGATION.md](NAVIGATION.md) · emulation evidence only |
+| N2 narrow landscape | Compact layouts for short and narrow screens, down to 568×276 with insets. | shipped-live | 0.7.0 (unchanged) | agent-proposed | [NAVIGATION.md](NAVIGATION.md) · owner question unanswered: C10; the apps are portrait-only |
+| Portrait vertical fit | Multi-copy tiles in 我的戰卡 run under the pager on phones 741–797 px tall. | unknown | unscheduled | unknown | [RELEASE-NEXT.md](RELEASE-NEXT.md) · last measured 2026-10-13: C24 |
+| Cultural Artifact skin | Chamfered plaques, cinnabar seals, a lacquer pill dock, silk tabs and handscroll modals, layered over the old panels. | shipped-live | 0.7.0 (unchanged) | agent-ratified (not owner) | [mythseal-artifact.css](../mythseal-artifact.css) · no design doc; design latitude owner-quoted (report_8af2c10e); `color-mix()`: C24 |
+| Cosmetic pickers | Localized playmat and sleeve selects, plus a second zh-Hant-only picker. Both write one device-local loadout. | shipped-live | 0.7.0 (unchanged) | agent-ratified (not owner) | [ART-CULTURAL-MATERIALS-CONTRACT.md](ART-CULTURAL-MATERIALS-CONTRACT.md) · C13 |
+| Spatial chambers | Five full-bleed chambers in place of tabs. | doc-only | unscheduled | agent-proposed | journal only (report_53038051) |
+| 洞府 home | Backdrop, a fan of three deck cards, the route plaque with the main action, a trail strip, the 領契 banner and tasks. | shipped-live | 0.7.0 (unchanged) | unknown | [NAVIGATION.md](NAVIGATION.md) |
+| 遊歷 map | The world map with the jade travel piece, chapters and oath panels. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-09-23 | [MAP-PIECE-PROTOTYPE.md](MAP-PIECE-PROTOTYPE.md) · the approval covers the piece only |
+| 藏卡 hub | Cards, three decks and the codex, with Passport chips. Saving a deck does not activate it; 設為出戰 does. | shipped-live | 0.7.0 (unchanged) | agent-ratified (not owner) | [BACKPACK.md](BACKPACK.md) · PR #63 |
+| 市集 and the Trading Post | The live 市集 is the NPC market. The Trading Post views exist only on the preview page. | on-main | 0.7.0 (new) | owner-approved (OW1) | [MARKET-SHELL-INTEGRATION.md](MARKET-SHELL-INTEGRATION.md) · scope only; UI agent-proposed; adapter not wired: C19 |
+| Battle table | One table shows both sides, the clash and the controls, with drag, pill scrub, keys and gamepad. | shipped-live | 0.7.0 (unchanged) | owner-approved (OW8) | [BATTLE-LAYOUT-PLAN.md](BATTLE-LAYOUT-PLAN.md) · D3 parts only; Q0 approval unknown; kinetic layer agent-ratified |
+| D2 save UI | A slim lobby strip, never a dialog, for restore offers and backup prompts. | shipped-live | 0.7.0 (unchanged) | owner-approved (OW8) | [NAVIGATION.md](NAVIGATION.md) |
+| 旅程閣 sign-in and backup | Two-step email code, cloud backup and restore. | shipped-live | 0.7.0 (unchanged) | owner-approved (OW9) | [ACCOUNTS.md](ACCOUNTS.md) · zh-Hant only |
+| 旅程閣 account controls | Deletion with a second email code, the session list, the 30-day shelf, export, and the native envelope on iOS. | on-main | 0.7.0 (new) | owner-approved (OW1, OW2) | [PLATFORM-AUTH-DESIGN-2026-12.md](PLATFORM-AUTH-DESIGN-2026-12.md) · flags off |
+| Store-build targets | web, native (offline guest), and the online ios and android targets. Server, contract and chain code are barred from store builds. | on-main | 0.7.0 (new) | owner-approved (OW2, OW4) | [tools/build.mjs](../tools/build.mjs) · iOS: iPhone, portrait, 16.0+, zh-Hant; every target bundles the Stage: C1 |
+| Shell localization | 100 shell strings in 繁/EN/简 with a selector. Game screens stay zh-Hant, and the device language is ignored. | shipped-live | 0.7.0 (unchanged) | agent-proposed | [L10N-SHELL-CONTRACT.md](L10N-SHELL-CONTRACT.md) · shipped before the owner's review: C21 |
+| Localization plan | Extract every string, add detection and fonts, then ship English and 简中 after the owner's review. | doc-only | unscheduled | owner-recorded 2026-10-21 | [I18N-PLAN.md](I18N-PLAN.md) |
+| Accessibility baseline | 44 px targets, labelled controls, a focus trap, an announcer, reduced motion, fast and skip, keys and gamepad. | shipped-live | 0.7.0 (unchanged) | unknown | [NAVIGATION.md](NAVIGATION.md) · not tested with VoiceOver or TalkBack |
+| First-screen budget | The first screen stays ≤1.5 MiB gzip. With less than 120 KiB of headroom, the test only alerts. | on-main | 0.7.0 (unchanged) | agent-proposed | [CONTENT-RELEASE-PIPELINE.md](CONTENT-RELEASE-PIPELINE.md) · 8 B above the alert line; returning players: C22 |
+| Android chrome | Deep jade and gold, an Android 12 splash, dark system bars and localized app names. | branch/PR | 0.7.x | agent-proposed | [PR #61](https://github.com/cambridgetcg/mythseal/pull/61) · C25 |
+| Store presentation | Screenshots, a G6 recording and review notes with the fixed code. | doc-only | 0.7.0 (new) | agent-proposed | [V070-STORE-COMPLIANCE-CHECKLIST.md](V070-STORE-COMPLIANCE-CHECKLIST.md) · review code owner-approved (OW5): C20 |
+
+## 7. Animation and presentation
+
+The Sanctuary's motion uses dependency-free CSS and Web Animations plus the agent-ratified Path A+ layer. All of it sits behind the comfort settings in `shanhai.experience.v1`. Nothing has been measured on a physical phone (C23). Stage motion is in [§9](#9-the-stage-page).
+
+| Item | Design | Status | Target | Approval | Doc · notes |
+|---|---|---|---|---|---|
+| Battle reveal | A timed reveal of pills, clash and damage. It can always be skipped and is instant under fast pace or reduced motion. Presentation never settles rewards. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-09-22 | [IMMERSION.md](IMMERSION.md) |
+| Comfort preferences | Sound off at first run, motion follows the system, pace normal or fast, no default shake or flashing, pause when hidden. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-09-22 | [IMMERSION.md](IMMERSION.md) · `flash()` ignores the motion setting: C7 |
+| Map piece | The jade 旅 disc hops along routes and lands at once under reduced motion. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-09-23 | [MAP-PIECE-PROTOTYPE.md](MAP-PIECE-PROTOTYPE.md) · placeholder art |
+| Navigation motion | Short glides between destinations and a portal into battle, in full motion only. | shipped-live | 0.7.0 (unchanged) | agent-proposed | [NAVIGATION.md](NAVIGATION.md) · PR #42 waited for an owner feel-check, which is not recorded |
+| Path A+ runtime | A WebGL2 backdrop shader with a Canvas2D fallback, an FX layer and procedural foley, all calm under reduced motion. | shipped-live | 0.7.0 (unchanged) | agent-ratified (not owner) | [sanctuary-stage.mjs](../sanctuary-stage.mjs) · no design doc, no handling for a lost WebGL context; owner go-ahead relayed, unquoted |
+| Playmat material hook | The chosen playmat tints the backdrop, more strongly in battle. | shipped-live | 0.7.0 (unchanged) | agent-ratified (not owner) | [ART-CULTURAL-MATERIALS-CONTRACT.md](ART-CULTURAL-MATERIALS-CONTRACT.md) |
+| Battle kinetic layer | Foil tilt, drag to play, pill scrub, keyboard and gamepad. Off under reduced motion. | shipped-live | 0.7.0 (unchanged) | agent-ratified (not owner) | [BATTLE-LAYOUT-PLAN.md](BATTLE-LAYOUT-PLAN.md) · PR #49; no smoke test for drag or gamepad |
+| WX-01 unsealing ritual | Once the receipt is saved, the player drags to tear the pack's wax ribbon. Skipped under reduced motion or fast pace. | shipped-live | 0.7.0 (unchanged) | agent-ratified (not owner) | [WX01-DROP-RATES.md](WX01-DROP-RATES.md) · PR #50 |
+| Map effects | Roads over cleared nodes, a lantern on the frontier, parallax and arrival sparks. | shipped-live | 0.7.0 (unchanged) | agent-ratified (not owner) | [MAP-PIECE-PROTOTYPE.md](MAP-PIECE-PROTOTYPE.md) · PR #53 |
+| Springs | Shared spring presets that snap under reduced motion. | shipped-live | 0.7.0 (unchanged) | agent-ratified (not owner) | [motion-springs.mjs](../motion-springs.mjs) |
+| Haptics | Short vibrations through a Capacitor plugin or `navigator.vibrate`. Off under reduced motion. | shipped-live | 0.7.0 (unchanged) | agent-proposed | [experience.mjs](../experience.mjs) · web only; iOS gets none without `@capacitor/haptics`: C24 |
+| Sanctuary audio | Procedural Web Audio only, off at first run. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-09-22 | [IMMERSION.md](IMMERSION.md) |
+| Performance budgets | The first-screen cap is enforced. One animated detail card at a time, a ≤300 KiB FX atlas and decode tracking are proposed. | on-main | 0.7.0 (unchanged) | agent-proposed | [CONTENT-RELEASE-PIPELINE.md](CONTENT-RELEASE-PIPELINE.md) · C23 |
+| Audio Sprite v1 | 17 CC0 cues waiting for the owner to listen to them. | doc-only | unscheduled | agent-proposed | journal only (report_e94f6057) · Decision 23 |
+| IMMERSION additions | An ambience dip at commit, an XP flow animation, a compact portrait battle, card motifs and faction sounds. | doc-only | unscheduled | owner-recorded 2026-09-22 | [IMMERSION.md](IMMERSION.md) · direction only |
+
+## 8. Assets and the art pipeline
+
+Shipped art is WebP, built deterministically from committed PNG originals. Frames, text and seals are drawn in code. The written rules (OW7 and the ART-ONBOARDING template) are strict, but since 2026-12-01 practice has not followed them (C8). Stage art is in [§9](#9-the-stage-page).
+
+| Item | Design | Status | Target | Approval | Doc · notes |
+|---|---|---|---|---|---|
+| Provenance and intake | Art lives under `assets/`, with prompt and provenance in `docs/ART-*.md`. Originals are never overwritten, art holds no text or frames, and only the game's own art may serve as reference. | on-main | 0.7.0 (unchanged) | owner-approved (OW7) | [ART-ONBOARDING.md](ART-ONBOARDING.md) · reference rule owner-recorded 2026-10-20; practice diverges: C8 |
+| Art direction 2026-09-21 | "Eastern mythology × refined dark fantasy". | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-09-21 | [ART.md](ART.md) · `docs/ART.md:7`; still the owner's recorded direction |
+| Art direction 2026-12-01 | "Mineral Pigment, Ink & Lacquer Chiaroscuro": matte 岩彩 silk painting, with safe zones, faction palettes and treatment recipes. | on-main | unknown | agent-proposed | [ART-STUDIES.md](ART-STUDIES.md) · in use since PR #39 (`tools/art-brief.mjs:24-26`); Decision 11 |
+| Rarity frames | 凡品/靈品/神品 frames drawn in code, never tied to combat. No default perpetual shine. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-09-22 | [EXPANSION-WX01.md](EXPANSION-WX01.md) · the 2026-12-01 restyle is agent-proposed |
+| Live art library | Character and WX-01 atlases, specials, and world and story maps, made with the built-in gpt-image tool with C2PA and exact prompts. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-09 | [ART.md](ART.md) |
+| Onboarding, scene and key art | Key art, a share card, 守渡弈者, the shore, the 洞府 backdrop and four rule vignettes, made with Antigravity on 2026-12-02. | shipped-live | 0.7.0 (unchanged) | agent-proposed | [ART-ONBOARDING.md](ART-ONBOARDING.md) · records incomplete: C8; Decision 11 |
+| Own-art studies | Three special-print studies, preview only. | on-main | unscheduled | agent-proposed | [ART-STUDIES.md](ART-STUDIES.md) · their depth maps are public: C11 |
+| LZ-01 and HL-01 art | Character and special art for the two literary sets, on preview pages only. | on-main | unscheduled | owner-recorded 2026-09-23 | [ART-LZ01.md](ART-LZ01.md), [ART-HL01.md](ART-HL01.md) · HL-01 recorded 2026-10-11 |
+| Booster art contract | Series order and rules for alternate-art moments, with text set in code. | doc-only | unscheduled | owner-recorded 2026-09-23 | [BOOSTER-SERIES.md](BOOSTER-SERIES.md) |
+| Derivative pipeline | A manifest drives deterministic WebP derivatives that CI checks. Only WebP ships, with no fallback for old Safari. | shipped-live | 0.7.0 (unchanged) | agent-proposed | [CONTENT-RELEASE-PIPELINE.md](CONTENT-RELEASE-PIPELINE.md) · approval to open PR #39 relayed, unquoted (report_3c69bb86); RELEASE-NEXT item 2 open: Decision 33 |
+| Per-asset budgets | Size caps for thumbnails, details, maps, animations and FX atlases. Only the image caps are encoded. | on-main | 0.7.0 (unchanged) | agent-proposed | [CONTENT-RELEASE-PIPELINE.md](CONTENT-RELEASE-PIPELINE.md) · `stage/art` untracked |
+| Cultural materials | Six procedural craft textures, six playmats, five sleeves and chops drawn at runtime. Cosmetic only. | shipped-live | 0.7.0 (unchanged) | agent-ratified (not owner) | [ART-CULTURAL-MATERIALS-CONTRACT.md](ART-CULTURAL-MATERIALS-CONTRACT.md) |
+| Brand mark, icons, capsules | Every store icon and capsule is rendered from one SVG mark. | on-main | 0.7.0 (new) | agent-proposed | [tools/assets/brand.mjs](../tools/assets/brand.mjs) · a local path is hard-coded at `:27` |
+| Android splash | Frameless jade and gold splash drawables. | branch/PR | 0.7.x | agent-proposed | [PR #61](https://github.com/cambridgetcg/mythseal/pull/61) |
+| Store screenshots and listing art | Live gameplay or committed, hash-tracked art only. Nothing Web3. | doc-only | 0.7.0 (new) | owner-recorded 2026-10-21 | [ART-ONBOARDING.md](ART-ONBOARDING.md) · the owner recorded only the 上架 gate; the rest is agent-proposed |
+| AI-content disclosure | A draft Steam disclosure and public page. | doc-only | 0.7.x | agent-proposed | ops `compliance/STEAM-AI-DISCLOSURE-DOSSIER.md` · overstated: C8; needed in v0.7.0 only if Steam joins |
+| Generation routes in use | gpt-image (38 PNGs, with C2PA), Antigravity (11 PNGs, no C2PA), an unrecorded tool (Stage figurines and pouch) and Depth-Anything (normal maps). | unknown | unscheduled | unknown | [ART-ONBOARDING.md](ART-ONBOARDING.md) · the owner has not chosen a model family; proposals in C30; Decision 21 |
+| Who approves art | As written, the owner approves the brief and the selection. In practice, pods generated, selected and merged the art. | on-main | 0.7.0 (unchanged) | owner-approved (OW7) | [ART-ONBOARDING.md](ART-ONBOARDING.md) · the charter's autonomy is agent-ratified; Decision 22 |
+| T2 primer and its art | An illustrated reference scroll, never a gate, planned with ArtCraft. | doc-only | unscheduled | owner-recorded 2026-10-20 | [ART-ONBOARDING.md](ART-ONBOARDING.md) · "later, not now"; Decision 25 |
+| Map-piece final art | A studio piece to replace the placeholder. | doc-only | unscheduled | owner-recorded 2026-09-23 | [MAP-PIECE-PROTOTYPE.md](MAP-PIECE-PROTOTYPE.md) |
+| Art and release manifests | Template → art version → derivatives, plus a release manifest with the rules version and an assets hash. | doc-only | unscheduled | agent-proposed | [CONTENT-RELEASE-PIPELINE.md](CONTENT-RELEASE-PIPELINE.md) |
+| Animation runtime rule | DOM, CSS and Web Animations first; PixiJS only as a separate FX canvas. | on-main | unknown | agent-proposed | [CONTENT-RELEASE-PIPELINE.md](CONTENT-RELEASE-PIPELINE.md) · practice differs: C2; Decision 20 |
+| Fonts | System fonts with a per-language stack. Adds 0 bytes. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-10-21 | [I18N-PLAN.md](I18N-PLAN.md) |
+
+## 9. The Stage page
+
+`/stage.html` is a separate page built on a vendored copy of PixiJS 8.23, alongside the Sanctuary. On main it is reachable only by URL and is bundled into every build target. It shipped with the 2026-12-04 deploy, which the owner later approved, but the owner never set its scope (C1). Every target below is "unknown" until Decision 1.
+
+| Part | Design | Status | Target | Approval | Doc · notes |
+|---|---|---|---|---|---|
+| Runtime | Vendored PixiJS with a strict-CSP shim and three scenes (atlas, duel, pack opening). Adds 0 B to the first screen. | shipped-live | unknown | agent-relayed | [STAGE-ENGINE.md](STAGE-ENGINE.md) · stage JS/CSS ~375 KiB gz including PixiJS (~250 KiB of it); `stage/art` ~0.85 MiB; PRs #74, #75 |
+| Rules: 漸丹·五選四 | Pills start at 6 and rise by 2 a round, up to 12. Draw 5, play 4. Initiative is recomputed with `Math.random`. This is the Stage's default ruleset. | shipped-live | unknown | agent-proposed | [stage/arena-stage.mjs](../stage/arena-stage.mjs) · not in `engine.mjs` or DESIGN.md; owner liking relayed: C6 |
+| Economy | Free, unlimited WX-01 packs minted into the real save. Practice matches pay coins and XP. Free unlock buttons. | shipped-live | unknown | agent-proposed | [STAGE-V1-PLAN.md](STAGE-V1-PLAN.md) · C4, C5, C12, C14 |
+| Saving | Saves the real journey on load and after every match, without the save lock. | shipped-live | unknown | agent-proposed | [STAGE-V1-PLAN.md](STAGE-V1-PLAN.md) · C3 |
+| Chrome | Mode switch, deck presets, a rules toggle, coins, a binder drawer, 繁/EN/简 and sound. Zoom is locked. | shipped-live | unknown | agent-relayed | [STAGE-ENGINE.md](STAGE-ENGINE.md) · C7 |
+| Battle choreography | A spring-driven hand, drag to the altar, a 12-bead pill tray, lunges, hitstop, screen shake and bursts. | shipped-live | unknown | agent-proposed | [STAGE-ENGINE.md](STAGE-ENGINE.md) · no reduced-motion, fast or skip path: C7 |
+| 2.5D shaders | Lantern light over the maps, and a holo depth filter on every special card in both hands that animates even when idle. | shipped-live | unknown | agent-proposed | [STAGE-ENGINE.md](STAGE-ENGINE.md) · C7, C23 |
+| Pack ripper | Pack tilt, a tear ribbon, a sunburst, 3D flips and a pity gauge, with a 24 px shake. | shipped-live | unknown | agent-proposed | [STAGE-ENGINE.md](STAGE-ENGINE.md) · C4, C7 |
+| Atlas and Chronicler | 5 realms over 4 painted maps with 29 encounters, the 執卷人 protagonist in 3 forms, and the Stage's own progress keys. | shipped-live | unknown | agent-relayed | [STAGE-ENGINE.md](STAGE-ENGINE.md) · C26 |
+| Audio | Procedural ambience and foley, on by default and not paused when the page is hidden. | shipped-live | unknown | agent-proposed | [stage/audio.mjs](../stage/audio.mjs) · C7 |
+| Art | 3 Chronicler figurines, a foil WX-01 pouch, 4 normal maps from Depth-Anything-V2-Small and 16 card-depth maps. | shipped-live | unknown | agent-relayed | [STAGE-ENGINE.md](STAGE-ENGINE.md) · no ART-* record or masters; the repo records no tool for the figurines, the pouch or the 16 depth maps (report_5254c3cd says Depth-Anything): C8, C11 |
+| Doorway and bridge | A 弈境星圖 pill in the lobby, shown from the first visit, plus a shared cosmetics loadout and binder, canonical clears, a writer lock and WebGL teardown. | branch/PR | unknown | agent-proposed | [PR #82](https://github.com/cambridgetcg/mythseal/pull/82) · labels itself v0.7.0 "Landed", while main's STAGE-V1-PLAN says v0.7.x: C1, C3, C5, C12, C22, C27 |
+| Economy routing | Send Stage matches, packs, coins and XP through the Sanctuary's save commands. | doc-only | unknown | agent-proposed | [STAGE-V1-PLAN.md](STAGE-V1-PLAN.md) · not started; Decision 2 (b) |
+| Phases 2–4 | v0.8: campaign maps, Deck Forge and Binder on the Stage. v0.9: overlays, reduced motion and recovery from a lost WebGL context. v1.0: the Stage becomes `index.html`. | doc-only | 0.8+ | agent-proposed | [STAGE-V1-PLAN.md](STAGE-V1-PLAN.md) · no plan for D1 Back, N1 or screen readers: C2 |
+
+Open issues: C1–C7, C12, C26 and C27. Related decisions: 1, 2, 15, 19, 20 and 30.
+
+## 10. Retired or superseded
+
+Do not build these.
+
+- Commercialization, IAP, paid currency and paid acquisition (OW6). This includes the ops M5 paid ads, the Umami analytics funnel and `/go/` link router, and "future paid cosmetic offerings" (C29).
+- Collectible issuance (OW6). Wallet linking, wallet sign-in, sealing, `contracts/` and the Base Sepolia pilot stay dormant on main. Reopening them needs a new owner decision under LG7 and LG8. The TRADING-ROUTE-2026-10 on-chain route is research only (C17).
+- The Ring 2 web-only market beta before v0.7, superseded by OW1 and OW2 (C19).
+- The v0.6.2 "Ring 1" store release and the v0.6.2 and v0.6.3 labels, together with the ops v0.6.2 news, listings, Koubou spec and odds `rulesVersion` (C31; OD4b).
+- Offline-first iOS v0.7.0. The owner's D5 (2026-12-01, recorded in PLATFORM-AUTH-DESIGN F20) was superseded by the owner on 2026-12-03 (OW1, OD4a).
+- "0.6.x store builds are always the offline guest build", for the ios and android targets.
+- The Council register line "PixiJS never in Ring 1 dist" (`docs/STUDIO-GOVERNANCE.md:128`), overtaken by PR #74. The renderer question itself is still open (C2).
+- The `proto/arena-table-feel` prototype pages, superseded by PRs #47–#53.
+- The Sharp/libvips build and the PNG fallback, superseded by WebP-only output.
+- ART-ONBOARDING's 2026-10-20 plan for T-01 and T-07 (identity brief first, then ArtCraft), overtaken by the 2026-12-02 art (C8).
+- The uncommitted `n2/landscape-short-phones` worktree (9 files), superseded by PRs #26 and #31.
+- The legacy boxy "Astra" panels, now only a fallback under the artifact skin.
+- Account deletion by emailing support, superseded by in-app deletion (behind a flag).
+- The parked branch `feat/auth-deletion-edge-infra` (local only, 1 commit, not on origin) and the pods' `msrt_` token format, both superseded by the auth design of record.
+
+## 11. Conflicts
+
+C-numbers are stable ids, not a ranking. The groups match [§3](#3-v070-release-scope). Each column holds one sentence. The evidence, with file and line citations, is in [Appendix B](#appendix-b-conflict-evidence). About 50 docs also have stale lines ([Appendix A](#appendix-a-stale-documents-and-checked-claims)). The most misleading are `docs/README.md`, `ROADMAP.md` and `docs/HANDOVER.md`.
+
+### Blocks v0.7.0
+
+| Id | What the rule or doc says | What actually happens | Fix | Decision |
+|---|---|---|---|---|
+| C1 | The owner's scope covers accounts and trading only, and I8 bars dormant code from store builds; a checklist "Founder Mandate" claims the Stage for v0.7.0 without quoting the owner. | Main bundles the Stage into every build target with no in-app link; PR #82 adds a doorway and calls it v0.7.0. | Ask the owner; meanwhile call it "live by URL, scope unconfirmed" and keep `stage/*` out of store builds. | 1 |
+| C3 | Every save write runs under the save lock, and every restore uses the strict fenced path (OW8, I10). | The Stage saves on load and after every match, and restores, with no lock, so it can overwrite a newer save from another tab. | Stop the Stage writing the real save, or put every Stage write under the lock. | 2 |
+| C4 | WX-01 packs cost 300 earned coins, with receipts saved before the reveal, and practice pays nothing. | Stage packs are free and unlimited, a key forces a god pack, flipped cards enter the real save, and practice pays coins and XP. | A sandbox that grants nothing, or full routing with prices and receipts. | 2 |
+| C5 | First-battle teaching runs until the first battle is finished. | Every Stage match counts as a finished battle, so a player who opens the Stage first never sees the teaching. | Keep Stage battles out of stats and clears; show any doorway only after the first Sanctuary battle. | 2 |
+| C8 | Art needs exact prompts, original bytes, C2PA and the owner's selection; a new model family is the owner's call; the owner's direction is 2026-09-21. | Eight live 2026-12 images lack prompts, originals, C2PA and selection, and follow an agent-proposed direction; the 24 Stage art files have no record at all. | Backfill the records or amend the rule, and add an ART-STAGE record, before any store build or disclosure. | 11, 12 |
+| C15 | The Trading Post opens after its gates, with inventory growing from play; the 5% fee assumes starting coins, free tradable cards and daily drops. | The server grants 8 untradable starter cards and 0 coins and has no card faucet; T4 is open, yet the checklist plans Trading Post screenshots. | Decide supply, rerun the simulation, then confirm the fee. | 4, 18 |
+| C17 | Collectibles are retired (OW6); wallets and sealing need a separate owner decision. | Wallet and seal routes have no flag of their own and would switch on with the web Trading Post; nothing is live. | Give them their own default-off flag before any gateway deploy, and mark the collectible docs retired. | none (OW6) |
+| C18 | Spend is capped at $50/month, and LG9 needs a host and a recorded PITR answer. | Staging is billed since 2026-12-09, so spend is about $40, or about $60 with Resend Pro; PHASE-T calls LG9 both recorded and open. | Settle the email tier and staging, then the host and PITR. | 5–8 |
+| C20 | The checklist plans shots of the Stage and the Trading Post; the app is iPhone-only and in zh-Hant. | Neither is reachable in the app, and ops drafts for the uncut v0.6.2 target iPad, Android, Steam Deck and four languages. | Screenshot only what the build exposes; retire the v0.6.2 drafts. | 28, 29 |
+| C21 | English and 简体 ship only after the owner's review (2026-10-21). | The selector is live on the web, and its English terms drift from the ops glossary. | zh-Hant only in store builds until the review; label the web version a preview; keep one English term list. | 27 |
+| C22 | The written gate covers first-visit and returning-player loads, unless the owner records a waiver or a first-visit-only scope (RELEASE-NEXT:1458-1460). | First visits pass, 8 B above the alert line; returning players are 482,130 B over, with no waiver. | The owner's answer, or trimming; align the docs with the test. | 14 |
+| C24 | D1, haptics and the skin target the apps, on iOS 16.0 and later. | `color-mix()` has no fallback below iOS 16.2; there is no Android back listener and no Haptics plugin. | Fallbacks or a 16.2 minimum now; haptics and Android Back later. | none |
+| C32 | An account must finish one server-settled match before trading. | Only the in-memory engine checks this; the Postgres engine does not, and no client plays server matches. | Build an online battle client, or replace the rule and enforce it in Postgres. | 3 |
+
+### Fix before v0.7.0 if possible
+
+| Id | What the rule or doc says | What actually happens | Fix | Decision |
+|---|---|---|---|---|
+| C2 | The runtime stays dependency-free, with CSS and Web Animations first. | PixiJS is live, and STAGE-V1 would replace the DOM shell by v1.0 with no plan for Back, N1 or screen readers. | The owner picks the renderer; re-measure before Phase 4. | 20 |
+| C6 | Rules live in `engine.mjs` and DESIGN.md; store copy says "12 Life. 12 Pills". | The Stage defaults to another ruleset, coded in its harness with `Math.random`. | Classic rules by default; store copy matches the app. | 19 |
+| C7 | Audio off at first run, reduced motion, skip, no default shake or flashing, pinch zoom kept. | The Stage plays sound by default, shakes up to 26 px, animates holo when idle and locks zoom; the Sanctuary's `flash()` ignores the motion setting. | Fix `flash()` now; give the Stage the comfort settings before it enters any app. | 15 |
+| C9 | Agent charters claim a "Founder Mandate" of binding ballots and autonomy over art and the economy. | The design of record treats the charters as coordination, and the owner's dated words keep deploys and credentials with the owner. | Use this document's labels. | 32 |
+| C10 | O1, T1, N2, WebP-only output and the 2026-12 art each asked for owner review before merge. | Seven PRs merged on 2026-12-01/02 without it and are live. | Accept or revert each one. | 33 |
+| C12 | Fire Mountain unlocks two cosmetics; literary-set items say they unlock in trials. | The resolver reads a field v5 profiles lack, literary items have no unlock path, and the Stage adds free unlocks and its own keys. | Fix the resolver and its test; keep one catalogue; remove the free unlock. | 31 |
+| C14 | One card earns XP and coins on one schedule. | Four schedules exist. Offline: 20/12/0 for played copies. Stage: 35/15 to all 8 deck copies, plus practice coins. Server: 40/25/15, plus uncapped 80/40/20 coins. Passport: base + 6 a round + 8 for a clutch win, ×1.5 if traded. | In v0.7.0 the match route stays off and the Stage grants nothing; pick one schedule before any online client. | 16 |
+| C16 | The checklist ticks server XP with ribbons, PvP normalisation and a Realm Obedience cap. | The server settles XP and coins only, no PvP exists, and the cap reads a chapter count the client supplies. | Correct the ticks. | 17 |
+| C23 | One animated detail card at a time. | Holo runs on every special card, the backdrop shader runs every frame, and nothing has been measured on a phone. | Record frame time during G6. | none |
+| C29 | Paid acquisition is retired (OW6), and the apps promise no analytics (`privacy.html:53`). | Ops plans still include paid ads, an analytics funnel and a "User Acquisition" seat. | Mark them retired. | none (OW6) |
+
+### Minor
+
+| Id | What the rule or doc says | What actually happens | Fix | Decision |
+|---|---|---|---|---|
+| C11 | The studies are preview-only. | Their three depth maps ship publicly under `stage/art`. | Remove them and extend the test. | none |
+| C13 | One setting, one picker. | Two pickers write the same loadout. | Keep the localized one. | none |
+| C19 | The Trading Post follows the gates and OW4. | Market docs still plan Ring 2, and the adapter turns trading on for every platform. | Update the docs and the adapter. | none |
+| C25 | PR #61 carries the live game. | It is 152 commits behind and packages an old web build. | Rebase when Android's slot is known. | none |
+| C26 | One protagonist and one atlas. | The Stage has 執卷人 and 29 encounters; the Sanctuary has 執令者, oaths and 66 nodes. | Pick one canon before STAGE-V1 Phase 2. | 30 |
+| C27 | The Stage uses the account client under the session lock. | The Stage has no account client, and PR #82 ticks a lock it never calls. | State that the Stage is account-free; G6 checks it never calls `/api`. | none |
+| C28 | The leader reveals first. | Server matches pick the AI move after the player commits. | Add commit-and-reveal before any online client. | 3 |
+| C30 | Art uses only the game's own references and an owner-chosen generator; new sounds need provenance. | ArtCraft is planned for T2, Antigravity made T-01 and T-07, and an ops plan would train a style LoRA. | The owner answers. | 21, 23–26 |
+| C31 | Version labels match releases. | "v0.6.2", "v0.6.3" and "v0.7" label features already live in 0.6.1, and ROADMAP and AGENTS still say v0.5.1. | Retire the labels; record what 0.6.1 contains. | none |
+
+## 12. Decisions for the owner
+
+Each row gives the question, the options, the recommendation with one reason, what it depends on, and what happens if no answer comes.
+
+### Blocks v0.7.0
+
+Suggested order: 1 → 2; 3 → 4; 6 → 7 → 5 → 8; 9 → 10; 12 → 11; then 13 and 14.
+
+| # | Question | Options | Recommended | Depends on | If unanswered |
+|---|---|---|---|---|---|
+| 1 | Is the Stage part of v0.7.0? (C1) | (a) web only by URL, kept out of store builds · (b) in the apps through PR #82, after C3–C7 are fixed · (c) take it down | (a): keeps unreviewed save, economy and comfort gaps out of the first store release | — | agents prepare (a); 15 stays moot |
+| 2 | May the Stage touch the real save? (C3–C5) | (a) a sandbox that writes nothing · (b) route it through the Sanctuary's save commands with prices and receipts | (a): stops the free faucet and the unlocked writes with the least work | 1 | agents prepare (a) |
+| 3 | How does an account qualify to trade? (C32, C28) | (a) build an online battle client with commit-and-reveal so the one-match rule can be met · (b) replace the rule with account age, for example 24 h after first sign-in, enforced in Postgres · (c) no rule in T0 | (b): the online client is the largest unplanned Trading Post build, and online battles can follow in 0.7.x | — | the rule lapses, because the Postgres engine has no check |
+| 4 | Where do online cards and coins come from (T4)? (C15) | (a) card drops from server matches · (b) server packs bought with earned coins · (c) a small capped daily claim of coins and a card · (d) a larger one-time starter grant | (c): the only option that works without online battles and keeps supply growing | 3 | players hold 8 untradable cards and 0 coins |
+| 5 | Which host runs the Trading Post? (LG9, C18) | (a) Workers + Hyperdrive with polling · (b) a London Node host (~$5–7/month) with push | (a): no new host, inside the cap | 6, 7 | LG9 fails; no Trading Post |
+| 6 | Which email tier sends sign-in codes? (OD2c) | (a) Resend Free, 100 mails a day · (b) Resend Pro, $20/month | (b): 100 a day would cap sign-ins and step-ups at launch | — | the current tier stays, capped if it is Free |
+| 7 | Where does staging live? (OD3b, C18) | (a) its own Free organisation ($0, with a keep-alive) · (b) the Pro organisation (~$10/month) | (a): with 6 (b), total spend stays at the $50 cap | 6 | (b), which with Resend Pro goes over the cap |
+| 8 | Point-in-time recovery for the trading database? (LG9, OD2e) | (a) not in T0; daily backups only · (b) PITR, ~$100/month, above the cap | (a): T0 is small and the cap holds; revisit before trading grows | 5 | LG9 cannot pass without a recorded answer |
+| 9 | Children and age for accounts and trading (OD15) | (a) no age question, high-privacy defaults and a section for young players, after a short DPIA · (b) a minimum self-declared age | (a): the auth design's recommendation | — | Phase 3 cannot start, so deletion cannot pass G3 before the iOS submission |
+| 10 | Open the Trading Post in the EU? (ops T0 spec) | (a) hold it in the EU until a representative is appointed · (b) open everywhere | (a): the ops spec's position; no legal view was checked here | 9 | (a), which needs a region check that is not yet built |
+| 11 | The 2026-12 art and its direction (C8) | (a) accept the live art and adopt the 2026-12-01 direction · (b) accept the art, but keep the 2026-09-21 direction for new work · (c) replace the art before store builds | (a), once the records are backfilled: the live and planned art already follow it. Until the owner decides, ART.md:7 stands | 12 | store builds wait |
+| 12 | Original-bytes rule (C8) | (a) commit the generators' original files · (b) allow lossless transcodes with both hashes recorded | (b): the 2026-12 originals were JPEGs transcoded to PNG and were never committed | — | the rule stands and the 2026-12 records fail it |
+| 13 | Playtest before submission? (O7) | (a) at least 3 first-time players on phones first · (b) submit without it | (a): D3's written exit needs it, and no session is recorded | — | D3's exit stays unmet |
+| 14 | First-screen budget for returning players (C22) | (a) waive for v0.7.0 · (b) scope the gate to first visits, with an alert for returning players · (c) fix before the cut | (b): the returning profile is 482,130 B over and has no gate today | — | the written gate fails |
+
+### Can wait until after v0.7.0
+
+| # | Question | Options | Recommended | Depends on | If unanswered |
+|---|---|---|---|---|---|
+| 15 | Stage comfort before it enters any app (C7). Blocks if 1 = (b) | (a) required first · (b) deferred to v0.9 as planned | (a): the comfort rules are owner-recorded | 1 | (a) |
+| 16 | Online XP and coin schedule (C14). Blocks if 3 = (a) | (a) the offline schedule, practice 0, with a daily coin cap · (b) the server code's 40/25/15 XP and uncapped 80/40/20 coins · (c) the Passport formula | (a): one schedule for the same card everywhere | 3 | the match route stays off |
+| 17 | Card Passport trade rules (C16) | (a) adopt the ×1.5 boost, bond and Realm Obedience · (b) drop them · (c) defer | (c): nothing online settles them yet | 16 | (c) |
+| 18 | Trading Post fee and limits: 5% fee, 20–100,000 coins, 24 h cooldown, 72 h wash window | (a) confirm provisionally · (b) change | (a): the coded values can stand once the rerun in 4 supports them | 4 | the coded values stand |
+| 19 | 漸丹·五選四 (C6) | (a) a lab toggle, classic by default · (b) a versioned engine mode with AI, tests and docs · (c) remove | (a): one agent simulation is the only evidence | — | (a) |
+| 20 | Long-term renderer (C2) | (a) the DOM shell stays primary; vendored PixiJS only on separate pages · (b) PixiJS replaces the shell by v1.0 · (c) no third-party runtime at all | (a): keeps D1 Back, N1 and screen-reader play; revisit after phone measurements | — | (a) |
+| 21 | Image generators for new art (C8, C30) | (a) the built-in gpt-image only · (b) gpt-image and Antigravity · (c) any tool whose record meets the template | (a): the only route with C2PA and exact prompts | — | (a) |
+| 22 | When the owner signs off art | (a) before merge · (b) before store submission only · (c) the art pod approves its own work | (b): keeps owner review without holding up merges | — | (a), as written |
+| 23 | Audio sources (C30) | (a) procedural only · (b) also CC0 and AI audio with provenance records | (a): all shipped audio is procedural, and the sprite has not been auditioned | — | (a) |
+| 24 | May agents train a style LoRA (a small add-on that teaches an image model a style) on the committed art? (C30) | (a) no · (b) yes, privately, with records | (a): it goes beyond the 2026-10-20 own-reference rule | — | (a) |
+| 25 | Tool for the T2 primer art (C30) | (a) ArtCraft's cloud generator · (b) the local Crafting Apps · (c) the generators approved in 21 | (c): ArtCraft was not used (OW7), and its output needs written commercial-use confirmation before 上架 | 21 | (c) |
+| 26 | Does serving art on mythseal.com count as 上架? (C30) | (a) yes · (b) no, only store listings count | (a): the art is public either way | — | (a) |
+| 27 | English and 简体 (C21) | (a) the owner reviews them before the cut so they ship in the apps · (b) apps zh-Hant only; the web keeps a labelled preview · (c) ship as they are | (b): keeps the owner's 2026-10-21 rule without holding the cut | — | (b), §3 item 11 |
+| 28 | Store listing languages (C20) | (a) zh-Hant and English (U.K.) · (b) zh-Hant only · (c) the four languages of the ops drafts | (a): matches the app and the App Store Connect record's primary language | 27 | (a) |
+| 29 | iPad (C20) | (a) iPhone only · (b) add iPad | (a): the build is iPhone-only today | — | (a) |
+| 30 | Narrative canon (C26) | (a) the Stage's 執卷人 frame · (b) the Sanctuary's 執令者 and oaths · (c) both, with 執卷人 as a Stage-only persona | (b): it is the live canon across 66 nodes and in saves | 1 | (b) |
+| 31 | LZ-01 and HL-01 cosmetics (C12) | (a) hide until the sets ship · (b) visible and locked · (c) give them an unlock rule | (a): today they promise an unlock that does not exist | — | (a) |
+| 32 | Agent charters and the relayed 2026-12-02 delegation (C9) | (a) coordination records only; approval needs the owner's dated words · (b) binding within their stated scope | (a): matches the design of record and the owner's 2026-12-03 credential rule | — | (a) |
+| 33 | Packets merged without review (C10): the O1 gentle guardian; the open T1 copy points; N2; WebP with no old-Safari fallback | for each: (a) accept as live · (b) revert | (a) for all four, then answer the six open O1 questions | — | they stay live |
+| 34 | Where does this document live? | (a) the public repo's `docs/` · (b) the private ops repo · (c) an owner-only note | **Decided by the owner, 2026-12-09: (a)** | — | — |
+
+## 13. Sources
+
+**Owning docs at main `250d17d`:**
+- Rules and progression: [DESIGN.md](DESIGN.md), [CHARACTERS.md](CHARACTERS.md), [PROGRESSION.md](PROGRESSION.md), [BACKPACK.md](BACKPACK.md), [LOCAL-COMMANDS.md](LOCAL-COMMANDS.md), [EXPERIENCE-MODULES.md](EXPERIENCE-MODULES.md), [EXPERIENCE-LESSONS.md](EXPERIENCE-LESSONS.md)
+- WX-01, campaign and modes: [WX01-DROP-RATES.md](WX01-DROP-RATES.md), [EXPANSION-WX01.md](EXPANSION-WX01.md), [CAMPAIGN-AND-EVENTS.md](CAMPAIGN-AND-EVENTS.md), [STORIES-AND-MODES.md](STORIES-AND-MODES.md)
+- Onboarding: [TUTORIAL-T1.md](TUTORIAL-T1.md), [GENTLE-GUARDIAN-O1.md](GENTLE-GUARDIAN-O1.md), [BENCHMARKS-HABBY-SUPERCELL.md](BENCHMARKS-HABBY-SUPERCELL.md), [PLAYTEST-RECORD.md](PLAYTEST-RECORD.md)
+- UI and layout: [NAVIGATION.md](NAVIGATION.md), [BATTLE-LAYOUT-PLAN.md](BATTLE-LAYOUT-PLAN.md), [MAP-PIECE-PROTOTYPE.md](MAP-PIECE-PROTOTYPE.md)
+- Presentation and art: [IMMERSION.md](IMMERSION.md), [CONTENT-RELEASE-PIPELINE.md](CONTENT-RELEASE-PIPELINE.md), [ART.md](ART.md) and the `ART-*.md` records, [ART-ONBOARDING.md](ART-ONBOARDING.md), [ART-STUDIES.md](ART-STUDIES.md), [ART-CULTURAL-MATERIALS-CONTRACT.md](ART-CULTURAL-MATERIALS-CONTRACT.md), [BOOSTER-SERIES.md](BOOSTER-SERIES.md)
+- Literary sets: [EXPANSION-LZ01.md](EXPANSION-LZ01.md), [EXPANSION-HL01.md](EXPANSION-HL01.md)
+- Stage: [STAGE-ENGINE.md](STAGE-ENGINE.md), [STAGE-V1-PLAN.md](STAGE-V1-PLAN.md)
+- Localization: [I18N-PLAN.md](I18N-PLAN.md), [L10N-SHELL-CONTRACT.md](L10N-SHELL-CONTRACT.md)
+- Accounts, platforms and trading: [PLATFORM-AUTH-DESIGN-2026-12.md](PLATFORM-AUTH-DESIGN-2026-12.md), [ACCOUNTS.md](ACCOUNTS.md), [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md), [CARD-PROGRESSION-AND-TRADING-STATE.md](CARD-PROGRESSION-AND-TRADING-STATE.md), [CROSS-PLATFORM-TRADING.md](CROSS-PLATFORM-TRADING.md), [MARKET-SHELL-INTEGRATION.md](MARKET-SHELL-INTEGRATION.md), [MARKET-ECONOMY-REPORT.md](MARKET-ECONOMY-REPORT.md), [MARKET-BETA-RUNBOOK.md](MARKET-BETA-RUNBOOK.md), [TRADING-ROUTE-2026-10.md](TRADING-ROUTE-2026-10.md), [BACKEND-STACK.md](BACKEND-STACK.md)
+- Release and store: [V070-STORE-COMPLIANCE-CHECKLIST.md](V070-STORE-COMPLIANCE-CHECKLIST.md), [RELEASE-NEXT.md](RELEASE-NEXT.md), [MOBILE-RELEASE.md](MOBILE-RELEASE.md), [ANDROID-RELEASE.md](ANDROID-RELEASE.md), [STEAM-PLATFORM-AUTH-READINESS.md](STEAM-PLATFORM-AUTH-READINESS.md)
+- Governance and status: [STUDIO-GOVERNANCE.md](STUDIO-GOVERNANCE.md), [HANDOVER.md](HANDOVER.md), [HOSTING.md](HOSTING.md), [README.md](README.md), plus `../ROADMAP.md`, `../AGENTS.md`, `../CONTRIBUTING.md`
+- Code, the ground truth for what is built: `engine.mjs`, `progression.mjs`, `collection.mjs`, `inheritance.mjs`, `wx01-pack.mjs`, `battle-*.mjs`, `pack-*.mjs`, `sanctuary-*.mjs`, `map-*.mjs`, `motion-springs.mjs`, `experience.mjs`, `cultural-materials.mjs`, `i18n.mjs`, `navigation-ui.mjs`, `nav-stack.mjs`, `viewport.mjs`, `app.mjs`, `account-ui.mjs`, `mythseal-artifact.css`, `market-*.mjs`, `server/*.mjs`, `stage/*`, `stage.html`, `tools/`, `assets/derivatives.json`, `hosting/*.json`, `wrangler.jsonc`, `ios/App`, `android/app`, `tests/`.
+
+**Not on main:**
+- origin/main `81ff047` (PR #93), docs only: 6 files, including the auth design's status line.
+- PR #82 (`feat/stage-sanctuary-unification`) and PR #61 (`android/latest-design-sync`), each 2 commits ahead, read with `git diff origin/main...<branch>`.
+- The other pod worktrees hold no unmerged commits, with two exceptions: the parked local-only branch `feat/auth-deletion-edge-infra` (1 commit, not on origin), and 9 uncommitted files in the `n2/landscape-short-phones` worktree.
+
+**The ops repo** (local, no remote):
+- Main holds `liveops/EUROPE-LONDON-CADENCE.md`, `transparency/WX01-ODDS-PORTAL-SPEC.md`, `editorial/GAME-MANAGEMENT-ALMANAC-SPEC.md`, `i18n/GLOSSARY.md`, `docs/OPS-GOVERNANCE.md`, `trust-safety/T0-MODERATION-DSA-OSA-SPEC.md`, `compliance/STEAM-AI-DISCLOSURE-DOSSIER.md`, `analytics/ATTRIBUTION-ARCHITECTURE.md`, `campaigns/v062-launch-playbook.md`, and the `storefronts/` and `news/` v0.6.2 drafts.
+- Unmerged branches: `ops/liveops-init` (gm-console, and CCR-004, a change request for a multi-provider art pipeline), `ops/community-init` (GM portal prototype), `ops/trust-init` (odds drafts) and `ops/growth-init`.
+
+**The agents' journal:** reports since 2026-11-28, read as agents' claims. The ids cited are listed in Appendix A.
+
+**Not read or not checked:**
+- GitHub PR pages and review threads.
+- Live mythseal.com, App Store Connect, Play Console and Steamworks. "shipped-live" rests on OW9 and the hosting records.
+- Off-repo image and audio archives, and the generators' original outputs.
+- The tool that made the Stage figurines and pouch.
+- The ops `art-generate` code, beyond the CCR-004 text.
+- `docs/VALIDATION.md`, beyond its headings.
+
+## Appendix A. Stale documents and checked claims
+
+A task list for the pods, not for the owner.
+
+### A.1 Stale documents
+
+- **`docs/README.md` (the index):**
+  - O1, T1 and NAVIGATION's T1 section are listed as branch-only (`:134-139`), though PRs #18 and #21 are live.
+  - The I18N-PLAN row says "nothing implemented" (`:195`).
+  - IMMERSION, MAP-PIECE and BATTLE-LAYOUT are listed as "main only", and WX-01 and the campaign as "not deployed".
+  - The ART-ONBOARDING row says nothing was generated.
+  - About 15 docs have no row: STAGE-ENGINE, STAGE-V1-PLAN, STUDIO-GOVERNANCE, L10N-SHELL-CONTRACT, ART-CULTURAL-MATERIALS-CONTRACT, CARD-PROGRESSION-AND-TRADING-STATE, CROSS-PLATFORM-TRADING, the MARKET-* and COLLECTIBLE-* docs, STEAM-PLATFORM-AUTH-READINESS, IOS-NATIVE-AUTH-SPIKE and BASE-SEPOLIA-PILOT-RUNBOOK.
+- **Release, visibility and paths:**
+  - Old release or "private" status: `ROADMAP.md:3,101` (v0.5.1, private), `:523`, `:547`, `:567-571`, `:797-801`; `AGENTS.md:19`; `README.md:5,235`; `CONTRIBUTING.md:115`.
+  - "Private" also appears in `docs/NAMING.md:3`, `docs/HANDOVER.md:160,167-168,1721`, `docs/BACKEND-STACK.md:3,27`, `docs/TECHNICAL-PLAN.md:31`, `docs/TOOLKIT.md:59` and `docs/CONTENT-RELEASE-PIPELINE.md:130`. `tests/connections.test.mjs:23-29` expects a private repo.
+  - Local absolute paths: `docs/ART-STORIES.md:8,19,30`, `docs/ART-HL01.md:37`, `docs/NAMING.md:5`, `docs/TOOLKIT.md:15`, `docs/HANDOVER.md:1716`, `docs/IOS-NATIVE-AUTH-SPIKE.md:71` and `tools/assets/brand.mjs:27`.
+  - Personal names appear in public docs: `AGENTS.md:1`, `docs/STUDIO-GOVERNANCE.md:5` and later lines, `docs/L10N-SHELL-CONTRACT.md:5`.
+- **HANDOVER and HOSTING at `250d17d`:** "Current state · 2026-12-07" (paused, "any byte fails"). origin/main `81ff047` fixes this but keeps the v0.5.1 intro (`docs/HANDOVER.md:16-17`).
+- **Status lines:** "not merged" in `docs/GENTLE-GUARDIAN-O1.md:3-5`, `docs/TUTORIAL-T1.md:3-6` and `docs/DESIGN.md:94`; "proposal, not deployed" in `docs/LOCAL-COMMANDS.md:1-20`; "uncommitted" in `docs/NAVIGATION.md:618-731`.
+- **Localization:** `docs/I18N-PLAN.md:3` ("nothing extracted") and `:236`; `docs/L10N-SHELL-CONTRACT.md:1,5,34` (v0.6.2, 69 keys); pointers to the merged `art/own-reference-policy` branch at `docs/BENCHMARKS-HABBY-SUPERCELL.md:189,215`.
+- **Design docs behind the code:**
+  - `docs/DESIGN.md` lacks the Stage ruleset, server XP, the Passport fields and the 9-material inheritance cap.
+  - `docs/PROGRESSION.md` (save v3, no activity XP) and `docs/BACKPACK.md` (collection v1) describe old formats.
+  - `docs/STORIES-AND-MODES.md:8-13` calls the campaign "planned".
+  - `docs/BATTLE-LAYOUT-PLAN.md` omits Path A+.
+  - `docs/IMMERSION.md:30-48,139` predates Path A+ and T-02.
+  - `docs/MAP-PIECE-PROTOTYPE.md` omits `map-stage.mjs`.
+  - `docs/EXPANSION-WX01.md:157-159` says key art is missing; it now exists.
+  - `docs/TECHNICAL-PLAN.md:35` disagrees with STAGE-V1-PLAN.
+- **Art docs:** `docs/ART-ONBOARDING.md:3-8,92-96`; `docs/ART.md:115-125` (the hub omits the materials and Stage records); `docs/CONTENT-RELEASE-PIPELINE.md:3,22,24,34,75-77,177` (`color-mix` is not used in `card-frames.css`); `docs/ART-CULTURAL-MATERIALS-CONTRACT.md:1,58`.
+- **Stage docs:**
+  - `docs/STAGE-V1-PLAN.md`: 782 tests, the payload table, key names, a cloud-backup claim, the "promote from preview" step that is already done, and the unquoted owner direction.
+  - `docs/STAGE-ENGINE.md`: "hand-painted" and "authoritative local battles"; omits the free packs, practice pay and comfort gaps.
+- **Governance and checklist:** `docs/STUDIO-GOVERNANCE.md:5,74,75,83-88,128`; `docs/V070-STORE-COMPLIANCE-CHECKLIST.md:5,12,20,23,35,43`, which also lacks T4, odds and age-rating items.
+- **Trading:**
+  - `docs/PHASE-T-HOSTING-AND-GATES.md:14` disagrees with `:22-24`; also `:39`.
+  - `docs/CARD-PROGRESSION-AND-TRADING-STATE.md`: "Authoritative Ring-2", migration paths, PvP.
+  - `docs/CROSS-PLATFORM-TRADING.md`, `docs/MARKET-SHELL-INTEGRATION.md`, `docs/MARKET-BETA-RUNBOOK.md` (role `game_api` vs `game_api_worker`) and `docs/MARKET-ECONOMY-REPORT.md`.
+  - `docs/TRADING-ROUTE-2026-10.md` §0.
+  - Collectible and blockchain docs whose status lines do not say retired.
+- **Mobile:** `docs/MOBILE-RELEASE.md:1-8,278`; `docs/MOBILE-FIELD-NOTES.md` (nothing after 2026-10-20); `docs/ANDROID-RELEASE.md` (0.6.0); `docs/RELEASE-NEXT.md` §12 items never carried forward.
+- **Ops repo:** the v0.6.2 news, listings, Koubou spec and playbook; `i18n/GLOSSARY.md` (points to non-existent `strings/*.mjs`, and its terms drift); the `rulesVersion` in `transparency/WX01-ODDS-PORTAL-SPEC.md`; the overstated `compliance/STEAM-AI-DISCLOSURE-DOSSIER.md`; `analytics/ATTRIBUTION-ARCHITECTURE.md`.
+
+### A.2 Checked and dismissed
+
+- "PR #82 is level with main": it is 2 ahead of origin/main and 92 behind.
+- "PR #61 is 62 commits behind": it is 152 behind `250d17d` and 154 behind origin/main.
+- "capacitor.config.json conflicts in PR #61": it merges cleanly.
+- "An Option A/B label swap in LG9": not found.
+- "PHASE-T claims T4 is done": it says "except T4".
+- "The checklist ticks Lv1 PvP": that line is an unticked invariant.
+- "report_e94f6057 calls the audio sprite Founder-approved": it says the sprite is waiting for the owner to listen to it.
+- "The 2026-12 images have no ART-* entries": they have incomplete entries.
+- "Guideline 2.1 is journal-only": it is also at PLATFORM-AUTH-DESIGN:78.
+- "LG1 verified only on Postgres 16": per the journal, Postgres 17 CI passed after #86. It is still unverified on staging.
+- "The 2026-12-04 words are the owner's only later words": the owner also authorised the account fixes on 2026-12-07, but approved no design.
+
+### A.3 Ids cited
+
+- **Journal reports:** report_63d98ea6, report_12d79186, report_5254c3cd, report_7da889d2, report_0cedc1d1, report_6a6c070d, report_1deda1fd, report_18e0c97b, report_2ede1f8c, report_f16c8849, report_cbdec18e, report_8af2c10e, report_53038051, report_400ca341, report_eacfb8e4, report_a0f0e4c2, report_a92807f0, report_3128a845, report_36e57fa3, report_2e07263b, report_86f94c8b, report_e94f6057, report_fb6390b6, report_e9820a5e, report_5615250e, report_3c69bb86, report_0204f9b0.
+- **Merged PRs:** #5, #11, #12, #14, #15, #18, #21, #26, #31, #33, #39, #40–#50, #52–#55, #57–#60, #63, #64, #66–#78, #84–#88, #92.
+
+## Appendix B. Conflict evidence
+
+The detail behind each row of §11, in id order. "Says" is the rule or doc. "Does" is what the code or the record shows.
+
+- **C1.**
+  - *Says:* OW1 covers accounts and the Trading Post only, and I8 bars dormant code from store binaries (PLATFORM-AUTH-DESIGN:103). The store checklist's "Founder Mandate (2026-12-03)" puts the Stage ("Path B") in v0.7.0, with screenshots (V070 checklist:5,33,43). Two pods relay an owner choice without quoting the owner (report_12d79186, report_7da889d2). STAGE-V1-PLAN:56 cites an unquoted "owner direction, 2026-12-04".
+  - Against that: the owner's quoted words of 2026-12-03 cover accounts and trading only (report_63d98ea6). "Yes I approved those" (2026-12-04) approved a deploy that already carried the Stage, not the Stage's scope.
+  - *Does:* every target bundles `stage.html` (`tests/stage-promotion.test.mjs:109-117`). STAGE-V1-PLAN:55 says v0.7.x, while ROADMAP.md:797-801 lists the work under v0.7.0. PR #82 labels Phase 1.5 "v0.7.0 · Landed"; it is 2 commits ahead of origin/main and 92 behind.
+- **C2.**
+  - *Says:* AGENTS.md:10; TECHNICAL-PLAN.md:35; CONTENT-RELEASE-PIPELINE.md:75-77.
+  - *Does:* PixiJS is live since PR #74. STAGE-V1-PLAN's payload table is stale. Measured: stage JS/CSS ~375 KiB gz including PixiJS (~250 KiB of it), the Stage-only closure 454 KiB, first-screen images 967.8 KiB. That puts the plan's v1.0 projection near the 1.5 MiB cap.
+- **C3.**
+  - *Says:* `profile-store.mjs:1`; LOCAL-COMMANDS.md:175,683 (OW8); I10.
+  - *Does:* the Stage saves from its in-memory copy on load and after every match, with no lock or fence (`stage/arena-stage.mjs:376-400`), and restores with `busy:false` (`:479-491`). It can overwrite a newer Sanctuary save, command ledger included. Its changes go up with the player's next manual cloud backup. PR #82's lenient writer lock still saves once before locking.
+- **C4.**
+  - *Says:* WX01-DROP-RATES.md:121-140,297-321; IMMERSION.md:190,222-226.
+  - *Does:* packs are free, with pity counted per page load. The 試演萬象神包 button and the G key force roll 0.9997, the rarest outcome. Cards are minted as `pack:wx01` when flipped (`stage/pack-scene.mjs:458-462,759-775,915,1009`). Practice pays coins and XP (`stage/arena-stage.mjs:437-453,710-727,2533`). The routing step at STAGE-V1-PLAN:53 is unticked. PR #82's `recordCanonicalClear` writes wins on 9 shared node ids into the real campaign.
+- **C5.**
+  - *Says:* `battle-teaching.mjs:220-221`, `guardian-style.mjs:15-17`, `first-visit.mjs:17`.
+  - *Does:* `stage/arena-stage.mjs:443` adds 1 to `stats.played` per match. PR #82 shows its doorway from the first visit and keeps a `mist-gate` win as a real clear. That also blocks the node's first-clear reward (`progression.mjs:648-652`).
+- **C6.**
+  - *Says:* `engine.mjs:12`; AGENTS.md:11-12; the ops store copy.
+  - *Does:* the pill ramp runs in the Stage harness (`stage/arena-stage.mjs:168-187,2536-2558`). The only evidence for it is one agent simulation (report_eacfb8e4) and relayed owner liking.
+- **C7.**
+  - *Says:* IMMERSION.md:240-249; N1; EXPANSION-WX01.md:66-70.
+  - *Does:*
+    - audio is on by default (`stage/audio.mjs:18`, `stage.html:42`);
+    - the battle shakes 10–26 px with a 68 ms hitstop, and the pack 24 px with 75 ms (`stage/arena-stage.mjs:259-264,3138-3141`);
+    - sheen and holo animate when idle (`stage/card-entity.mjs:934-958`);
+    - zoom is locked (`stage.html:5`), and reduced motion is deferred to v0.9;
+    - in the Sanctuary, `flash()` ignores the motion setting (`sanctuary-stage.mjs:549`).
+
+    `stage/stage.css:36,44` already sets `touch-action:none`, so dropping the zoom lock keeps canvas gestures working.
+- **C8.**
+  - *Says:* OW7; AGENTS.md:13; ART-ONBOARDING.md:59-96; ART.md:7.
+  - *Does:* the 11 PNGs from 2026-12-01/02 (ART-ONBOARDING.md:169-199; ART-STUDIES.md) have no prompt text (the studies keep only a hash), no C2PA, no committed original and no owner selection. Eight are live. The only approval cited for the new direction (report_3c69bb86) relays approval to open PR #39, not to adopt a direction. The 24 `stage/art` files (`hosting/public-assets.json:149-172`) have no record. STAGE-ENGINE.md:24-28 calls the figurines "hand-painted" and names a tool only for the 4 normal maps. The ops Steam dossier claims references, raw masters and audited prompts.
+- **C9.**
+  - *Says:* STUDIO-GOVERNANCE.md and the ops `docs/OPS-GOVERNANCE.md`. The 2026-12-02 delegation is relayed as "told" (report_cbdec18e) and quoted word for word only in another project's journal. The 2026-12-03 latitude is in report_8af2c10e.
+  - *Does:* PLATFORM-AUTH-DESIGN §1.2 treats the charter as coordination. OD11 and OD13b (the owner, 2026-12-03) keep credentials and deploys with the owner.
+- **C10.**
+  - *Says:* BENCHMARKS-HABBY-SUPERCELL.md:232-234 (O1, six open questions); TUTORIAL-T1 §8; RELEASE-NEXT §12 items 2 and 17; ART-ONBOARDING.md:72-75.
+  - *Does:* PRs #18, #21, #26, #31, #39, #44 and #48 merged on 2026-12-01/02 and are live. Only four T1 answers (2026-10-21) are recorded.
+- **C11.**
+  - *Says:* ART-STUDIES.md:3.
+  - *Does:* `stage/art/card-depth/{qingxiao-aa,nezha-ink,duying-tr}.webp` are public and referenced at `stage/card-entity.mjs:42-44`. The preview allowlist bans `stage/*`, so the files must move or go.
+- **C12.**
+  - *Says:* `cultural-materials.mjs:260-268`; `i18n.mjs:102`; the docs name `shanhai.cosmetics.v1`.
+  - *Does:* the resolver reads `profile.activities`. The code key is `mythseal_cosmetics_v1`. The Stage keeps `mythseal-stage-*` keys and the 模擬收藏解鎖 buttons. Server material ids differ (`market-core.mjs:25-34`).
+- **C13.**
+  - *Does:* `app.mjs:1014-1029` and `sanctuary-stage.mjs:413-531` both write the loadout, and `i18n.mjs:101` lacks a 简 string.
+- **C14.**
+  - `progression.mjs:686-693`; `stage/arena-stage.mjs:437-453`; `server/authoritative-ledger.mjs:26-31`; `market-core.mjs:204-224`.
+- **C15.**
+  - *Says:* CROSS-PLATFORM-TRADING.md:57; `tools/simulate-market-economy.mjs:116-198`.
+  - *Does:* `server/ledger-postgres.mjs:185-260` grants the starter deck and has no faucet; the only other grant path is an SQL function the owner runs. See also PHASE-T-HOSTING-AND-GATES.md:3.
+- **C16.**
+  - *Says:* V070 checklist:12,23; PHASE-T:39; CARD-PROGRESSION-AND-TRADING-STATE.md:58.
+  - *Does:* `settleMatch` writes XP and coins only. The passport route reads the chapter count from a query parameter (`server/ledger-api.mjs:814-818`).
+- **C17.**
+  - *Says:* PLATFORM-AUTH-DESIGN:92,585,732.
+  - *Does:* `server/ledger-api.mjs:486-530`; `server/market-beta-gateway.mjs:738`; `market-tab-adapter.mjs:85-86`. BASE-SEPOLIA-PILOT-RUNBOOK.md:50 names a flag that nothing implements.
+- **C18.**
+  - *Says:* PLATFORM-AUTH-DESIGN:49,641-647.
+  - *Does:* HOSTING.md:162 on origin/main shows staging billed since the 2026-12-09 move to Pro ($25 + $5 + ~$10). PHASE-T-HOSTING-AND-GATES.md:14 disagrees with :22-24, and ROADMAP.md:800 lists LG9 as open.
+- **C19.**
+  - *Does:* MARKET-BETA-RUNBOOK plans Ring 2. CROSS-PLATFORM-TRADING and MARKET-SHELL-INTEGRATION omit the gates. `market-tab-adapter.mjs:84` turns T0 on for every platform.
+- **C20.**
+  - *Says:* V070 checklist:41,43; `ios/App/App/Info.plist:17-20,62-65`.
+  - *Does:* the ops v0.6.2 drafts target 1320×2868, iPad 13", Android, Steam Deck and four languages. App Store Connect's primary language is English (U.K.) per report_86f94c8b. Apple's required iPhone screenshot size was not checked here.
+- **C21.**
+  - *Says:* I18N-PLAN.md:249-252,305-306; the ops `i18n/GLOSSARY.md`.
+  - *Does:* `i18n.mjs` uses Home, 藏卡/Cards, "Bearer · Lv" alongside "Sealbearer", and Dust. L10N-SHELL-CONTRACT ignores the device language. PR #61 adds Android app names only.
+- **C22.**
+  - *Says:* RELEASE-NEXT.md:1458-1460; `tools/payload-budget.mjs:13`; `tests/asset-pipeline.test.mjs:61-84` (alert-only since `d922daf`).
+  - *Does:* first-visit headroom is 122,888 B. The returning profile is 482,130 B (470.8 KiB) over. PR #82 would leave 122,446 B, though it claims +0 B. `adventure.css:27` pulls `world-map.webp` into the closure.
+  - Stale thresholds: the cultural-materials contract (150,000 B), the checklist (123.3 KiB), and HANDOVER at `250d17d` ("any byte fails"). origin/main's "122.9 KiB" should read kB. Per the journal, CI's zlib may already trigger the alert.
+- **C23.**
+  - *Says:* CONTENT-RELEASE-PIPELINE.md:54-69.
+  - *Does:* `stage/card-entity.mjs:142-176,934-963`; the Sanctuary shader runs every frame (`sanctuary-webgl.mjs`).
+- **C24.**
+  - *Does:* `color-mix()` appears in 7 stylesheets with no `@supports` (the effect on iOS 16.0–16.1 is inferred, not tested). `nav-stack.mjs:311` has no native caller. `@capacitor/haptics` is not installed. PR #82's smoke test is Chromium-only. The fault at RELEASE-NEXT.md:1734-1780 was not re-measured.
+- **C25.**
+  - PR #61 is 152 commits behind `250d17d` and 154 behind origin/main. A trial merge conflicts only in `MainActivity.java`, where main registers `MythsealSessionPlugin` (PR #76). It packages the web build from `34993ed`.
+- **C26.**
+  - `stage/map-scene.mjs:40-46,310-1041` has 29 encounters; only 9 ids match the 66 Sanctuary nodes. `story-journey.mjs` holds the oaths (`shanhai.oath.v1`).
+- **C27.**
+  - *Says:* PLATFORM-AUTH-DESIGN:724.
+  - *Does:* `stage/` has no account client, and PR #82 ticks the lock without calling it.
+- **C28.**
+  - *Says:* DESIGN.md:15-17.
+  - *Does:* `submitTurn` picks the AI move after the player commits (`server/ledger-postgres.mjs:488-528`).
+- **C29.**
+  - The ops `campaigns/v062-launch-playbook.md:50-55`, `analytics/ATTRIBUTION-ARCHITECTURE.md` and the growth seat; STUDIO-GOVERNANCE.md:74; `privacy.html:53`.
+- **C30.**
+  - ART-ONBOARDING.md:77-96 (the 2026-10-20 T2 plan names ArtCraft). IMMERSION allows new sounds with provenance. The ops CCR-004 is on `ops/liveops-init`.
+- **C31.**
+  - ROADMAP.md:3; AGENTS.md:19; the Stage's "v0.7" labels.
+- **C32.**
+  - *Says:* CROSS-PLATFORM-TRADING.md:78; `market-core.mjs:466-473`.
+  - *Does:* `server/market-postgres.mjs` has no maturity check, and only server code and tests call the match route.
