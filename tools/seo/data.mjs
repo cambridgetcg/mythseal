@@ -39,6 +39,9 @@ import { CAMPAIGN_NODES, CAMPAIGN_TITLE, CAMPAIGN_WORLDS } from '../../campaign-
 import { FIRE_MOUNTAIN } from '../../activity-content.mjs';
 
 export const SITE_ORIGIN = 'https://mythseal.com';
+export const GITHUB_REPO_URL = 'https://github.com/cambridgetcg/mythseal';
+export const INDEXNOW_KEY = '4f8c2a9e7b1d4063a5e8c92f1d7b3a04';
+export const INDEXNOW_KEY_FILE = `${INDEXNOW_KEY}.txt`;
 export const BRAND_ZH = '萬象契';
 export const BRAND_EN = 'Mythseal';
 export const BRAND_FULL = '萬象契 · Mythseal';

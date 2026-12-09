@@ -9,6 +9,7 @@ import { buildDataset, computePillCurve } from '../tools/seo/data.mjs';
 import { buildSeo } from '../tools/seo.mjs';
 import { runSeoAudit } from '../tools/seo/audit.mjs';
 import { runSeoBenchmark } from '../tools/seo/benchmark.mjs';
+import { buildIndexNowPayload, submitIndexNow } from '../tools/seo/indexnow.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../', import.meta.url)));
 
@@ -96,4 +97,15 @@ test('SEO build is deterministic in a disposable directory and auditor catches b
   assert.ok(failingAudit.errors.some((e) => /Broken internal target/.test(e)));
   assert.ok(failingAudit.errors.some((e) => /violates CSP/.test(e)));
   assert.ok(failingAudit.errors.some((e) => /honesty guardrail/.test(e)));
+});
+
+test('IndexNow payload enumerates all canonical sitemap URLs and dry-run succeeds without network', async () => {
+  const payload = await buildIndexNowPayload(ROOT);
+  assert.equal(payload.host, 'mythseal.com');
+  assert.ok(payload.urlList.length >= 59);
+  assert.ok(payload.urlList.includes('https://mythseal.com/'));
+  assert.ok(payload.urlList.includes('https://mythseal.com/en/urban-rivals-alternative/'));
+  const dry = await submitIndexNow({ root: ROOT, dryRun: true });
+  assert.equal(dry.dryRun, true);
+  assert.equal(dry.urlCount, payload.urlList.length);
 });

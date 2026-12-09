@@ -25,6 +25,8 @@
     "seo:audit": "node tools/seo.mjs audit",
     "seo:benchmark": "node tools/seo.mjs benchmark",
     "seo:og": "node tools/seo/og-image.mjs",
+    "seo:indexnow": "node tools/seo/indexnow.mjs",
+    "seo:itch-pack": "node tools/seo/itch-pack.mjs",
     "seo:check": "node tools/seo.mjs all",
     "build:native": "node tools/build.mjs --target native",
     "build:ios": "node tools/build.mjs --target ios --release-guard",

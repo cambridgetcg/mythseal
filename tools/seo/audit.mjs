@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { SITE_ORIGIN, buildDataset } from './data.mjs';
+import { INDEXNOW_KEY, INDEXNOW_KEY_FILE, SITE_ORIGIN, buildDataset } from './data.mjs';
 
 function extractAll(text, regex) {
   return [...text.matchAll(regex)];
@@ -266,6 +266,17 @@ export async function runSeoAudit(root) {
     }
     if (!llms.includes('Urban Rivals') || !llms.includes('神魔令')) {
       errors.push('llms.txt missing key category anchors (Urban Rivals / 神魔令)');
+    }
+  }
+
+  // Verify IndexNow public key verification file
+  const indexNowPath = join(root, INDEXNOW_KEY_FILE);
+  if (!existsSync(indexNowPath)) {
+    errors.push(`Missing IndexNow key file: ${INDEXNOW_KEY_FILE}`);
+  } else {
+    const keyBody = (await readFile(indexNowPath, 'utf8')).trim();
+    if (keyBody !== INDEXNOW_KEY) {
+      errors.push(`${INDEXNOW_KEY_FILE} contents do not match INDEXNOW_KEY`);
     }
   }
 
