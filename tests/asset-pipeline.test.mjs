@@ -2,13 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { verifyDerivatives } from '../tools/assets/build.mjs';
 import { verifyBrandAssets } from '../tools/assets/brand.mjs';
 import { auditAssetLibrary, inspectPngBuffer, inspectWebpBuffer } from '../tools/assets/inspect.mjs';
-import { FIRST_SCREEN_BUDGET_BYTES, measurePayloadBudget } from '../tools/payload-budget.mjs';
+import {
+  ALERT_ONLY_SCENARIOS,
+  FIRST_SCREEN_ALERT_HEADROOM_BYTES,
+  FIRST_SCREEN_BUDGET_BYTES,
+  GATED_SCENARIO,
+  budgetAlerts,
+  formatPayloadReport,
+  measurePayloadBudget,
+} from '../tools/payload-budget.mjs';
 import { ingestGeneratedArt, readPngDimensions } from '../tools/art-brief.mjs';
 
 const ROOT = new URL('../', import.meta.url);
+let measuredBudget = null;
+const budgetReport = () => (measuredBudget ??= measurePayloadBudget());
 
 test('committed WebP derivatives match assets/derivatives.json and assets/derived/manifest.json with zero findings', () => {
   const result = verifyDerivatives();
@@ -59,7 +71,7 @@ test('PNG library audit validates CRC32, dimensions, alpha, and C2PA metadata ac
 });
 
 test('Live Scenario B WebP first-screen payload passes the 1.5 MiB budget at gzip-6 and brotli-11', t => {
-  const report = measurePayloadBudget();
+  const report = budgetReport();
   assert.equal(report.budgetBytes, FIRST_SCREEN_BUDGET_BYTES);
   assert.deepEqual(report.liveImages, [
     'assets/derived/display/scenes/mist-gate.webp',
@@ -71,16 +83,94 @@ test('Live Scenario B WebP first-screen payload passes the 1.5 MiB budget at gzi
   assert.deepEqual(report.scenarios.liveFirstVisit.missingImages, []);
   assert.equal(report.scenarios.liveFirstVisit.withinBudgetGzip, true);
   assert.equal(report.scenarios.liveFirstVisit.withinBudgetBrotli, true);
+  assert.deepEqual(report.gate, { scenario: 'liveFirstVisit', passed: true });
   // docs/STUDIO-GOVERNANCE.md §4.1 #5: the 1.50 MiB cap is the gate (asserted above); headroom
   // under 120 KiB raises a proactive alert to orchard-ios, it does not fail the build. gzip output
   // differs by a few bytes between zlib builds, so a hard floor here failed CI on 8 bytes.
+  // The owner's Decision 14 (b), 2026-12-09: the returning-player first screen alerts, never fails.
+  for (const alert of report.alerts) t.diagnostic(alert.message);
   const headroom = report.scenarios.liveFirstVisit.headroomGzipBytes;
-  if (headroom < 122_880) {
-    t.diagnostic(`ALERT (STUDIO-GOVERNANCE §4.1 #5): first-screen gzip headroom is ${headroom} bytes, under the 120 KiB alert line; tell orchard-ios.`);
-  }
+  assert.equal(report.alerts.some(a => a.kind === 'low-headroom'), headroom < FIRST_SCREEN_ALERT_HEADROOM_BYTES);
   assert.deepEqual(report.scenarios.scenarioAFirstVisit.missingImages, []);
   assert.equal(report.scenarios.scenarioAFirstVisit.withinBudgetGzip, true);
-  assert.deepEqual(report.scenarios.liveReturning.missingImages, []);
+
+  // The returning-player scenario is measured: the first-visit closure plus the classics atlas
+  // that the four welcome cards draw in the lobby.
+  const returning = report.scenarios.liveReturning;
+  assert.deepEqual(returning.missingImages, []);
+  assert.equal(returning.role, 'alert');
+  assert.equal(returning.imageCount, report.scenarios.liveFirstVisit.imageCount + 1);
+  assert.ok(returning.gzipTotal > report.scenarios.liveFirstVisit.gzipTotal);
+  const overAlert = report.alerts.find(a => a.scenario === 'liveReturning');
+  if (returning.withinBudgetGzip) assert.equal(overAlert, undefined);
+  else assert.deepEqual([overAlert.kind, overAlert.overGzipBytes], ['over-budget', -returning.headroomGzipBytes]);
+});
+
+test('Decision 14 (b): only the first visit gates; low headroom and returning players only alert', () => {
+  assert.equal(GATED_SCENARIO, 'liveFirstVisit');
+  assert.deepEqual([...ALERT_ONLY_SCENARIOS], ['liveReturning']);
+  assert.equal(FIRST_SCREEN_ALERT_HEADROOM_BYTES, 120 * 1024);
+  const scenario = (gzipTotal, { brotliTotal = gzipTotal - 50_000, missingImages = [], label = 'synthetic' } = {}) => ({
+    label,
+    missingImages,
+    withinBudgetGzip: !missingImages.length && gzipTotal <= FIRST_SCREEN_BUDGET_BYTES,
+    headroomGzipBytes: FIRST_SCREEN_BUDGET_BYTES - gzipTotal,
+    headroomBrotliBytes: FIRST_SCREEN_BUDGET_BYTES - brotliTotal,
+  });
+  const roomy = FIRST_SCREEN_BUDGET_BYTES - 200_000;
+
+  assert.deepEqual(budgetAlerts({ liveFirstVisit: scenario(roomy), liveReturning: scenario(roomy) }), []);
+
+  // Returning players 482,130 B over (the C22 measurement): an alert with the bytes, not a failure.
+  const over = budgetAlerts({ liveFirstVisit: scenario(roomy), liveReturning: scenario(FIRST_SCREEN_BUDGET_BYTES + 482_130, { brotliTotal: FIRST_SCREEN_BUDGET_BYTES - 1 }) });
+  assert.equal(over.length, 1);
+  assert.deepEqual({ ...over[0], message: undefined }, { scenario: 'liveReturning', kind: 'over-budget', overGzipBytes: 482_130, overBrotliBytes: 0, message: undefined });
+  assert.match(over[0].message, /^ALERT \(Decision 14 \(b\)\): the returning-player first screen is over the 1\.5 MiB budget by 482,130 B \(470\.8 KiB\) at gzip-6 and within it at brotli-11\. Alert only/);
+
+  // First-visit headroom under 120 KiB alerts; a first visit over the cap is the gate's job, not an alert.
+  const low = budgetAlerts({ liveFirstVisit: scenario(FIRST_SCREEN_BUDGET_BYTES - 121_000), liveReturning: scenario(roomy) });
+  assert.deepEqual(low.map(a => [a.kind, a.headroomGzipBytes]), [['low-headroom', 121_000]]);
+  assert.match(low[0].message, /^ALERT \(STUDIO-GOVERNANCE §4\.1 #5\): first-screen gzip headroom is 121000 bytes, under the 120 KiB alert line/);
+  assert.deepEqual(budgetAlerts({ liveFirstVisit: scenario(FIRST_SCREEN_BUDGET_BYTES + 1), liveReturning: scenario(roomy) }), []);
+
+  // A returning scenario with missing images alerts instead of passing silently.
+  const missing = budgetAlerts({ liveFirstVisit: scenario(roomy), liveReturning: scenario(roomy, { missingImages: ['assets/derived/native/classics.webp'] }) });
+  assert.deepEqual(missing.map(a => a.kind), ['missing-images']);
+
+  // The printed report names the gate and lists every alert.
+  const report = {
+    budgetBytes: FIRST_SCREEN_BUDGET_BYTES,
+    text: { count: 1, raw: 1, gzip: 1, brotli: 1 },
+    liveImages: [],
+    gate: { scenario: 'liveFirstVisit', passed: true },
+    scenarios: {
+      liveFirstVisit: { ...scenario(roomy, { label: 'Live Scenario B WebP first visit' }), role: 'gate', imageBytes: 0, brotliMiB: 1.3, gzipMiB: 1.3 },
+      liveReturning: { ...scenario(FIRST_SCREEN_BUDGET_BYTES + 482_130, { label: 'returning' }), role: 'alert', imageBytes: 0, brotliMiB: 1.9, gzipMiB: 1.96 },
+      scenarioAFirstVisit: { ...scenario(roomy, { label: 'A' }), role: 'reference', imageBytes: 0, brotliMiB: 1.2, gzipMiB: 1.3 },
+      rawPngBaseline: { ...scenario(FIRST_SCREEN_BUDGET_BYTES * 5, { label: 'png' }), role: 'reference', imageBytes: 0, brotliMiB: 7, gzipMiB: 7 },
+    },
+  };
+  report.alerts = budgetAlerts(report.scenarios);
+  const printed = formatPayloadReport(report);
+  assert.match(printed, /\[PASS\] Live Scenario B WebP first visit \(gate\)\n\s+images: .*headroom \(gz\): 195\.3 KiB/);
+  assert.match(printed, /\[ALERT\] returning \(alert only\)/);
+  assert.match(printed, /\[OVER\] png/);
+  assert.match(printed, /Gate \(first visit, gzip-6\): PASS/);
+  assert.ok(printed.includes(report.alerts[0].message));
+});
+
+test('Decision 14 (b): the budget CLI prints the alerts and --check fails only on the first visit', () => {
+  const script = fileURLToPath(new URL('tools/payload-budget.mjs', ROOT));
+  const run = spawnSync(process.execPath, [script, '--check'], { encoding: 'utf8' });
+  const report = budgetReport();
+  assert.equal(run.status, report.gate.passed ? 0 : 1, run.stderr);
+  for (const alert of report.alerts) assert.ok(run.stdout.includes(alert.message), `printed: ${alert.message}`);
+  if (report.gate.passed && !report.scenarios.liveReturning.withinBudgetGzip) {
+    assert.equal(run.status, 0, 'an over-budget returning player never fails --check');
+    assert.match(run.stdout, /\[ALERT\] Live Scenario B WebP returning player/);
+  }
+  // tools/android-release-doctor.mjs reads the first-visit headroom from this line.
+  assert.match(run.stdout, /Live Scenario B WebP first visit[\s\S]*?headroom \(gz\):\s*([-\d.]+)\s*KiB/);
 });
 
 test('art intake helpers read exact PNG dimensions and refuse to overwrite committed artwork bytes', () => {
