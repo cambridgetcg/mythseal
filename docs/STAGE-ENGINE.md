@@ -14,7 +14,7 @@ The Sanctuary (`index.html`) never imports `stage/*`, so the Stage adds 0 B to t
 
 ## Scope: web only (Decision 1 (a))
 
-The owner decided on 2026-12-09 that the Stage stays web only, by URL, and is kept out of store builds. The ios, android and native (Steam) targets must not ship `stage.html` or `stage/*` ([GAME-DESIGN-V070.md §3](GAME-DESIGN-V070.md#3-v070-release-scope), item 9). That build change is separate from the sandbox work. `tools/build.mjs` and `tests/stage-promotion.test.mjs` show what each target ships today.
+The owner decided on 2026-12-09 that the Stage stays web only, by URL, and is kept out of store builds. The ios, android and native (Steam) targets must not ship `stage.html` or `stage/*` ([GAME-DESIGN-V070.md §3](GAME-DESIGN-V070.md#3-v070-release-scope), item 9). Leaving it out is a change to `tools/build.mjs` and the release guards, made separately from the sandbox. Until that change is merged, the store builds still ship the Stage; `tools/build.mjs` and `tests/stage-promotion.test.mjs` show what each target ships.
 
 Before the Stage could enter any app, it needs the comfort settings: reduced motion, no default screen shake or hitstop, sound off at first run, a skip or fast path, and pinch zoom. This is Decision 15 (a), conflict C7. Today it has none of them: sound is on by default, the duel and the pack shake the screen, holo effects animate while idle and the viewport locks zoom. Entering an app would also need a new owner decision, because Decision 1 (a) keeps it out.
 
@@ -44,6 +44,13 @@ The Stage is a practice sandbox. It writes nothing to the player's journey, stat
 - It checks that `stage.html`'s import closure contains no save writer, and that only `stage/sandbox.mjs` touches storage.
 - It checks the page copy, the dev flag and the rulesets.
 
+[`tests/stage-browser.test.mjs`](../tests/stage-browser.test.mjs) checks the same thing at runtime. It serves the web build's allowlisted files on 127.0.0.1 under the production Content-Security-Policy, with every other origin blocked, and runs `/stage.html` in headless Chrome:
+
+- It seeds a journey and the Sanctuary's other keys, then records every `localStorage`, `sessionStorage`, IndexedDB, cookie, Cache Storage and Web Locks call the page makes.
+- It boots on the classic rules, plays a round from the keyboard, finishes a match, toggles the lab rules both ways, cycles the language, saves a Stage deck, opens a pack, clears an atlas encounter, changes the guide's form and resets the sandbox. It then reloads with `?dev=1` and opens the rarest pack; without `?dev`, the G key does nothing.
+- It passes only if every write was to `mythseal-stage-sandbox-v1`, every seeded key is byte-identical and no other key appeared. Page errors, failed requests, files missing from `hosting/public-assets.json` and requests to other origins also fail it.
+- It runs in `npm test` wherever Chrome or Playwright's Chromium starts with WebGL (`CHROME_PATH` picks the browser), and takes about 10–15 s. Where no browser starts, as in CI, it is skipped with the reason. It covers one desktop viewport in Chromium. Mobile viewports, safe areas, WebKit and WebGL teardown are not covered.
+
 ## Rules (Decision 19 (a))
 
 - **Classic is the default.** The duel defaults to the game's own rules: 12 life, 12 pills, 4 rounds, decks of 8 at no more than 25★. The match comes from `engine.mjs` `createMatch` exactly as dealt.
@@ -57,7 +64,8 @@ The Stage is a practice sandbox. It writes nothing to the player's journey, stat
 
 - The player is 執令者, as in the Sanctuary. The atlas header reads 執令者 · 弈境練習.
 - 執卷人 is the Stage's chronicler-guide: the figurine who walks the atlas and records the 執令者's practice in the 萬象無字卷. 執卷人 is not the player.
-- Only text changed. The three figurines (`stage/art/chronicler-*.webp`) and the pouch art are unchanged.
+- The opening at 霧隱渡口 hands the 萬象無字卷 to 執卷人 and speaks to the 執令者, in both languages. Epilogues have 執卷人 write the record; no line, in English or Chinese, calls it the player's scroll or lantern.
+- Only text changed. The three figurines (`stage/art/chronicler-*.webp`) and the pouch art are unchanged. The atlas pawn is still the 執卷人 figurine: the guide walks the route and the player follows. Showing 執令者 on the map would need new art.
 - The atlas has 29 encounters of its own, and only 9 of their ids match Sanctuary nodes. Their clears are sandbox clears and never count in the Sanctuary.
 
 ## Strict CSP compliance (no `'unsafe-eval'`, no `blob:` workers)
