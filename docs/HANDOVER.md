@@ -1,7 +1,7 @@
 # Mythseal agent handover
 
 Start here when joining development. **For the live account and hosting state, read
-[Current state · 2026-12-07](#current-state--2026-12-07) first**; the dated
+[Current state · 2026-12-09](#current-state--2026-12-09) first**; the dated
 checkpoints after it are history. Updated **2026-09-29**, with the Q0, Q4
 and Q1 checkpoints and the LZ-01 special-art addenda (under
 [LZ-01 local design preview](#lz-01-local-design-preview--2026-09-23)) added on
@@ -18,42 +18,35 @@ public release is **v0.5.1**; this handover does not claim a fresh hosted check.
 [AGENTS.md](../AGENTS.md), then this file and [ROADMAP.md](../ROADMAP.md). Provider
 state and permissions can change; dated evidence below is not a permanent health check.
 
-## Current state · 2026-12-07
+## Current state · 2026-12-09
 
-Written on `docs/supabase-config-context` from `main` `269ecd6`. It supersedes
-older lines in this file that call v0.5.1 live, the repository private, or
-`mythseal-dev` the only Supabase project.
+Updated on 2026-12-09 after the owner ran the production restore runbook
+(`main` `250d17d`). It supersedes older lines in this file that call v0.5.1
+live, the repository private, or `mythseal-dev` the only Supabase project.
 
 **What is live**
-- **2026-12-04 11:48Z:** an agent deployed `main` `e04e740` to production with
-  the owner's approval (the owner confirmed it on 2026-12-04; recorded in PR
-  #83). On 2026-12-07 `release.json` still shows clientVersion `0.6.1`,
-  gitCommit `e04e740`. Receipts: [HOSTING.md](HOSTING.md#deployment-records--2026-12-01-and-2026-12-04).
-- **L1 is still live:** `GET /api/v1/account` returns `journeyVersions: [1]`,
-  so web cloud backup and cloud delete stay off (the client writes format 3).
-- **2026-12-04 21:23Z:** the production Supabase project `mythseal-dev` was found
-  **paused** (INACTIVE, hostname not resolving) on the Free plan. It was still
-  paused at 2026-12-07 16:21Z, so email sign-in and every cloud account feature
-  are down; the game and local saves work.
-- The Mythseal Supabase organization is still **Free**: the Pro upgrade approved
-  on 2026-12-03 (OD2a) is not done, and production has **no backups and no
-  PITR**.
-- **Staging** `mythseal-staging` (ref `rhmteqszqzufendlqxtu`, London, Postgres
-  17.12) was created on 2026-12-04 by an agent with the owner's approval, in the
-  same Free organization as production (not its own, as the design's Phase 1
-  says), with all 7 account migrations, the allowlist SQL and the Vault proof
-  key. Its Auth still has a localhost site URL, no SMTP, 8-digit codes and the
-  allowlist hook off; the staging Worker and both mailer Workers are not
-  deployed.
-- **2026-12-07:** the owner logged out of the Supabase CLI and Wrangler on the
-  Mac the agents use (OD13 step 4, config S1). Agents hold no Supabase or
-  Wrangler login (OD13b (a)). Still owner steps: revoking the old CLI token,
-  unlinking the original checkout, rotating the database password and the
-  Resend SMTP key whose copies sit in that checkout, and logging out of the
-  Resend CLI ([HOSTING.md](HOSTING.md#credentials-and-rotation)). The logout
-  covered those two CLIs only.
+- **Production:** `main` `250d17d` (clientVersion `0.6.1`), deployed by the
+  owner on 2026-12-09 with `JOURNEY_V3_ENABLED` on and every other account flag
+  off. Receipts: [HOSTING.md](HOSTING.md#deployment-records--2026-12-09).
+- **L1 is fixed:** production holds migrations v1, v2 and v3 only
+  (`20260921210000` to `20260923000000`), reports `journeyVersions: [1,3]`, and
+  the game uploads v3 while keeping the v1 copy restorable.
+- **Supabase:** the Mythseal organization is on **Pro** (Spend Cap on) since
+  2026-12-09. `mythseal-dev` was resumed that day after the 2026-12-04 pause, and
+  upgraded to Postgres 17.12.0.002, the same as staging. Daily backups are
+  listed, and the owner holds an encrypted, read-back dump outside git.
+  Production has one account and one cloud save, both the owner's.
+- **Credentials:** on 2026-12-07 and 12-09 the owner logged out of the Supabase
+  CLI and Wrangler, revoked every Supabase access token, unlinked the original
+  checkout, reset the database password and replaced the Resend SMTP key. The
+  old Resend keys are revoked, and the copies agents could read are deleted.
+  Agents hold no production credential (OD13b (a)).
+- **Staging** `mythseal-staging` (ref `rhmteqszqzufendlqxtu`) exists, in the
+  same organization (Pro now bills it; OD3b open), with the first 7 account
+  migrations. Its Auth still has a localhost site URL, no SMTP, 8-digit codes
+  and the allowlist hook off; the staging Worker and mailers are not deployed.
 
-**What changed in the repo (one PR set, landing together; nothing deployed)**
+**What changed in the repo (PRs #84–#88, merged 2026-12-07; deployed 2026-12-09)**
 
 A Supabase configuration check on 2026-12-04 found 54 findings (52 upheld, 1
 plausible, 1 refuted) and an account code review the same day found 27. Five
@@ -74,12 +67,10 @@ staging smoke, `mythseal-watch`) and this documentation branch. Open PR #82
   mailer sends from `auth.mythseal.com`.
 
 **What the owner does next**
-- [PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2026-12.md): close agent
-  access, Pro, resume, raise the 2-an-hour Auth email limit, take and read back
-  dumps, wait for Pro's first daily backup, take a T0 manifest, apply **only v2
-  and v3**, deploy the merged code with every flag off, then turn
-  `JOURNEY_V3_ENABLED` on to fix L1. The rollback floor is `e04e740` (apex
-  version `6b9c134f-…`); never roll back to v0.5.2.
+- [PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2026-12.md) Parts A–C are
+  done. Part D remains: admin keys and the legacy JWT secret (D1), Auth settings
+  (D2), the later migrations after their staging gates, then `PUBLIC_IP` (D3),
+  and deploying `mythseal-watch` (D4).
 - [STAGING-RUNBOOK.md](STAGING-RUNBOOK.md): OD3b, the allowlist hook, Auth
   settings, Resend domain, the new migrations, deploys and the smokes.
 
@@ -93,9 +84,9 @@ staging smoke, `mythseal-watch`) and this documentation branch. Open PR #82
   binding, flag or secret is missing; never make a route call an RPC whose
   migration production may lack unless a flag or binding production does not
   set guards it.
-- First-screen gzip headroom is about 8 bytes above the 120 KiB alert floor
-  after the client branch: any first-screen byte fails `tests/asset-pipeline.test.mjs`
-  until a minifying step or lazy loading is decided.
+- First-screen gzip headroom is about 122.9 KiB, just above the 120 KiB alert
+  line; under it, `tests/asset-pipeline.test.mjs` prints an alert to raise with
+  orchard-ios (STUDIO-GOVERNANCE §4.1 #5), and only the 1.5 MiB cap fails.
 - `WEB_CLIENT_VERSION` in `account-client.mjs` must be bumped together with
   `package.json`'s version (a test enforces it).
 
@@ -1659,7 +1650,7 @@ flowchart LR
 | --- | --- |
 | GitHub | Private source and CI. Actions tests/builds; it does **not** deploy the site. No public GitHub release is required for a web deployment. |
 | Cloudflare | `mythseal` serves allowlisted assets and `/api/*`; `mythseal-www` handles canonical redirects. Existing OAuth can deploy Workers but its DNS API probe returned 403. |
-| Supabase | Free **Mythseal** organization; `mythseal-dev`, ref `puiuevggytoxyyearkcq`, London `eu-west-2`. Despite its name, it backs the public website's real accounts/backups. **2026-12-07:** paused since 2026-12-04, and staging `mythseal-staging` (ref `rhmteqszqzufendlqxtu`) now exists in the same organization; see [Current state](#current-state--2026-12-07). |
+| Supabase | **Mythseal** organization (Pro since 2026-12-09); `mythseal-dev`, ref `puiuevggytoxyyearkcq`, London `eu-west-2`. Despite its name, it backs the public website's real accounts/backups. **2026-12-09:** on Pro, resumed after the 2026-12-04 pause and upgraded to Postgres 17.12.0.002; staging `mythseal-staging` (ref `rhmteqszqzufendlqxtu`) exists in the same organization; see [Current state](#current-state--2026-12-09). |
 | Resend | `auth.mythseal.com` verified in `eu-west-1`; Supabase sends as `Mythseal <login@auth.mythseal.com>` using a domain-restricted sending key. Tracking is off. Owner-enabled receiving is preserved, but no incoming-mail game feature exists. |
 | Pinata | Owner JWT file-read access verified. No artwork upload, pin/restore proof or upload permission test yet. |
 | Hyperdrive / R2 | Hyperdrive list was accessible with no configurations. R2 returned service-not-enabled. Neither is needed for current private backups. |

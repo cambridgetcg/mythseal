@@ -2,13 +2,13 @@
 
 Site: [mythseal.com](https://mythseal.com). Source: [cambridgetcg/mythseal](https://github.com/cambridgetcg/mythseal), which GitHub lists as **public**. Deployment receipts below distinguish actual live versions from source changes.
 
-## Current state · 2026-12-07
+## Current state · 2026-12-09
 
-- **Live:** `main` at `e04e740`, clientVersion `0.6.1`, deployed **2026-12-04 11:48Z** by an agent with the owner's approval (the owner confirmed it on 2026-12-04; recorded in PR #83). `/release.json` still showed `0.6.1` / `e04e740` on 2026-12-07. Receipts: [2026-12 deployments](#deployment-records--2026-12-01-and-2026-12-04).
-- **Account side down:** the production Supabase project `mythseal-dev` was found **paused** (INACTIVE, hostname not resolving) on the Free plan at 2026-12-04 21:23Z, and was still paused at 2026-12-07 16:21Z. Email sign-in and every cloud account feature fail; the game and on-device saves work.
-- **L1 is still live:** `GET /api/v1/account` returns `journeyVersions: [1]`, while the web client writes format 3, so web cloud backup and cloud delete stay off.
-- **No backup you hold:** the organization is still on Free (the Pro upgrade approved on 2026-12-03, OD2a, is not done), so production has no daily backups and no PITR.
-- **Owner steps** to resume, take a copy of the data and fix L1: [PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2026-12.md). Do **not** roll the apex back to v0.5.2 or v0.5.1 ([rollback](#verification-and-rollback)).
+- **Live:** `main` at `250d17d`, clientVersion `0.6.1`, deployed by the owner on **2026-12-09** about 13:22Z with `JOURNEY_V3_ENABLED` on; every other account flag is off. Receipts: [2026-12-09 deployments](#deployment-records--2026-12-09).
+- **Production Supabase is back:** the owner upgraded the Mythseal organization to Pro (Spend Cap on), resumed `mythseal-dev` and upgraded it to Postgres 17.12.0.002 on 2026-12-09. Pro daily backups exist from that day, and the owner holds a verified dump. Settings: [production settings record](#production-settings-record).
+- **L1 is fixed:** migrations `20260922210000` (v2) and `20260923000000` (v3) were applied through `apply-plan` route a. `GET /api/v1/account` now reports `journeyVersions: [1,3]` and all four `accountFeatures` false. In the game, a v3 upload works, the v1 copy stays restorable as 較早的雲端備份, and cloud delete is enabled again.
+- **Still answering 503 by design:** `/api/v1/health` and the Phase 3/4 routes, until `20261210000000` onward and `PUBLIC_IP` reach production ([runbook Part D](PRODUCTION-RESTORE-2026-12.md#part-d--after-l1-not-needed-for-it)).
+- **Rollback:** the C6 target is apex version `1441b90f-1c3f-4812-82bf-7e1eb3b469fe` (`06b9d6e`, every flag off). Never roll back to v0.5.2 or v0.5.1 ([rollback](#verification-and-rollback)).
 - Staging (`mythseal-staging`, created 2026-12-04) has no deployed Worker yet; see [STAGING-RUNBOOK.md](STAGING-RUNBOOK.md).
 
 The v0.6.0 plan in [RELEASE-NEXT.md](RELEASE-NEXT.md) predates these events; its B3 migration step now points at the owner route used by the restore runbook.
@@ -216,6 +216,18 @@ Migration `20261213000400_account_purge` (this PR set; applied nowhere hosted) a
 ## Worker placement
 
 Neither `wrangler.jsonc` nor `wrangler.staging.jsonc` sets `placement`, so the Workers run near the player and call Supabase in London one request after another: two Auth calls for `GET /api/v1/account`, three or four for a journey read (config X2). Players may be in Asia; where they are is not recorded. **Not changed on 2026-12-07**, because Cloudflare's Smart Placement (`"placement": {"mode": "smart"}`) needs steady traffic from several locations before it moves a Worker, which beta and staging traffic may never reach, and a fixed `{"mode": "targeted", "region": …}` would also send signed-out checks, which never call Supabase, on a long trip. The next step is a measured trial on staging from an Asian vantage point before any production change; the cleaner design is an edge Worker plus a backend Worker joined by a service binding. Pinned Wrangler 4.136.1 accepts `mode` `smart` (with an optional `hint`) or `targeted` with `region`, `host` or `hostname`.
+
+## Deployment records · 2026-12-09
+
+The owner ran these deploys from a clean checkout of `main` with `npm run deploy -- --require-supabase` (runbook Part C). Each deployed `mythseal` and `mythseal-www`.
+
+| Deployed (UTC) | Source | Apex Worker version | Checks |
+| --- | --- | --- | --- |
+| 12:58 | 0.6.1 `06b9d6e` (PR set #84–#88, privacy date #91), every flag off (C4a) | not captured | `journeyVersions: [1]`, `accountFeatures` all false, privacy page Effective 2026-12-09, `verify:hosting` passed (manifest `71fce492…`), owner sign-in and v1 restore |
+| 13:20:52 | the same `06b9d6e`, redeployed before PR #92 merged (no change) | `1441b90f-1c3f-4812-82bf-7e1eb3b469fe` | the C6 rollback target |
+| about 13:22 | 0.6.1 `250d17d` (PR #92: `JOURNEY_V3_ENABLED` on; C4b, the L1 fix) | not captured; read it with `wrangler deployments list` | `journeyVersions: [1,3]`, `accountFeatures` all false, `verify:hosting` passed, T0 manifest held, in-game v3 upload, v1 restore and cloud delete enabled (C5) |
+
+Bindings are unchanged: `ASSETS`, `AUTH_RATE_LIMIT`, `BACKUP_RATE_LIMIT` and one secret, `SUPABASE_PUBLISHABLE_KEY`. The deploy helper warned that `PUBLIC_IP` is not bound (health route 503, expected).
 
 ## Deployment records · 2026-12-01 and 2026-12-04
 

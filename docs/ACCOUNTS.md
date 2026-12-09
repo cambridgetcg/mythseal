@@ -9,7 +9,7 @@ the existing game save format and keeps gameplay available without an account.
 **2026-12-07:** production runs `main` at `e04e740` (client 0.6.1) since
 2026-12-04, and its Supabase project is paused, so sign-in and cloud backup are
 down; web backup was already off because production offers only format 1 (L1).
-See [HOSTING.md](HOSTING.md#current-state--2026-12-07) and the owner's
+See [HOSTING.md](HOSTING.md#current-state--2026-12-09) and the owner's
 [restore runbook](PRODUCTION-RESTORE-2026-12.md). What the 2026-12-07 fix set
 changes is [at the end of this file](#account-changes-in-the-2026-12-07-fix-set).
 The table below is the v0.5.1 record of 2026-09-21.

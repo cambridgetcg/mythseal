@@ -1,11 +1,11 @@
 # Bring production back and fix L1 · owner runbook, 2026-12
 
-**Status:** `proposal · 2026-12-07`. An ordered list of the owner's steps to resume the
+**Status:** `done through Part C · 2026-12-09` (Part D open). An ordered list of the owner's steps to resume the
 production Supabase project, take a copy of the player data, and turn cloud backup back on
-for web players (review finding L1). Nothing here has been run. Every step is the owner's:
-by design agents hold no production credential (OD13, OD13b (a)). Copies they could still
-read today, the database password and the Resend SMTP key in the original checkout, are
-closed in steps A2 and B6.
+for web players (review finding L1). The owner ran Parts A to C on 2026-12-09 (progress note
+below). Every step is the owner's: by design agents hold no production credential (OD13,
+OD13b (a)). The copies agents could read, the database password and the Resend SMTP key in
+the original checkout, were closed in steps A2 and B6.
 
 **Sources.** The Supabase configuration check of 2026-12-04 ("What the owner must do", and
 findings A1, A2, U1 and M11 with the skeptics' corrections), the account code review of
@@ -13,7 +13,7 @@ findings A1, A2, U1 and M11 with the skeptics' corrections), the account code re
 (§6.4, §6.7, §8, §9, OD13). Both research reports are kept outside the repo; this runbook carries
 what the owner needs from them.
 
-## Where things stand (2026-12-07 16:21Z)
+## Where things stood before the restore (2026-12-07 16:21Z)
 
 | What | State | How we know |
 | --- | --- | --- |
@@ -25,14 +25,18 @@ what the owner needs from them.
 | Plan | The Mythseal organization is still Free. The Pro upgrade approved on 2026-12-03 (OD2a) has not been made | config check A3 |
 | Agent access | The owner logged out of the Supabase CLI and Wrangler on the Mac the agents use on 2026-12-07 (OD13 step 4, config S1). Revoking the CLI token, unlinking the original checkout and rotating the database password are **not confirmed**, so they stay below as steps | owner, 2026-12-07 |
 
-**Progress (2026-12-09).** Done by the owner: A2 (CLI logouts, every Supabase access token
-revoked, the old checkout unlinked), A4 (Workers Paid on), A5 (Pro, Spend Cap on), B1
-(production resumed), B2 (30 emails an hour), B3 (exactly the two v1 migrations, none of the
-three schemas), B4 (dumps taken and read back; counts matched; v2 and v3 rehearsed on the copy
-with no failing check), B5 (email sign-in works; versions recorded in HOSTING.md), a dashboard
-Postgres upgrade from 17.6.1.166 to 17.12.0.002 (staging's version; the journey count was
-unchanged afterwards), and B6 (database password reset, Resend SMTP key replaced, old keys
-revoked, the old local copies deleted). Next: C1 waits for Pro's first daily backup.
+**Progress (2026-12-09): Parts A, B and C are done; L1 is fixed.** The owner did A2 (CLI
+logouts, every Supabase access token revoked, the old checkout unlinked), A4 (Workers Paid),
+A5 (Pro, Spend Cap on), B1 (resume), B2 (30 emails an hour), B3 (exactly the two v1
+migrations), B4 (dumps read back; counts matched; v2 and v3 rehearsed with no failing check),
+B5 (email sign-in; versions recorded), a dashboard Postgres upgrade to 17.12.0.002, and B6
+(database password reset, Resend key replaced, old keys revoked, old local copies deleted).
+In Part C, Pro's daily backups were listed. The T0 manifest was taken. `apply-plan` route a
+applied exactly v2 and v3, and the probe, empty new tables and T0 all held. C4a deployed
+`06b9d6e` with every flag off; C4b deployed `250d17d` with `JOURNEY_V3_ENABLED` on. C5 passed:
+`journeyVersions: [1,3]`, a v3 upload, the v1 copy restorable, cloud delete enabled, T0 held,
+and `verify:hosting` passing. The C6 rollback target is `1441b90f-1c3f-4812-82bf-7e1eb3b469fe`.
+Receipts: [HOSTING.md](HOSTING.md#deployment-records--2026-12-09). Part D remains.
 
 **Decisions this runbook applies.**
 1. The L1 fix applies **only** `20260922210000` (v2) and `20260923000000` (v3). The later
