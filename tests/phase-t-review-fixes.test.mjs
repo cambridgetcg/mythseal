@@ -45,7 +45,7 @@ function makeHarness() {
     [COUNTERPARTY, '青燈弈客'],
     [BYSTANDER, '煙波行者'],
   ]) {
-    market.registerAccount({ accountId, handle, platform: 'web', startingCoins: 1000, completedMatches: 5 });
+    market.registerAccount({ accountId, handle, platform: 'web', startingCoins: 1000, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
   }
   const handle = createLedgerHandler({
     ledger,
@@ -169,7 +169,7 @@ test('T3: the reviewer is keyed on the verified REVIEW_EMAIL and stays sandboxed
   assert.equal((await bystanderBuysReviewer.json()).error.code, 'REVIEW_COUNTERPARTY_REQUIRED');
 
   // The review account is deleted during review and the owner re-creates it: a new auth UUID, same address.
-  market.registerAccount({ accountId: REVIEWER_RECREATED, handle: '雲闕藏家', platform: 'ios', startingCoins: 1000, completedMatches: 5 });
+  market.registerAccount({ accountId: REVIEWER_RECREATED, handle: '雲闕藏家', platform: 'ios', startingCoins: 1000, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
   const recreatedSees = await overviewListingIds(handle, env, { actor: REVIEWER_RECREATED, email: 'APP-REVIEW@mythseal.test' });
   assert.equal(recreatedSees.includes(byList.listingId), false, 'Re-created review account must not see real listings');
   const recreatedBuys = await buy(handle, env, {

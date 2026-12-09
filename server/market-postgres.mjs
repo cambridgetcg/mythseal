@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { CARDS, FACTIONS, getCard } from '../engine.mjs';
 import { getInstanceLevel, MAX_CARD_XP } from '../collection.mjs';
 import { CARD_RARITIES } from '../progression.mjs';
-import { getPrintForCard } from '../printing-catalogue.mjs';
+import { defaultPrintId, getPrintForCard } from '../printing-catalogue.mjs';
 import {
   calculateMarketFee,
   CARD_RIBBONS,
@@ -18,6 +18,9 @@ import {
   computeCardStateDigest,
   computeEffectiveExpeditionLevel,
   COSMETIC_ID_RE,
+  DAILY_CLAIM_COINS,
+  DAILY_CLAIM_ORIGIN,
+  dailyClaimTakenError,
   DEFAULT_TRADE_COOLDOWN_MS,
   FRIEND_TRADE_BOND,
   getMasteryRank,
@@ -31,7 +34,11 @@ import {
   MAX_SHOWCASE_CARDS,
   MAX_WISHLIST_ITEMS,
   MIN_LISTING_PRICE,
+  nextUtcMidnightIso,
+  pickDailyClaimTemplate,
   PLATFORMS,
+  TRADE_ACCOUNT_MIN_AGE_MS,
+  tradeAccountTooNewError,
   TRADED_XP_MULTIPLIER,
   UGC_REPORT_REASONS,
 } from '../market-core.mjs';
@@ -54,6 +61,23 @@ function assertPlatform(platform) {
     throw new MarketError('INVALID_PLATFORM', `Unknown platform: ${platform}`);
   }
   return platform;
+}
+
+/**
+ * Turns the Trading Post triggers' refusals (supabase/ledger-migrations/20261209230000_trading_rules_v070.sql)
+ * into the engine's errors. The engine checks first, so these are the backstop.
+ */
+function mapTradingRuleDbError(err) {
+  const message = String(err?.message ?? '');
+  if (message.startsWith('TRADE_ACCOUNT_TOO_NEW')) {
+    const waitSeconds = Number(err.detail);
+    const waitMs = Number.isFinite(waitSeconds) && waitSeconds > 0 ? waitSeconds * 1000 : TRADE_ACCOUNT_MIN_AGE_MS;
+    return tradeAccountTooNewError(waitMs, Date.now() + waitMs);
+  }
+  if (/^(DAILY_CLAIM_[A-Z_]+|ACCOUNT_CREATED_AT_IMMUTABLE):/.test(message)) {
+    return new MarketError(message.split(':')[0], 'The Trading Post database refused this change.', 500);
+  }
+  return err;
 }
 
 function formatFriendCode(serial) {
@@ -97,10 +121,29 @@ export class PostgresMarketEngine {
       try {
         await client.query('ROLLBACK');
       } catch {}
-      throw err;
+      throw mapTradingRuleDbError(err);
     } finally {
       client.release();
     }
+  }
+
+  /**
+   * Decision 3 (b): refuses an account younger than game_ledger.trade_account_min_age() (24 h), unless it is
+   * review-sandboxed (OD9). The same rule runs in triggers on every order and history insert; checking here
+   * first gives the caller the time remaining. Reads the database clock, like the triggers.
+   */
+  async _assertTradeAccountAge(client, playerId) {
+    const res = await client.query(
+      `SELECT extract(epoch FROM w.wait)::float8 AS wait_seconds, pg_catalog.now() + w.wait AS tradable_at
+       FROM (SELECT game_ledger.trade_account_wait($1::uuid) AS wait) w`,
+      [playerId],
+    );
+    const row = res.rows[0];
+    if (!row || row.wait_seconds === null) {
+      throw new MarketError('UNKNOWN_ACCOUNT', 'This account has no Trading Post ledger yet.', 404);
+    }
+    const waitSeconds = Number(row.wait_seconds);
+    if (waitSeconds > 0) throw tradeAccountTooNewError(waitSeconds * 1000, row.tradable_at);
   }
 
   /**
@@ -389,6 +432,7 @@ export class PostgresMarketEngine {
       idempotencyKey,
       { op: 'pg:createListing', assetId, priceCoins, platform, durationHours, note },
       async (client, actor) => {
+        await this._assertTradeAccountAge(client, actor);
         const now = this.nowFn();
         const nowIso = now.toISOString();
         const [asset] = await this._lockAndAssertTradableAssets(client, actor, [assetId], now.getTime());
@@ -441,6 +485,7 @@ export class PostgresMarketEngine {
       idempotencyKey,
       { op: 'pg:buyListing', listingId, buyerPlatform },
       async (client, buyerId) => {
+        await this._assertTradeAccountAge(client, buyerId);
         const now = this.nowFn();
         const nowIso = now.toISOString();
         // 1) Lock listing first (matches acceptBarter lock order -> zero deadlocks!).
@@ -623,6 +668,7 @@ export class PostgresMarketEngine {
       idempotencyKey,
       { op: 'pg:proposeBarter', listingId, offeredAssetIds, offeredCoins, platform, note },
       async (client, proposerId) => {
+        await this._assertTradeAccountAge(client, proposerId);
         const now = this.nowFn();
         const listRes = await client.query(
           'SELECT listing_id, asset_id, seller_id, status FROM game_ledger.trade_listings WHERE listing_id = $1 FOR UPDATE',
@@ -718,6 +764,7 @@ export class PostgresMarketEngine {
       idempotencyKey,
       { op: 'pg:acceptBarter', barterId },
       async (client, sellerId) => {
+        await this._assertTradeAccountAge(client, sellerId);
         const now = this.nowFn();
         const nowIso = now.toISOString();
 
@@ -924,6 +971,7 @@ export class PostgresMarketEngine {
       idempotencyKey,
       { op: 'pg:createFriendCode', offeredAssetIds, wantTemplateId, wantMinLevel, platform, note },
       async (client, creatorId) => {
+        await this._assertTradeAccountAge(client, creatorId);
         const now = this.nowFn();
         const offered = await this._lockAndAssertTradableAssets(client, creatorId, offeredAssetIds, now.getTime());
         const seqRes = await client.query(`SELECT nextval('game_ledger.friend_code_serial_seq') AS n`);
@@ -976,6 +1024,7 @@ export class PostgresMarketEngine {
       idempotencyKey,
       { op: 'pg:redeemFriendCode', code: normalized, counterAssetIds, platform },
       async (client, redeemerId) => {
+        await this._assertTradeAccountAge(client, redeemerId);
         const now = this.nowFn();
         const nowIso = now.toISOString();
         const fcRes = await client.query(
@@ -1142,6 +1191,7 @@ export class PostgresMarketEngine {
       idempotencyKey,
       { op: 'pg:postWantOrder', templateId, printingId, treatment, minLevel, offerCoins, platform, note },
       async (client, seekerId) => {
+        await this._assertTradeAccountAge(client, seekerId);
         const now = this.nowFn();
         const acctRes = await client.query('SELECT coins FROM game_ledger.accounts WHERE player_id = $1 FOR UPDATE', [seekerId]);
         if (!acctRes.rows.length) throw new MarketError('UNKNOWN_ACCOUNT', 'This account has no Trading Post ledger yet.', 404);
@@ -1204,6 +1254,7 @@ export class PostgresMarketEngine {
       idempotencyKey,
       { op: 'pg:fulfillWantOrder', wantOrderId, assetId, sellerPlatform },
       async (client, sellerId) => {
+        await this._assertTradeAccountAge(client, sellerId);
         const now = this.nowFn();
         const nowIso = now.toISOString();
         const wantRes = await client.query(
@@ -2730,6 +2781,92 @@ export class PostgresMarketEngine {
         [actor],
       );
       return res.rows.map(r => r.public_id);
+    });
+  }
+
+  /** Decision 4 (c): whether today's claim (UTC, by the database clock) is taken, and when the next one opens. */
+  async getDailyClaimStatus(actorId) {
+    const authUserId = assertUuid(actorId, 'actorId');
+    return this._withTx(async client => {
+      const actor = await this._resolvePlayer(client, authUserId);
+      if (!actor) throw new MarketError('UNKNOWN_ACCOUNT', 'This account has no Trading Post ledger yet.', 404);
+      const res = await client.query(
+        `SELECT (pg_catalog.now() AT TIME ZONE 'UTC')::date::text AS claim_day,
+                pg_catalog.now() AS db_now,
+                EXISTS (
+                  SELECT 1 FROM game_ledger.daily_claims
+                  WHERE player_id = $1 AND claim_day = (pg_catalog.now() AT TIME ZONE 'UTC')::date
+                ) AS claimed,
+                game_ledger.daily_claim_coins() AS coins,
+                game_ledger.daily_claim_pool() AS pool`,
+        [actor],
+      );
+      const row = res.rows[0];
+      return {
+        claimDay: row.claim_day,
+        claimedToday: row.claimed,
+        nextClaimAt: row.claimed ? nextUtcMidnightIso(row.db_now) : new Date(row.db_now).toISOString(),
+        coins: Number(row.coins),
+        cardPool: [...row.pool],
+      };
+    });
+  }
+
+  /**
+   * Decision 4 (c): once per UTC day (database clock), DAILY_CLAIM_COINS coins and one base-printing card from
+   * DAILY_CLAIM_CARD_POOL, minted outside the active deck so it trades under the normal rules. The
+   * game_ledger.daily_claims triggers fix the day, check the amount, pool and card, and credit the coins with
+   * a matching currency entry; the (player_id, claim_day) key refuses a second claim. Mirrors
+   * CrossPlatformMarket.claimDaily.
+   */
+  async claimDaily({ actorId, idempotencyKey }) {
+    return this._executeIdempotent(actorId, idempotencyKey, { op: 'pg:claimDaily' }, async (client, actor) => {
+      const acctRes = await client.query(
+        `SELECT status, (pg_catalog.now() AT TIME ZONE 'UTC')::date::text AS claim_day, pg_catalog.now() AS db_now
+         FROM game_ledger.accounts WHERE player_id = $1 FOR UPDATE`,
+        [actor],
+      );
+      const acct = acctRes.rows[0];
+      if (!acct) throw new MarketError('UNKNOWN_ACCOUNT', 'This account has no Trading Post ledger yet.', 404);
+      if (acct.status !== 'active') throw new MarketError('ACCOUNT_DELETED', 'Deleted accounts cannot claim.', 403);
+      const claimDay = acct.claim_day;
+      const taken = await client.query(
+        'SELECT 1 FROM game_ledger.daily_claims WHERE player_id = $1 AND claim_day = $2::date',
+        [actor, claimDay],
+      );
+      if (taken.rows.length) throw dailyClaimTakenError(acct.db_now);
+
+      const templateId = pickDailyClaimTemplate(actor, claimDay);
+      const printingId = defaultPrintId(templateId);
+      const print = getPrintForCard(templateId, printingId);
+      const assetId = await this._nextId(client, 'asset_serial_seq', 'ms-asset');
+      // LG2: provenance is public; it names no account.
+      const provenance = [{ type: 'mint', origin: DAILY_CLAIM_ORIGIN, claimDay, at: new Date(acct.db_now).toISOString() }];
+      await client.query(
+        `INSERT INTO game_ledger.card_assets (asset_id, template_id, printing_id, owner_id, custody, origin, provenance)
+         VALUES ($1, $2, $3, $4, 'owned', $5, $6::jsonb)`,
+        [assetId, templateId, printingId, actor, DAILY_CLAIM_ORIGIN, JSON.stringify(provenance)],
+      );
+      let inserted;
+      try {
+        inserted = await client.query(
+          `INSERT INTO game_ledger.daily_claims (player_id, claim_day, coins, template_id, printing_id, asset_id)
+           VALUES ($1, $2::date, $3, $4, $5, $6)
+           RETURNING claim_day::text AS claim_day, coins`,
+          [actor, claimDay, DAILY_CLAIM_COINS, templateId, printingId, assetId],
+        );
+      } catch (err) {
+        if (err?.code === '23505') throw dailyClaimTakenError(acct.db_now);
+        throw err;
+      }
+      const coinsRes = await client.query('SELECT coins FROM game_ledger.accounts WHERE player_id = $1', [actor]);
+      return {
+        claimDay: inserted.rows[0].claim_day,
+        coins: Number(inserted.rows[0].coins),
+        accountCoins: Number(coinsRes.rows[0].coins),
+        card: { assetId, templateId, printingId, treatment: print.treatment },
+        nextClaimAt: nextUtcMidnightIso(acct.db_now),
+      };
     });
   }
 

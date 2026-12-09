@@ -49,8 +49,8 @@ function makeReq(path, { method = 'GET', actor = 'u-web', platform = 'web', emai
 function makeHarness() {
   const ledger = new AuthoritativeLedger();
   const market = new CrossPlatformMarket();
-  const a = market.registerAccount({ accountId: '11111111-1111-4111-8111-111111111111', handle: '雲闕藏家', platform: 'web', startingCoins: 800, completedMatches: 5 });
-  const b = market.registerAccount({ accountId: '22222222-2222-4222-8222-222222222222', handle: '青燈弈客', platform: 'ios', startingCoins: 800, completedMatches: 5 });
+  const a = market.registerAccount({ accountId: '11111111-1111-4111-8111-111111111111', handle: '雲闕藏家', platform: 'web', startingCoins: 800, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
+  const b = market.registerAccount({ accountId: '22222222-2222-4222-8222-222222222222', handle: '青燈弈客', platform: 'ios', startingCoins: 800, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
   const wukong = market.grantCard({ ownerId: a.accountId, templateId: 'wukong', printingId: 'wx01-005-aa1' });
   const nezha = market.grantCard({ ownerId: b.accountId, templateId: 'nezha' });
 
@@ -591,7 +591,7 @@ test('OD9 / G-T: App Review Trader Sandbox isolates reviewer <-> owner counterpa
     handle: '煙波行者',
     platform: 'web',
     startingCoins: 1000,
-    completedMatches: 5,
+    completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z',
   });
   const revCard2 = market.grantCard({ ownerId: reviewer.accountId, templateId: 'bajie' });
   const revCard3 = market.grantCard({ ownerId: reviewer.accountId, templateId: 'guanyin' });

@@ -6,7 +6,7 @@ import { createLedgerHandler } from '../server/ledger-api.mjs';
 
 test('backpack storage hygiene (Lock / Trade Binder / Archive) and character grouping enforce strict protection', () => {
   const m = new CrossPlatformMarket({ tradeCooldownMs: 0 });
-  m.registerAccount({ accountId: 'p1', handle: '青燈', platform: 'ios', startingCoins: 500, completedMatches: 5 });
+  m.registerAccount({ accountId: 'p1', handle: '青燈', platform: 'ios', startingCoins: 500, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
   const c1 = m.grantCard({ ownerId: 'p1', templateId: 'wukong', printingId: 'wx01-005-aa1', xp: 400 });
   const c2 = m.grantCard({ ownerId: 'p1', templateId: 'wukong', xp: 0, archived: true });
 
@@ -38,8 +38,8 @@ test('backpack storage hygiene (Lock / Trade Binder / Archive) and character gro
 
 test('Public Trader Profile, Featured Wishlist (3-slot rotation + linked Price Alert), Mutual Match, and auto-remove on trade', () => {
   const m = new CrossPlatformMarket({ tradeCooldownMs: 0 });
-  m.registerAccount({ accountId: 'ios', handle: '青燈', platform: 'ios', startingCoins: 500, completedMatches: 5 });
-  m.registerAccount({ accountId: 'steam', handle: '霧隱', platform: 'steam', startingCoins: 500, completedMatches: 5 });
+  m.registerAccount({ accountId: 'ios', handle: '青燈', platform: 'ios', startingCoins: 500, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
+  m.registerAccount({ accountId: 'steam', handle: '霧隱', platform: 'steam', startingCoins: 500, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
 
   const iosGuanyu = m.grantCard({ ownerId: 'ios', templateId: 'guanyu', xp: 240, forTrade: true });
   const steamZhuge = m.grantCard({ ownerId: 'steam', templateId: 'zhugeliang', xp: 280, forTrade: true });
@@ -84,8 +84,8 @@ test('Public Trader Profile, Featured Wishlist (3-slot rotation + linked Price A
 test('HTTP API exposes asset tags, wishlist CRUD, and public profile mutual-match endpoints', async () => {
   const ledger = new AuthoritativeLedger();
   const market = new CrossPlatformMarket({ tradeCooldownMs: 0 });
-  market.registerAccount({ accountId: 'u1', handle: 'U1', platform: 'ios', startingCoins: 400, completedMatches: 3 });
-  market.registerAccount({ accountId: 'u2', handle: 'U2', platform: 'steam', startingCoins: 400, completedMatches: 3 });
+  market.registerAccount({ accountId: 'u1', handle: 'U1', platform: 'ios', startingCoins: 400, completedMatches: 3, createdAt: '2026-11-01T00:00:00.000Z' });
+  market.registerAccount({ accountId: 'u2', handle: 'U2', platform: 'steam', startingCoins: 400, completedMatches: 3, createdAt: '2026-11-01T00:00:00.000Z' });
   const a1 = market.grantCard({ ownerId: 'u1', templateId: 'guanyu', xp: 200 });
   const a2 = market.grantCard({ ownerId: 'u2', templateId: 'nezha', xp: 200 });
 

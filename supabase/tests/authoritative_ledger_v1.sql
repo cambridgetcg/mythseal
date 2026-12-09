@@ -7,8 +7,11 @@ do $$
 declare
   u1 uuid := 'de73b050-00b6-4f47-966c-1ed9e4000001';
   u2 uuid := 'de73b050-00b6-4f47-966c-1ed9e4000002';
+  u3 uuid := 'de73b050-00b6-4f47-966c-1ed9e4000003';
   p1 uuid;
   p2 uuid;
+  p3 uuid;
+  claim_today date := (pg_catalog.now() at time zone 'UTC')::date;
   pub1 text;
   denied boolean;
   rec record;
@@ -16,7 +19,7 @@ declare
   holders text[];
   granted text;
 begin
-  insert into auth.users(id, email) values (u1, 'u1@example.test'), (u2, 'u2@example.test');
+  insert into auth.users(id, email) values (u1, 'u1@example.test'), (u2, 'u2@example.test'), (u3, 'u3@example.test');
 
   -- Seed minimal game_ledger state as game_api.
   execute 'set local role game_api';
@@ -48,6 +51,64 @@ begin
     );
   insert into game_ledger.command_receipts(actor_id, idempotency_key, request_hash, response)
     values (p1, 'k1', repeat('a', 64), '{"ok":true}'::jsonb);
+
+  -- 0. Decision 3 (b): accounts trade only once 24 h old; game_api cannot forge an account's age.
+  if game_ledger.trade_account_min_age() <> interval '24 hours' then
+    raise exception 'Decision 3: the trading age setting is not 24 hours';
+  end if;
+  insert into game_ledger.accounts(user_id, coins, created_at) values (u3, 0, pg_catalog.now() - interval '10 days')
+    returning player_id into p3;
+  if (select created_at from game_ledger.accounts where player_id = p3) <> pg_catalog.now() then
+    raise exception 'Decision 3: a game_api insert kept a caller-supplied created_at';
+  end if;
+  denied := false;
+  begin
+    update game_ledger.accounts set created_at = pg_catalog.now() - interval '2 days' where player_id = p1;
+  exception when raise_exception then
+    denied := sqlerrm like 'ACCOUNT_CREATED_AT_IMMUTABLE%';
+  end;
+  if not denied then raise exception 'Decision 3: game_api backdated an account'; end if;
+  if game_ledger.trade_account_wait(p1) <> interval '24 hours' then
+    raise exception 'Decision 3: a fresh account should wait 24 hours, got %', game_ledger.trade_account_wait(p1);
+  end if;
+  denied := false;
+  begin
+    insert into game_ledger.trade_listings(listing_id, asset_id, seller_id, price_coins, status)
+      values ('ms-trade-000090', 'ms-asset-000001', p1, 100, 'open');
+  exception when raise_exception then
+    denied := sqlerrm like 'TRADE_ACCOUNT_TOO_NEW%';
+  end;
+  if not denied then raise exception 'Decision 3: a fresh account created a listing'; end if;
+  denied := false;
+  begin
+    insert into game_ledger.want_orders(want_order_id, seeker_id, seeker_platform, template_id, offer_coins, status, expires_at)
+      values ('ms-want-000090', p3, 'web', 'wukong', 100, 'open', pg_catalog.now() + interval '1 day');
+  exception when raise_exception then
+    denied := sqlerrm like 'TRADE_ACCOUNT_TOO_NEW%';
+  end;
+  if not denied then raise exception 'Decision 3: a fresh account posted a want order'; end if;
+  denied := false;
+  begin
+    insert into game_ledger.market_trade_history(trade_id, trade_kind, asset_id, template_id, printing_id, treatment, card_level, card_xp, seller_id, buyer_id, platform_pair, price_coins, fee_burned)
+      values ('ms-hist-000090', 'stall', 'ms-asset-000001', 'wukong', 'wukong-base', 'base', 1, 0, p1, p2, 'web->web', 100, 5);
+  exception when raise_exception then
+    denied := sqlerrm like 'TRADE_ACCOUNT_TOO_NEW%';
+  end;
+  if not denied then raise exception 'Decision 3: a trade settled with a fresh party'; end if;
+  -- OD9: a review-sandboxed account is exempt (it already trades only with the owner-run counterparty).
+  update game_ledger.accounts set review_sandbox = true where player_id = p3;
+  if game_ledger.trade_account_wait(p3) <> interval '0' then
+    raise exception 'Decision 3: a review-sandboxed account should not wait';
+  end if;
+  insert into game_ledger.want_orders(want_order_id, seeker_id, seeker_platform, template_id, offer_coins, status, expires_at)
+    values ('ms-want-000091', p3, 'web', 'wukong', 100, 'cancelled', pg_catalog.now() + interval '1 day');
+  -- The owner (not the API role) pre-ages the two trading fixtures past 24 hours.
+  execute 'reset role';
+  update game_ledger.accounts set created_at = pg_catalog.now() - interval '25 hours' where player_id in (p1, p2);
+  execute 'set local role game_api';
+  if game_ledger.trade_account_wait(p1) <> interval '0' then
+    raise exception 'Decision 3: an account older than 24 hours should not wait';
+  end if;
 
   -- 1. Local offline UID (card-000001) MUST be rejected by DB constraint.
   denied := false;
@@ -198,6 +259,95 @@ begin
     denied := true;
   end;
   if not denied then raise exception 'game_api was allowed to UPDATE append-only market_trade_history'; end if;
+
+  -- 8b. Decision 4 (c): one daily claim per account per UTC day, with the amount, pool and card the database expects.
+  if game_ledger.daily_claim_coins() <> 20 or cardinality(game_ledger.daily_claim_pool()) <> 39 then
+    raise exception 'Decision 4: daily claim settings changed without updating this test';
+  end if;
+  insert into game_ledger.card_assets(asset_id, template_id, printing_id, owner_id, custody, origin)
+    values ('ms-asset-000050', 'qingxiao', 'legacy/qingxiao', p2, 'owned', 'daily-claim'),
+           ('ms-asset-000051', 'yaoheng', 'legacy/yaoheng', p2, 'owned', 'daily-claim'),
+           ('ms-asset-000052', 'qingxiao', 'legacy/qingxiao', p1, 'owned', 'daily-claim');
+  -- The caller's claim_day is ignored: the database uses today (UTC), then credits the coins with a ledger entry.
+  insert into game_ledger.daily_claims(player_id, claim_day, coins, template_id, printing_id, asset_id)
+    values (p2, date '2000-01-01', 20, 'qingxiao', 'legacy/qingxiao', 'ms-asset-000050');
+  if not exists (select 1 from game_ledger.daily_claims where player_id = p2 and claim_day = claim_today) then
+    raise exception 'Decision 4: the daily claim did not take the database day';
+  end if;
+  if (select coins from game_ledger.accounts where player_id = p2) <> 520 then
+    raise exception 'Decision 4: the daily claim did not credit 20 coins';
+  end if;
+  if not exists (
+    select 1 from game_ledger.currency_entries
+    where account_id = p2 and delta = 20 and reason = 'daily-claim'
+      and settlement_key = 'daily-claim:' || p2::text || ':' || claim_today::text
+  ) then
+    raise exception 'Decision 4: the daily claim wrote no matching currency entry';
+  end if;
+  denied := false;
+  begin
+    insert into game_ledger.daily_claims(player_id, claim_day, coins, template_id, printing_id, asset_id)
+      values (p2, claim_today, 20, 'yaoheng', 'legacy/yaoheng', 'ms-asset-000051');
+  exception when unique_violation then
+    denied := true;
+  end;
+  if not denied then raise exception 'Decision 4: a second claim on the same UTC day was accepted'; end if;
+  denied := false;
+  begin
+    insert into game_ledger.daily_claims(player_id, claim_day, coins, template_id, printing_id, asset_id)
+      values (p1, claim_today, 21, 'qingxiao', 'legacy/qingxiao', 'ms-asset-000052');
+  exception when raise_exception then
+    denied := sqlerrm like 'DAILY_CLAIM_AMOUNT_MISMATCH%';
+  end;
+  if not denied then raise exception 'Decision 4: a claim with the wrong amount was accepted'; end if;
+  denied := false;
+  begin
+    insert into game_ledger.daily_claims(player_id, claim_day, coins, template_id, printing_id, asset_id)
+      values (p1, claim_today, 20, 'not-in-pool', 'not-in-pool-base', 'ms-asset-000001');
+  exception when raise_exception then
+    denied := sqlerrm like 'DAILY_CLAIM_POOL_MISMATCH%';
+  end;
+  if not denied then raise exception 'Decision 4: a claim outside the pool was accepted'; end if;
+  denied := false;
+  begin
+    insert into game_ledger.daily_claims(player_id, claim_day, coins, template_id, printing_id, asset_id)
+      values (p1, claim_today, 20, 'yaoheng', 'legacy/yaoheng', 'ms-asset-000051');
+  exception when raise_exception then
+    denied := sqlerrm like 'DAILY_CLAIM_CARD_MISMATCH%';
+  end;
+  if not denied then raise exception 'Decision 4: a claim naming another account''s card was accepted'; end if;
+  denied := false;
+  begin
+    update game_ledger.daily_claims set coins = 1000 where player_id = p2;
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then raise exception 'Decision 4: game_api was allowed to UPDATE append-only daily_claims'; end if;
+  denied := false;
+  begin
+    delete from game_ledger.daily_claims where player_id = p2;
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then raise exception 'Decision 4: game_api was allowed to DELETE daily_claims'; end if;
+  execute 'reset role';
+  execute 'set local role authenticated';
+  denied := false;
+  begin
+    perform 1 from game_ledger.daily_claims;
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then raise exception 'authenticated role read game_ledger.daily_claims'; end if;
+  denied := false;
+  begin
+    perform game_ledger.trade_account_wait(p1);
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then raise exception 'authenticated role executed game_ledger.trade_account_wait'; end if;
+  execute 'reset role';
+  execute 'set local role game_api';
 
   -- 9. Phase T Gates LG5 (game_api_worker LOGIN role), LG11 (append-only ugc_reports), and LG1 (DELETE FROM auth.users with trade history).
   execute 'reset role';
