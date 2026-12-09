@@ -270,6 +270,29 @@ test('Decision 31 (a): a saved loadout naming a hidden cosmetic still loads, as 
   assert.deepEqual(JSON.parse(bag.get(COSMETIC_STORAGE_KEY)), saved);
 });
 
+// The web Stage page keeps its own binder lists, and Decision 31 (a) covers it too. stage/* belongs
+// to the Stage pod, so while it still lists unshipped sets this test alerts instead of failing.
+test('Decision 31 (a): the Stage binder can share the shipped-set rule; alert while it lists unshipped sets', async (t) => {
+  const stage = await import('../stage/palettes.mjs');
+  const mats = stage.PALETTE_ORDER ?? [];
+  const sleeves = stage.SLEEVE_ORDER ?? [];
+  // A key both catalogues hold sits in the same set in both, so one list can decide both pages.
+  for (const key of mats) {
+    if (PLAYMAT_CATALOG_ORDER.includes(key)) assert.equal(stage.PLAYMATS[key]?.setCode, PLAYMAT_CATALOG[key].setCode, `playmat ${key} set code`);
+  }
+  for (const key of sleeves) {
+    if (CARD_SLEEVE_CATALOG_ORDER.includes(key)) assert.equal(stage.CARD_SLEEVES[key]?.setCode, CARD_SLEEVE_CATALOG[key].setCode, `sleeve ${key} set code`);
+  }
+  const unshipped = [
+    ...mats.filter((key) => !isCosmeticSetShipped(stage.PLAYMATS[key]?.setCode)),
+    ...sleeves.filter((key) => !isCosmeticSetShipped(stage.CARD_SLEEVES[key]?.setCode)),
+  ];
+  if (unshipped.length) {
+    t.diagnostic(`ALERT (Decision 31 (a)): the Stage binder still lists ${unshipped.join(', ')} from unshipped sets. `
+      + 'stage/* belongs to the Stage pod, which should filter PALETTE_ORDER and SLEEVE_ORDER with isCosmeticSetShipped from cultural-materials.mjs.');
+  }
+});
+
 test('loadout persistence & CSS custom-property sync handle invalid keys and storage errors cleanly', () => {
   const bag = new Map();
   const memStorage = {

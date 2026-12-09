@@ -34,7 +34,7 @@ The owner decided on 2026-12-09 (Decision 31 (a) in [GAME-DESIGN-V070.md](GAME-D
 
 - `PLAYMAT_ORDER` and `CARD_SLEEVE_ORDER` list only shipped entries; the settings selects and the 弈席古法 picker are built from them. `PLAYMAT_CATALOG_ORDER` and `CARD_SLEEVE_CATALOG_ORDER` list every entry.
 - `resolvePlaymat()` and `resolveCardSleeve()` resolve an unshipped key to the default, `resolveUnlockedCosmetics()` never reports one as owned, and `loadCosmeticLoadout()` reads a saved loadout that names one as the default without rewriting the save.
-- The Stage page (`stage/palettes.mjs`, `stage/arena-stage.mjs`) keeps its own catalogue and binder and does not read this list yet.
+- The Stage page (`stage/palettes.mjs`, `stage/arena-stage.mjs`) keeps its own catalogue and binder and does not read this list yet, so on the web it still shows the LZ-01 and HL-01 entries. Its keys and set codes match this catalogue, so the Stage can filter `PALETTE_ORDER` and `SLEEVE_ORDER` with `isCosmeticSetShipped()` rather than keep a second list. Until it does, `tests/cultural-materials.test.mjs` prints an alert naming the entries it still lists.
 
 ---
 
