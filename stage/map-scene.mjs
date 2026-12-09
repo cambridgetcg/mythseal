@@ -2,8 +2,11 @@
  * Mythseal 60fps PixiJS Multi-Realm Interactive Ink-Scroll World Map (萬象九洲星圖).
  *
  * Features 5 playable classical-literature PvE realms across Mythseal's 4 painted WebP scroll maps,
- * explicit branching & converging routes (岐路抉擇), and the main character's Chronicle storyline
- * (封契行者 · 執卷人 carrying the Blank Scroll of Ten Thousand Realms / 萬象無字卷).
+ * explicit branching & converging routes (岐路抉擇) and a practice chronicle. The player is the
+ * Sanctuary's 執令者 (Decision 30 (b), 2026-12-09: 執令者 and the oaths are canon); 執卷人 is
+ * the Stage's chronicler-guide, the figurine who walks the atlas and records the 執令者's
+ * practice in the Blank Scroll of Ten Thousand Realms (萬象無字卷). Atlas clears stay in the
+ * Stage sandbox (stage/sandbox.mjs) and never count as Sanctuary clears.
  */
 import * as PIXI from './vendor/pixi.min.mjs';
 import { getPrintForCard } from '../printing-catalogue.mjs';
@@ -36,13 +39,18 @@ const FIGURINE_URLS = {
   crane: new URL('./art/chronicler-crane.webp', import.meta.url).href,
 };
 
-/** Main character framing tying all 5 classical realms into one Mythseal arc. */
+/**
+ * Narrative framing for the Stage atlas. The player is 執令者, as in the Sanctuary; the Stage
+ * adds no protagonist of its own. 執卷人 is the chronicler-guide who records the practice.
+ */
 export const PROTAGONIST = Object.freeze({
-  title: '封契行者 · 執卷人',
-  titleEn: 'Sealbearer · Chronicler',
+  title: '執令者 · 弈境練習',
+  titleEn: 'Sealbearer · Stage practice',
+  guide: '執卷人',
+  guideEn: 'Chronicler',
   relic: '萬象無字卷',
   relicEn: 'Blank Scroll of Ten Thousand Realms',
-  premise: '古卷散佚，許多典籍只記住了最響亮的勝者。你攜一冊《萬象無字卷》踏入山海與諸子古典，在每條岐路落子問心，替被遺忘的同行者留下一筆真實回聲。',
+  premise: '古卷散佚，許多典籍只記住了最響亮的勝者。執卷人攜一冊《萬象無字卷》陪你——執令者——在弈境的山海與諸子古典中練習落子，記下每條岐路的回聲；練習所得只留在弈境。',
 });
 
 /** Concise literary English translations for all 5 realms & 29 branching encounters. */
@@ -51,7 +59,7 @@ const EN_REALMS = Object.freeze({
     shortTitle: 'Shanhai',
     title: 'Vol. I · Shanhai Awakening',
     source: 'Mythseal Original · Sealbearer Prologue',
-    arc: 'At Misty Ferry you claim the Blank Scroll, choosing the northern Flame peaks or southern Moon Lake to awaken the four clan oaths.',
+    arc: 'At Misty Ferry the Chronicler opens the Blank Scroll for you, Sealbearer: take the northern Flame peaks or southern Moon Lake to gather the four clan seals.',
   },
   westward: {
     shortTitle: 'Westward',
@@ -314,8 +322,8 @@ export const STAGE_REALMS = [
     seal: '山',
     shortTitle: '山海初行',
     title: '卷一 · 山海初行',
-    source: '萬象原創 · 執卷人覺醒篇',
-    protagonistArc: '執卷人於霧隱渡口拾起無字古卷，分赴北路赤焰與南路鏡月，集齊四族初誓方啟古典大門。',
+    source: '萬象原創 · 執令者序篇',
+    protagonistArc: '執令者於霧隱渡口遇上執卷人，借無字古卷記下北路赤焰與南路鏡月的每一局，集齊四族印記方啟古典大門。',
     mapUrl: MAP_URLS.shanhai,
     mapTint: 0xffffff,
     matKey: 'obsidian',
@@ -334,7 +342,7 @@ export const STAGE_REALMS = [
         id: 'mist-gate',
         title: '霧隱渡口',
         subtitle: '序章 · 渡影試燈',
-        sourceRef: '萬象原創 · 執卷啟程',
+        sourceRef: '萬象原創 · 渡口啟程',
         branchTag: '起點',
         x: 0.13,
         y: 0.56,
@@ -428,7 +436,7 @@ export const STAGE_REALMS = [
         opponentDeck: ['shuangli', 'zhimeng', 'duying', 'xuanjian', 'yanxin', 'cuixian', 'yunya', 'diaochan'], // 23★
         opponentPrints: {},
         lore: '星河倒映澤面，真假難辨。霜璃一揮寒袖封住異能：「剝去天賦之後，你的落子還剩多少本心？」',
-        epilogue: '行者手記：澤面映出執卷人自己的身影——無字卷從不替人決定真假，只記住你未曾動搖的那一著。',
+        epilogue: '行者手記：澤面映出執令者自己的身影——無字卷從不替人決定真假，只記住你未曾動搖的那一著。',
         tactic: '霜璃與玄箋皆能封鎖技能；基礎力量與仙丹分配最關鍵。',
         matKey: 'indigo',
         sleeveKey: 'liaozhai-moon',
@@ -449,7 +457,7 @@ export const STAGE_REALMS = [
         opponentDeck: ['xuanjian', 'jinlin', 'cangjiao', 'shuangli', 'yaoheng', 'yanxin', 'cuixian', 'yunya'], // 24★
         opponentPrints: {},
         lore: '山海盡頭四流匯聚，空著的王座旁懸著四卷古書光門。玄箋展開殘卷：「過了此關，你便可步入西遊、封神、白蛇與紅樓。」',
-        epilogue: '行者手記：歸墟之門洞開！四冊典籍在卷中齊鳴，執卷人的遠行正式啟程。',
+        epilogue: '行者手記：歸墟之門洞開！四冊典籍在卷中齊鳴，執令者的遠行正式啟程，執卷人一路記下。',
         tactic: '四族菁英合陣；結合前幾關所學，守住關鍵第三、四局。',
         matKey: 'jade',
         sleeveKey: 'ming-gold',
@@ -465,7 +473,7 @@ export const STAGE_REALMS = [
     shortTitle: '西遊雲路',
     title: '卷二 · 西遊雲路',
     source: '《西遊記》第一、四、廿七、五十八、六十一、九十八回',
-    protagonistArc: '取經歸來後無字經失去沿途人聲。執卷人自花果山與長安出發，可擇北道「白骨與六耳問心」或南道「火焰山借扇」，終匯靈山雷音。',
+    protagonistArc: '取經歸來後無字經失去沿途人聲。執令者自花果山與長安出發，執卷人隨行記錄；可擇北道「白骨與六耳問心」或南道「火焰山借扇」，終匯靈山雷音。',
     mapUrl: MAP_URLS.westward,
     mapTint: 0xffffff,
     matKey: 'scroll',
@@ -637,7 +645,7 @@ export const STAGE_REALMS = [
     shortTitle: '封神蓮火',
     title: '卷三 · 封神蓮火',
     source: '《封神演義》第十四回 · 《史記》五帝本紀與孔子世家',
-    protagonistArc: '一朵不肯熄滅的蓮火映出空名冊。執卷人自陳塘海口與哪吒同行，抉擇「昆崙問命」或「人間杏壇」，最後在牧野長風為凡人寫下歸途。',
+    protagonistArc: '一朵不肯熄滅的蓮火映出空名冊。執令者自陳塘海口與哪吒同行，抉擇「昆崙問命」或「人間杏壇」，最後在牧野長風為凡人寫下歸途。',
     mapUrl: MAP_URLS.investiture,
     mapTint: 0xffffff,
     matKey: 'vermilion',
@@ -748,7 +756,7 @@ export const STAGE_REALMS = [
         opponentName: '開天守卷巨靈 · 盤古',
         opponentDeck: ['pangu', 'nezha', 'huangdi', 'guanyu', 'kongzi', 'lindaiyu', 'cuixian', 'yanxin'], // 24★
         opponentPrints: {},
-        lore: '長風捲起最後一頁。盤古巨影立於清濁交界，問執卷人：「開天闢地以來皆論強弱，你敢把凡人的名字寫在榜首嗎？」',
+        lore: '長風捲起最後一頁。盤古巨影立於清濁交界，問執令者：「開天闢地以來皆論強弱，你敢把凡人的名字寫在榜首嗎？」',
         epilogue: '行者手記：蓮火化作長燈，封神空卷合攏——名冊之外，人間依舊明亮。',
         tactic: '盤古 7 點基礎傷害極具威脅；封鎖其力量加乘或避開其爆發局！',
         matKey: 'vermilion',
@@ -765,7 +773,7 @@ export const STAGE_REALMS = [
     shortTitle: '白蛇煙雨',
     title: '卷四 · 白蛇煙雨',
     source: '《白蛇傳》斷橋借傘／水漫金山／雷峰塔 · 《聊齋誌異》映照',
-    protagonistArc: '西湖煙雨中一把遺落油紙傘繫著未完之約。執卷人可走「保安堂藥香線」或「金山潮寺與蘭若夜燈線」，於雷峰暮塔前為相逢留一扇門。',
+    protagonistArc: '西湖煙雨中一把遺落油紙傘繫著未完之約。執令者可走「保安堂藥香線」或「金山潮寺與蘭若夜燈線」，於雷峰暮塔前為相逢留一扇門。',
     mapUrl: MAP_URLS.whiteSnake,
     mapTint: 0xffffff,
     matKey: 'indigo',
@@ -943,7 +951,7 @@ export const STAGE_REALMS = [
         opponentDeck: ['wangxifeng', 'lindaiyu', 'diaochan', 'zhugeliang', 'baigu', 'wujing', 'kongzi', 'cuixian'], // 19★
         opponentPrints: {},
         lore: '未見其人先聞笑聲，紅金鳳釵閃爍生輝。王熙鳳撥動算珠：「輸了一局又何妨？只要把丹籌算回來，後頭兩局全是我的！」',
-        epilogue: '行者手記：精於算計者最怕遇見不按常理留牌的執卷人。紅樓深處琴音再起。',
+        epilogue: '行者手記：精於算計者最怕遇見不按常理留牌的執令者。紅樓深處琴音再起。',
         tactic: '多張敗北回丹卡！切勿輕率投入過多仙丹去贏一張回丹牌。',
         matKey: 'brocade',
         sleeveKey: 'honglou-petal',
@@ -1085,7 +1093,7 @@ function makeFireflyTexture() {
 }
 
 export const CHRONICLER_FORMS = Object.freeze([
-  { key: 'lantern', zh: '掌燈', en: 'Lantern', shortZh: '燈', titleZh: '執卷掌燈行者', titleEn: 'Lantern Chronicler', lightColor: 0xffd26e },
+  { key: 'lantern', zh: '掌燈', en: 'Lantern', shortZh: '燈', titleZh: '掌燈執卷人', titleEn: 'Lantern Chronicler', lightColor: 0xffd26e },
   { key: 'piying', zh: '皮影', en: 'Piying', shortZh: '影', titleZh: '皮影掌印使', titleEn: 'Piying Artisan', lightColor: 0xff8a4c },
   { key: 'crane', zh: '墨鶴', en: 'Crane', shortZh: '鶴', titleZh: '紙鳶墨鶴使', titleEn: 'Ink-Crane Envoy', lightColor: 0x9ef0d0 },
 ]);

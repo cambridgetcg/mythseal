@@ -1,6 +1,7 @@
-// The Stage is a sandbox (docs/GAME-DESIGN-V070.md §12: Decision 2 (a) and 19 (a), decided by
-// the owner on 2026-12-09). /stage.html may read the player's journey, but every write goes to
-// one Stage-only key, and the classic rules are the duel's default.
+// The Stage is a sandbox (docs/GAME-DESIGN-V070.md §12: Decision 2 (a), 19 (a) and 30 (b),
+// decided by the owner on 2026-12-09). /stage.html may read the player's journey, but every
+// write goes to one Stage-only key; the classic rules are the duel's default; and the Stage's
+// text presents 執令者 as the player, with 執卷人 as the Stage's chronicler-guide.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -419,4 +420,21 @@ test('stage.html opens on the classic rules, with the lab rules labelled experim
   assert.match(arena, /applyRuleset\(this\.state, rulesCfg, \{ playerDeck, opponentDeck: oppDeck \}\)/);
   assert.doesNotMatch(arena, /RULES_MODES|'v07'/);
   assert.doesNotMatch(read('stage/map-scene.mjs'), /漸丹|五選四|pill ramp|5-pick-4/i, 'atlas tactics no longer assume the lab rules');
+});
+
+test('Decision 30 (b): the Stage presents 執令者 as the player and 執卷人 as its chronicler-guide', () => {
+  const map = read('stage/map-scene.mjs');
+  const protagonist = map.match(/export const PROTAGONIST = Object\.freeze\(\{([\s\S]*?)\}\);/)[1];
+  assert.match(protagonist, /title: '執令者 · 弈境練習'/);
+  assert.match(protagonist, /titleEn: 'Sealbearer · Stage practice'/);
+  assert.match(protagonist, /guide: '執卷人'/);
+  assert.doesNotMatch(map, /封契行者/);
+  // Every line that names 執卷人 must frame it as the guide or recorder, never as the one who travels or plays.
+  for (const pattern of [/執卷人於/, /執卷人自/, /執卷人可走/, /問執卷人/, /執卷人自己/, /執卷人的遠行/, /執卷人覺醒/, /留牌的執卷人/]) {
+    assert.doesNotMatch(map, pattern, String(pattern));
+  }
+  for (const arc of map.matchAll(/protagonistArc: '([^']+)'/g)) {
+    if (arc[1].includes('執卷人')) assert.match(arc[1], /執令者/, arc[1]);
+  }
+  assert.match(read('stage/pack-scene.mjs'), /'WX-01 · CHRONICLER POUCH' : 'WX-01 · 執卷秘匣'/);
 });

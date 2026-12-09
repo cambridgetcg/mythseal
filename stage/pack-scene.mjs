@@ -669,7 +669,7 @@ export class PackOpeningScene {
   applyLocale() {
     const en = this._isEn();
     if (this.packSeries) {
-      this.packSeries.text = en ? 'WX-01 · SEALBEARER POUCH' : 'WX-01 · 執卷秘匣';
+      this.packSeries.text = en ? 'WX-01 · CHRONICLER POUCH' : 'WX-01 · 執卷秘匣';
       this.packSeries.style.letterSpacing = en ? 1.4 : 2.8;
     }
     if (this.packTitle) {
