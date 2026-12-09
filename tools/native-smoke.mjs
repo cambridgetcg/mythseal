@@ -14,9 +14,12 @@
  *   battle given up;
  * - 旅程存檔's import: D2's file input and strict restore bring a journey file back, and
  *   復原上次本機旅程's confirmation promises no cloud backup;
- * - the network: no /api, nothing off the loopback origin, no account file, no failed request.
+ * - the network: no /api, nothing off the loopback origin, no account file, no failed request;
+ * - the owner's decisions of 2026-12-09: the app offers 繁體中文 only, with no language field in
+ *   聲息與節奏, even with English saved and ?locale=en (Decision 27 (b)), and the Stage is not in it:
+ *   nothing asks for it and the server has no stage.html or stage/ to give (Decision 1 (a)).
  * WEB_URL, when set, serves the website build or this checkout, which with no bridge still shows
- * the account entry. BROWSER=webkit runs Playwright's WebKit as an iPhone 15, closer to Safari
+ * the account entry, and English and 简体中文 labelled as a preview. BROWSER=webkit runs Playwright's WebKit as an iPhone 15, closer to Safari
  * than Chromium (Pixel 7) is. Either way this is a desktop browser engine with a simulated
  * bridge over loopback: not a WKWebView, not Capacitor, not a physical device. */
 import assert from 'node:assert/strict';
@@ -36,6 +39,8 @@ if (!process.env.GAME_URL) throw Error('Set GAME_URL to a loopback server for th
 const loopback = value => { const url = new URL(value); if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw Error('Native smoke requires loopback.'); return url; };
 const nativeBase = loopback(process.env.GAME_URL), webBase = process.env.WEB_URL ? loopback(process.env.WEB_URL) : null;
 const ACCOUNT_FILES = ['account-client.mjs', 'account-ui.mjs', 'account.css'];
+const LOCALE_KEY = 'shanhai.locale.v1';
+const STAGE_PATH = /\/stage(?:\.html|\/|$)/;
 const MIRROR = 'LIBRARY:mythseal/journey.v5.json';
 const chrome = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const { defaultBrowserType, ...device } = engines.devices[browserName === 'webkit' ? 'iPhone 15' : 'Pixel 7'];
@@ -239,12 +244,35 @@ async function nativeRun() {
     await until(async () => files.get(MIRROR) === await stored(page), 'and the copy follows it');
     passed('a copy saved mid-battle returns with that battle given up');
 
+    // Decision 27 (b): 繁體中文 only, whatever is saved or asked for, and no language field.
+    await page.evaluate(key => localStorage.setItem(key, 'en'), LOCALE_KEY);
+    await page.goto(new URL('index.html?locale=en', nativeBase).href);
+    await page.locator('.game-lobby').waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.lang), 'zh-Hant', 'the app stays in 繁體中文');
+    assert.match(await page.locator('.game-header').textContent(), /執令者/);
+    await page.locator('.game-header [data-action="experience-settings"]').click();
+    await page.locator('#experience-sound').waitFor({ state: 'attached' });
+    assert.equal(await page.locator('#experience-locale').count(), 0, '聲息與節奏 has no language field');
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), LOCALE_KEY), 'en', 'the saved preference is left alone');
+    await page.goBack();
+    await until(async () => await page.locator('#experience-sound').count() === 0, 'Back closes 聲息與節奏');
+    passed('繁體中文 only: no language field, English saved and ?locale=en ignored');
+
     await context.close();
     assert.deepEqual(network.requests.filter(url => url.pathname.startsWith('/api/')).map(String), [], 'never calls /api');
     assert.deepEqual(network.requests.filter(url => url.origin !== nativeBase.origin).map(String), [], 'never leaves the bundle');
     assert.deepEqual(network.requests.filter(url => ACCOUNT_FILES.some(file => url.pathname.endsWith(`/${file}`))).map(String), [], 'loads no account file');
+    assert.deepEqual(network.requests.filter(url => STAGE_PATH.test(url.pathname)).map(String), [], 'never asks for the Stage');
     assert.deepEqual(network.failed, [], 'every request succeeds (no import of a file the build left out)');
-    passed(`network: ${network.requests.length} local requests, 0 /api, 0 off-origin, no account file, none failed`);
+    passed(`network: ${network.requests.length} local requests, 0 /api, 0 off-origin, no account file, no Stage, none failed`);
+
+    // Decision 1 (a): the Stage is web-only, so the bundle has nothing to serve for it.
+    const probe = await browser.newContext(device);
+    for (const path of ['stage.html', 'stage/arena-stage.mjs', 'stage/vendor/pixi.min.mjs']) {
+      assert.equal((await probe.request.get(new URL(path, nativeBase).href)).status(), 404, `${path} is not in the bundle`);
+    }
+    await probe.close();
+    passed('the Stage is not in the bundle (stage.html and stage/ answer 404)');
   } finally {
     await browser.close();
   }
@@ -260,8 +288,11 @@ async function webRun() {
     await page.locator('.game-lobby').waitFor();
     assert.equal(await page.locator('[data-action="account-open"]').count(), 1, 'the website keeps 旅程閣');
     assert.equal(await page.locator('[data-action="saves-open"]').count(), 0, 'and has no 旅程存檔 button');
+    await page.locator('.game-header [data-action="experience-settings"]').click();
+    await page.locator('#experience-locale').waitFor({ state: 'attached' });
+    assert.deepEqual(await page.locator('#experience-locale option').allTextContents(), ['繁體中文', 'English (preview)', '简体中文（预览）'], 'English and 简体 are labelled a preview');
     await context.close();
-    passed('website: 旅程閣 kept, no store-app panel');
+    passed('website: 旅程閣 kept, no store-app panel, English and 简体中文 offered as a preview');
   } finally {
     await browser.close();
   }
