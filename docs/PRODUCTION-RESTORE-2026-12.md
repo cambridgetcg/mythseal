@@ -26,10 +26,13 @@ what the owner needs from them.
 | Agent access | The owner logged out of the Supabase CLI and Wrangler on the Mac the agents use on 2026-12-07 (OD13 step 4, config S1). Revoking the CLI token, unlinking the original checkout and rotating the database password are **not confirmed**, so they stay below as steps | owner, 2026-12-07 |
 
 **Progress (2026-12-09).** Done by the owner: A2 (CLI logouts, every Supabase access token
-revoked, the old checkout unlinked), A4 (Workers Paid on), A5 (Pro), B1 (production resumed),
-B2 (30 emails an hour), B3 (exactly the two v1 migrations, none of the three schemas) and B4
-(dumps taken and read back; counts matched; v2 and v3 rehearsed on the copy with no failing
-check). Next: B5, then C1 waits for Pro's first daily backup.
+revoked, the old checkout unlinked), A4 (Workers Paid on), A5 (Pro, Spend Cap on), B1
+(production resumed), B2 (30 emails an hour), B3 (exactly the two v1 migrations, none of the
+three schemas), B4 (dumps taken and read back; counts matched; v2 and v3 rehearsed on the copy
+with no failing check), B5 (email sign-in works; versions recorded in HOSTING.md), a dashboard
+Postgres upgrade from 17.6.1.166 to 17.12.0.002 (staging's version; the journey count was
+unchanged afterwards), and B6 (database password reset, Resend SMTP key replaced, old keys
+revoked, the old local copies deleted). Next: C1 waits for Pro's first daily backup.
 
 **Decisions this runbook applies.**
 1. The L1 fix applies **only** `20260922210000` (v2) and `20260923000000` (v3). The later
