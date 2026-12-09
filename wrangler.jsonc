@@ -19,7 +19,7 @@
     "APP_ORIGIN": "https://mythseal.com",
     "SUPABASE_URL": "https://puiuevggytoxyyearkcq.supabase.co",
     "OTP_ENABLED": "true",
-    "JOURNEY_V3_ENABLED": "false",
+    "JOURNEY_V3_ENABLED": "true",
     "JOURNEY_V2_ENABLED": "false",
     "ACCOUNT_CONTROLS_ENABLED": "false",
     "SESSION_REGISTRY_ENABLED": "false",
