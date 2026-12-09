@@ -25,6 +25,12 @@ what the owner needs from them.
 | Plan | The Mythseal organization is still Free. The Pro upgrade approved on 2026-12-03 (OD2a) has not been made | config check A3 |
 | Agent access | The owner logged out of the Supabase CLI and Wrangler on the Mac the agents use on 2026-12-07 (OD13 step 4, config S1). Revoking the CLI token, unlinking the original checkout and rotating the database password are **not confirmed**, so they stay below as steps | owner, 2026-12-07 |
 
+**Progress (2026-12-09).** Done by the owner: A2 (CLI logouts, every Supabase access token
+revoked, the old checkout unlinked), A4 (Workers Paid on), A5 (Pro), B1 (production resumed),
+B2 (30 emails an hour), B3 (exactly the two v1 migrations, none of the three schemas) and B4
+(dumps taken and read back; counts matched; v2 and v3 rehearsed on the copy with no failing
+check). Next: B5, then C1 waits for Pro's first daily backup.
+
 **Decisions this runbook applies.**
 1. The L1 fix applies **only** `20260922210000` (v2) and `20260923000000` (v3). The later
    files (`20261210000000` health onward, including the `20261213*` files from this PR set)
@@ -154,33 +160,43 @@ psql "$PROD_DB" -X -c "select nspname from pg_namespace where nspname in ('game_
   `sslmode=verify-full` with its CA certificate, which you can download from the dashboard's
   database settings; use it if you have it.
 
-**B4 · Take your own copy of the data, and read it back (A2, M11 step 2). (blocks L1)** Use a
-`pg_dump` and `psql` of major version 17 or newer (a 16 client refuses a 17 server).
+**B4 · Take your own copy of the data, and read it back (A2, M11 step 2). (blocks L1)** Use
+`pg_dump` and `psql` of major version 17 (`brew install postgresql@17`; a 16 client refuses a
+17 server). Tested on 2026-12-09; the commands below replace an earlier plain-format version
+whose restore step failed.
 
-```sh
-pg_dump "$PROD_DB" --schema-only -n private_backup -n public -f <schema-file outside git>
-psql "$PROD_DB" -X -c "select count(*) from private_backup.journeys"        # before
-pg_dump "$PROD_DB" --data-only -n private_backup -f <data-file outside git>
-psql "$PROD_DB" -X -c "select count(*) from private_backup.journeys"        # after
-```
-
-- The data dump holds user ids and journey snapshots (no emails). Encrypt it at once, keep it
-  outside git, and delete it within 7 days, once a newer verified daily backup exists
-  (design §6.4).
-- Restore both files into a fresh, disposable **local** database with
-  `psql -v ON_ERROR_STOP=1` and check that the restored `private_backup.journeys` count equals
-  both live counts. The full read-back rules (local Auth placeholders, what to record, what is
-  NO-GO) are [RELEASE-NEXT.md B3 step 2](RELEASE-NEXT.md#phase-b--owner-gate-and-hosted-database).
-- On that read-back database, rehearse the L1 migrations and look at the result:
-  ```sh
-  psql "<local read-back URL>" -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/migrations/20260922210000_wx01_journey_v2.sql
-  psql "<local read-back URL>" -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/migrations/20260923000000_campaign_journey_v3.sql
-  psql "<local read-back URL>" -X -v ON_ERROR_STOP=1 -f supabase/probes/account_catalogue.sql
-  ```
-  The probe ([supabase/probes/README.md](../supabase/probes/README.md)) must show v1, v2 and
-  v3 `applied`, every later migration `absent`, and no failing `check` row. (On a database
-  without hosted auto-exposure, such as this local one, `20261213000000` may read `applied`:
-  that row checks default privileges, not history.)
+1. Make an encrypted place for the copy (it asks you to choose a password; keep it in your
+   password manager), and attach it:
+   ```sh
+   hdiutil create -size 200m -encryption AES-256 -fs APFS -volname mythseal-backup ~/mythseal-backup-<date>.dmg
+   hdiutil attach ~/mythseal-backup-<date>.dmg
+   ```
+2. Dump the schema, count, dump the data, count again. **Paste one line at a time** and wait
+   for each password prompt: pasted as a block, each prompt reads the next line as the password
+   and `pg_dump` leaves an empty file (SHA-256 `e3b0c442…b855` is an empty file).
+   ```sh
+   PGB=/opt/homebrew/opt/postgresql@17/bin; BK=/Volumes/mythseal-backup
+   $PGB/pg_dump "$PROD_DB" -Fc --schema-only -n private_backup -n public -f "$BK/schema.dump"
+   $PGB/psql "$PROD_DB" -X -Atc "select count(*) from private_backup.journeys"
+   $PGB/pg_dump "$PROD_DB" -Fc --data-only -n private_backup -f "$BK/data.dump"
+   $PGB/psql "$PROD_DB" -X -Atc "select count(*) from private_backup.journeys"
+   ls -l "$BK"; shasum -a 256 "$BK"/*.dump
+   ```
+3. Read it back into a throwaway local database:
+   ```sh
+   sh tools/owner-readback.sh "$BK"
+   ```
+   [tools/owner-readback.sh](../tools/owner-readback.sh) never connects to production. It starts
+   a local Postgres 17, lays down the test Auth placeholders, creates the roles the dump's grants
+   name (so permissions restore exactly), restores both files, prints the restored
+   `private_backup.journeys` count, applies v2 and v3 to the copy, runs the
+   [catalogue probe](../supabase/probes/README.md), and deletes the database on exit. Pass when
+   the restored count equals both live counts, the first four migrations read `applied`, the
+   rest `absent`, and no check fails.
+4. `hdiutil detach /Volumes/mythseal-backup`. Record the counts, both digests and the exit
+   status **outside git**. The data dump holds user ids and journey snapshots (no emails):
+   delete it within 7 days, once a newer verified daily backup exists (design §6.4). The full
+   read-back rules are [RELEASE-NEXT.md B3 step 2](RELEASE-NEXT.md#phase-b--owner-gate-and-hosted-database).
 - Once Pro is active, wait until the dashboard (Database > Backups) lists its first daily
   backup (design M1, G0). Part C waits for it (C1): your dumps are one copy on one machine,
   and the provider backup is the second, restorable without you.
