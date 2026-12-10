@@ -570,3 +570,15 @@ test('§3 item 7: server-checked match routes stay off unless SERVER_MATCHES_ENA
   const on = await handle(makeReq('/api/v1/ledger/matches', { method: 'POST', key: 'm-on', body: {} }), { ...ENV, SERVER_MATCHES_ENABLED: 'true' });
   assert.equal(on.status, 201, 'the flag exists for a later online client');
 });
+
+test('docs index: the Phase T row records the 2026-12-09 rules and no longer calls T4 open', () => {
+  const index = readFileSync(new URL('../docs/README.md', import.meta.url), 'utf8');
+  const row = index.split('\n').find((line) => line.startsWith('| [Phase T hosting and gates](PHASE-T-HOSTING-AND-GATES.md)'));
+  assert.ok(row, 'docs/README.md lists PHASE-T-HOSTING-AND-GATES.md');
+  assert.match(row, /updated 2026-12-09 for Decisions 3 \(b\), 4 \(c\) and 10 \(a\)/);
+  assert.match(row, /T4[^|]*answered by a daily claim[^|]*provisional/);
+  assert.match(row, /24 h account age replaces the one-match rule/);
+  assert.match(row, /EU\/EEA/);
+  assert.match(row, /wallet\/seal and server-match routes/);
+  assert.doesNotMatch(row, /T4[^|;]*is open/);
+});
