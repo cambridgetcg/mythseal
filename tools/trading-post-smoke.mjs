@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { revealViewportItem } from './viewport-browser-helpers.mjs';
 import { createProfile, PROFILE_KEY } from '../progression.mjs';
 import { createFakeLedger, FIXED_NOW } from '../tests/support/trading-post-ledger.mjs';
 
@@ -122,9 +123,9 @@ async function look(page, name) {
 async function openTradingPost(page, modules, label) {
   await page.locator('.game-dock [data-action="market"]').click();
   assert.deepEqual(modules, [], 'the screen is not requested before it is opened');
-  const stock = page.locator('main [data-viewport-action="module"][data-viewport-target="newcards"]');
-  await stock.click();
+  // The entry is the last item of 商旅's paged stock: reach it through the tab and the pager, as a player does.
   const entry = page.locator('main [data-action="trading-post-open"]');
+  await revealViewportItem(page, entry);
   const box = await entry.boundingBox();
   assert.ok(box && box.height >= 43.5 && box.width >= 43.5, `the 市集 entry is a 44 px target: ${JSON.stringify(box)}`);
   await look(page, `entry-${label}`);

@@ -28,14 +28,18 @@ OW6). That document's own §3 row is left to its owner.
 
 ## Where it opens
 
-市集 → 商旅 → **萬象集市 ↗**, a 44 px button in 商旅's note. app.mjs opens a dialog
+市集 → 商旅 → **進入萬象集市 ↗**, the last item of 商旅's paged stock, styled as one
+more stall with a 44 px button. app.mjs opens a dialog
 (`modalKind` `trading-post`) and only then imports `trading-post-ui.mjs`, which
 adds `trading-post.css` with a `<link>`. The dialog is one Back layer: ×, Escape,
 the backdrop and Back close it, and navigating to 旅程閣 closes it.
 
-The entry is in 商旅's note rather than an eighth 市集 tab. The tab row is sized
-for seven 44 px tabs (expansion.css: seven need 326 px; an eighth wraps to a
-second row on every phone), and `tools/landscape-smoke.mjs` pins the seven. A
+The entry is not an eighth 市集 tab: the tab row is sized for seven 44 px tabs
+(expansion.css: seven need 326 px; an eighth wraps to a second row on every
+phone), and `tools/landscape-smoke.mjs` pins the seven. It is not a fixed row in
+a module either: 商旅's card list has about 10 px to spare at 1280x720, and a
+44 px row there clips the cards (`tools/viewport-smoke.mjs` caught it). As a list
+item it is paged with the stock, so it takes no height from any module. A
 dedicated tab is on the later list, with a tab-row redesign.
 
 The offline `native` build (and the Steam depot made from it) ships none of the

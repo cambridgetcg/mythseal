@@ -161,7 +161,8 @@ test('市集 shows the 萬象集市 entry only when the build ships the screen',
   const off = marketMarkup(profile, cardMarkup);
   const on = marketMarkup(profile, cardMarkup, 'wx01', { tradingPost: true });
   assert.doesNotMatch(off, /trading-post-open|萬象集市/);
-  assert.match(on, /<button type="button" class="small-button market-tradingpost-entry" data-action="trading-post-open" aria-label="進入萬象集市：與其他旅人交易" style="min-height:44px">萬象集市 ↗<\/button>/);
+  assert.match(on, /<div class="market-item market-tradingpost-item" data-viewport-id="trading-post">[\s\S]*?<button type="button" class="market-buy" data-action="trading-post-open" aria-label="進入萬象集市：與其他旅人交易，帳戶內另計">/);
+  assert.match(on, /data-viewport-id="trading-post">[\s\S]*?<\/div><\/div><p class="market-note">/, 'the last item of the paged 商旅 stock');
   assert.equal((on.match(/data-viewport-module=/g) || []).length, (off.match(/data-viewport-module=/g) || []).length, 'no eighth tab');
 });
 
