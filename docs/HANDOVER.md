@@ -13,8 +13,10 @@ model, D2 save-durability and D3 first-battle teaching checkpoints
 [T1 first-visit teaching checkpoint](#t1-first-visit-teaching-checkpoint--2026-10-21-local-only)
 (**2026-10-21**, branch only). Q0 and Q4 merged into `main` in PRs #5 and #9, Q1 by PR #10,
 D1 by PR #11, N1 by PR #12, D2 by PR #14 and D3 by PR #15 (`main` `0281798`).
-None of them is deployed. The last recorded
-public release is **v0.5.1**; this handover does not claim a fresh hosted check. Read
+At that 2026-10-21 checkpoint none of them was deployed and the last recorded
+public release was v0.5.1; production has since moved to **v0.6.1** (`main`
+`250d17d`, deployed 2026-12-09 — see [Current state · 2026-12-09](#current-state--2026-12-09)
+immediately below and [HOSTING.md](HOSTING.md)). Read
 [AGENTS.md](../AGENTS.md), then this file and [ROADMAP.md](../ROADMAP.md). Provider
 state and permissions can change; dated evidence below is not a permanent health check.
 
@@ -203,16 +205,17 @@ and paid acquisition are retired objectives; dated NFT designs are historical re
 
 | Item | Handover baseline |
 | --- | --- |
-| Source | [cambridgetcg/mythseal](https://github.com/cambridgetcg/mythseal), private repository; fetched `main` is **`22092fc`**, including merged game-lobby PR #1, at the 2026-09-29 documentation checkpoint |
+| Source | [cambridgetcg/mythseal](https://github.com/cambridgetcg/mythseal) (described as private at the 2026-09-29 checkpoint; GitHub currently lists it as public — see [Current state](#current-state--2026-12-09) and [AGENTS.md](../AGENTS.md)); fetched `main` was **`22092fc`**, including merged game-lobby PR #1 |
 | Public game | [mythseal.com](https://mythseal.com); apex returned HTTP 200 and `/release.json` still reported v0.5.1 `ea48558` on **2026-09-24**. HTTP/`www` → HTTPS apex is recorded release evidence from 2026-09-21 |
 | Last recorded public source | Tag `v0.5.1`, commit `ea485586d14032bc145a993749a49d5c343ff5f8`, deployed **2026-09-21**; later source commits do not imply deployment |
 | Recorded public login | `/api/v1/account` returned HTTP 200 with `emailEnabled: true` at **2026-09-21 21:33:57 UTC** and again on **2026-09-24**; see [HOSTING.md](HOSTING.md) for the release receipt |
 | Public release boundary | That v0.5.1 snapshot has 19 allowlisted game assets plus generated metadata; the current source build has 90 at `0281798` (80 before Q1 added three runtime modules, 83 after it; D1 added one, D2 four and D3 two). Server source, docs, tests and credentials stay excluded |
 | Owner workspace | Machine-specific: the 2026-09-24 checkpoint used `mythseal`; another existing checkout is named `shanhai-duel`. Resolve the actual checkout/branch before editing; neither directory name establishes current source or running-service state |
 
-A private repository still serves its approved JavaScript and artwork publicly.
-Keep the repository private; this handover grants no new collaborator access and
-contains no credentials. Resource identities and deployment receipts live in
+GitHub currently lists `cambridgetcg/mythseal` as **public** (whether it stays
+public is the owner's decision; see [AGENTS.md](../AGENTS.md)). Treat anything
+committed as readable by anyone; this handover grants no new collaborator access
+and contains no credentials. Resource identities and deployment receipts live in
 [CONNECTIONS.md](CONNECTIONS.md) and [HOSTING.md](HOSTING.md).
 
 ## T1 first-visit teaching checkpoint · 2026-10-21 (local only)
@@ -1697,15 +1700,15 @@ flowchart LR
   Worker -->|player-authenticated RPC| Backups[(Supabase private journey backups)]
   Auth --> SMTP[Resend SMTP]
   SMTP --> Inbox[Player inbox]
-  Git[Private GitHub + Actions] -->|manual release| Assets
+  Git[GitHub + Actions] -->|manual release| Assets
   Git -->|manual release| Worker
 ```
 
 | Service | Current role and boundary |
 | --- | --- |
-| GitHub | Private source and CI. Actions tests/builds; it does **not** deploy the site. No public GitHub release is required for a web deployment. |
+| GitHub | Source and CI (GitHub currently lists `cambridgetcg/mythseal` as public; whether it stays public is the owner's decision — see [AGENTS.md](../AGENTS.md)). Actions tests/builds; it does **not** deploy the site. No public GitHub release is required for a web deployment. |
 | Cloudflare | `mythseal` serves allowlisted assets and `/api/*`; `mythseal-www` handles canonical redirects. Existing OAuth can deploy Workers but its DNS API probe returned 403. |
-| Supabase | **Mythseal** organization (Pro since 2026-12-09); `mythseal-dev`, ref `puiuevggytoxyyearkcq`, London `eu-west-2`. Despite its name, it backs the public website's real accounts/backups. **2026-12-09:** on Pro, resumed after the 2026-12-04 pause and upgraded to Postgres 17.12.0.002; staging `mythseal-staging` (ref `rhmteqszqzufendlqxtu`) exists in the same organization; see [Current state](#current-state--2026-12-09). |
+| Supabase | **Mythseal** organization (Pro since 2026-12-09); `mythseal-dev`, ref `puiuevggytoxyyearkcq`, London `eu-west-2`. Despite its name, it backs the public website's real accounts/backups. **2026-12-09:** on Pro, resumed after the 2026-12-04 pause and upgraded to Postgres 17.12.0.002; staging `mythseal-staging` (ref `rhmteqszqzufendlqxtu`) moved to its own Free organization (Decision 7 (a)); see [Current state](#current-state--2026-12-09). |
 | Resend | `auth.mythseal.com` verified in `eu-west-1`; Supabase sends as `Mythseal <login@auth.mythseal.com>` using a domain-restricted sending key. Tracking is off. Owner-enabled receiving is preserved, but no incoming-mail game feature exists. |
 | Pinata | Owner JWT file-read access verified. No artwork upload, pin/restore proof or upload permission test yet. |
 | Hyperdrive / R2 | Hyperdrive list was accessible with no configurations. R2 returned service-not-enabled. Neither is needed for current private backups. |
@@ -1757,15 +1760,16 @@ python3 tools/serve.py --port 4177
 ```
 
 The explicit branch flag selects `main`, which now includes the game-lobby
-development checkpoint. On the existing Sol Mac, its recorded access wrapper is
+development checkpoint. On machines using the Sol access wrapper, use
 `sol access run github -- repo clone cambridgetcg/mythseal -- --branch main`
-when cloning; that machine's recorded checkout is `/Users/yuai/Projects/mythseal`.
+when cloning, and resolve the local `mythseal` checkout path (`git rev-parse --show-toplevel`)
+rather than assuming a fixed directory.
 For an existing clone, inspect its branch and dirty work before fetching/switching;
 do not reset or overwrite another agent's work to follow this recipe.
 
-**Recorded GitHub access gotcha on the Sol Mac:** `gh`'s shared active account may be
-`mynameisyou-cmyk`, which cannot see this private repository, so plain
-`git fetch`/`git push` fail with "Repository not found" or "invalid credentials".
+**Recorded GitHub access gotcha on shared-account hosts:** `gh`'s shared active
+account may not be `cambridgetcg`, so plain `git push` (or authenticated `gh`
+writes) can fail with permission errors.
 Use `sol access run github -- <gh args>` for `gh` commands, and for `git` itself
 pass a one-off credential helper that supplies the `cambridgetcg` token from
 `gh auth token -u cambridgetcg` rather than switching the shared active account.

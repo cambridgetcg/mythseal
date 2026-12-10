@@ -1,7 +1,8 @@
 # Mythseal Per-Card XP, Leveling & Trade State Preservation Design
 
-**Status:** Design Specification + Authoritative Ring-2 Implementation (`neon-android`)  
-**Scope:** Pokémon-inspired individual-item progression (`每張卡皆為獨一無二之同行者`), battle XP, veteran Mastery Ranks, Battle Ribbons (`戰印`), Holder Bond (`默契`), Realm Obedience Sync (`印階同步`), and database/cryptographic state preservation across P2P trading and optional Web collectible sealing.
+**Status:** Design Specification (`neon-android`, 2026-12-03). **Updated 2026-12-10 (C16, Decisions 3 (b) & 17 (c)):** offline Card Passport display fields (`lifetimeXp`, `clutchWins`, `temperament`, `ribbons`) are live in `collection.mjs` (`v0.6.1`). Server-side Card Passport trade rules (`×1.5` traded XP boost, holder bond, and Realm Obedience cap) are **deferred** under Decision 17 (c) ([GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner)): `settleMatch` settles XP and coins only (not ribbons) and server match routes stay off behind `SERVER_MATCHES_ENABLED` (PR #102); no online PvP exists; the Ring-2 label is retired; and the ledger SQL is quarantined in `supabase/ledger-migrations/` (not `supabase/migrations/`).
+
+**Scope:** Pokémon-inspired individual-item progression (`每張卡皆為獨一無二之同行者`), battle XP, veteran Mastery Ranks, Battle Ribbons (`戰印`), Holder Bond (`默契`), Realm Obedience Sync (`印階同步`), and database/cryptographic state preservation across P2P trading and optional Web collectible sealing (collectible sealing is retired per OW6 and gated off behind `WALLET_SEAL_ENABLED`, PR #102).
 
 ---
 
@@ -55,7 +56,7 @@ Never decreases and never resets on trade, escrow, cancellation, or ERC-721 tran
 |---|---|---|
 | `bond` (`默契`, `0..100`) | **Resets to `25`** on Friend Trade Code (`MS-XXXX-XXXX`), **`10`** on open Stall/Barter/Want | Mirrors Pokémon Friendship: every new owner builds their own bond with the card through battles (`+6` win / `+3` play); Friend Code swaps start warmer (`25`) to reward social trades. |
 | `isTradedCard` (`ownerId !== originalOwnerId`) | Dynamically evaluated | Activates **1.5× Traded XP Boost (`異主同行加成`)** when raised by someone other than Original Owner; reverts to `1.0×` if returned to OT (prevents circular bounce-farming!). |
-| `effectiveExpeditionLevel` | `min(card.level, playerRealmCap)` | **Realm Obedience Sync (`印階同步`)**: mirrors Pokémon Gym Badges. A traded Lv.5 card keeps `level=5, xp=700` intact in Passport/Storage, while syncing combat bonus to the holder's cleared Expedition chapter (`Ch.1 → Lv.2`, `Ch.2 → Lv.3`, `Ch.3 → Lv.4`, `Ch.4+ → Lv.5`). |
+| `effectiveExpeditionLevel` | `min(card.level, playerRealmCap)` | **Realm Obedience Sync (`印階同步`)**: mirrors Pokémon Gym Badges. A traded Lv.5 card keeps `level=5, xp=700` intact in Passport/Storage, while syncing combat bonus to the holder's cleared Expedition chapter (`Ch.1 → Lv.2`, `Ch.2 → Lv.3`, `Ch.3 → Lv.4`, `Ch.4+ → Lv.5`). *(C16 / Decision 17 (c) note: no server-authoritative campaign chapter progression exists yet; `GET /api/v1/ledger/market/assets/:id/passport` reads `?chapters=` from the client query parameter, and trade-state enforcement is deferred.)* |
 | `locked`, `forTrade`, `archived`, `activeDeck` | Cleared on transfer | Prevents stale buyer locks/showcase pointers; `24h` `tradeLockUntil` cooldown starts (immediately playable in battles). |
 
 ---

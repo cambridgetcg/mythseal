@@ -7,10 +7,13 @@ describes current behavior, a dated proposal or a dated record. Choose a bounded
 task from the [roadmap](ROADMAP.md).
 
 The last recorded public release at [mythseal.com](https://mythseal.com) is
-**v0.5.1** (see [HOSTING.md](docs/HOSTING.md), which records actual releases):
-the browser card game with email-code accounts and private backups of offline
-journeys. `main` is ahead of it. WX-01, the longer campaign, the game lobby, the
-Q0 battle table and the literary previews exist in source but are not deployed.
+**v0.6.1** (`main` `250d17d`, deployed 2026-12-09 with `JOURNEY_V3_ENABLED` on;
+see [HOSTING.md](docs/HOSTING.md) and
+[HANDOVER.md](docs/HANDOVER.md#current-state--2026-12-09)): the browser card
+game (39 characters, WX-01, 66 encounters, the Cultural Artifact skin, Card
+Passport, and preview shell locales) with email-code accounts and private v3
+cloud backups of offline journeys. `main` is ahead of it with undeployed v0.7.0
+build work; the literary previews stay local-only.
 A merge, push or documentation change does not deploy the game or show that a
 service is healthy.
 
@@ -112,5 +115,6 @@ Record art prompts and provenance in the matching `docs/ART*.md` file (start at
 Traditional character inspiration does not grant rights to modern adaptations,
 actor likenesses, fonts or third-party artwork. A generator may take reference
 images only from Mythseal's own committed art
-([why](docs/ART.md#reference-images--2026-10-20)). The repository is private, and
-no open-source license has been selected.
+([why](docs/ART.md#reference-images--2026-10-20)). GitHub currently lists this
+repository as public (whether it stays public is the owner's decision; see
+[AGENTS.md](AGENTS.md)), and no open-source license has been selected.

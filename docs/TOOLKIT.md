@@ -5,14 +5,16 @@ Source baseline: `c52740d015b0e1a8c6948071ca0a761e2cc9e6db` from private
 The public game remains v0.5.1 from `ea485586d14032bc145a993749a49d5c343ff5f8`;
 this setup did not deploy or change hosted application data/settings.
 
-Note added 2026-10-11: this is a dated record from one machine. "This Mac" and
+Note added 2026-10-11 (updated 2026-12-10): this is a dated record from one machine. "This Mac" and
 "the current checkout" below mean that Mac and its checkout at the time, not
-yours. Resolve your own checkout (`git rev-parse --show-toplevel`) and follow
+yours. GitHub currently lists `cambridgetcg/mythseal` as public ([AGENTS.md](../AGENTS.md)), and
+production moved past `v0.5.1` to `v0.6.1` (`250d17d`, 2026-12-09; see [HOSTING.md](HOSTING.md)).
+Resolve your own checkout (`git rev-parse --show-toplevel`) and follow
 [Start a fresh checkout](HANDOVER.md#start-a-fresh-checkout) for current setup.
 
 ## Development ready on this Mac · 2026-09-22
 
-The current checkout is `/Users/yuai/Projects/mythseal`, on
+The recorded checkout (a fresh `mythseal` clone) was on
 `codex/toolkit-readiness`. The preview responds at
 **http://127.0.0.1:8791** with guest play available and email sending disabled.
 GitHub access was rechecked as `cambridgetcg` through Sol's per-command identity;
@@ -56,7 +58,7 @@ their screenshot output paths with `fileURLToPath`, including paths with spaces.
 
 | Service | Current evidence |
 | --- | --- |
-| GitHub | Saved `cambridgetcg` access verified through `sol access`; private repository cloned. Preserve concurrent sessions by using `sol access run github -- …` on this Mac. |
+| GitHub | Saved `cambridgetcg` access verified through `sol access`; repository cloned (described as private at the time; GitHub currently lists it as public — see [AGENTS.md](../AGENTS.md)). Preserve concurrent sessions by using `sol access run github -- …` on this Mac. |
 | Cloudflare | Project-pinned Wrangler confirmed the expected Mythseal account. No deployment performed. |
 | Supabase | Pinned CLI matched exact project `puiuevggytoxyyearkcq` among two accessible projects. Non-secret project selection is in ignored mode-0600 `.env.local`; no database password or administration key copied. |
 | Resend | Owner completed official browser OAuth for profile `mythseal`; credentials stored in macOS Keychain. Separate read-only domain check passed (one domain). No email sent or SMTP key/domain recreated. |

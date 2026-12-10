@@ -1,6 +1,6 @@
 # Mythseal technical plan
 
-Decision record: **2026-09-21 · 萬象契 / Mythseal**. The original stack research preceded v0.5; the current deployed baseline is **v0.5.1**. The source repository is [private cambridgetcg/mythseal](https://github.com/cambridgetcg/mythseal). Start with [HANDOVER.md](HANDOVER.md) for current operations and [ROADMAP.md](../ROADMAP.md) for bounded implementation tasks; this document retains the architectural direction and future proposals.
+Decision record: **2026-09-21 · 萬象契 / Mythseal** *(updated 2026-12-10: production has since moved past `v0.5.1` to `v0.6.1` at `250d17d`, GitHub currently lists [cambridgetcg/mythseal](https://github.com/cambridgetcg/mythseal) as public per [AGENTS.md](../AGENTS.md), and [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) consolidates current v0.7.0 scope)*. The original stack research preceded v0.5; the 2026-09-21 baseline below described **v0.5.1**. Start with [HANDOVER.md](HANDOVER.md) for current operations and [ROADMAP.md](../ROADMAP.md) for bounded implementation tasks; this document retains the architectural direction and future proposals.
 
 ## What is shipping now
 
@@ -28,7 +28,7 @@ are no revenue, output or learning targets.
 | Hosting and command API | Cloudflare static assets and account Worker deployed; authoritative command API proposed | Preserve current hosting and separate private backups from future game settlement. |
 | Identity and database | Supabase Auth + Postgres deployed for private backups; authoritative economy proposed | Reuse identity while introducing separate server-owned copies, XP, currency, decks and trades. |
 | DB connection | Hyperdrive with caching disabled + `pg`, proposed | Short atomic commands; keep game state fresh and use a restricted database role. |
-| Source and checks | Private GitHub repo + Actions | Every push runs tests and validates the public build; current production deploy is explicit and manual. |
+| Source and checks | GitHub repo + Actions | Every push runs tests and validates the public build; current production deploy is explicit and manual (GitHub currently lists the repo as public; see [AGENTS.md](../AGENTS.md)). |
 | Blockchain experiment | Base Sepolia + Solidity/OpenZeppelin ERC-721 + viem | One token per exact collectible copy; familiar EVM tooling. Polygon Amoy is the fallback experiment. |
 | Art delivery | Existing static assets now; versioned R2/CDN derivatives later | Fast game loading and conventional recovery; no IPFS gateway dependency for every screen. |
 | Collectible archive | Versioned IPFS bundles, two independent pins + CAR backup | Content-addressed original art and metadata; availability needs maintained copies. |

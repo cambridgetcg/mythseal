@@ -1,6 +1,8 @@
 # Mythseal backend stack and data boundaries
 
-**Current account slice and future authority design — sources checked 2026-09-21.** The public site is `mythseal.com`; its selected host is Cloudflare Workers Static Assets. The source repository is private `cambridgetcg/mythseal`. A Free Supabase project, `mythseal-dev`, is provisioned in London and currently serves real site accounts. v0.5 implements player account UI, a Worker auth adapter and private backups of editable offline journeys; both backup migrations have been applied and tested. **v0.5.1 enables public email login with verified Resend SMTP.** Owner mailbox/local-pilot login and public HTTPS generated-OTP/session checks passed. Actual resources, evidence and fresh-checkout setup are in [CONNECTIONS.md](CONNECTIONS.md), [HOSTING.md](HOSTING.md) and [HANDOVER.md](HANDOVER.md).
+**Dated baseline — sources checked 2026-09-21 (updated 2026-12-10):** the snapshot below describes the `v0.5.1` baseline when written. Production has since moved to `v0.6.1` (`main` `250d17d`, deployed 2026-12-09 on Supabase Pro with `JOURNEY_V3_ENABLED` on; see [HOSTING.md](HOSTING.md) and [HANDOVER.md](HANDOVER.md#current-state--2026-12-09)), GitHub currently lists `cambridgetcg/mythseal` as public ([AGENTS.md](../AGENTS.md)), and the v0.7.0 auth/Trading Post design of record is in [PLATFORM-AUTH-DESIGN-2026-12.md](PLATFORM-AUTH-DESIGN-2026-12.md) and [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md).
+
+*2026-09-21 baseline:* The public site is `mythseal.com`; its selected host is Cloudflare Workers Static Assets. The source repository (`cambridgetcg/mythseal`, described as private at the time) uses GitHub CI. A Free Supabase project, `mythseal-dev`, is provisioned in London and currently serves real site accounts. v0.5 implements player account UI, a Worker auth adapter and private backups of editable offline journeys; both backup migrations have been applied and tested. **v0.5.1 enables public email login with verified Resend SMTP.** Owner mailbox/local-pilot login and public HTTPS generated-OTP/session checks passed. Actual resources, evidence and fresh-checkout setup are in [CONNECTIONS.md](CONNECTIONS.md), [HOSTING.md](HOSTING.md) and [HANDOVER.md](HANDOVER.md).
 
 The browser remains dependency-free. Its Supabase SDK runs only in the server Worker; the 19 public assets exclude server source and credentials. A private source repository does not hide the JavaScript and artwork intentionally delivered to visitors. Private account backups preserve local card records without turning those records into trusted ownership, online rewards or NFTs. The authoritative command API, game economy schema and Hyperdrive connection described below remain proposals.
 
@@ -24,7 +26,7 @@ Use Fly later if a continuously running Node process materially simplifies chain
 
 ```mermaid
 flowchart LR
-  G[Private GitHub repo and CI] --> S[Versioned static game assets]
+  G[GitHub repo and CI] --> S[Versioned static game assets]
   S --> C[Vanilla web / future mobile client]
   C --> A[Supabase Auth]
   C --> W[Mythseal command API]

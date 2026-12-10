@@ -24,7 +24,6 @@ const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Conte
 const PLAYWRIGHT_CANDIDATES = [
   process.env.PLAYWRIGHT_MODULE,
   path.join(ROOT, 'node_modules/playwright/index.mjs'),
-  '/Users/macair/Games/mythseal-orchard/node_modules/playwright/index.mjs',
 ].filter(Boolean);
 
 const ANDROID_DENSITIES = [

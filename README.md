@@ -4,7 +4,7 @@
 
 An original Eastern fantasy card game inspired by the four-round card selection, concealed bids and faction synergies of 神魔令. The v0.5.1 release had 24 characters: 12 original 山海 characters and 12 interpretations of classical literary, historical and legendary figures. The live site (`main` at `e04e740`, client 0.6.1, since 2026-12-04) has **39 rules characters, 29 WX-01 printings and 66 encounters**, plus separate 聊齋 and 紅樓 design previews. Illustrations, map, character writing and card balance are created for this game.
 
-**Play [萬象契 · Mythseal](https://mythseal.com).** Since 2026-12-04 the site runs `main` at `e04e740` (client 0.6.1) on Cloudflare. As of 2026-12-07 its account side is down, because the production Supabase project is paused, and web cloud backup has been off since that deploy (review finding L1); the game and on-device saves work. The owner's steps to restore both are in [PRODUCTION-RESTORE-2026-12.md](docs/PRODUCTION-RESTORE-2026-12.md). The repository `cambridgetcg/mythseal` is public on GitHub. Exact public deployment revisions and live checks are recorded in [HOSTING.md](docs/HOSTING.md).
+**Play [萬象契 · Mythseal](https://mythseal.com).** Since 2026-12-09 the site runs `main` at `250d17d` (client `0.6.1`) on Cloudflare with `JOURNEY_V3_ENABLED` on and Supabase Pro resumed (L1 fixed; earlier `e04e740` pause/L1 notes are superseded; see [HANDOVER.md](docs/HANDOVER.md#current-state--2026-12-09) and [PRODUCTION-RESTORE-2026-12.md](docs/PRODUCTION-RESTORE-2026-12.md)). Later v0.7.0 work on `main` is not yet deployed. The repository `cambridgetcg/mythseal` is public on GitHub. Exact public deployment revisions and live checks are recorded in [HOSTING.md](docs/HOSTING.md).
 
 **v0.5.0 adds 旅程閣:** player account screens and private cloud backups of your offline journey. The implementation preserves individual card IDs, XP, decks and progress, with explicit upload, restore and a local recovery copy. **Resend domain verification and Supabase SMTP setup are complete; the owner has confirmed mailbox delivery and local-pilot login. Public email login is enabled in v0.5.1, and hosted OTP/session checks passed.** Guest play works as before. See [accounts and cloud journeys](docs/ACCOUNTS.md).
 
@@ -232,7 +232,7 @@ The account browser smoke uses isolated contexts and intercepted fixture APIs; i
 
 ## Repository use
 
-This is a private development repository. No open-source license or NFT-holder artwork license has been granted. Public-domain character inspirations and generated-art provenance are documented separately; choose distribution and collectible license terms before releasing. See [contribution notes](CONTRIBUTING.md).
+GitHub currently lists this repository as public (whether it stays public is the owner's decision; see [AGENTS.md](AGENTS.md)). No open-source license or NFT-holder artwork license has been granted. Public-domain character inspirations and generated-art provenance are documented separately; choose distribution and collectible license terms before releasing. See [contribution notes](CONTRIBUTING.md).
 
 ## Project map
 

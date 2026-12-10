@@ -1,8 +1,8 @@
 # 萬象契 · Mythseal naming decision and history
 
-Decision update: **2026-09-21**. The owner selected **萬象契 / Mythseal**, the private GitHub repository was renamed to `cambridgetcg/mythseal`, and the owner reports acquiring **`mythseal.com`**. The v0.4.1 site is deployed on Cloudflare; HTTPS apex and the `www` → apex 308 redirect have been verified. At **18:52 UTC**, `1.1.1.1` resolved both names while some recursive caches still held negative answers. Live tests used explicit Cloudflare edge DNS resolution with normal TLS verification. Exact deployment and propagation evidence is maintained in [HOSTING.md](HOSTING.md).
+Decision update: **2026-09-21**. The owner selected **萬象契 / Mythseal**, the GitHub repository (described as private at the time; GitHub currently lists it as public — see [AGENTS.md](../AGENTS.md)) was renamed to `cambridgetcg/mythseal`, and the owner reports acquiring **`mythseal.com`**. The v0.4.1 site is deployed on Cloudflare; HTTPS apex and the `www` → apex 308 redirect have been verified. At **18:52 UTC**, `1.1.1.1` resolved both names while some recursive caches still held negative answers. Live tests used explicit Cloudflare edge DNS resolution with normal TLS verification. Exact deployment and propagation evidence is maintained in [HOSTING.md](HOSTING.md).
 
-The local workspace remains `/Users/macair/Games/shanhai-duel`, and existing `shanhai.*` save namespaces remain unchanged for compatibility. This brand/domain decision is not trademark clearance. The research below is retained as a **dated pre-purchase snapshot**, not current domain availability.
+The original local workspace directory was named `shanhai-duel`, and existing `shanhai.*` save namespaces remain unchanged for compatibility. This brand/domain decision is not trademark clearance. The research below is retained as a **dated pre-purchase snapshot**, not current domain availability.
 
 ## Original shortlist — before domain acquisition
 

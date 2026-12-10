@@ -1,8 +1,8 @@
-# Shell Localization & Locale Switcher Contract (v0.6.2)
+# Shell Localization & Locale Switcher Contract
 
 **Owner:** `orchard-ios` (Seat 1 — VP Product UX, Shell & Mobile Release)  
 **Source Commit:** `7750736` (`docs/I18N-PLAN.md` Wave 1: `zh-Hant` canonical source, `en`, `zh-Hans`)  
-**Status:** Active (v0.6.2 foundation merged for live shell/dock/header/lobby/settings; LQA review by the owner before enabling store-level `.lproj`/`values-*` declarations per `docs/I18N-PLAN.md` §4.4 & §5.1). **Updated 2026-12-10** for the owner's Decision 27 (b) of 2026-12-09, built in PR #99: store builds show 繁體中文 only, and the web labels English and 简体中文 as previews (§4).
+**Status:** Active (shipped live on the web in `v0.6.1`; earlier agent drafts labelled this `v0.6.2`, label retired per C31; LQA review by the owner before enabling store-level `.lproj`/`values-*` declarations per `docs/I18N-PLAN.md` §4.4 & §5.1). **Updated 2026-12-10** for the owner's Decision 27 (b) of 2026-12-09, built in PR #99: store builds show 繁體中文 only, and the web labels English and 简体中文 as previews (§4).
 
 ---
 
