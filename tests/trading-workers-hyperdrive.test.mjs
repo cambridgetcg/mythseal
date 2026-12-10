@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import test from 'node:test';
 import pg from 'pg';
 import {
@@ -11,8 +12,9 @@ import {
 } from '../market-core.mjs';
 import { createWorkerFetch } from '../server/account-api.mjs';
 import { AuthoritativeLedger } from '../server/authoritative-ledger.mjs';
-import { createLedgerHandler } from '../server/ledger-api.mjs';
+import { createLedgerHandler, isDatabaseUnavailableError } from '../server/ledger-api.mjs';
 import { createMarketBetaGateway } from '../server/market-beta-gateway.mjs';
+import { PostgresMarketEngine } from '../server/market-postgres.mjs';
 import { sealNativeEnvelope } from '../server/native-carrier.mjs';
 import {
   createRequestScopedPool,
@@ -115,9 +117,56 @@ test('Workers apex router: fail-closed on missing flags or HYPERDRIVE binding, p
   assert.equal(prodConfig.vars?.MARKET_BETA_ENABLED, undefined, 'production wrangler.jsonc must keep MARKET_BETA_ENABLED unset');
 
   const stagingConfig = JSON.parse(readFileSync(new URL('../wrangler.staging.jsonc', import.meta.url), 'utf8'));
-  assert.equal(stagingConfig.vars?.MARKET_BETA_ENABLED, 'false', 'staging starts with Trading Post OFF');
-  assert.equal(stagingConfig.hyperdrive?.[0]?.binding, 'HYPERDRIVE');
-  assert.equal(stagingConfig.hyperdrive?.[0]?.id, 'REPLACE_WITH_STAGING_HYPERDRIVE_ID');
+  const hasRealStagingHd =
+    Array.isArray(stagingConfig.hyperdrive) &&
+    stagingConfig.hyperdrive.length === 1 &&
+    stagingConfig.hyperdrive[0]?.binding === 'HYPERDRIVE' &&
+    /^[0-9a-f]{32}$/i.test(stagingConfig.hyperdrive[0]?.id ?? '');
+  assert.ok(
+    stagingConfig.hyperdrive === undefined || hasRealStagingHd,
+    'wrangler.staging.jsonc must omit hyperdrive or bind HYPERDRIVE to a real 32-hex id',
+  );
+  if (stagingConfig.vars?.MARKET_BETA_ENABLED === 'true') {
+    assert.ok(hasRealStagingHd, 'MARKET_BETA_ENABLED "true" requires a real 32-hex HYPERDRIVE binding');
+  } else {
+    assert.equal(stagingConfig.vars?.MARKET_BETA_ENABLED, 'false', 'staging starts with Trading Post OFF');
+  }
+
+  // Decision A: account-api.mjs loads trading-worker.mjs via a lazy, memoized dynamic import (no static pg/viem pull).
+  const accountApiSource = readFileSync(new URL('../server/account-api.mjs', import.meta.url), 'utf8');
+  assert.equal(/^\s*import\b[^;]*trading-worker\.mjs/m.test(accountApiSource), false, 'account-api must not statically import trading-worker');
+  assert.equal(/^\s*import\b[^;]*['"](?:pg|viem|\.\/(?:ledger|market)-postgres\.mjs)['"]/m.test(accountApiSource), false);
+  assert.match(accountApiSource, /import\(['"]\.\/trading-worker\.mjs['"]\)/);
+
+  // Default createWorkerFetch() fast-paths MARKET_BETA_DISABLED without loading trading-worker, then lazily loads it when enabled.
+  const defaultFetch = createWorkerFetch();
+  const fastClosedWeb = await defaultFetch(
+    new Request('https://mythseal.com/api/v1/ledger/market/events', { method: 'GET' }),
+    { APP_ORIGIN: 'https://mythseal.com' },
+    null,
+  );
+  assert.equal(fastClosedWeb.status, 503);
+  assert.equal((await fastClosedWeb.json()).error.code, 'MARKET_BETA_DISABLED');
+
+  const fastClosedNative = await defaultFetch(
+    new Request(`${STAGING_ORIGIN}/api/native/v1/ledger/market/events`, {
+      method: 'GET',
+      headers: { Origin: IOS_ORIGIN },
+    }),
+    { APP_ORIGIN: STAGING_ORIGIN, NATIVE_ORIGINS: IOS_ORIGIN },
+    null,
+  );
+  assert.equal(fastClosedNative.status, 503);
+  assert.equal((await fastClosedNative.json()).error.code, 'MARKET_BETA_DISABLED');
+  assert.equal(fastClosedNative.headers.get('access-control-allow-origin'), IOS_ORIGIN);
+
+  const lazyLoadedNoDb = await defaultFetch(
+    new Request(`${STAGING_ORIGIN}/api/v1/ledger/market/events`, { method: 'GET' }),
+    { APP_ORIGIN: STAGING_ORIGIN, MARKET_BETA_ENABLED: 'true' },
+    null,
+  );
+  assert.equal(lazyLoadedNoDb.status, 503);
+  assert.equal((await lazyLoadedNoDb.json()).error.code, 'TRADING_DB_UNAVAILABLE');
 
   assert.equal(isLedgerPath('/api/v1/ledger/market/events'), true);
   assert.equal(isLedgerPath('/api/native/v1/ledger/account'), true);
@@ -354,7 +403,7 @@ test('Polling GET /api/v1/ledger/market/events contract, EU read-open, LG2 UUID 
   }
 });
 
-test('tools/staging-trading-gates.mjs refuses production origin and production Supabase ref with zero fetch calls', async () => {
+test('tools/staging-trading-gates.mjs refuses production apex/www origins, production ref, and 3xx redirects', async () => {
   const prodConfig = JSON.parse(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8'));
   const prodRef = new URL(prodConfig.vars.SUPABASE_URL).hostname.split('.')[0];
 
@@ -368,6 +417,10 @@ test('tools/staging-trading-gates.mjs refuses production origin and production S
   assert.equal(pubProd.passed, false);
   assert.equal(pubProd.failure?.check, 'production_origin_forbidden');
 
+  const pubWwwProd = await runPublicTradingGateSmoke({ origin: 'https://www.mythseal.com', fetchImpl: failFetch });
+  assert.equal(pubWwwProd.passed, false);
+  assert.equal(pubWwwProd.failure?.check, 'production_origin_forbidden');
+
   const fullProdRef = await runFullTradingGateSmoke({
     origin: STAGING_ORIGIN,
     projectRef: prodRef,
@@ -377,6 +430,239 @@ test('tools/staging-trading-gates.mjs refuses production origin and production S
   assert.equal(fullProdRef.passed, false);
   assert.equal(fullProdRef.failure?.check, 'production_ref_forbidden');
   assert.equal(calls, 0);
+
+  // Redirect guard: makeBoundedFetch passes redirect: 'manual' and fails immediately on 3xx without following.
+  const seenRedirects = [];
+  const redirectFetch = async (_input, init) => {
+    seenRedirects.push(init?.redirect);
+    return new Response(null, { status: 308, headers: { Location: 'https://mythseal.com/api/v1/ledger/market/events' } });
+  };
+  const redirectReport = await runPublicTradingGateSmoke({
+    origin: STAGING_ORIGIN,
+    healthToken: 'secret-should-never-be-followed',
+    fetchImpl: redirectFetch,
+  });
+  assert.equal(redirectReport.passed, false);
+  assert.equal(redirectReport.failure?.status, 308);
+  assert.deepEqual(seenRedirects, ['manual']);
+});
+
+test('Oversized request bodies fail fast with 413 REQUEST_TOO_LARGE without reading the full stream or opening a DB pool', async () => {
+  const makeTrackedStream = (chunkCount, chunkBytes = 4096) => {
+    const stats = { chunksPulled: 0, cancelled: false };
+    const stream = new ReadableStream(
+      {
+        pull(controller) {
+          if (stats.chunksPulled >= chunkCount) {
+            controller.close();
+            return;
+          }
+          stats.chunksPulled += 1;
+          controller.enqueue(new Uint8Array(chunkBytes).fill(0x61));
+        },
+        cancel() {
+          stats.cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return { stream, stats };
+  };
+
+  let poolsCreated = 0;
+  const tradingHandler = createWorkersTradingHandler({
+    createPool() {
+      poolsCreated += 1;
+      throw new Error('createPool must not be called for oversized request bodies');
+    },
+  });
+  const env = {
+    APP_ORIGIN: STAGING_ORIGIN,
+    MARKET_BETA_ENABLED: 'true',
+    NATIVE_ENABLED: 'true',
+    NATIVE_ORIGINS: IOS_ORIGIN,
+    HYPERDRIVE: { connectionString: 'postgresql://u:p@127.0.0.1:5432/mythseal_test' },
+  };
+
+  // 1. Oversized Content-Length header on web and native paths -> 413 with 0 chunks pulled and 0 pools created.
+  for (const [path, headers] of [
+    ['/api/v1/ledger/starter', { Origin: STAGING_ORIGIN, 'Content-Type': 'application/json', 'Content-Length': String(60 * 1024 * 1024) }],
+    ['/api/native/v1/ledger/starter', { Origin: IOS_ORIGIN, 'Content-Type': 'application/json', 'Content-Length': String(60 * 1024 * 1024) }],
+  ]) {
+    const { stream, stats } = makeTrackedStream(100, 4096);
+    const req = new Request(`${STAGING_ORIGIN}${path}`, { method: 'POST', headers, body: stream, duplex: 'half' });
+    const res = await tradingHandler(req, env, null);
+    assert.equal(res.status, 413, `${path} with huge Content-Length must answer 413`);
+    assert.equal((await res.json()).error.code, 'REQUEST_TOO_LARGE');
+    assert.equal(stats.chunksPulled, 0, `${path} must reject Content-Length before reading any body chunk`);
+    if (path.startsWith('/api/native/')) {
+      assert.equal(res.headers.get('access-control-allow-origin'), IOS_ORIGIN);
+    }
+  }
+
+  // 2. Oversized chunked stream WITHOUT Content-Length (200 x 4 KiB = 800 KiB) -> stops right after 16 KiB and cancels stream.
+  for (const [path, headers] of [
+    ['/api/v1/ledger/starter', { Origin: STAGING_ORIGIN, 'Content-Type': 'application/json' }],
+    ['/api/native/v1/ledger/starter', { Origin: IOS_ORIGIN, 'Content-Type': 'application/json' }],
+  ]) {
+    const { stream, stats } = makeTrackedStream(200, 4096);
+    const req = new Request(`${STAGING_ORIGIN}${path}`, { method: 'POST', headers, body: stream, duplex: 'half' });
+    const res = await tradingHandler(req, env, null);
+    assert.equal(res.status, 413, `${path} with oversized stream must answer 413`);
+    assert.equal((await res.json()).error.code, 'REQUEST_TOO_LARGE');
+    assert.equal(stats.cancelled, true, `${path} must cancel the reader instead of draining the stream`);
+    assert.ok(stats.chunksPulled <= 6, `${path} pulled ${stats.chunksPulled} chunks; expected <= 6 (stopping at 16 KiB)`);
+    if (path.startsWith('/api/native/')) {
+      assert.equal(res.headers.get('access-control-allow-origin'), IOS_ORIGIN);
+    }
+  }
+  assert.equal(poolsCreated, 0, 'oversized bodies must never create a pg.Pool');
+
+  // 3. Direct createMarketBetaGateway (native) and createLedgerHandler (web) also bound streaming reads.
+  const ledger = new AuthoritativeLedger();
+  const market = new CrossPlatformMarket();
+  const actorId = '11111111-1111-4111-8111-111111111111';
+  const gw = createMarketBetaGateway({ ledger, market, authenticate: async () => ({ id: actorId, platform: 'ios' }), sseEnabled: false });
+  const lh = createLedgerHandler({ ledger, market, authenticate: async () => ({ id: actorId, platform: 'web' }) });
+  try {
+    const sNative = makeTrackedStream(200, 4096);
+    const gwRes = await gw.handleRequest(
+      new Request(`${STAGING_ORIGIN}/api/native/v1/ledger/starter`, {
+        method: 'POST',
+        headers: { Origin: IOS_ORIGIN, 'Content-Type': 'application/json', 'Idempotency-Key': 'big-n' },
+        body: sNative.stream,
+        duplex: 'half',
+      }),
+      { ...env, LEDGER_ENABLED: 'true' },
+    );
+    assert.equal(gwRes.status, 413);
+    assert.equal((await gwRes.json()).error.code, 'REQUEST_TOO_LARGE');
+    assert.equal(sNative.stats.cancelled, true);
+    assert.ok(sNative.stats.chunksPulled <= 6);
+    assert.equal(gwRes.headers.get('access-control-allow-origin'), IOS_ORIGIN);
+
+    const sWeb = makeTrackedStream(200, 4096);
+    const lhRes = await lh(
+      new Request(`${STAGING_ORIGIN}/api/v1/ledger/starter`, {
+        method: 'POST',
+        headers: { Origin: STAGING_ORIGIN, 'Content-Type': 'application/json', 'Idempotency-Key': 'big-w' },
+        body: sWeb.stream,
+        duplex: 'half',
+      }),
+      { ...env, LEDGER_ENABLED: 'true' },
+    );
+    assert.equal(lhRes.status, 413);
+    assert.equal((await lhRes.json()).error.code, 'REQUEST_TOO_LARGE');
+    assert.equal(sWeb.stats.cancelled, true);
+    assert.ok(sWeb.stats.chunksPulled <= 6);
+  } finally {
+    gw.close();
+  }
+});
+
+test('Decision B: database connection and timeout failures map to 503 TRADING_DB_UNAVAILABLE while real bugs stay 500', async () => {
+  const actorId = '11111111-1111-4111-8111-111111111111';
+  const healthToken = 'health-503-test-token';
+  const env = {
+    APP_ORIGIN: STAGING_ORIGIN,
+    MARKET_BETA_ENABLED: 'true',
+    NATIVE_ENABLED: 'true',
+    NATIVE_ORIGINS: IOS_ORIGIN,
+    MARKET_BETA_HEALTH_TOKEN: healthToken,
+    HYPERDRIVE: { connectionString: 'postgresql://u:p@127.0.0.1:5432/mythseal_test' },
+  };
+
+  const makeErr = (message, code) => Object.assign(new Error(message), code ? { code } : {});
+  const unavailableCases = [
+    ['ECONNREFUSED', makeErr('connect ECONNREFUSED 127.0.0.1:5432', 'ECONNREFUSED')],
+    ['AggregateError ECONNREFUSED', new AggregateError([makeErr('connect ECONNREFUSED', 'ECONNREFUSED')], 'AggregateError')],
+    ['ETIMEDOUT', makeErr('connect ETIMEDOUT', 'ETIMEDOUT')],
+    ['Connection terminated', new Error('Connection terminated unexpectedly')],
+    ['Connect timeout message', new Error('timeout exceeded when trying to connect')],
+    ['SQLSTATE 57P01', makeErr('terminating connection due to administrator command', '57P01')],
+    ['SQLSTATE 08001', makeErr('sqlclient_unable_to_establish_sqlconnection', '08001')],
+    ['SQLSTATE 08006', makeErr('connection_failure', '08006')],
+    ['SQLSTATE 08P01', makeErr('protocol_violation', '08P01')],
+  ];
+
+  for (const [label, dbError] of unavailableCases) {
+    assert.equal(isDatabaseUnavailableError(dbError), true, `${label} must be classified as DB unavailable`);
+    const failingPool = {
+      async connect() {
+        throw dbError;
+      },
+      async end() {},
+    };
+    const handler = createWorkersTradingHandler({
+      createPool: () => failingPool,
+      authenticate: async () => ({ id: actorId, platform: 'web' }),
+    });
+
+    // Ledger route path -> 503 TRADING_DB_UNAVAILABLE.
+    const evRes = await handler(new Request(`${STAGING_ORIGIN}/api/v1/ledger/market/events?after=0`), env, null);
+    assert.equal(evRes.status, 503, `${label} on /market/events must return 503`);
+    assert.equal((await evRes.json()).error.code, 'TRADING_DB_UNAVAILABLE');
+
+    // Direct gateway path (/beta-health) -> 503 TRADING_DB_UNAVAILABLE.
+    const healthRes = await handler(
+      new Request(`${STAGING_ORIGIN}/api/v1/ledger/market/beta-health`, {
+        headers: { 'X-Mythseal-Health-Token': healthToken },
+      }),
+      env,
+      null,
+    );
+    assert.equal(healthRes.status, 503, `${label} on /beta-health must return 503`);
+    assert.equal((await healthRes.json()).error.code, 'TRADING_DB_UNAVAILABLE');
+
+    // Native path preserves CORS on 503.
+    const nativeRes = await handler(
+      new Request(`${STAGING_ORIGIN}/api/native/v1/ledger/market/events?after=0`, {
+        headers: { Origin: IOS_ORIGIN },
+      }),
+      env,
+      null,
+    );
+    assert.equal(nativeRes.status, 503, `${label} on native /market/events must return 503`);
+    assert.equal((await nativeRes.json()).error.code, 'TRADING_DB_UNAVAILABLE');
+    assert.equal(nativeRes.headers.get('access-control-allow-origin'), IOS_ORIGIN);
+  }
+
+  // Real SQL / application errors (e.g. 42P01 undefined_table or generic Error) stay 500, never masked as 503.
+  for (const bugErr of [makeErr('relation "game_ledger.missing" does not exist', '42P01'), new Error('unexpected null deref')]) {
+    assert.equal(isDatabaseUnavailableError(bugErr), false);
+    const bugHandler = createWorkersTradingHandler({
+      createPool: () => ({
+        async connect() {
+          throw bugErr;
+        },
+        async end() {},
+      }),
+      authenticate: async () => ({ id: actorId, platform: 'web' }),
+    });
+    const res = await bugHandler(new Request(`${STAGING_ORIGIN}/api/v1/ledger/market/events?after=0`), env, null);
+    assert.equal(res.status, 500);
+    assert.equal((await res.json()).error.code, 'LEDGER_ERROR');
+  }
+
+  // Real pg.Pool pointed at a closed local TCP port answers 503 TRADING_DB_UNAVAILABLE (not 500).
+  const srv = createServer();
+  await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
+  const closedPort = srv.address().port;
+  await new Promise(resolve => srv.close(resolve));
+
+  const realClosedHandler = createWorkersTradingHandler({
+    authenticate: async () => ({ id: actorId, platform: 'web' }),
+  });
+  const closedRes = await realClosedHandler(
+    new Request(`${STAGING_ORIGIN}/api/v1/ledger/market/events?after=0`),
+    {
+      ...env,
+      HYPERDRIVE: { connectionString: `postgresql://postgres:x@127.0.0.1:${closedPort}/mythseal_test` },
+    },
+    null,
+  );
+  assert.equal(closedRes.status, 503, 'closed TCP port must return 503, not 500');
+  assert.equal((await closedRes.json()).error.code, 'TRADING_DB_UNAVAILABLE');
 });
 
 test(
@@ -826,6 +1112,7 @@ test(
       assert.equal(gateReport.checks.lg5_game_api_worker_role, true);
       assert.equal(gateReport.checks.lg10_ledger_schema_and_order, true);
       assert.equal(gateReport.checks.lg2_public_ids_and_zero_uuids, true);
+      assert.equal(gateReport.checks.lg2_passport_zero_uuids, true);
       assert.equal(gateReport.checks.v070_daily_claim_and_account_age, true);
       assert.equal(gateReport.checks.lg4_lg7_lg8_disabled_routes, true);
       assert.equal(gateReport.checks.lg9_polling_events_and_no_sse, true);
@@ -834,6 +1121,155 @@ test(
       assert.equal(gateReport.checks.lg6_authenticated_audit, true);
       assert.equal(gateReport.checks.lg1_pseudonymized_and_cleaned, true);
       assert.equal(poolStats.ended, poolStats.created, 'smoke test must also close every request-scoped pg.Pool');
+
+      // 12. Two-connection out-of-order-commit test on local Postgres 17:
+      //     Verifies PostgresMarketEngine._emitEvent serializes per-recipient inserts with pg_advisory_xact_lock
+      //     so a faster concurrent transaction cannot jump ahead with a higher event_id and cause polling to skip
+      //     an earlier uncommitted transaction's event.
+      const buyerPidRow = await adminPool.query('SELECT player_id FROM game_ledger.accounts WHERE user_id = $1', [buyerUid]);
+      const sellerPidRow = await adminPool.query('SELECT player_id FROM game_ledger.accounts WHERE user_id = $1', [sellerUid]);
+      const buyerPid = buyerPidRow.rows[0].player_id;
+      const sellerPid = sellerPidRow.rows[0].player_id;
+
+      const pgMarket = new PostgresMarketEngine({ pool: adminPool, useGameApiRole: true });
+      const beforeRace = await callWorker('GET', '/api/v1/ledger/market/events?after=0&limit=100', { cookie: buyerCookie });
+      assert.equal(beforeRace.res.status, 200);
+      const baselineCursor = beforeRace.json.cursor;
+
+      const clientA = await adminPool.connect();
+      const clientB = await adminPool.connect();
+      try {
+        await clientA.query('BEGIN');
+        await clientA.query('SET LOCAL ROLE game_api');
+        await clientB.query('BEGIN');
+        await clientB.query('SET LOCAL ROLE game_api');
+
+        // Tx A inserts an event for buyerPid and holds the transaction open (uncommitted).
+        const nowIso = new Date().toISOString();
+        const idA = await pgMarket._emitEvent(clientA, {
+          recipientId: buyerPid,
+          actorId: sellerPid,
+          eventType: 'barter_received',
+          title: 'concurrent-tx-A',
+          payload: { seq: 'A' },
+          nowIso,
+        });
+
+        // Tx B attempts to emit to the SAME recipient while Tx A is still uncommitted; it must wait on the
+        // per-recipient advisory lock instead of grabbing a higher event_id and committing ahead of Tx A.
+        let bResolved = false;
+        const idBPromise = pgMarket
+          ._emitEvent(clientB, {
+            recipientId: buyerPid,
+            actorId: sellerPid,
+            eventType: 'barter_received',
+            title: 'concurrent-tx-B',
+            payload: { seq: 'B' },
+            nowIso,
+          })
+          .then(id => {
+            bResolved = true;
+            return id;
+          });
+
+        await new Promise(r => setTimeout(r, 60));
+        assert.equal(bResolved, false, 'Tx B must block on per-recipient advisory lock while Tx A is uncommitted');
+
+        // A poll landing while Tx A is uncommitted sees neither event and keeps baselineCursor.
+        const midPoll0 = await callWorker('GET', `/api/v1/ledger/market/events?after=${baselineCursor}`, { cookie: buyerCookie });
+        assert.equal(midPoll0.res.status, 200);
+        assert.deepEqual(midPoll0.json.events, []);
+        assert.equal(midPoll0.json.cursor, baselineCursor);
+
+        // Tx A commits -> Tx B unblocks and receives idB > idA, while staying uncommitted yet.
+        await clientA.query('COMMIT');
+        const idB = await idBPromise;
+        assert.ok(idB > idA, `expected idB (${idB}) > idA (${idA})`);
+
+        // A poll landing between Tx A's commit and Tx B's commit receives Tx A cleanly.
+        const midPoll1 = await callWorker('GET', `/api/v1/ledger/market/events?after=${baselineCursor}`, { cookie: buyerCookie });
+        assert.equal(midPoll1.res.status, 200);
+        assert.equal(midPoll1.json.events.length, 1);
+        assert.equal(midPoll1.json.events[0].eventId, idA);
+        assert.equal(midPoll1.json.events[0].title, 'concurrent-tx-A');
+        assert.equal(midPoll1.json.cursor, String(idA));
+
+        // Tx B commits -> next poll with after=idA receives Tx B cleanly (zero skipped events).
+        await clientB.query('COMMIT');
+        const midPoll2 = await callWorker('GET', `/api/v1/ledger/market/events?after=${midPoll1.json.cursor}`, { cookie: buyerCookie });
+        assert.equal(midPoll2.res.status, 200);
+        assert.equal(midPoll2.json.events.length, 1);
+        assert.equal(midPoll2.json.events[0].eventId, idB);
+        assert.equal(midPoll2.json.events[0].title, 'concurrent-tx-B');
+        assert.equal(midPoll2.json.cursor, String(idB));
+
+        const midPoll3 = await callWorker('GET', `/api/v1/ledger/market/events?after=${midPoll2.json.cursor}`, { cookie: buyerCookie });
+        assert.equal(midPoll3.res.status, 200);
+        assert.deepEqual(midPoll3.json.events, []);
+      } finally {
+        await clientA.query('ROLLBACK').catch(() => {});
+        await clientB.query('ROLLBACK').catch(() => {});
+        clientA.release();
+        clientB.release();
+      }
+
+      // Also verify two concurrent real createListing calls matching two DIFFERENT price alerts for the SAME watcher
+      // deliver both alerts across sequential polls without skipping or deadlocking.
+      const card3 = sClaim.json.cards[2];
+      // Grant seller an extra tradable copy of card2 (distinct character from card3, still owned by seller)
+      // so each concurrent listing triggers a separate alert for the same watcher in two separate transactions.
+      const extraCopy = (
+        await adminPool.query('SELECT game_ledger.operator_grant_card_copy($1, $2, $3) AS asset_id', [
+          sellerUid,
+          card2.assetId,
+          'concurrent-alert-test',
+        ])
+      ).rows[0].asset_id;
+      const beforeAlerts = await callWorker('GET', '/api/v1/ledger/market/events?after=0&limit=100', { cookie: buyerCookie });
+      let alertCursor = beforeAlerts.json.cursor;
+
+      const concAlert1 = await callWorker('POST', '/api/v1/ledger/market/alerts', {
+        cookie: buyerCookie,
+        body: { templateId: card3.templateId, maxPriceCoins: 90 },
+        key: `hd-conc-al1-${buyerUid.slice(0, 8)}`,
+      });
+      assert.equal(concAlert1.res.status, 201, concAlert1.text);
+      const concAlert2 = await callWorker('POST', '/api/v1/ledger/market/alerts', {
+        cookie: buyerCookie,
+        body: { templateId: card2.templateId, maxPriceCoins: 95 },
+        key: `hd-conc-al2-${buyerUid.slice(0, 8)}`,
+      });
+      assert.equal(concAlert2.res.status, 201, concAlert2.text);
+
+      // List both cards concurrently while polling concurrently; sequential cursor polls must observe both alerts.
+      const deliveredTitles = [];
+      const [concL1, concL2, midConcPoll] = await Promise.all([
+        callWorker('POST', '/api/v1/ledger/market/listings', {
+          cookie: sellerCookie,
+          body: { assetId: card3.assetId, priceCoins: 50, note: 'fair-swap' },
+          key: `hd-conc-l1-${sellerUid.slice(0, 8)}`,
+        }),
+        callWorker('POST', '/api/v1/ledger/market/listings', {
+          cookie: sellerCookie,
+          body: { assetId: extraCopy, priceCoins: 55, note: 'quick-sale' },
+          key: `hd-conc-l2-${sellerUid.slice(0, 8)}`,
+        }),
+        callWorker('GET', `/api/v1/ledger/market/events?after=${alertCursor}`, { cookie: buyerCookie }),
+      ]);
+      assert.equal(concL1.res.status, 201, concL1.text);
+      assert.equal(concL2.res.status, 201, concL2.text);
+      assert.equal(midConcPoll.res.status, 200);
+      for (const ev of midConcPoll.json.events) deliveredTitles.push(ev.alertId);
+      alertCursor = midConcPoll.json.cursor;
+
+      const finalConcPoll = await callWorker('GET', `/api/v1/ledger/market/events?after=${alertCursor}`, { cookie: buyerCookie });
+      assert.equal(finalConcPoll.res.status, 200);
+      for (const ev of finalConcPoll.json.events) deliveredTitles.push(ev.alertId);
+      assert.deepEqual(
+        [...deliveredTitles].sort(),
+        [concAlert1.json.alertId, concAlert2.json.alertId].sort(),
+        'both price alerts triggered by concurrent listings must be delivered with zero skipped events',
+      );
     } finally {
       // Capture any remaining player_ids before deleting auth.users, then scrub all synthetic ledger rows cleanly.
       const authList = [...createdAuthIds];
