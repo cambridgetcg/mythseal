@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   ART_DIRECTION,
   SAFE_ZONES,
@@ -116,13 +119,39 @@ test('committed assets/studies PNGs match docs/ART-STUDIES.md SHA-256 table and 
 function walkStageArt(dir, relPrefix = 'stage/art') {
   const out = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const lower = entry.name.toLowerCase();
+    if (entry.name.startsWith('.') || lower === 'thumbs.db' || lower === 'desktop.ini') continue;
     const rel = `${relPrefix}/${entry.name}`;
-    const full = new URL(`${entry.name}${entry.isDirectory() ? '/' : ''}`, dir);
+    const full = new URL(`${encodeURIComponent(entry.name)}${entry.isDirectory() ? '/' : ''}`, dir);
     if (entry.isDirectory()) out.push(...walkStageArt(full, rel));
     else if (entry.isFile()) out.push(rel);
   }
   return out.sort();
 }
+
+test('walkStageArt skips OS metadata and dotfiles while catching undocumented non-WebP art files', () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), 'mythseal-stage-art-'));
+  try {
+    mkdirSync(join(tmpDir, 'normals'), { recursive: true });
+    mkdirSync(join(tmpDir, '.Spotlight-V100'), { recursive: true });
+    writeFileSync(join(tmpDir, '.DS_Store'), 'finder');
+    writeFileSync(join(tmpDir, 'Thumbs.db'), 'win');
+    writeFileSync(join(tmpDir, 'desktop.ini'), 'win');
+    writeFileSync(join(tmpDir, 'normals', '.DS_Store'), 'finder');
+    writeFileSync(join(tmpDir, 'normals', '._shanhai-normal.webp'), 'appledouble');
+    writeFileSync(join(tmpDir, '.Spotlight-V100', 'ignored.webp'), 'hidden');
+    writeFileSync(join(tmpDir, 'normals', 'shanhai-normal.webp'), 'webp');
+    writeFileSync(join(tmpDir, 'undocumented.png'), 'png');
+
+    const rootUrl = new URL(pathToFileURL(tmpDir).href.replace(/\/?$/, '/'));
+    assert.deepEqual(walkStageArt(rootUrl), [
+      'stage/art/normals/shanhai-normal.webp',
+      'stage/art/undocumented.png',
+    ]);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
 
 test('every active file under stage/art/ matches docs/ART-STAGE.md SHA-256 and byte tables and is indexed', () => {
   const doc = readFileSync(new URL('docs/ART-STAGE.md', ROOT), 'utf8');
