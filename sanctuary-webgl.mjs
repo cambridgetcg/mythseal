@@ -290,7 +290,7 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
       state.mistColor[i] += (state.targetMistColor[i] - state.mistColor[i]) * lerp;
       state.lanternColor[i] += (state.targetLanternColor[i] - state.lanternColor[i]) * lerp;
     }
-    state.flash = Math.max(0, state.flash - dt * 2.8);
+    state.flash = calm ? 0 : Math.max(0, state.flash - dt * 2.8);
 
     if (gl && uniforms) {
       gl.uniform2f(uniforms.res, canvas.width, canvas.height);
@@ -342,7 +342,13 @@ export function createSanctuaryBackdrop(canvas, { reducedMotion = () => false } 
       state.targetAura = Math.max(0, Math.min(1, level));
       if (Array.isArray(tint) && tint.length === 3) state.targetTint = [tint[0], tint[1], tint[2]];
     },
-    flash(strength = 1) { state.flash = Math.max(state.flash, strength); },
+    flash(strength = 1) {
+      if (reducedMotion()) {
+        state.flash = 0;
+        return;
+      }
+      state.flash = Math.max(state.flash, strength);
+    },
     setPlaymatTexture(source, { mix = 0.36, tile = 1.6 } = {}) {
       if (!source) {
         state.targetMaterialMix = 0;

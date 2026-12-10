@@ -27,7 +27,7 @@ test('mythseal-artifact.css is allowlisted, loaded last in index.html, and keeps
   assert.match(css, /\.modal\.viewport-dialog::after/, 'handscroll bottom roller defined');
   assert.match(css, /--rtl:url\("data:image\/svg\+xml/, 'inline SVG Ruyi corner filigree defined');
   assert.match(css, /html\[data-playmat="jade"\]/, 'Playmat theme harmonization defined');
-  assert.match(css, /\.craft-swatch-btn/, 'live Craft switcher buttons styled');
+  assert.doesNotMatch(css, /\.craft-picker-panel|\.craft-swatch-btn/, 'C13: duplicate unlocalized craft-picker styles removed');
   assert.match(css, /prefers-reduced-motion:reduce/, 'prefers-reduced-motion respected');
   assert.match(css, /body\[data-motion="reduce"\]/, 'in-app reduced-motion toggle respected');
 });

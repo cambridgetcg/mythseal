@@ -25,7 +25,8 @@ import {
   resolvePlaymatShaderPalette,
   resolveStageMood,
 } from '../sanctuary-stage.mjs';
-import { PLAYMAT_ORDER } from '../cultural-materials.mjs';
+import { createSanctuaryBackdrop } from '../sanctuary-webgl.mjs';
+import { COSMETIC_STORAGE_KEY, PLAYMAT_ORDER } from '../cultural-materials.mjs';
 
 test('motion-springs converges smoothly, respects reduced-motion snap, and clamps huge dt', () => {
   const spring = createSpring(0);
@@ -236,54 +237,25 @@ test('Phase 2 cultural Playmat shader palettes & composed tiles cover every ship
   }
 });
 
-test('Decision 31 (a): the settings craft picker lists only shipped playmats and sleeves and shrugs off a hidden saved loadout', () => {
-  const matches = (el, sel) => {
-    if (sel.startsWith('#')) return el.id === sel.slice(1);
-    const attr = sel.match(/^\[data-([a-z-]+)(?:="([^"]*)")?\]$/);
-    if (attr) {
-      const key = attr[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-      return attr[2] === undefined ? Object.hasOwn(el.dataset, key) : el.dataset[key] === attr[2];
-    }
-    const classes = el.className.split(/\s+/);
-    return sel.split('.').filter(Boolean).every(c => classes.includes(c));
-  };
+test('Decision 31 (a) & C13: Sanctuary shrugs off hidden loadouts, syncs from app.mjs events, and mounts no duplicate settings picker', () => {
   class FakeEl {
     constructor(tag) {
       this.tagName = tag.toUpperCase();
       this.children = [];
       this.dataset = {};
       this.attrs = {};
-      this.listeners = {};
       this.className = '';
       this.id = '';
-      this.hidden = false;
-      this.disabled = false;
-      this.textContent = '';
-      this.innerHTML = '';
-      this.title = '';
-    }
-    get classList() {
-      const el = this;
-      return {
-        toggle(c, on) {
-          const set = new Set(el.className.split(/\s+/).filter(Boolean));
-          if (on ?? !set.has(c)) set.add(c); else set.delete(c);
-          el.className = [...set].join(' ');
-        },
-      };
     }
     setAttribute(k, v) { this.attrs[k] = String(v); }
-    getAttribute(k) { return this.attrs[k] ?? null; }
-    addEventListener(type, fn) { this.listeners[type] = fn; }
     append(...els) { this.children.push(...els); }
-    insertBefore(el, ref) {
-      const i = this.children.indexOf(ref);
-      this.children.splice(i < 0 ? this.children.length : i, 0, el);
-    }
     remove() { this.removed = true; }
     getContext() { return null; }
     *walk() { for (const c of this.children) { yield c; yield* c.walk(); } }
-    querySelectorAll(sel) { return [...this.walk()].filter(e => matches(e, sel)); }
+    querySelectorAll(sel) {
+      const classes = sel.split('.').filter(Boolean);
+      return [...this.walk()].filter(e => classes.every(c => e.className.split(/\s+/).includes(c)));
+    }
     querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
   }
   const el = (tag, props = {}, ...children) => {
@@ -293,7 +265,7 @@ test('Decision 31 (a): the settings craft picker lists only shipped playmats and
   };
 
   // A save from before Decision 31 that names the LZ-01 playmat and sleeve.
-  const bag = new Map([['mythseal_cosmetics_v1', JSON.stringify({ playmat: 'indigo', sleeve: 'liaozhai-moon', syncWithDeck: false })]]);
+  const bag = new Map([[COSMETIC_STORAGE_KEY, JSON.stringify({ playmat: 'indigo', sleeve: 'liaozhai-moon', syncWithDeck: false })]]);
   const localStorage = { getItem: k => bag.get(k) ?? null, setItem: (k, v) => bag.set(k, String(v)) };
   const overlay = el('div', { id: 'overlay-root' });
   const rootProps = new Map();
@@ -307,7 +279,7 @@ test('Decision 31 (a): the settings craft picker lists only shipped playmats and
     addEventListener() {},
     removeEventListener() {},
   };
-  let observerCallback = null;
+  let observersCreated = 0;
   const winListeners = new Map();
   const win = {
     innerWidth: 1280,
@@ -322,42 +294,225 @@ test('Decision 31 (a): the settings craft picker lists only shipped playmats and
     dispatchEvent() {},
     Event: class { constructor(type) { this.type = type; } },
     MutationObserver: class {
-      constructor(cb) { observerCallback = cb; }
+      constructor() { observersCreated += 1; }
       observe() {}
       disconnect() {}
     },
   };
 
   const stage = createSanctuaryStage({ document: doc, window: win, reducedMotion: () => true });
+  assert.equal(observersCreated, 0, 'C13: sanctuary-stage must not attach a MutationObserver to inject a duplicate settings picker');
   assert.equal(doc.documentElement.dataset.playmat, 'obsidian', 'a hidden saved playmat shows the default');
   assert.equal(stage.getCosmeticLoadout().playmat, 'obsidian');
   assert.equal(stage.setCulturalPlaymat('brocade').key, 'obsidian', 'the public API cannot apply a hidden playmat');
   winListeners.get(COSMETIC_CHANGED_EVENT)({ detail: { playmat: 'indigo' } });
   assert.equal(doc.documentElement.dataset.playmat, 'obsidian', 'a cosmetics event naming a hidden playmat shows the default');
 
-  // Open the settings dialog the way app.mjs renders it, then let the observer mount the picker.
-  const select = (id, keys) => el('select', { id, options: keys.map(value => ({ value, disabled: value === 'vermilion' || value === 'fire-phoenix' })) });
+  // Open the localized settings dialog the way app.mjs renders it; sanctuary-stage must not inject a second picker.
   overlay.append(el('div', { className: 'modal experience-settings' },
     el('div', { className: 'scene-dialog-surface' },
       el('div', { dataset: { viewportModule: 'settings' } },
-        select('experience-playmat', PLAYMAT_ORDER),
-        select('experience-sleeve', ['ming-gold', 'westward-scroll', 'fire-phoenix'])),
+        el('select', { id: 'experience-playmat' }),
+        el('select', { id: 'experience-sleeve' })),
       el('div', { className: 'dialog-fixed-actions' }))));
-  observerCallback();
+  assert.equal(overlay.querySelector('.craft-picker-panel'), null, 'C13: no duplicate .craft-picker-panel in settings');
+  assert.equal(overlay.querySelector('.craft-settings-tabs'), null, 'C13: no duplicate .craft-settings-tabs in settings');
 
-  const panel = overlay.querySelector('.craft-picker-panel');
-  assert.ok(panel, 'craft picker mounted');
-  const mats = panel.querySelectorAll('[data-craft-playmat]');
-  const sleeves = panel.querySelectorAll('[data-craft-sleeve]');
-  assert.deepEqual(mats.map(b => b.dataset.craftPlaymat), ['obsidian', 'scroll', 'vermilion', 'jade']);
-  assert.deepEqual(sleeves.map(b => b.dataset.craftSleeve), ['ming-gold', 'westward-scroll', 'fire-phoenix']);
-  const markup = [...mats, ...sleeves].map(b => `${b.innerHTML} ${b.title}`).join(' ');
-  for (const text of ['蘭若', '大觀', '絳珠', '後章']) assert.equal(markup.includes(text), false, `no ${text} in the picker`);
-  const vermilion = mats.find(b => b.dataset.craftPlaymat === 'vermilion');
-  assert.equal(vermilion.disabled, true);
-  assert.match(vermilion.innerHTML, /試煉解鎖/);
-  assert.equal(mats.find(b => b.dataset.craftPlaymat === 'obsidian').getAttribute('aria-pressed'), 'true');
-  assert.equal(sleeves.find(b => b.dataset.craftSleeve === 'ming-gold').getAttribute('aria-pressed'), 'true');
-  assert.equal(JSON.parse(bag.get('mythseal_cosmetics_v1')).playmat, 'indigo', 'showing the picker never rewrites the save');
+  // Changes from app.mjs's localized picker (via COSMETIC_CHANGED_EVENT and cross-tab storage) still sync live.
+  winListeners.get(COSMETIC_CHANGED_EVENT)({ detail: { playmat: 'jade', sleeve: 'westward-scroll' } });
+  assert.equal(doc.documentElement.dataset.playmat, 'jade');
+  bag.set(COSMETIC_STORAGE_KEY, JSON.stringify({ playmat: 'scroll', sleeve: 'ming-gold', syncWithDeck: false }));
+  winListeners.get('storage')({ key: COSMETIC_STORAGE_KEY });
+  assert.equal(doc.documentElement.dataset.playmat, 'scroll');
+
+  // Re-check that loading a hidden key never rewrites the save.
+  bag.set(COSMETIC_STORAGE_KEY, JSON.stringify({ playmat: 'indigo', sleeve: 'liaozhai-moon', syncWithDeck: false }));
+  winListeners.get('storage')({ key: COSMETIC_STORAGE_KEY });
+  assert.equal(doc.documentElement.dataset.playmat, 'obsidian');
+  assert.equal(JSON.parse(bag.get(COSMETIC_STORAGE_KEY)).playmat, 'indigo', 'syncing a hidden save never rewrites localStorage');
+  stage.destroy();
+});
+
+function makeMockWebGL2() {
+  const uniformValues = new Map();
+  const flashHistory = [];
+  const gl = {
+    VERTEX_SHADER: 0x8b31,
+    FRAGMENT_SHADER: 0x8b30,
+    COMPILE_STATUS: 0x8b81,
+    LINK_STATUS: 0x8b82,
+    ARRAY_BUFFER: 0x8892,
+    STATIC_DRAW: 0x88e4,
+    FLOAT: 0x1406,
+    TEXTURE0: 0x84c0,
+    TEXTURE_2D: 0x0de1,
+    TEXTURE_WRAP_S: 0x2802,
+    TEXTURE_WRAP_T: 0x2803,
+    TEXTURE_MIN_FILTER: 0x2801,
+    TEXTURE_MAG_FILTER: 0x2800,
+    REPEAT: 0x2901,
+    LINEAR: 0x2601,
+    RGBA: 0x1908,
+    UNSIGNED_BYTE: 0x1401,
+    TRIANGLE_STRIP: 0x0005,
+    createShader: type => ({ type }),
+    shaderSource() {},
+    compileShader() {},
+    getShaderParameter: () => true,
+    getShaderInfoLog: () => '',
+    deleteShader() {},
+    createProgram: () => ({}),
+    attachShader() {},
+    linkProgram() {},
+    getProgramParameter: () => true,
+    getProgramInfoLog: () => '',
+    useProgram() {},
+    createBuffer: () => ({}),
+    bindBuffer() {},
+    bufferData() {},
+    getAttribLocation: () => 0,
+    enableVertexAttribArray() {},
+    vertexAttribPointer() {},
+    getUniformLocation: (_, name) => name,
+    createTexture: () => ({}),
+    activeTexture() {},
+    bindTexture() {},
+    texParameteri() {},
+    texImage2D() {},
+    viewport() {},
+    uniform1i(loc, v) { uniformValues.set(loc, v); },
+    uniform1f(loc, v) {
+      uniformValues.set(loc, v);
+      if (loc === 'uFlash') flashHistory.push(v);
+    },
+    uniform2f(loc, x, y) { uniformValues.set(loc, [x, y]); },
+    uniform3f(loc, x, y, z) { uniformValues.set(loc, [x, y, z]); },
+    drawArrays() {},
+  };
+  return { gl, uniformValues, flashHistory };
+}
+
+test('C7: createSanctuaryBackdrop suppresses flash() under reduced motion and clears mid-flash when enabled', () => {
+  const { gl, uniformValues, flashHistory } = makeMockWebGL2();
+  const canvas = { width: 0, height: 0, getContext: kind => (kind === 'webgl2' ? gl : null) };
+  let calm = true;
+  const backdrop = createSanctuaryBackdrop(canvas, { reducedMotion: () => calm });
+  assert.equal(backdrop.mode, 'webgl2');
+
+  // Under reduced motion, flash() must never raise uFlash above 0.
+  backdrop.flash(0.95);
+  backdrop.render(0.016);
+  assert.equal(uniformValues.get('uFlash'), 0, 'uFlash stays 0 when reducedMotion is active');
+
+  // With normal motion, flash() renders non-zero and decays smoothly.
+  calm = false;
+  backdrop.flash(0.85);
+  backdrop.render(0.016);
+  const peak = uniformValues.get('uFlash');
+  assert.ok(peak > 0.7 && peak <= 0.85, `expected non-zero uFlash under normal motion, got ${peak}`);
+  backdrop.render(0.05);
+  assert.ok(uniformValues.get('uFlash') < peak, 'uFlash decays under normal motion');
+
+  // Toggling reduced motion on mid-flash must clear uFlash immediately rather than freezing mid-flash.
+  calm = true;
+  backdrop.render(0.016);
+  assert.equal(uniformValues.get('uFlash'), 0, 'enabling reducedMotion mid-flash clears uFlash immediately');
+  assert.ok(flashHistory.some(v => v > 0), 'sanity check: mock recorded non-zero flashes under normal motion');
+});
+
+test('C7: createSanctuaryStage guards every flash path and idle rAF loops under reduced motion', () => {
+  const { gl, uniformValues, flashHistory } = makeMockWebGL2();
+  const canvases = [];
+  const makeCanvas = () => {
+    const c = {
+      id: '',
+      width: 0,
+      height: 0,
+      attrs: {},
+      setAttribute(k, v) { this.attrs[k] = v; },
+      getContext(kind) { return kind === 'webgl2' && this.id === 'sanctuary-webgl' ? gl : null; },
+      remove() { this.removed = true; },
+    };
+    canvases.push(c);
+    return c;
+  };
+  const doc = {
+    hidden: false,
+    body: { prepend() {}, append() {} },
+    createElement: () => makeCanvas(),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  let now = 1000;
+  let nextRafId = 1;
+  const pendingRaf = new Map();
+  let cancelledCount = 0;
+  const win = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    performance: { now: () => now },
+    requestAnimationFrame(cb) {
+      const id = nextRafId;
+      nextRafId += 1;
+      pendingRaf.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame(id) {
+      if (pendingRaf.delete(id)) cancelledCount += 1;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const stepFrame = (ms = 16) => {
+    now += ms;
+    const batch = [...pendingRaf.entries()];
+    pendingRaf.clear();
+    for (const [, cb] of batch) cb(now);
+  };
+
+  let calm = true;
+  const stage = createSanctuaryStage({
+    document: doc,
+    window: win,
+    reducedMotion: () => calm,
+    getPreferences: () => ({ sound: false, effects: 0.6, ambience: 0.35 }),
+  });
+  assert.equal(stage.mode, 'webgl2');
+  assert.equal(pendingRaf.size, 0, 'no resting rAF loop under reduced motion');
+
+  // Particle-only cues must not spin an empty rAF loop under reduced motion.
+  stage.onSpark({ x: 400, y: 300, fury: true });
+  stage.onCue('recovery');
+  stage.onBattleCommit({ playerCost: 3, opponentCost: 2, playerFury: true });
+  stage.onRibbonTear({ x: 640, y: 400, ratio: 0.6, mode: 'god' });
+  assert.equal(pendingRaf.size, 0, 'particle-only cues do not spin rAF under reduced motion');
+
+  // Every flash-capable Sanctuary cue must keep uFlash === 0 under reduced motion.
+  flashHistory.length = 0;
+  stage.onCue('commit');
+  stepFrame();
+  stage.onCue('packUnseal', { mode: 'god' });
+  stepFrame();
+  stage.onBattleImpact({ winner: 'player', damage: 6, fury: true });
+  stepFrame();
+  stage.onPackReveal({ treatment: 'treasure' });
+  stepFrame();
+  assert.ok(flashHistory.length > 0, 'rendered frames during reduced-motion cues');
+  assert.equal(flashHistory.every(v => v === 0), true, `expected all uFlash=0 under reduced motion, got ${JSON.stringify(flashHistory)}`);
+
+  // Under normal motion, battle impact flashes; switching reduced motion on via syncPreferences clears it immediately.
+  calm = false;
+  stage.syncPreferences();
+  stage.onBattleImpact({ winner: 'player', damage: 6, fury: true });
+  stepFrame();
+  assert.ok(uniformValues.get('uFlash') > 0, 'normal motion renders non-zero impact flash');
+
+  calm = true;
+  stage.syncPreferences();
+  assert.equal(uniformValues.get('uFlash'), 0, 'syncPreferences with reducedMotion immediately clears uFlash');
+  assert.equal(pendingRaf.size, 0, 'syncPreferences with reducedMotion stops rAF');
+  assert.ok(cancelledCount >= 1, 'pending rAF cancelled cleanly');
+
   stage.destroy();
 });

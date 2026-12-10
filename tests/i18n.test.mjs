@@ -246,3 +246,16 @@ test('app.mjs renders 聲息與節奏\'s language field only through localePicke
   assert.doesNotMatch(app, /LOCALE_OPTIONS/, 'and builds no picker of its own');
   assert.equal(app.split('experience-locale').length - 1, 2, 'its change and focus handlers only (the select comes from i18n.mjs)');
 });
+
+test('C13: app.mjs is the sole localized cosmetic picker and settings.sleeve carries an explicit zh-Hans entry', () => {
+  assert.deepEqual(SHELL_STRINGS['settings.sleeve'], ['卡牌卡背', 'Card Sleeve', '卡牌卡背']);
+  assert.equal(t('settings.sleeve', [], 'zh-Hant'), '卡牌卡背');
+  assert.equal(t('settings.sleeve', [], 'en'), 'Card Sleeve');
+  assert.equal(t('settings.sleeve', [], 'zh-Hans'), '卡牌卡背');
+
+  const app = readFileSync(new URL('../app.mjs', import.meta.url), 'utf8');
+  const stage = readFileSync(new URL('../sanctuary-stage.mjs', import.meta.url), 'utf8');
+  assert.match(app, /id="experience-playmat"/, 'app.mjs renders the localized playmat picker');
+  assert.match(app, /id="experience-sleeve"/, 'app.mjs renders the localized sleeve picker');
+  assert.doesNotMatch(stage, /craft-picker-panel|craft-settings-tabs|mountCraftPickerInSettings/, 'sanctuary-stage.mjs mounts no duplicate cosmetic picker');
+});
