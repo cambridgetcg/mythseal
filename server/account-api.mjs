@@ -53,6 +53,7 @@ import {
   unsealNativeEnvelope,
   verifyDeviceSignature,
 } from './native-carrier.mjs';
+import { createWorkersTradingHandler, isLedgerPath } from './trading-worker.mjs';
 
 export { AuthGuard, createMythsealOps };
 
@@ -1681,10 +1682,25 @@ export function createAccountHandler({
   };
 }
 
+export function createWorkerFetch({
+  accountHandler = createAccountHandler(),
+  tradingHandler = createWorkersTradingHandler(),
+} = {}) {
+  return async function fetch(request, env, ctx) {
+    const pathname = new URL(request.url).pathname;
+    if (isLedgerPath(pathname)) return tradingHandler(request, env, ctx);
+    if (pathname.startsWith('/api/')) return accountHandler(request, env, ctx);
+    return env.ASSETS.fetch(request);
+  };
+}
+
 const handleAccount = createAccountHandler();
+const handleTrading = createWorkersTradingHandler();
 export default {
   async fetch(request, env, ctx) {
-    if (new URL(request.url).pathname.startsWith('/api/')) return handleAccount(request, env, ctx);
+    const pathname = new URL(request.url).pathname;
+    if (isLedgerPath(pathname)) return handleTrading(request, env, ctx);
+    if (pathname.startsWith('/api/')) return handleAccount(request, env, ctx);
     return env.ASSETS.fetch(request);
   },
 };
