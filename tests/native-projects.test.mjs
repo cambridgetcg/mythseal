@@ -54,11 +54,11 @@ const plistArray = (plist, key) => {
   return match ? [...match[1].matchAll(/<string>([^<]*)<\/string>/g)].map(item => item[1]) : null;
 };
 
-test('iOS conforms for a first TestFlight build: iOS 16, iPhone only, portrait, zh-Hant, no encryption, arm64', () => {
+test('iOS conforms for a first TestFlight build: iOS 16.2, iPhone only, portrait, zh-Hant, no encryption, arm64', () => {
   const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
   assert.ok(pbx.startsWith('// !$*UTF8*$!'), 'the classic project.pbxproj format, never converted (cap sync cannot read the JSON .xcproj)');
   const targets = [...pbx.matchAll(/IPHONEOS_DEPLOYMENT_TARGET = ([^;]+);/g)].map(match => match[1]);
-  assert.deepEqual(targets, ['16.0', '16.0', '16.0', '16.0'], 'Web Locks need 15.4; Capacitor 9 needs 16; the first occurrence also sets CapApp-SPM');
+  assert.deepEqual(targets, ['16.2', '16.2', '16.2', '16.2'], 'color-mix() needs iOS 16.2 (GAME-DESIGN-V070 §3 item 12, C24); Web Locks need 15.4; Capacitor 9 needs 16; the first occurrence also sets CapApp-SPM (.v16)');
   assert.deepEqual([...pbx.matchAll(/TARGETED_DEVICE_FAMILY = ([^;]+);/g)].map(match => match[1]), ['1', '1'], 'iPhone only until iPad layouts are checked');
   assert.match(pbx, /developmentRegion = "zh-Hant";/);
   assert.match(read('ios/App/CapApp-SPM/Package.swift'), /platforms: \[\.iOS\(\.v16\)\]/);
@@ -74,7 +74,7 @@ test('iOS conforms for a first TestFlight build: iOS 16, iPhone only, portrait, 
   assert.match(read('ios/App/App/SceneDelegate.swift'), /class SceneDelegate: UIResponder, UIWindowSceneDelegate/);
 });
 
-test('the app privacy manifest is in the bundle and declares the file-timestamp API the Filesystem plugin uses', () => {
+test('the app privacy manifest is in the bundle and declares v0.7.0 account data types and required-reason APIs', () => {
   const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
   const ref = pbx.match(/([0-9A-F]{24}) \/\* PrivacyInfo\.xcprivacy \*\/ = \{isa = PBXFileReference; lastKnownFileType = text\.xml; path = PrivacyInfo\.xcprivacy; sourceTree = "<group>"; \};/);
   assert.ok(ref, 'a file reference in the App group');
@@ -84,13 +84,51 @@ test('the app privacy manifest is in the bundle and declares the file-timestamp 
   assert.ok(resources.includes(`${build[1]} /* PrivacyInfo.xcprivacy in Resources */`), "in the App target's Resources phase");
   const manifest = read('ios/App/App/PrivacyInfo.xcprivacy');
   assert.match(manifest, /<key>NSPrivacyTracking<\/key>\s*<false\/>/);
-  assert.match(manifest, /<key>NSPrivacyCollectedDataTypes<\/key>\s*<array\/>/, 'no data collected');
   assert.match(manifest, /<key>NSPrivacyTrackingDomains<\/key>\s*<array\/>/);
-  // @capacitor/filesystem 8.1.5 and ion-ios-filesystem 2.0.1 ship no manifest of their own; the
-  // plugin's README asks the app to declare this (its stat reads creation and modification dates).
-  assert.match(manifest, /<string>NSPrivacyAccessedAPICategoryFileTimestamp<\/string>\s*<key>NSPrivacyAccessedAPITypeReasons<\/key>\s*<array>\s*<string>C617\.1<\/string>\s*<\/array>/);
-  // MythsealSessionPlugin uses UserDefaults.standard for its reinstall-wipe install marker.
-  assert.match(manifest, /<string>NSPrivacyAccessedAPICategoryUserDefaults<\/string>\s*<key>NSPrivacyAccessedAPITypeReasons<\/key>\s*<array>\s*<string>CA92\.1<\/string>\s*<\/array>/);
+
+  // v0.7.0 optional email-code accounts (docs/PLATFORM-AUTH-DESIGN-2026-12.md §6.9, §7.2):
+  // EmailAddress, UserID, GameplayContent — linked to the user, not tracking, App Functionality only.
+  const collectedSection = manifest.match(/<key>NSPrivacyCollectedDataTypes<\/key>\s*<array>([\s\S]*?)<\/array>\s*<key>NSPrivacyAccessedAPITypes<\/key>/);
+  assert.ok(collectedSection, 'NSPrivacyCollectedDataTypes array present');
+  const collectedDicts = [...collectedSection[1].matchAll(/<dict>([\s\S]*?)<\/dict>/g)].map(m => m[1]);
+  const declaredTypes = collectedDicts.map(dict => dict.match(/<key>NSPrivacyCollectedDataType<\/key>\s*<string>([^<]+)<\/string>/)?.[1]);
+  assert.deepEqual(
+    declaredTypes,
+    [
+      'NSPrivacyCollectedDataTypeEmailAddress',
+      'NSPrivacyCollectedDataTypeUserID',
+      'NSPrivacyCollectedDataTypeGameplayContent',
+    ],
+    'exact v0.7.0 collected data types without duplicates',
+  );
+  for (const [idx, dict] of collectedDicts.entries()) {
+    const type = declaredTypes[idx];
+    assert.match(dict, /<key>NSPrivacyCollectedDataTypeLinked<\/key>\s*<true\/>/, `${type}: linked to user`);
+    assert.match(dict, /<key>NSPrivacyCollectedDataTypeTracking<\/key>\s*<false\/>/, `${type}: tracking = false`);
+    assert.deepEqual(
+      plistArray(dict, 'NSPrivacyCollectedDataTypePurposes'),
+      ['NSPrivacyCollectedDataTypePurposeAppFunctionality'],
+      `${type}: App Functionality purpose only`,
+    );
+  }
+
+  // Required-reason APIs (no duplicates):
+  // - @capacitor/filesystem 8.1.5 and ion-ios-filesystem 2.0.1 ship no manifest; stat() reads file timestamps (C617.1).
+  // - MythsealSessionPlugin uses UserDefaults.standard for its reinstall-wipe install marker (CA92.1).
+  const apiSection = manifest.match(/<key>NSPrivacyAccessedAPITypes<\/key>\s*<array>([\s\S]*?)<\/array>\s*<\/dict>\s*<\/plist>/);
+  assert.ok(apiSection, 'NSPrivacyAccessedAPITypes array present');
+  const apiDicts = [...apiSection[1].matchAll(/<dict>([\s\S]*?)<\/dict>/g)].map(m => m[1]);
+  const declaredApis = apiDicts.map(dict => dict.match(/<key>NSPrivacyAccessedAPIType<\/key>\s*<string>([^<]+)<\/string>/)?.[1]);
+  assert.deepEqual(
+    declaredApis,
+    [
+      'NSPrivacyAccessedAPICategoryFileTimestamp',
+      'NSPrivacyAccessedAPICategoryUserDefaults',
+    ],
+    'exact required-reason API categories without duplicates',
+  );
+  assert.deepEqual(plistArray(apiDicts[0], 'NSPrivacyAccessedAPITypeReasons'), ['C617.1']);
+  assert.deepEqual(plistArray(apiDicts[1], 'NSPrivacyAccessedAPITypeReasons'), ['CA92.1']);
 });
 
 test('MythsealSession in-target iOS plugin is wired into SceneDelegate, Xcode Sources, Info.plist, and silenced in Capacitor bridge logs', () => {
