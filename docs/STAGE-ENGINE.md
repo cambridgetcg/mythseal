@@ -95,8 +95,8 @@ PixiJS 8.23 runs under this policy unchanged because of two measures:
 - **Figurines.** Three painted forms of 執卷人 (`stage/art/chronicler-lantern.webp`, `chronicler-piying.webp`, `chronicler-crane.webp`), shared by the atlas and the pack scene.
 - **Pack.** A foil WX-01 pouch (`stage/art/wx01-foil-pack.webp`) torn along its ribbon.
 - **Map lighting (`LanternReliefFilter`).** Four normal maps (`stage/art/normals/*.webp`), lit by the figurine's lantern.
-- **Card depth (`CardHoloDepthFilter`).** 16 packed depth maps (`stage/art/card-depth/*.webp`) for the special printings.
-- **Provenance is not recorded.** None of this art has an ART-* record. C8 and C11 track this; it is the art pod's work, not this page's.
+- **Card depth (`CardHoloDepthFilter`).** 13 packed depth maps (`stage/art/card-depth/*.webp`) for the playable special printings (three unreachable preview-study depth maps were removed on 2026-12-10 under C11).
+- **Provenance.** Every file under `stage/art/` is hashed and documented in [ART-STAGE.md](ART-STAGE.md), which records verifiable commit dates and sources, states honestly what is unknown, and marks all Stage art awaiting owner sign-off before store submission (Decision 22 (b); the Stage stays web-only under Decision 1 (a)).
 
 ## iOS and mobile safe areas
 
