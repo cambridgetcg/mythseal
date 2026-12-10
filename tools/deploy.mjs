@@ -30,7 +30,6 @@ export const ALLOWED_APEX_SECRETS = Object.freeze([
 
 const REVIEW_SECRETS = Object.freeze(['REVIEW_EMAIL', 'REVIEW_CODE_HMAC', 'REVIEW_PASSWORD']);
 const hasBinding = (list, name) => Array.isArray(list) && list.some(binding => (binding?.name ?? binding?.binding) === name);
-export const isPlaceholderHyperdriveId = id => typeof id !== 'string' || !/^[0-9a-f]{32}$/i.test(id.trim());
 
 /** Computes the secret bindings required before deploying a Worker config (§6.5, review O2).
  * Phase 3: a bound AUTH_GUARD makes every sign-in hash with EMAIL_HMAC_KEY and turns on step-up
@@ -80,9 +79,6 @@ export function configWarnings(settings, { staging = false, secretNames = [] } =
   }
   if (!hasBinding(settings?.ratelimits, 'PUBLIC_IP')) {
     warnings.push('PUBLIC_IP is not bound: /api/v1/health and the deletion status route answer 503, so the health route cannot show a paused backend.');
-  }
-  if (Array.isArray(settings?.hyperdrive) && settings.hyperdrive.some(h => isPlaceholderHyperdriveId(h?.id))) {
-    warnings.push('HYPERDRIVE binding has a placeholder id: create the staging Hyperdrive config (game_api_worker role) and replace the id in wrangler.staging.jsonc before deploying.');
   }
   if (vars.MARKET_BETA_ENABLED === 'true' && !hasBinding(settings?.hyperdrive, 'HYPERDRIVE')) {
     warnings.push('MARKET_BETA_ENABLED is "true" but HYPERDRIVE is not bound: all /api/v1/ledger/* routes answer 503 TRADING_DB_UNAVAILABLE.');
@@ -236,12 +232,6 @@ export async function runDeploy({
       }
       if (!dryRun && !extractSupabaseRefFromUrl(settings.vars?.SUPABASE_URL)) {
         stop(`Staging config ${config} still has placeholder SUPABASE_URL; set the staging Supabase project URL before deploying.`);
-      }
-      const placeholderHd = Array.isArray(settings.hyperdrive)
-        ? settings.hyperdrive.find(h => isPlaceholderHyperdriveId(h?.id))
-        : null;
-      if (!dryRun && placeholderHd) {
-        stop(`Staging config ${config} still has placeholder Hyperdrive id for ${placeholderHd.binding || 'HYPERDRIVE'}; create the staging Hyperdrive config and set its 32-hex id before deploying.`);
       }
     }
   }

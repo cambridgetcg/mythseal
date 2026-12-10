@@ -14,7 +14,8 @@
  *      optional MYTHSEAL_STAGING_STEPUP_KEY for Worker-driven LG1 deletion check;
  *      optional MARKET_BETA_HEALTH_TOKEN for ops health probe check) */
 import { randomBytes, randomUUID } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createClient } from '@supabase/supabase-js';
 import { DAILY_CLAIM_CARD_COUNT, DAILY_CLAIM_COINS, PRESET_TRADER_HANDLES } from '../market-core.mjs';
@@ -24,6 +25,7 @@ import {
   assertNotProductionOrigin,
   assertNotProductionRef,
   isValidSupabaseRef,
+  readWranglerConfig,
   selectProjectApiKeys,
 } from './supabase-guard.mjs';
 
@@ -51,9 +53,37 @@ function assertCheck(condition, check, details = {}) {
 function makeBoundedFetch(fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS) {
   return (input, init = {}) =>
     fetchImpl(input, {
+      redirect: 'manual',
       ...init,
       signal: init.signal ?? AbortSignal.timeout(timeoutMs),
     });
+}
+
+function readProductionWorkerHosts(rootDir) {
+  const hosts = new Set();
+  const base = rootDir || fileURLToPath(new URL('../', import.meta.url));
+  for (const file of ['wrangler.jsonc', 'wrangler.www.jsonc']) {
+    try {
+      const cfg = readWranglerConfig(join(base, file));
+      if (typeof cfg?.vars?.APP_ORIGIN === 'string') {
+        hosts.add(new URL(cfg.vars.APP_ORIGIN).hostname.toLowerCase());
+      }
+      for (const route of cfg?.routes ?? []) {
+        const pattern = typeof route === 'string' ? route : route?.pattern;
+        if (typeof pattern !== 'string' || !pattern.trim()) continue;
+        const raw = pattern.trim().replace(/\/\*$/, '');
+        const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+        try {
+          hosts.add(new URL(candidate).hostname.toLowerCase());
+        } catch {
+          // Ignore non-URL wildcard patterns.
+        }
+      }
+    } catch {
+      // Ignore absent config in isolated test fixtures.
+    }
+  }
+  return hosts;
 }
 
 function validateStagingOrigin(rawOrigin, { allowLocal = false, rootDir } = {}) {
@@ -76,6 +106,9 @@ function validateStagingOrigin(rawOrigin, { allowLocal = false, rootDir } = {}) 
   try {
     assertNotProductionOrigin(clean, { rootDir, context: 'staging-trading-gates' });
   } catch {
+    throw new GateCheckError('production_origin_forbidden', { origin: clean });
+  }
+  if (readProductionWorkerHosts(rootDir).has(parsed.hostname.toLowerCase())) {
     throw new GateCheckError('production_origin_forbidden', { origin: clean });
   }
   return { origin: parsed.origin, isHttps: parsed.protocol === 'https:' };
@@ -410,6 +443,12 @@ export async function runFullTradingGateSmoke({
     assertCheck(claim.json?.coins === DAILY_CLAIM_COINS && claim.json?.cards?.length === DAILY_CLAIM_CARD_COUNT, 'daily_claim_receipt_shape');
     assertCheck(!UUID_RE.test(claim.text), 'lg2_daily_claim_zero_uuids');
 
+    // LG2: scan Card Passport route for zero auth/internal UUIDs.
+    const passport = await webCall('GET', `/api/v1/ledger/market/assets/${claim.json.cards[0].assetId}/passport`);
+    assertCheck(passport.res.status === 200, 'lg2_passport_ok', { status: passport.res.status });
+    assertCheck(!UUID_RE.test(passport.text), 'lg2_passport_zero_uuids');
+    record('lg2_passport_zero_uuids');
+
     const claimDup = await webCall('POST', '/api/v1/ledger/daily-claim', { body: {}, key: `lg-claim-dup-${runTag}` });
     assertCheck(claimDup.res.status === 409 && claimDup.json?.error?.code === 'DAILY_CLAIM_ALREADY_TAKEN', 'daily_claim_second_refused', {
       status: claimDup.res.status,
@@ -489,6 +528,19 @@ export async function runFullTradingGateSmoke({
       body: { targetPublicId: traderPublicId, reason: 'spam' },
     });
     assertCheck(reportRes.res.status === 201 && /^ms-rep-/.test(reportRes.json?.reportId || ''), 'lg11_ugc_report_created');
+
+    const blocksList = await webCall('GET', '/api/v1/ledger/market/blocks');
+    assertCheck(blocksList.res.status === 200 && Array.isArray(blocksList.json?.blockedPublicIds), 'lg11_blocks_list_ok', {
+      status: blocksList.res.status,
+    });
+    assertCheck(!UUID_RE.test(blocksList.text), 'lg2_blocks_zero_uuids');
+    const selfBlock = await webCall('POST', '/api/v1/ledger/market/blocks', {
+      body: { targetPublicId: traderPublicId },
+    });
+    assertCheck(selfBlock.res.status === 400 && selfBlock.json?.error?.code === 'SELF_BLOCK_FORBIDDEN', 'lg11_self_block_rejected', {
+      status: selfBlock.res.status,
+      code: selfBlock.json?.error?.code,
+    });
     record('lg11_ugc_presets_and_reports');
 
     // 8. LG3: Native channel platform derivation (when NATIVE_SESSION_KEYS is supplied)
