@@ -256,10 +256,14 @@ test('the Stage page, run in a browser, writes only its sandbox key and plays on
     await waitFor(() => window.__mythsealStage.rulesMode === 'classic' && window.__mythsealStage.phase === 'planning' && window.__mythsealStage.state.player.hand.length === 4);
     assert.equal((await sandbox()).ruleset, 'classic');
 
-    // Language: the Stage remembers its own choice and leaves the Sanctuary's alone.
+    // Language: the Stage remembers its own choice and leaves the Sanctuary's alone. English and
+    // 简体 are labelled a preview, with the labels from i18n.mjs (Decision 27 (b)).
+    const labels = '繁體中文 / English (preview) / 简体中文（预览）';
+    assert.equal(await page.locator('#stage-locale').getAttribute('title'), `切換語言 (L)：${labels}`);
     await page.locator('#stage-locale').click();
     assert.equal(await stage(() => window.__mythsealStage.locale), 'en');
     assert.equal((await sandbox()).locale, 'en');
+    assert.equal(await page.locator('#stage-locale').getAttribute('title'), `Switch language (L): ${labels}`);
     await page.locator('#stage-locale').click();
     await page.locator('#stage-locale').click();
     assert.equal(await stage(() => window.__mythsealStage.locale), 'zh-Hant');

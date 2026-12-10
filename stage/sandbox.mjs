@@ -16,6 +16,7 @@ import { RULES, CARDS, getCard, validateDeck } from '../engine.mjs';
 import { PROFILE_KEY, createProfile, hydrateProfile } from '../progression.mjs';
 import { getActiveDeck } from '../collection.mjs';
 import { getPrintForCard } from '../printing-catalogue.mjs';
+import { localesFor } from '../i18n.mjs';
 import { STAGE_PALETTES, CARD_SLEEVES, PALETTE_ORDER, SLEEVE_ORDER } from './palettes.mjs';
 
 /** The one storage key the Stage writes. Deliberately outside the Sanctuary's shanhai.* keys. */
@@ -28,12 +29,23 @@ export const JOURNEY_READ_KEYS = Object.freeze([PROFILE_KEY, 'shanhai.profile.v4
 /** Practice rewards, paid in Stage coins that exist only in the sandbox. */
 export const STAGE_PRACTICE_COINS = Object.freeze({ win: 60, loss: 20 });
 
+/**
+ * The Stage's languages, in the order the L key cycles them. They follow LOCALE_SCOPE in i18n.mjs
+ * (Decision 27 (b)): on the web, 繁體中文 plus English and 简体中文 as a labelled preview.
+ */
+export const STAGE_LOCALES = localesFor();
+
+/** The language after `current` in the Stage's cycle; an unknown one starts it again. */
+export function nextStageLocale(current) {
+  const index = STAGE_LOCALES.indexOf(current);
+  return STAGE_LOCALES[(index + 1) % STAGE_LOCALES.length];
+}
+
 const LIMIT = 1_000_000_000;
 const MAX_PRINT_ENTRIES = 1024;
 const MAX_CLEARS = 256;
 const MAX_ID_LENGTH = 64;
 const CHRONICLER_FORMS = Object.freeze(['lantern', 'piying', 'crane']);
-const LOCALES = Object.freeze(['zh-Hant', 'en', 'zh-Hans']);
 const CARD_IDS = new Set(CARDS.map(card => card.id));
 const TREATMENT_RANK = Object.freeze({ ink: 4, treasure: 3, leader: 2, aa: 1, base: 0 });
 
@@ -200,7 +212,7 @@ export function normalizeSandbox(raw) {
     sleeves: uniqueValid(raw.sleeves, key => Object.hasOwn(CARD_SLEEVES, key), 32),
     ruleset: Object.hasOwn(STAGE_RULESETS, raw.ruleset) ? raw.ruleset : DEFAULT_RULESET,
     chronicler: CHRONICLER_FORMS.includes(raw.chronicler) ? raw.chronicler : base.chronicler,
-    locale: LOCALES.includes(raw.locale) ? raw.locale : null,
+    locale: STAGE_LOCALES.includes(raw.locale) ? raw.locale : null,
   };
 }
 
@@ -369,7 +381,7 @@ export function setSandboxChronicler(state, form) {
 
 export function setSandboxLocale(state, locale) {
   const next = normalizeSandbox(state);
-  return LOCALES.includes(locale) ? { ...next, locale } : next;
+  return STAGE_LOCALES.includes(locale) ? { ...next, locale } : next;
 }
 
 /** The page's localStorage, or null where storage is blocked. Only this module holds it. */

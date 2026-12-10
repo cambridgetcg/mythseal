@@ -24,13 +24,13 @@ import { getPrintForCard } from '../printing-catalogue.mjs';
 import { PRINT_TREATMENTS, cardPresentation } from '../card-presentation.mjs';
 import { getHeroLevel } from '../progression.mjs';
 import { getPreferredInstance } from '../collection.mjs';
-import { initLocale, setActiveLocale, registerCatalog, t } from '../i18n.mjs';
+import { initLocale, setActiveLocale, registerCatalog, localeOptions, localeLabel, t } from '../i18n.mjs';
 // The Stage is a sandbox (Decision 2 (a), 2026-12-09): it reads the journey through a
 // view with no write methods and records everything else under one Stage-only key.
 import {
   browserStorage, readOnlyStorage, readJourney, openSandboxStore,
   recordPractice, recordPull, setSandboxDeck, setSandboxRuleset, setSandboxChronicler, setSandboxLocale,
-  ownedStageCosmetics,
+  ownedStageCosmetics, STAGE_LOCALES, nextStageLocale,
   ownedCount, stageDeckIds, stagePrintMap, sandboxCopies, resolveRuleset, applyRuleset, stageDevMode,
 } from './sandbox.mjs';
 import { StageAudio } from './audio.mjs';
@@ -47,7 +47,6 @@ import { getMaterialTexture, getChopTexture } from './textures.mjs';
 const SERIF = '"Songti TC", "Noto Serif TC", "STSong", Georgia, serif';
 const SANS = '"PingFang TC", "Noto Sans TC", -apple-system, sans-serif';
 
-const STAGE_LOCALE_ORDER = ['zh-Hant', 'en', 'zh-Hans'];
 const LOCALE_BADGE = { 'zh-Hant': '繁', en: 'EN', 'zh-Hans': '简' };
 
 registerCatalog({
@@ -102,6 +101,7 @@ registerCatalog({
   ],
   'stage.sandbox.resetDone': ['已清空弈境沙盒；旅程存檔未有更改。', 'Stage sandbox reset; your journey save was not changed.', '已清空弈境沙盒；旅程存档未有更改。'],
   'stage.sandbox.localeNote': ['只套用於弈境', 'Stage only', '只套用于弈境'],
+  'stage.locale.title': [(labels) => `切換語言 (L)：${labels}`, (labels) => `Switch language (L): ${labels}`, (labels) => `切换语言 (L)：${labels}`],
   'stage.whisper.lab': [
     '實驗規則：起手 6 丹每局 +2 · 五選四 · V 回原規 · D 牌組 · L 語系',
     'Lab rules: 6 Pills +2/rnd · 5-pick-4 · V Classic · D Deck · L Lang',
@@ -411,7 +411,12 @@ class MythsealStage {
     this.locale = setActiveLocale(nextLocale, { storage: null, document, persist: false });
     if (persist && this.sandbox.locale !== this.locale) this._commitSandbox(setSandboxLocale(this.sandbox, this.locale));
     const locBtn = document.getElementById('stage-locale');
-    if (locBtn) locBtn.textContent = LOCALE_BADGE[this.locale] || '繁';
+    if (locBtn) {
+      locBtn.textContent = LOCALE_BADGE[this.locale] || '繁';
+      // The labels come from i18n.mjs, so English and 简体 read as a preview (Decision 27 (b)).
+      locBtn.title = t('stage.locale.title', [localeOptions().map((option) => option.label).join(' / ')], this.locale);
+      locBtn.hidden = STAGE_LOCALES.length < 2;
+    }
 
     const sanctuaryLink = document.getElementById('stage-sanctuary-link');
     if (sanctuaryLink) {
@@ -456,8 +461,7 @@ class MythsealStage {
     if (this.binderOpen) this._renderMatBinder();
 
     if (announce && this.layout.cx) {
-      const label = this.locale === 'en' ? 'English' : (this.locale === 'zh-Hans' ? '简体中文' : '繁體中文');
-      this.vfx.floatingStamp(this.layout.cx, this.layout.h * 0.28, label, {
+      this.vfx.floatingStamp(this.layout.cx, this.layout.h * 0.28, localeLabel(this.locale), {
         color: this.palette.lightMode ? '#3b2412' : this.palette.hudTitleFill,
         strokeColor: this.palette.lightMode ? '#f5ecda' : '#070605',
         size: 26,
@@ -1780,9 +1784,7 @@ class MythsealStage {
     document.getElementById('stage-locale')?.addEventListener('click', () => {
       this.audio.unlock();
       this.audio.cardSnap();
-      const idx = STAGE_LOCALE_ORDER.indexOf(this.locale);
-      const next = STAGE_LOCALE_ORDER[(idx + 1) % STAGE_LOCALE_ORDER.length];
-      this.applyLocale(next, { persist: true, announce: true });
+      this.applyLocale(nextStageLocale(this.locale), { persist: true, announce: true });
     });
 
     document.getElementById('stage-sandbox-reset')?.addEventListener('click', () => {
@@ -1895,8 +1897,8 @@ class MythsealStage {
       }
       if (e.key === 'l' || e.key === 'L') {
         this.audio.unlock();
-        const idx = STAGE_LOCALE_ORDER.indexOf(this.locale);
-        this.applyLocale(STAGE_LOCALE_ORDER[(idx + 1) % STAGE_LOCALE_ORDER.length], { persist: true, announce: true });
+        if (STAGE_LOCALES.length < 2) return;
+        this.applyLocale(nextStageLocale(this.locale), { persist: true, announce: true });
         return;
       }
       if (e.key === 'p' || e.key === 'P') {

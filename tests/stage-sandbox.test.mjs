@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { RULES, createMatch, getCard } from '../engine.mjs';
 import { PROFILE_KEY, createProfile } from '../progression.mjs';
 import { BATTLE_KEY, RECOVERY_KEY } from '../profile-store.mjs';
-import { LOCALE_KEY, initLocale, setActiveLocale } from '../i18n.mjs';
+import { LOCALE_KEY, initLocale, setActiveLocale, localesFor, localeOptions, LOCALE_SCOPE } from '../i18n.mjs';
 import { OATH_STORAGE_KEY } from '../story-journey.mjs';
 import { COSMETIC_STORAGE_KEY } from '../cultural-materials.mjs';
 import { GUIDE_KEY } from '../first-visit.mjs';
@@ -20,7 +20,7 @@ import {
   readOnlyStorage, readJourney, openSandboxStore, createSandbox, normalizeSandbox,
   recordPractice, recordPull, setSandboxDeck, setSandboxRuleset, setSandboxChronicler, setSandboxLocale,
   ownedCount, sandboxCopies, stageDeckIds, stagePrintMap, resolveRuleset, applyRuleset, rulesetDrip,
-  stageDevMode, browserStorage, encounterUnlocks, ownedStageCosmetics,
+  stageDevMode, browserStorage, encounterUnlocks, ownedStageCosmetics, STAGE_LOCALES, nextStageLocale,
 } from '../stage/sandbox.mjs';
 import {
   PALETTE_ORDER, PALETTE_CATALOG_ORDER, SLEEVE_ORDER, SLEEVE_CATALOG_ORDER, STAGE_PALETTES, CARD_SLEEVES,
@@ -544,4 +544,30 @@ test('Decision 31 (a): a sandbox already holding a hidden cosmetic keeps it stor
   assert.match(map, /const unlocks = encounterUnlocks\(this\.stage\.sandbox, enc\);/);
   assert.doesNotMatch(map, /ownsMat|ownedMats/);
   assert.match(read('stage.html'), /id="mat-owned-count" class="mat-count">3 \/ 4</);
+});
+
+test('Decision 27 (b): the Stage takes its languages and their preview labels from i18n.mjs', () => {
+  assert.equal(LOCALE_SCOPE, 'web');
+  assert.deepEqual([...STAGE_LOCALES], [...localesFor()]);
+  assert.deepEqual([...STAGE_LOCALES], ['zh-Hant', 'en', 'zh-Hans']);
+  assert.equal(nextStageLocale('zh-Hant'), 'en');
+  assert.equal(nextStageLocale('en'), 'zh-Hans');
+  assert.equal(nextStageLocale('zh-Hans'), 'zh-Hant');
+  assert.equal(nextStageLocale('fr'), 'zh-Hant', 'an unknown language starts the cycle again');
+  for (const locale of STAGE_LOCALES) assert.equal(normalizeSandbox({ version: 1, locale }).locale, locale);
+  assert.equal(normalizeSandbox({ version: 1, locale: 'pseudo' }).locale, null);
+  assert.deepEqual(setSandboxLocale(createSandbox(), 'ja'), createSandbox());
+
+  const labels = localeOptions().map((option) => option.label).join(' / ');
+  assert.equal(labels, '繁體中文 / English (preview) / 简体中文（预览）');
+  const html = read('stage.html');
+  assert.ok(html.includes(`id="stage-locale" class="stage-pill-btn stage-locale-btn" title="切換語言 (L)：${labels}">繁</button>`), 'stage.html opens with the labelled list');
+
+  const arena = read('stage/arena-stage.mjs');
+  assert.doesNotMatch(arena, /STAGE_LOCALE_ORDER/);
+  assert.doesNotMatch(arena, /'English'|'简体中文'|'繁體中文'/, 'no language label of the Stage\'s own');
+  assert.match(arena, /floatingStamp\(this\.layout\.cx, this\.layout\.h \* 0\.28, localeLabel\(this\.locale\)/);
+  assert.match(arena, /locBtn\.title = t\('stage\.locale\.title', \[localeOptions\(\)\.map\(\(option\) => option\.label\)\.join\(' \/ '\)\], this\.locale\);/);
+  assert.match(arena, /'stage\.locale\.title': \[\(labels\) => `切換語言 \(L\)：\$\{labels\}`/);
+  assert.equal([...arena.matchAll(/this\.applyLocale\(nextStageLocale\(this\.locale\)/g)].length, 2, 'the button and the L key share one cycle');
 });
