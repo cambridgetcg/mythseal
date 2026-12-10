@@ -83,9 +83,9 @@ rung it reached.
   strict import and the save status. Every save is copied to the app's Library
   directory; if iOS clears the WebView's storage, the next launch restores the
   copy through the same strict restore as a file import.
-- **iOS project:** Capacitor 8.5.3 (SPM), iOS 16, iPhone only, portrait only,
-  zh-Hant, `ITSAppUsesNonExemptEncryption` NO, arm64, an app privacy manifest
-  declaring the file-timestamp API the Filesystem plugin uses.
+- **iOS project:** Capacitor 8.5.3 (SPM), iOS 16.2+ *(raised from 16.0 on 2026-12-10 for native CSS `color-mix()` support per [GAME-DESIGN-V070.md §3 item 12](GAME-DESIGN-V070.md#3-v070-release-scope); `CapApp-SPM/Package.swift` stays `.iOS(.v16)` because Capacitor CLI reads the major version)*, iPhone only, portrait only,
+  zh-Hant, `ITSAppUsesNonExemptEncryption` NO, arm64, and `ios/App/App/PrivacyInfo.xcprivacy`
+  *(originally declaring `FileTimestamp` `C617.1` for `@capacitor/filesystem`; extended for v0.7.0 on 2026-12-10 with `UserDefaults` `CA92.1` for `MythsealSessionPlugin` and optional-account data types `EmailAddress`, `UserID`, `GameplayContent`; see [IOS-APP-STORE-V070.md](IOS-APP-STORE-V070.md))*.
 - **Verified since:** the app runs in a real WKWebView (Simulator) and reaches
   the Filesystem plugin; Xcode Cloud build 3 was cloud-signed and installed
   through TestFlight on the owner's iPhone (see IOS-FIRST-FLIGHT).
