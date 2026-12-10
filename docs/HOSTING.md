@@ -159,12 +159,13 @@ What production is configured to do, as last read, and what the owner still sets
 
 | Setting | Production (`mythseal-dev`) | Staging (`mythseal-staging`) | Notes |
 | --- | --- | --- | --- |
-| Supabase plan | **Pro** since 2026-12-09 (organization Mythseal); project resumed the same day | same organization, so Pro bills it too | OD2a done. Staging's home is still OD3b |
+| Supabase plan | **Pro** since 2026-12-09 (organization Mythseal); project resumed the same day | **Free**, in its own organisation since 2026-12-09 (moved by the owner; OD3b, Decision 7) | OD2a and OD3b done. Free projects pause after about 7 quiet days: keep staging active, or unpause it before use (staging runbook) |
 | Workers plan | **Workers Paid active: yes, 2026-12-09** (owner) | same account | Needed before v3 is on in production (config A6) |
 | Postgres | **17.12.0.002** since 2026-12-09 (the resume kept 17.6.1.166; the owner then ran the dashboard upgrade); x86_64 | 17.12.0.002 (aarch64) | config S3: same version as staging |
 | Auth (GoTrue) version | v2.199.0 (2026-12-09); PostgREST 14.17 | v2.199.0 | |
 | Backups / PITR | Pro daily backups from 2026-12-09 (confirm the first is listed) / off; owner dump taken and read back 2026-12-09 (B4) | daily, under the same Pro organization | Pro keeps 7 daily backups (A2, A7) |
 | Secrets rotated | Database password reset and Resend SMTP key replaced on 2026-12-09; old Resend keys revoked and the copies agents could read deleted | not yet (staging has no SMTP) | OD13 step 3, config W4. Both new values are kept only by the owner |
+| Email plan | **Resend Pro** since 2026-12-09 (owner; OD2c, Decision 6): no 100-a-day ceiling | — | Monthly spend: Supabase Pro $25 + Workers Paid $5 + Resend Pro $20 = the approved $50 cap |
 | Auth emails sent per hour | **30** since 2026-12-09 (owner; was 2); raise to 200 before iOS v0.7.0 (OD8d) | 2 | config U1. `config.toml` declares 30, but the CLI never pushes it, so set it in the dashboard |
 | Per-IP Auth limits (sign-in / verify / token, per 5 min) | 30 / 30 / 150 | same | Every Auth call comes from the Worker, so all players likely share one bucket. After OD12, before iOS v0.7.0: verify 60, sign-in 30, token 150 in both projects; watch for Supabase 429s (config U8) |
 | Email codes | 6 digits, 600 s, 60 s resend; both sign-in templates = `otp.html`, zh-Hant subject | 8 digits, 3600 s, default templates (owner fixes, staging runbook §3) | |

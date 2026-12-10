@@ -157,6 +157,17 @@ async function run() {
     const trainedXp = settlement.awardedAssets.find(a => a.id === earned.assetId)?.xp ?? 0;
     assert.ok(trainedXp > 0, 'Expected trained XP > 0 after Postgres-settled battle');
 
+    // Decision 3 (b): a fresh account is refused with the time remaining (database clock), then the owner
+    // pre-ages the three test accounts past 24 hours (the API role cannot).
+    await assert.rejects(
+      () => market.createListing({ actorId: sellerId, assetId: earned.assetId, priceCoins: 250, platform: 'web', idempotencyKey: 'pg-list-too-new' }),
+      err => err.code === 'TRADE_ACCOUNT_TOO_NEW' && err.status === 403 && err.details.retryAfterSeconds > 86000,
+    );
+    await pool.query(
+      "UPDATE game_ledger.accounts SET created_at = pg_catalog.now() - interval '25 hours' WHERE user_id = ANY($1::uuid[])",
+      [[sellerId, buyer1Id, buyer2Id]],
+    );
+
     // 3. Review T4: a server-validated deck edit decides which cards the market may take.
     const trainedDeck = await ledger.setActiveDeck({ actorId: sellerId, assetIds: sellerDeck, idempotencyKey: 'deck-trained' });
     assert.deepEqual(trainedDeck.activeDeckAssetIds, sellerDeck);
@@ -299,6 +310,7 @@ async function run() {
     await pool.query('DELETE FROM game_ledger.market_trade_history WHERE seller_id = ANY($1::uuid[]) OR buyer_id = ANY($1::uuid[])', [ids]);
     await pool.query('DELETE FROM game_ledger.trade_listings WHERE seller_id = ANY($1::uuid[])', [ids]);
     await pool.query('DELETE FROM game_ledger.growth_events WHERE match_id IN (SELECT match_id FROM game_ledger.matches WHERE actor_id = ANY($1::uuid[]))', [ids]);
+    await pool.query('DELETE FROM game_ledger.daily_claims WHERE player_id = ANY($1::uuid[])', [ids]);
     await pool.query('DELETE FROM game_ledger.currency_entries WHERE account_id = ANY($1::uuid[])', [ids]);
     await pool.query('DELETE FROM game_ledger.command_receipts WHERE actor_id = ANY($1::uuid[])', [ids]);
     await pool.query('DELETE FROM auth.users WHERE id = ANY($1::uuid[])', [[sellerId, buyer1Id, buyer2Id]]);

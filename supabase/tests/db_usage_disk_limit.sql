@@ -47,7 +47,12 @@ do $$
 declare
   u jsonb := public.mythseal_db_usage();
 begin
-  if (u ->> 'percent')::integer <> (select small_percent from d1_expected) then
+  -- The insert above can grow the database past a rounding line, so accept the percent measured
+  -- before it or the one measured now (the test database sits near 0.5% boundaries of 100 MiB).
+  if (u ->> 'percent')::integer not in (
+    (select small_percent from d1_expected),
+    least(100, greatest(0, round(pg_database_size(current_database())::numeric * 100 / 104857600)::integer))
+  ) then
     raise exception 'Owner basis ignored: % vs %', u, (select small_percent from d1_expected);
   end if;
   if (select small_percent from d1_expected) = (select pro_percent from d1_expected) then

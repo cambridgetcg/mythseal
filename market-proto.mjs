@@ -11,6 +11,9 @@ import {
   PLATFORM_LABELS,
 } from './market-core.mjs';
 import { createMarketShellAdapter } from './market-tab-adapter.mjs';
+// Decision 3 (b): accounts trade only 24 h after they are created, so the seeded personas existed well before
+// the clock this file starts at.
+const SEEDED_ACCOUNTS_CREATED_AT = '2026-11-01T00:00:00.000Z';
 
 const esc = value =>
   String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -24,6 +27,7 @@ function createSeededMarket() {
   // 3 cross-platform personas sharing the unified Mythseal account ledger.
   market.registerAccount({
     accountId: 'ios-player',
+    createdAt: SEEDED_ACCOUNTS_CREATED_AT,
     handle: '青燈弈客',
     platform: 'ios',
     startingCoins: 520,
@@ -33,6 +37,7 @@ function createSeededMarket() {
   });
   market.registerAccount({
     accountId: 'steam-player',
+    createdAt: SEEDED_ACCOUNTS_CREATED_AT,
     handle: '霧隱行者',
     platform: 'steam',
     startingCoins: 680,
@@ -42,6 +47,7 @@ function createSeededMarket() {
   });
   market.registerAccount({
     accountId: 'web-player',
+    createdAt: SEEDED_ACCOUNTS_CREATED_AT,
     handle: '雲闕藏家',
     platform: 'web',
     startingCoins: 460,
@@ -378,6 +384,7 @@ function runInteractiveMarketWave() {
   if (!m.accounts.has(androidId)) {
     m.registerAccount({
       accountId: androidId,
+      createdAt: SEEDED_ACCOUNTS_CREATED_AT,
       handle: '赤焰游俠',
       platform: 'android',
       startingCoins: 640,
@@ -387,8 +394,8 @@ function runInteractiveMarketWave() {
   const washA = 'wash-ring-a';
   const washB = 'wash-ring-b';
   if (!m.accounts.has(washA)) {
-    m.registerAccount({ accountId: washA, handle: '暗帳甲（洗售測試）', platform: 'steam', startingCoins: 5000, completedMatches: 5 });
-    m.registerAccount({ accountId: washB, handle: '暗帳乙（洗售測試）', platform: 'android', startingCoins: 5000, completedMatches: 5 });
+    m.registerAccount({ accountId: washA, createdAt: SEEDED_ACCOUNTS_CREATED_AT, handle: '暗帳甲（洗售測試）', platform: 'steam', startingCoins: 5000, completedMatches: 5 });
+    m.registerAccount({ accountId: washB, createdAt: SEEDED_ACCOUNTS_CREATED_AT, handle: '暗帳乙（洗售測試）', platform: 'android', startingCoins: 5000, completedMatches: 5 });
   }
 
   // 1) Honest cross-platform stall trades (Web -> iOS & Android -> Steam) for Wukong AA and Liuer INK.

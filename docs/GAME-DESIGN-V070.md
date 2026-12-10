@@ -343,7 +343,7 @@ C-numbers are stable ids, not a ranking. The groups match [§3](#3-v070-release-
 
 ### Blocks v0.7.0
 
-**All 14 were decided by the owner on 2026-12-09.** Each took the recommendation except Decision 13: v0.7.0 is submitted without the first-time-player playtest, so D3's written exit check stays unmet. Two choices need owner actions: upgrade Resend to Pro (Decision 6), and transfer staging to its own Free organisation (Decision 7; the transfer cannot be undone). With Supabase Pro ($25) and Workers Paid ($5), spend sits at the $50 cap.
+**All 14 were decided by the owner on 2026-12-09.** Each took the recommendation except Decision 13: v0.7.0 is submitted without the first-time-player playtest, so D3's written exit check stays unmet. Both owner actions these choices needed were done on 2026-12-09: Resend upgraded to Pro (Decision 6), and staging transferred to its own Free organisation (Decision 7). With Supabase Pro ($25) and Workers Paid ($5), spend sits at the $50 cap.
 
 | Id | What the rule or doc says | What actually happens | Fix | Decision |
 |---|---|---|---|---|

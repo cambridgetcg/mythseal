@@ -55,9 +55,9 @@ test('Full Pokémon-grade lifecycle: OT birth DNA, battle growth, Stall/Friend-C
   let clock = Date.parse('2026-12-03T08:00:00Z');
   const market = new CrossPlatformMarket({ nowFn: () => new Date(clock) });
 
-  market.registerAccount({ accountId: 'ios-ot', handle: '青燈原主', platform: 'ios', startingCoins: 600, completedMatches: 5 });
-  market.registerAccount({ accountId: 'steam-trainer', handle: '霧隱旅人', platform: 'steam', startingCoins: 600, completedMatches: 5 });
-  market.registerAccount({ accountId: 'web-collector', handle: '雲闕藏家', platform: 'web', startingCoins: 600, completedMatches: 5 });
+  market.registerAccount({ accountId: 'ios-ot', handle: '青燈原主', platform: 'ios', startingCoins: 600, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
+  market.registerAccount({ accountId: 'steam-trainer', handle: '霧隱旅人', platform: 'steam', startingCoins: 600, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
+  market.registerAccount({ accountId: 'web-collector', handle: '雲闕藏家', platform: 'web', startingCoins: 600, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
 
   // 1. Birth DNA stamped at grant
   const wukong = market.grantCard({
@@ -200,7 +200,7 @@ test('Full Pokémon-grade lifecycle: OT birth DNA, battle growth, Stall/Friend-C
 test('HTTP /api/v1/ledger/market/assets/:id/passport strips internal auth IDs (LG2) and rejects removed client-reported /battle (LG4)', async () => {
   const ledger = new AuthoritativeLedger();
   const market = new CrossPlatformMarket();
-  market.registerAccount({ accountId: 'u-web', handle: '雲闕藏家', platform: 'web', startingCoins: 400, completedMatches: 3 });
+  market.registerAccount({ accountId: 'u-web', handle: '雲闕藏家', platform: 'web', startingCoins: 400, completedMatches: 3, createdAt: '2026-11-01T00:00:00.000Z' });
   const card = market.grantCard({ ownerId: 'u-web', templateId: 'nezha', xp: 70, appearances: 2, wins: 2, origin: '東海試煉' });
 
   // Server-side engine progression works internally when called by authoritative match settlement.

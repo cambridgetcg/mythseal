@@ -267,7 +267,10 @@ export const resolvePlaymat = (key) => PLAYMAT_CATALOG[PLAYMAT_ORDER.includes(ke
 export const resolveCardSleeve = (key) => CARD_SLEEVE_CATALOG[CARD_SLEEVE_ORDER.includes(key) ? key : DEFAULT_CARD_SLEEVE];
 export function resolveUnlockedCosmetics(profile = null) {
   const cl = new Set(Array.isArray(profile?.cleared) ? profile.cleared : []);
-  const fm = Boolean(profile?.activities?.['fire-mountain']?.bestClearStage >= 3 || profile?.activities?.['fire-mountain']?.clears > 0 || cl.has('fire-mountain-red'));
+  // v5 profiles record Fire Mountain under expansion.fireMountain (progression.mjs); older shapes kept.
+  const fmV5 = profile?.expansion?.fireMountain;
+  const fm = Boolean(fmV5?.firstClear || Number(fmV5?.clears) > 0
+    || profile?.activities?.['fire-mountain']?.bestClearStage >= 3 || profile?.activities?.['fire-mountain']?.clears > 0 || cl.has('fire-mountain-red'));
   const owns = (e) => Boolean(isCosmeticSetShipped(e.setCode) && (e.ownedByDefault || (e.unlockRule === 'activity:fire-mountain' && fm)));
   const playmats = {}, sleeves = {};
   for (const k of PLAYMAT_CATALOG_ORDER) playmats[k] = owns(PLAYMAT_CATALOG[k]);

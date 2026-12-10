@@ -5,8 +5,9 @@
  *  - Exact per-copy card conservation (assetId, printingId, XP, level, appearances, wins, provenance).
  *  - Three P2P primitives: Fixed-Price Stalls, Direct Barter / Cross-Platform Friend Trade Codes (0% swap fee),
  *    and Escrowed Want Board.
- *  - Anti-abuse: self-trade block, play maturity gate, 24h post-trade re-list cooldown (playable immediately),
- *    and 72h reciprocal wash-trade detection excluded from reference medians. */
+ *  - Anti-abuse: self-trade block, a 24h account-age gate (Decision 3 (b), 2026-12-09), 24h post-trade re-list
+ *    cooldown (playable immediately), and 72h reciprocal wash-trade detection excluded from reference medians.
+ *  - Supply: a small capped daily claim of coins and one card (Decision 4 (c), 2026-12-09). */
 import { CARDS, FACTIONS, getCard } from './engine.mjs';
 import { getInstanceLevel, MAX_CARD_XP } from './collection.mjs';
 import { CARD_RARITIES } from './progression.mjs';
@@ -18,6 +19,34 @@ export const MAX_LISTING_PRICE = 100_000;
 export const MAX_BARTER_CARDS = 3;
 export const DEFAULT_TRADE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 export const WASH_WINDOW_MS = 72 * 60 * 60 * 1000;
+/**
+ * Decision 3 (b), owner 2026-12-09: an account may create or accept trades only once its ledger account is at
+ * least this old. It replaced the "play one server match first" rule (C32). Postgres holds the same value in
+ * game_ledger.trade_account_min_age() (supabase/ledger-migrations/20261209230000_trading_rules_v070.sql) and
+ * enforces it with triggers; tests/trading-rules-v070.test.mjs keeps the two equal.
+ */
+export const TRADE_ACCOUNT_MIN_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Decision 4 (c), owner 2026-12-09: a small capped daily claim, once per UTC day per account.
+ * PROVISIONAL: the amount and pool were chosen by an agent from the economy rerun recorded in
+ * docs/MARKET-ECONOMY-REPORT.md §0; the owner has not confirmed them. Postgres holds the same values in
+ * game_ledger.daily_claim_coins() and game_ledger.daily_claim_pool(), and refuses a claim that differs.
+ */
+export const DAILY_CLAIM_COINS = 20;
+/**
+ * One base-printing copy of one of the 39 characters, each equally likely (PROVISIONAL, see above). The list is
+ * fixed rather than read from CARDS, so a new set never joins the claim without a decision.
+ */
+export const DAILY_CLAIM_CARD_POOL = Object.freeze([
+  'qingxiao', 'chiling', 'shuangli', 'cangjiao', 'yaoheng', 'yanxin', 'duying', 'cuixian',
+  'xuanjian', 'jinlin', 'zhimeng', 'yunya', 'huangdi', 'wukong', 'lindaiyu', 'pangu',
+  'kongzi', 'guanyu', 'wangxifeng', 'luzhishen', 'zhugeliang', 'nezha', 'diaochan', 'wusong',
+  'tangsanzang', 'bailong', 'guanyin', 'puti', 'honghaier', 'huangfeng', 'jinjiao', 'baigu',
+  'tieshan', 'yinjiao', 'liuer', 'bajie', 'wujing', 'niumowang', 'zhenyuan',
+]);
+export const DAILY_CLAIM_ORIGIN = 'daily-claim';
+const DAY_MS = 24 * 60 * 60 * 1000;
 export const MAX_WISHLIST_ITEMS = 20;
 export const MAX_FEATURED_WISHLIST = 3;
 export const MAX_SHOWCASE_CARDS = 3;
@@ -261,12 +290,64 @@ export const PLATFORM_LABELS = Object.freeze({
 });
 
 export class MarketError extends Error {
-  constructor(code, message, status = 400) {
+  /** `details` holds extra public fields for the error body (numbers and timestamps only, never ids). */
+  constructor(code, message, status = 400, details = null) {
     super(message);
     this.name = 'MarketError';
     this.code = code;
     this.status = status;
+    if (details && typeof details === 'object') this.details = Object.freeze({ ...details });
   }
+}
+
+function formatWait(ms) {
+  const totalMinutes = Math.max(1, Math.ceil(ms / 60_000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return hours ? `${hours} h ${minutes} min` : `${minutes} min`;
+}
+
+/** Decision 3 (b): the one error every engine raises for an account younger than the trading age. */
+export function tradeAccountTooNewError(waitMs, tradableAt) {
+  const at = new Date(tradableAt).toISOString();
+  return new MarketError(
+    'TRADE_ACCOUNT_TOO_NEW',
+    `New accounts can trade ${TRADE_ACCOUNT_MIN_AGE_MS / 3_600_000} hours after they are created. This account can trade in about ${formatWait(waitMs)} (at ${at}).`,
+    403,
+    { retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1000)), tradableAt: at },
+  );
+}
+
+/** The UTC calendar day ('YYYY-MM-DD') a daily claim counts against. */
+export function utcClaimDay(at) {
+  return new Date(at).toISOString().slice(0, 10);
+}
+
+/** The next UTC midnight after `at`, when the next daily claim opens. */
+export function nextUtcMidnightIso(at) {
+  const ms = new Date(at).getTime();
+  return new Date(Math.floor(ms / DAY_MS) * DAY_MS + DAY_MS).toISOString();
+}
+
+/**
+ * Picks the daily-claim card for one account and day. Deterministic, so a retried claim and every engine pick
+ * the same card; `seedKey` is the engine's internal account key (the Postgres player_id), never shown to players.
+ */
+export function pickDailyClaimTemplate(seedKey, claimDay, pool = DAILY_CLAIM_CARD_POOL) {
+  if (!Array.isArray(pool) || !pool.length) throw new MarketError('DAILY_CLAIM_POOL_EMPTY', 'The daily claim pool is empty.', 500);
+  const digest = sha256Utf8Hex(`mythseal-daily-claim:v1:${seedKey}:${claimDay}`);
+  return pool[Number.parseInt(digest.slice(0, 8), 16) % pool.length];
+}
+
+/** Decision 4 (c): a second claim on the same UTC day. */
+export function dailyClaimTakenError(at) {
+  const nextClaimAt = nextUtcMidnightIso(at);
+  return new MarketError(
+    'DAILY_CLAIM_ALREADY_TAKEN',
+    `Today's claim is already taken; the next one opens at ${nextClaimAt} (00:00 UTC).`,
+    409,
+    { nextClaimAt, retryAfterSeconds: Math.max(1, Math.ceil((Date.parse(nextClaimAt) - new Date(at).getTime()) / 1000)) },
+  );
 }
 
 export function calculateMarketFee(grossCoins, feeBps = MARKET_FEE_BPS) {
@@ -305,13 +386,28 @@ export class CrossPlatformMarket {
   constructor({
     nowFn = () => new Date(),
     tradeCooldownMs = DEFAULT_TRADE_COOLDOWN_MS,
-    minMatchesToTrade = 1,
+    tradeAccountMinAgeMs = TRADE_ACCOUNT_MIN_AGE_MS,
     feeBps = MARKET_FEE_BPS,
+    // The live values are the constants; other values exist for tools/simulate-market-economy.mjs scenarios.
+    dailyClaimCoins = DAILY_CLAIM_COINS,
+    dailyClaimPool = DAILY_CLAIM_CARD_POOL,
   } = {}) {
+    if (!Number.isSafeInteger(tradeAccountMinAgeMs) || tradeAccountMinAgeMs < 0) {
+      throw new MarketError('INVALID_SETTING', 'tradeAccountMinAgeMs must be a non-negative integer.', 500);
+    }
+    if (!Number.isSafeInteger(dailyClaimCoins) || dailyClaimCoins < 0) {
+      throw new MarketError('INVALID_SETTING', 'dailyClaimCoins must be a non-negative integer.', 500);
+    }
+    if (!Array.isArray(dailyClaimPool) || !dailyClaimPool.length) {
+      throw new MarketError('INVALID_SETTING', 'dailyClaimPool must list at least one card.', 500);
+    }
+    for (const templateId of dailyClaimPool) getCard(templateId);
     this.nowFn = nowFn;
     this.tradeCooldownMs = tradeCooldownMs;
-    this.minMatchesToTrade = minMatchesToTrade;
+    this.tradeAccountMinAgeMs = tradeAccountMinAgeMs;
     this.feeBps = feeBps;
+    this.dailyClaimCoins = dailyClaimCoins;
+    this.dailyClaimPool = Object.freeze([...dailyClaimPool]);
 
     this.assetSerial = 0;
     this.listingSerial = 0;
@@ -345,6 +441,7 @@ export class CrossPlatformMarket {
     this.tradeHistory = [];
     this._pairTradeTimes = new Map(); // `${sellerId}|${buyerId}` -> number[] (epoch ms)
     this.receipts = new Map(); // `${actorId}:${idempotencyKey}` -> { hash, response }
+    this.dailyClaims = new Map(); // `${accountId}|${utcDay}` -> claim record (Decision 4 (c))
   }
 
   /** Registers a real-time market event listener (used by SSE dev server & live UI). */
@@ -463,14 +560,18 @@ export class CrossPlatformMarket {
     return acct;
   }
 
+  /**
+   * Decision 3 (b): only accounts at least tradeAccountMinAgeMs old create or accept trades. OD9 review-sandbox
+   * accounts are exempt: they already trade only with the owner-run counterparty under the coin cap, and the
+   * App Review account is usually signed in for the first time during review. Postgres applies the same rule.
+   */
   _assertCanTradeAccount(acct) {
-    if (acct.completedMatches < this.minMatchesToTrade) {
-      throw new MarketError(
-        'MATURITY_REQUIRED',
-        `Complete at least ${this.minMatchesToTrade} authoritative match before trading.`,
-        403,
-      );
-    }
+    if (acct.reviewSandbox) return;
+    const createdMs = Date.parse(acct.createdAt);
+    // Fail closed: an account without a readable creation time waits the full age from now.
+    const tradableAtMs = (Number.isFinite(createdMs) ? createdMs : this._nowMs()) + this.tradeAccountMinAgeMs;
+    const waitMs = tradableAtMs - this._nowMs();
+    if (waitMs > 0) throw tradeAccountTooNewError(waitMs, tradableAtMs);
   }
 
   _assertTradableAsset(acct, assetId, { allowActiveDeck = false } = {}) {
@@ -596,10 +697,16 @@ export class CrossPlatformMarket {
     completedMatches = 0,
     bio = '',
     arenaPoints = 1000,
+    createdAt = null,
   }) {
     if (!PLATFORMS.includes(platform)) throw new MarketError('INVALID_PLATFORM', `Unknown platform: ${platform}`);
     if (!Number.isInteger(startingCoins) || startingCoins < 0) {
       throw new MarketError('INVALID_AMOUNT', 'startingCoins must be a non-negative integer.');
+    }
+    // createdAt lets a test, preview or simulation register an account that already existed (Decision 3 (b)).
+    const createdAtMs = createdAt === null || createdAt === undefined ? this._nowMs() : new Date(createdAt).getTime();
+    if (!Number.isFinite(createdAtMs)) {
+      throw new MarketError('INVALID_CREATED_AT', 'createdAt must be a valid date.');
     }
     if (this.accounts.has(accountId)) {
       throw new MarketError('ACCOUNT_EXISTS', `Account already registered: ${accountId}`, 409);
@@ -622,7 +729,7 @@ export class CrossPlatformMarket {
       bio: String(bio ?? '').trim().slice(0, 120),
       arenaPoints: Math.max(0, Number(arenaPoints) || 0),
       linkedWallet: null,
-      createdAt: this._nowIso(),
+      createdAt: new Date(createdAtMs).toISOString(),
     };
     this.accounts.set(accountId, acct);
     this.mintedCoinsTotal += startingCoins;
@@ -704,6 +811,54 @@ export class CrossPlatformMarket {
     this.assets.set(assetId, asset);
     if (inActiveDeck) acct.activeDeckAssetIds.push(assetId);
     return structuredClone(asset);
+  }
+
+  /** Decision 4 (c): whether today's claim (UTC) is taken, and when the next one opens. */
+  getDailyClaimStatus(actorId) {
+    this._requireAccount(actorId);
+    const now = this._nowIso();
+    const claimDay = utcClaimDay(now);
+    const claim = this.dailyClaims.get(`${actorId}|${claimDay}`) ?? null;
+    return {
+      claimDay,
+      claimedToday: Boolean(claim),
+      nextClaimAt: claim ? nextUtcMidnightIso(now) : now,
+      coins: this.dailyClaimCoins,
+      cardPool: [...this.dailyClaimPool],
+    };
+  }
+
+  /**
+   * Decision 4 (c): once per UTC day, DAILY_CLAIM_COINS earned coins and one base-printing card from
+   * DAILY_CLAIM_CARD_POOL (or the simulation settings passed to the constructor). The card lands outside the active deck, so it trades under the normal rules
+   * (account age, cooldown, locks). Mirrors PostgresMarketEngine.claimDaily.
+   */
+  claimDaily({ actorId, idempotencyKey }) {
+    return this._idempotent(actorId, idempotencyKey, { op: 'claimDaily' }, () => {
+      const acct = this._requireAccount(actorId);
+      const now = this._nowIso();
+      const claimDay = utcClaimDay(now);
+      const key = `${actorId}|${claimDay}`;
+      if (this.dailyClaims.has(key)) throw dailyClaimTakenError(now);
+      const templateId = pickDailyClaimTemplate(actorId, claimDay, this.dailyClaimPool);
+      const card = this.grantCard({
+        ownerId: actorId,
+        templateId,
+        printingId: defaultPrintId(templateId),
+        origin: DAILY_CLAIM_ORIGIN,
+      });
+      acct.coins += this.dailyClaimCoins;
+      this.mintedCoinsTotal += this.dailyClaimCoins;
+      const claim = {
+        claimDay,
+        coins: this.dailyClaimCoins,
+        accountCoins: acct.coins,
+        card: { assetId: card.assetId, templateId: card.templateId, printingId: card.printingId, treatment: card.treatment },
+        nextClaimAt: nextUtcMidnightIso(now),
+      };
+      this.dailyClaims.set(key, { ...claim, accountId: actorId, at: now });
+      return claim;
+    });
   }
 
   /** Settles an authoritative per-card battle result: applies Pokémon 1.5x Traded XP boost, monotonic lifetimeXp/ribbons, and holder Bond. */
@@ -1157,6 +1312,7 @@ export class CrossPlatformMarket {
   acceptBarter({ actorId, barterId, idempotencyKey }) {
     return this._idempotent(actorId, idempotencyKey, { op: 'acceptBarter', barterId }, () => {
       this.sweepExpired();
+      this._assertCanTradeAccount(this._requireAccount(actorId));
       const offer = this.barters.get(barterId);
       if (!offer) throw new MarketError('UNKNOWN_BARTER', `Unknown barter offer ${barterId}`, 404);
       if (offer.sellerId !== actorId) throw new MarketError('FORBIDDEN', 'Only the listing seller can accept.', 403);

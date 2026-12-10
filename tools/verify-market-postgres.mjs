@@ -7,6 +7,7 @@ import { mintRpcDeletionProof } from '../server/auth-proofs.mjs';
 import { createLedgerHandler } from '../server/ledger-api.mjs';
 import { PostgresAuthoritativeLedger } from '../server/ledger-postgres.mjs';
 import { PostgresMarketEngine } from '../server/market-postgres.mjs';
+import { DAILY_CLAIM_CARD_POOL, DAILY_CLAIM_COINS } from '../market-core.mjs';
 
 const { Pool } = pg;
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -81,6 +82,78 @@ async function run() {
     for (const uid of allUsers) assert.notEqual(pid[uid], uid, 'LG1: player_id must not reuse the auth id');
     const pub = {};
     for (const uid of allUsers) pub[uid] = await market.getPublicId(uid);
+
+    // -------------------------------------------------------------------------
+    // 0. DECISION 4 (c) DAILY CLAIM + DECISION 3 (b) 24 h ACCOUNT AGE (database clock)
+    // -------------------------------------------------------------------------
+    const claimStatusBefore = await market.getDailyClaimStatus(uIos);
+    assert.equal(claimStatusBefore.claimedToday, false);
+    assert.equal(claimStatusBefore.coins, DAILY_CLAIM_COINS);
+    assert.deepEqual(claimStatusBefore.cardPool, [...DAILY_CLAIM_CARD_POOL], 'SQL and JS daily claim pools must match');
+    const claim = await market.claimDaily({ actorId: uIos, idempotencyKey: 'daily-claim-ios-1' });
+    assert.equal(claim.claimDay, claimStatusBefore.claimDay);
+    assert.equal(claim.coins, DAILY_CLAIM_COINS);
+    assert.equal(claim.accountCoins, 2000 + DAILY_CLAIM_COINS);
+    assert.ok(DAILY_CLAIM_CARD_POOL.includes(claim.card.templateId));
+    assert.equal(claim.card.treatment, 'base');
+    assert.deepEqual(await market.claimDaily({ actorId: uIos, idempotencyKey: 'daily-claim-ios-1' }), claim, 'claim retries replay the receipt');
+    await assert.rejects(
+      () => market.claimDaily({ actorId: uIos, idempotencyKey: 'daily-claim-ios-2' }),
+      err => err.code === 'DAILY_CLAIM_ALREADY_TAKEN' && err.status === 409 && err.details.nextClaimAt === claim.nextClaimAt,
+    );
+    assert.equal((await market.getDailyClaimStatus(uIos)).claimedToday, true);
+    const iosAfterClaim = await ledger.getAccountSnapshot(uIos);
+    assert.equal(iosAfterClaim.coins, 2000 + DAILY_CLAIM_COINS);
+    assert.equal(iosAfterClaim.activeDeckAssetIds.includes(claim.card.assetId), false, 'the claimed card lands outside the deck');
+    assert.equal(iosAfterClaim.assets.find(a => a.assetId === claim.card.assetId)?.origin, 'daily-claim');
+    assert.doesNotMatch(JSON.stringify(claim), UUID_RE, 'LG2: the claim receipt carries no UUID');
+    // A fresh account cannot trade its claimed card yet (24 h by the database clock), whatever the engine clock says.
+    await assert.rejects(
+      () => market.createListing({ actorId: uIos, assetId: claim.card.assetId, priceCoins: 40, platform: 'ios', idempotencyKey: 'claim-list-too-new' }),
+      err => err.code === 'TRADE_ACCOUNT_TOO_NEW' && err.status === 403 && err.details.retryAfterSeconds > 86000,
+    );
+    // The database refuses the same trade written directly as game_api, too.
+    const directClient = await pool.connect();
+    try {
+      await directClient.query('BEGIN');
+      await directClient.query('SET LOCAL ROLE game_api');
+      await assert.rejects(
+        () =>
+          directClient.query(
+            `INSERT INTO game_ledger.trade_listings (listing_id, asset_id, seller_id, price_coins, status, expires_at)
+             VALUES ('ms-trade-999990', $1, $2, 40, 'open', pg_catalog.now() + interval '1 day')`,
+            [claim.card.assetId, pid[uIos]],
+          ),
+        err => /^TRADE_ACCOUNT_TOO_NEW/.test(err.message),
+      );
+    } finally {
+      await directClient.query('ROLLBACK').catch(() => {});
+      directClient.release();
+    }
+    // The owner pre-ages every test account past 24 hours (the API role cannot change created_at).
+    await pool.query(
+      "UPDATE game_ledger.accounts SET created_at = pg_catalog.now() - interval '25 hours' WHERE user_id = ANY($1::uuid[])",
+      [allUsers],
+    );
+    // Simulate the next UTC day by moving today's claim back one day (owner only), then claim again.
+    await pool.query(
+      `UPDATE game_ledger.currency_entries SET settlement_key = 'daily-claim:' || account_id::text || ':' || ((pg_catalog.now() AT TIME ZONE 'UTC')::date - 1)::text
+       WHERE account_id = $1 AND reason = 'daily-claim'`,
+      [pid[uIos]],
+    );
+    await pool.query('UPDATE game_ledger.daily_claims SET claim_day = claim_day - 1 WHERE player_id = $1', [pid[uIos]]);
+    const claim2 = await market.claimDaily({ actorId: uIos, idempotencyKey: 'daily-claim-ios-2' });
+    assert.equal(claim2.accountCoins, 2000 + 2 * DAILY_CLAIM_COINS);
+    assert.notEqual(claim2.card.assetId, claim.card.assetId);
+    // The claimed card now trades under the normal rules: list it, then cancel.
+    const claimListing = await market.createListing({
+      actorId: uIos,
+      assetId: claim.card.assetId,
+      priceCoins: 40,
+      platform: 'ios',
+      idempotencyKey: 'claim-list-ok',
+    });
+    await market.cancelListing({ actorId: uIos, listingId: claimListing.listingId, idempotencyKey: 'claim-list-cancel' });
 
     // Seed earned tradable copies (outside active deck) across platforms.
     const wkIos = await ledger.grantEarnedAsset({
@@ -898,6 +971,7 @@ async function run() {
       await httpGet(`/api/v1/ledger/market/profile/${pub[uSteam]}`, uIos),
       await httpGet('/api/v1/ledger/account', uIos),
       await httpGet('/api/v1/ledger/listings', uIos),
+      await httpGet('/api/v1/ledger/daily-claim', uIos),
     ];
     for (const text of seenTexts) assert.doesNotMatch(text, UUID_RE, 'LG2: no UUID in any public response');
     const rawProfile = await handle(
@@ -953,6 +1027,7 @@ async function run() {
     await pool.query('DELETE FROM game_ledger.friend_trade_codes WHERE creator_id = ANY($1::uuid[])', [ids]);
     await pool.query('DELETE FROM game_ledger.want_orders WHERE seeker_id = ANY($1::uuid[])', [ids]);
     await pool.query('DELETE FROM game_ledger.trade_listings WHERE seller_id = ANY($1::uuid[])', [ids]);
+    await pool.query('DELETE FROM game_ledger.daily_claims WHERE player_id = ANY($1::uuid[])', [ids]);
     await pool.query('DELETE FROM game_ledger.currency_entries WHERE account_id = ANY($1::uuid[])', [ids]);
     await pool.query('DELETE FROM game_ledger.command_receipts WHERE actor_id = ANY($1::uuid[])', [ids]);
     await pool.query('DELETE FROM auth.users WHERE id = ANY($1::uuid[])', [allUsers]);

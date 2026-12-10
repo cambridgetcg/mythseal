@@ -193,6 +193,17 @@ test('resolveUnlockedCosmetics derives Fire Mountain Trial rewards without mutat
   assert.equal(unlocked.sleeves['fire-phoenix'], true);
 });
 
+test('Fire Mountain cosmetics unlock from v5 profiles (expansion.fireMountain), as progression.mjs records the clear', () => {
+  const notYet = resolveUnlockedCosmetics(Object.freeze({ cleared: [], expansion: Object.freeze({ fireMountain: Object.freeze({ firstClear: false, clears: 0 }) }) }));
+  assert.equal(notYet.playmats.vermilion, false);
+  assert.equal(notYet.sleeves['fire-phoenix'], false);
+  const firstClear = resolveUnlockedCosmetics(Object.freeze({ cleared: [], expansion: Object.freeze({ fireMountain: Object.freeze({ firstClear: true, clears: 1 }) }) }));
+  assert.equal(firstClear.playmats.vermilion, true);
+  assert.equal(firstClear.sleeves['fire-phoenix'], true);
+  const clearsOnly = resolveUnlockedCosmetics(Object.freeze({ cleared: [], expansion: Object.freeze({ fireMountain: Object.freeze({ clears: 2 }) }) }));
+  assert.equal(clearsOnly.playmats.vermilion, true);
+});
+
 test('Decision 31 (a): LZ-01 and HL-01 playmats and sleeves stay hidden until their sets ship', () => {
   // One rule decides visibility: the shipped-set list.
   assert.equal(Object.isFrozen(SHIPPED_COSMETIC_SETS), true);

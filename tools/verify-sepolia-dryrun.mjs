@@ -25,6 +25,9 @@ import {
 import { BASE_MAINNET_CHAIN_ID, BASE_SEPOLIA_CHAIN_ID, buildSepoliaDeployPlan } from './deploy-sepolia-plan.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
+// Decision 3 (b): accounts trade only 24 h after they are created, so the seeded personas existed well before
+// the clock this file starts at.
+const SEEDED_ACCOUNTS_CREATED_AT = '2026-11-01T00:00:00.000Z';
 const PORT = 18546;
 const RPC_URL = `http://127.0.0.1:${PORT}`;
 const FOUNDRY_BIN = process.env.FOUNDRY_BIN || `${process.env.HOME}/.foundry/bin`;
@@ -153,8 +156,8 @@ async function run() {
     // 3. Cross-Platform T0 Trade (iOS -> Web) -> Store-Policy Block on iOS -> Web-Only One-Way Seal -> On-Chain Mint + Checkpoint!
     let nowMs = Date.parse('2026-12-02T15:10:00Z');
     const market = new CrossPlatformMarket({ nowFn: () => new Date(nowMs) });
-    market.registerAccount({ accountId: 'ios-seller', handle: '青燈弈客', platform: 'ios', startingCoins: 200, completedMatches: 5 });
-    market.registerAccount({ accountId: 'web-collector', handle: '雲闕藏家', platform: 'web', startingCoins: 600, completedMatches: 8 });
+    market.registerAccount({ accountId: 'ios-seller', createdAt: SEEDED_ACCOUNTS_CREATED_AT, handle: '青燈弈客', platform: 'ios', startingCoins: 200, completedMatches: 5 });
+    market.registerAccount({ accountId: 'web-collector', createdAt: SEEDED_ACCOUNTS_CREATED_AT, handle: '雲闕藏家', platform: 'web', startingCoins: 600, completedMatches: 8 });
     const wkCard = market.grantCard({
       ownerId: 'ios-seller',
       templateId: 'wukong',

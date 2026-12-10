@@ -137,6 +137,18 @@ test('ledger HTTP API executes starter -> T0 P2P trade -> SIWE wallet link -> on
     idempotencyKey: 'wk-earned-b',
   });
 
+  // C17: wallet and seal routes have their own default-off flag; LEDGER_ENABLED alone never exposes them.
+  for (const [path, body] of [
+    ['/api/v1/ledger/wallet/challenge', { address: walletA.address }],
+    ['/api/v1/ledger/wallet/link', { nonce: 'n', message: 'm', signature: '0x00' }],
+    ['/api/v1/ledger/seal', { assetId: wkB.assetId }],
+  ]) {
+    const off = await handle(req(path, { method: 'POST', actor: 'acct-b', key: `off-${path}`, body }), ENV_ON);
+    assert.equal(off.status, 503, path);
+    assert.equal((await off.json()).error.code, 'WALLET_SEAL_DISABLED');
+  }
+  const WALLET_ENV = { ...ENV_ON, WALLET_SEAL_ENABLED: 'true' };
+
   // Buyer links wallet via SIWE endpoints and seals the copy one-way (LG2: SIWE text embeds zero auth UUID).
   const chRes = await handle(
     req('/api/v1/ledger/wallet/challenge', {
@@ -144,7 +156,7 @@ test('ledger HTTP API executes starter -> T0 P2P trade -> SIWE wallet link -> on
       actor: 'acct-b',
       body: { address: walletA.address },
     }),
-    ENV_ON,
+    WALLET_ENV,
   );
   assert.equal(chRes.status, 200);
   const { nonce, message } = await chRes.json();
@@ -157,7 +169,7 @@ test('ledger HTTP API executes starter -> T0 P2P trade -> SIWE wallet link -> on
       actor: 'acct-b',
       body: { nonce, message, signature },
     }),
-    ENV_ON,
+    WALLET_ENV,
   );
   assert.equal(linkRes.status, 200);
   assert.equal((await linkRes.json()).address, walletA.address);
@@ -174,7 +186,7 @@ test('ledger HTTP API executes starter -> T0 P2P trade -> SIWE wallet link -> on
         initialMetadataUri: 'ipfs://bafybeisealapi001/metadata.json',
       },
     }),
-    ENV_ON,
+    WALLET_ENV,
   );
   assert.equal(sealRes.status, 201);
   const sealed = await sealRes.json();

@@ -9,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { AuthoritativeLedger } from '../server/authoritative-ledger.mjs';
 import { createLedgerHandler } from '../server/ledger-api.mjs';
 import { CrossPlatformMarket } from '../market-core.mjs';
+// Decision 3 (b): accounts trade only 24 h after they are created, so the seeded personas existed well before
+// the clock this file starts at.
+const SEEDED_ACCOUNTS_CREATED_AT = '2026-11-01T00:00:00.000Z';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 8124);
@@ -43,9 +46,9 @@ function buildSeededMemoryBackend() {
   const ledger = new AuthoritativeLedger();
   const market = new CrossPlatformMarket();
 
-  market.registerAccount({ accountId: 'ios-player', handle: '青燈弈客', platform: 'ios', startingCoins: 520, completedMatches: 9 });
-  market.registerAccount({ accountId: 'steam-player', handle: '霧隱行者', platform: 'steam', startingCoins: 680, completedMatches: 14 });
-  market.registerAccount({ accountId: 'web-player', handle: '雲闕藏家', platform: 'web', startingCoins: 460, completedMatches: 18 });
+  market.registerAccount({ accountId: 'ios-player', createdAt: SEEDED_ACCOUNTS_CREATED_AT, handle: '青燈弈客', platform: 'ios', startingCoins: 520, completedMatches: 9 });
+  market.registerAccount({ accountId: 'steam-player', createdAt: SEEDED_ACCOUNTS_CREATED_AT, handle: '霧隱行者', platform: 'steam', startingCoins: 680, completedMatches: 14 });
+  market.registerAccount({ accountId: 'web-player', createdAt: SEEDED_ACCOUNTS_CREATED_AT, handle: '雲闕藏家', platform: 'web', startingCoins: 460, completedMatches: 18 });
 
   const iosWukong = market.grantCard({
     ownerId: 'ios-player',
