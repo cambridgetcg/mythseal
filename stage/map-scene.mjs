@@ -1469,6 +1469,7 @@ export class WorldMapScene {
         console.warn('Figurine load warning:', key, err);
       }
     }));
+    if (this.stage?._destroyed || this.root?.destroyed) return;
     this._applyChroniclerFormVisibility();
   }
 
@@ -1906,6 +1907,7 @@ export class WorldMapScene {
         console.warn('World map load warning:', err);
       }
     }
+    if (this.stage?._destroyed || this.root?.destroyed || this.mapSprite?.destroyed) return;
     const mapTex = this.mapTexCache.get(realm.mapUrl);
     if (mapTex && this.currentRealm.id === realm.id) {
       this.mapSprite.texture = mapTex;
@@ -1923,6 +1925,7 @@ export class WorldMapScene {
         console.warn('World map normal load warning:', err);
       }
     }
+    if (this.stage?._destroyed || this.root?.destroyed || this.normalSprite?.destroyed || this.mapSprite?.destroyed) return;
     const normalTex = normalUrl ? this.normalTexCache.get(normalUrl) : null;
     if (normalTex && this.currentRealm.id === realm.id && this.lanternReliefFilter) {
       this.normalSprite.texture = normalTex;
@@ -1935,6 +1938,7 @@ export class WorldMapScene {
       this.loadedRealms.add(realm.id);
       const prints = realm.nodes.map((e) => getPrintForCard(e.bossId, e.bossPrintId));
       await preloadPrintTextures(prints);
+      if (this.stage?._destroyed || this.root?.destroyed) return;
     }
   }
 
@@ -1958,7 +1962,7 @@ export class WorldMapScene {
     this._syncRealmBar();
     this.relayout();
     await this._ensureRealmAssets(realm);
-    if (this.currentRealm.id !== realm.id) return;
+    if (this.stage?._destroyed || this.root?.destroyed || this.currentRealm.id !== realm.id) return;
     this.relayout();
     this._refreshNodes();
     this._syncEncounterCard();

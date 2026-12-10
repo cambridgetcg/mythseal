@@ -571,3 +571,26 @@ test('Decision 27 (b): the Stage takes its languages and their preview labels fr
   assert.match(arena, /'stage\.locale\.title': \[\(labels\) => `切換語言 \(L\)：\$\{labels\}`/);
   assert.equal([...arena.matchAll(/this\.applyLocale\(nextStageLocale\(this\.locale\)/g)].length, 2, 'the button and the L key share one cycle');
 });
+
+test('the Stage wires WebGL context-loss, pagehide/pageshow lifecycle and clean destroy() teardown guards', () => {
+  const arena = read('stage/arena-stage.mjs');
+  for (const hook of [
+    'webglcontextlost',
+    'webglcontextrestored',
+    'pagehide',
+    'pageshow',
+    'destroy() {',
+    'this._destroyed = true;',
+    'this.app?.destroy?.(true, { children: true })',
+    'if (this._destroyed || !this.world || this.world.destroyed) return;',
+    'if (this._destroyed || !this.app?.renderer) return;',
+  ]) {
+    assert.ok(arena.includes(hook), `stage/arena-stage.mjs missing lifecycle hook: ${hook}`);
+  }
+  const map = read('stage/map-scene.mjs');
+  assert.ok(map.includes('if (this.stage?._destroyed || this.root?.destroyed) return;'), 'map-scene.mjs guards async figurine/print loads');
+  assert.ok(map.includes('if (this.stage?._destroyed || this.root?.destroyed || this.mapSprite?.destroyed) return;'), 'map-scene.mjs guards async map loads');
+  const pack = read('stage/pack-scene.mjs');
+  assert.ok(pack.includes('if (this.stage?._destroyed || this.root?.destroyed || this.packCapSprite?.destroyed) return;'), 'pack-scene.mjs guards async pouch/figurine loads');
+  assert.ok(pack.includes('if (this.stage?._destroyed || seq !== this.seq || !this.active) return;'), 'pack-scene.mjs guards async pack reveal');
+});
