@@ -77,6 +77,10 @@ test('Phase 1 §6.1a: wrangler.staging.jsonc defines isolated Worker, domain, fl
   assert.deepEqual(staging.services, [
     { binding: 'MAILER', service: 'mythseal-mailer-staging' },
   ]);
+  assert.deepEqual(staging.hyperdrive, [
+    { binding: 'HYPERDRIVE', id: 'REPLACE_WITH_STAGING_HYPERDRIVE_ID' },
+  ]);
+  assert.equal(staging.vars.MARKET_BETA_ENABLED, 'false');
 
   const byName = Object.fromEntries(staging.ratelimits.map(r => [r.name, r.namespace_id]));
   assert.deepEqual(byName, {
@@ -151,12 +155,19 @@ test('Phase 1 §6.1a: deploy:staging refuses production names, production ref, p
   const placeholderDir = await stagingFixture(t, { vars: { SUPABASE_URL: 'https://staging-unconfigured.supabase.co' } });
   await assert.rejects(runDeploy({ ...baseOpts, root: placeholderDir, args: ['--staging'] }), /placeholder SUPABASE_URL/);
 
+  // Real staging deploy refuses placeholder Hyperdrive id before any provider call.
+  const placeholderHdDir = await stagingFixture(t, { vars: { SUPABASE_URL: 'https://staging0000000000001.supabase.co' } });
+  await assert.rejects(runDeploy({ ...baseOpts, root: placeholderHdDir, args: ['--staging'] }), /placeholder Hyperdrive id/);
+
   // §6.5 secret preflight: refuses missing NATIVE_SESSION_KID/NATIVE_ORIGINS when NATIVE_ENABLED=true.
   const badNativeVarsDir = await stagingFixture(t, { vars: { NATIVE_SESSION_KID: '' } });
   await assert.rejects(runDeploy({ ...baseOpts, root: badNativeVarsDir, args: ['--staging', '--dry-run'] }), /NATIVE_SESSION_KID/);
 
   // §6.5 secret preflight: real staging deploy refuses when required AUTH_GUARD / NATIVE secrets are absent.
-  const realDir = await stagingFixture(t, { vars: { SUPABASE_URL: 'https://staging0000000000001.supabase.co' } });
+  const realDir = await stagingFixture(t, {
+    vars: { SUPABASE_URL: 'https://staging0000000000001.supabase.co' },
+    hyperdrive: [{ binding: 'HYPERDRIVE', id: '0123456789abcdef0123456789abcdef' }],
+  });
   await assert.rejects(
     runDeploy({
       ...baseOpts,
