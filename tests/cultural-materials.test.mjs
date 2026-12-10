@@ -9,10 +9,14 @@ import {
   MATERIAL_TILE_SIZE,
   MATERIAL_KEYS,
   PLAYMAT_CATALOG,
+  PLAYMAT_CATALOG_ORDER,
   PLAYMAT_ORDER,
   MATERIALS,
   CARD_SLEEVE_CATALOG,
+  CARD_SLEEVE_CATALOG_ORDER,
   CARD_SLEEVE_ORDER,
+  SHIPPED_COSMETIC_SETS,
+  isCosmeticSetShipped,
   buildMaterialCanvas,
   renderMaterialCanvas,
   buildCinnabarChopCanvas,
@@ -82,11 +86,12 @@ function makeMockCanvasFactory() {
 test('playmat & sleeve catalogs are frozen, bilingual, zero-P2W, and have valid WebGL2 shader uniforms', () => {
   assert.equal(Object.isFrozen(PLAYMAT_CATALOG), true);
   assert.equal(Object.isFrozen(CARD_SLEEVE_CATALOG), true);
-  assert.equal(PLAYMAT_ORDER.length, 6);
-  assert.equal(CARD_SLEEVE_ORDER.length, 5);
+  assert.equal(PLAYMAT_CATALOG_ORDER.length, 6);
+  assert.equal(CARD_SLEEVE_CATALOG_ORDER.length, 5);
   assert.equal(MATERIAL_KEYS.length, 6);
 
-  for (const key of PLAYMAT_ORDER) {
+  // The catalogue keeps every entry, shipped or not, so a set can be turned on later.
+  for (const key of PLAYMAT_CATALOG_ORDER) {
     const mat = PLAYMAT_CATALOG[key];
     assert.equal(mat.key, key);
     assert.ok(MATERIAL_KEYS.includes(mat.material), `${key} references valid material`);
@@ -106,7 +111,7 @@ test('playmat & sleeve catalogs are frozen, bilingual, zero-P2W, and have valid 
     }
   }
 
-  for (const key of CARD_SLEEVE_ORDER) {
+  for (const key of CARD_SLEEVE_CATALOG_ORDER) {
     const sl = CARD_SLEEVE_CATALOG[key];
     assert.equal(sl.key, key);
     assert.ok(MATERIAL_KEYS.includes(sl.material));
@@ -186,6 +191,106 @@ test('resolveUnlockedCosmetics derives Fire Mountain Trial rewards without mutat
   const unlocked = resolveUnlockedCosmetics(clearedProfile);
   assert.equal(unlocked.playmats.vermilion, true);
   assert.equal(unlocked.sleeves['fire-phoenix'], true);
+});
+
+test('Decision 31 (a): LZ-01 and HL-01 playmats and sleeves stay hidden until their sets ship', () => {
+  // One rule decides visibility: the shipped-set list.
+  assert.equal(Object.isFrozen(SHIPPED_COSMETIC_SETS), true);
+  assert.deepEqual([...SHIPPED_COSMETIC_SETS], ['CORE', 'WX-01', 'EVENT', 'LEGACY']);
+  assert.equal(isCosmeticSetShipped('LZ-01'), false);
+  assert.equal(isCosmeticSetShipped('HL-01'), false);
+  assert.equal(isCosmeticSetShipped(undefined), false);
+
+  // What players can pick is derived from that list alone, so shipping a set is a one-line change.
+  assert.equal(Object.isFrozen(PLAYMAT_ORDER), true);
+  assert.equal(Object.isFrozen(CARD_SLEEVE_ORDER), true);
+  assert.deepEqual([...PLAYMAT_ORDER], ['obsidian', 'scroll', 'vermilion', 'jade']);
+  assert.deepEqual([...CARD_SLEEVE_ORDER], ['ming-gold', 'westward-scroll', 'fire-phoenix']);
+  for (const key of PLAYMAT_CATALOG_ORDER) {
+    assert.equal(PLAYMAT_ORDER.includes(key), SHIPPED_COSMETIC_SETS.includes(PLAYMAT_CATALOG[key].setCode), `${key} visibility follows its set`);
+  }
+  for (const key of CARD_SLEEVE_CATALOG_ORDER) {
+    assert.equal(CARD_SLEEVE_ORDER.includes(key), SHIPPED_COSMETIC_SETS.includes(CARD_SLEEVE_CATALOG[key].setCode), `${key} visibility follows its set`);
+  }
+  const hidden = [
+    ...PLAYMAT_CATALOG_ORDER.filter((key) => !PLAYMAT_ORDER.includes(key)),
+    ...CARD_SLEEVE_CATALOG_ORDER.filter((key) => !CARD_SLEEVE_ORDER.includes(key)),
+  ];
+  assert.deepEqual(hidden, ['indigo', 'brocade', 'liaozhai-moon', 'honglou-petal']);
+
+  // Hidden entries never count as owned, even for a profile that clears everything.
+  const everything = Object.freeze({
+    cleared: Object.freeze(['fire-mountain-red']),
+    activities: Object.freeze({ 'fire-mountain': Object.freeze({ bestClearStage: 3, clears: 9 }) }),
+  });
+  for (const profile of [null, everything]) {
+    const unlocked = resolveUnlockedCosmetics(profile);
+    for (const key of ['indigo', 'brocade']) assert.equal(unlocked.playmats[key], false, `${key} not owned`);
+    for (const key of ['liaozhai-moon', 'honglou-petal']) assert.equal(unlocked.sleeves[key], false, `${key} not owned`);
+  }
+
+  // Resolving a hidden key shows the default, never the hidden item.
+  assert.equal(resolvePlaymat('indigo').key, DEFAULT_PLAYMAT);
+  assert.equal(resolvePlaymat('brocade').key, DEFAULT_PLAYMAT);
+  assert.equal(resolveCardSleeve('liaozhai-moon').key, DEFAULT_CARD_SLEEVE);
+  assert.equal(resolveCardSleeve('honglou-petal').key, DEFAULT_CARD_SLEEVE);
+  const props = new Map();
+  const root = { dataset: {}, style: { setProperty: (k, v) => props.set(k, v) } };
+  assert.equal(applyPlaymatCssVars('indigo', root).key, DEFAULT_PLAYMAT);
+  assert.equal(root.dataset.playmat, DEFAULT_PLAYMAT);
+  assert.equal(props.get('--mythseal-mat-gold'), PLAYMAT_CATALOG[DEFAULT_PLAYMAT].css.gold);
+  // Prototype keys are not catalogue entries either.
+  assert.equal(resolvePlaymat('__proto__').key, DEFAULT_PLAYMAT);
+  assert.equal(resolveCardSleeve('constructor').key, DEFAULT_CARD_SLEEVE);
+});
+
+test('Decision 31 (a): a saved loadout naming a hidden cosmetic still loads, as the defaults', () => {
+  const stored = JSON.stringify({ playmat: 'indigo', sleeve: 'liaozhai-moon', syncWithDeck: true });
+  const bag = new Map([[COSMETIC_STORAGE_KEY, stored]]);
+  let writes = 0;
+  const memStorage = {
+    getItem: (k) => bag.get(k) ?? null,
+    setItem: (k, v) => { writes += 1; bag.set(k, String(v)); },
+  };
+  assert.deepEqual(loadCosmeticLoadout(memStorage), {
+    playmat: DEFAULT_PLAYMAT,
+    sleeve: DEFAULT_CARD_SLEEVE,
+    syncWithDeck: true,
+  });
+  assert.equal(writes, 0, 'loading never rewrites the stored loadout');
+  assert.equal(bag.get(COSMETIC_STORAGE_KEY), stored);
+
+  // A mixed save keeps its shipped half.
+  bag.set(COSMETIC_STORAGE_KEY, JSON.stringify({ playmat: 'brocade', sleeve: 'westward-scroll' }));
+  assert.deepEqual(loadCosmeticLoadout(memStorage), { playmat: DEFAULT_PLAYMAT, sleeve: 'westward-scroll', syncWithDeck: false });
+
+  // Saving a hidden key stores the default instead.
+  const saved = saveCosmeticLoadout({ playmat: 'brocade', sleeve: 'honglou-petal' }, memStorage);
+  assert.deepEqual(saved, { playmat: DEFAULT_PLAYMAT, sleeve: DEFAULT_CARD_SLEEVE, syncWithDeck: false });
+  assert.deepEqual(JSON.parse(bag.get(COSMETIC_STORAGE_KEY)), saved);
+});
+
+// The web Stage page keeps its own binder lists, and Decision 31 (a) covers it too. stage/* belongs
+// to the Stage pod, so while it still lists unshipped sets this test alerts instead of failing.
+test('Decision 31 (a): the Stage binder can share the shipped-set rule; alert while it lists unshipped sets', async (t) => {
+  const stage = await import('../stage/palettes.mjs');
+  const mats = stage.PALETTE_ORDER ?? [];
+  const sleeves = stage.SLEEVE_ORDER ?? [];
+  // A key both catalogues hold sits in the same set in both, so one list can decide both pages.
+  for (const key of mats) {
+    if (PLAYMAT_CATALOG_ORDER.includes(key)) assert.equal(stage.PLAYMATS[key]?.setCode, PLAYMAT_CATALOG[key].setCode, `playmat ${key} set code`);
+  }
+  for (const key of sleeves) {
+    if (CARD_SLEEVE_CATALOG_ORDER.includes(key)) assert.equal(stage.CARD_SLEEVES[key]?.setCode, CARD_SLEEVE_CATALOG[key].setCode, `sleeve ${key} set code`);
+  }
+  const unshipped = [
+    ...mats.filter((key) => !isCosmeticSetShipped(stage.PLAYMATS[key]?.setCode)),
+    ...sleeves.filter((key) => !isCosmeticSetShipped(stage.CARD_SLEEVES[key]?.setCode)),
+  ];
+  if (unshipped.length) {
+    t.diagnostic(`ALERT (Decision 31 (a)): the Stage binder still lists ${unshipped.join(', ')} from unshipped sets. `
+      + 'stage/* belongs to the Stage pod, which should filter PALETTE_ORDER and SLEEVE_ORDER with isCosmeticSetShipped from cultural-materials.mjs.');
+  }
 });
 
 test('loadout persistence & CSS custom-property sync handle invalid keys and storage errors cleanly', () => {

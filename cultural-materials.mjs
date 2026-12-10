@@ -4,6 +4,9 @@ export const DEFAULT_PLAYMAT = 'obsidian';
 export const DEFAULT_CARD_SLEEVE = 'ming-gold';
 export const MATERIAL_TILE_SIZE = 384;
 export const MATERIAL_KEYS = Object.freeze(['sajin-lacquer', 'xuan-paper', 'tihong-bronze', 'dunhuang-lapis', 'suzhou-damask', 'ge-celadon']);
+// Sets whose playmats and sleeves players see. LZ-01 and HL-01 wait until they ship (owner, Decision 31 (a)).
+export const SHIPPED_COSMETIC_SETS = Object.freeze(['CORE', 'WX-01', 'EVENT', 'LEGACY']);
+export const isCosmeticSetShipped = (setCode) => SHIPPED_COSMETIC_SETS.includes(setCode);
 
 const TAU = Math.PI * 2;
 const { cos, sin, abs, min, floor, round, sqrt, PI } = Math;
@@ -34,7 +37,10 @@ for (const [key, setCode, material, chopGlyph, motif, lt, owned, unlockRule, nam
   };
 }
 export const PLAYMAT_CATALOG = freeze(_mats);
-export const PLAYMAT_ORDER = Object.freeze(MAT_ROWS.map((r) => r[0]));
+// *_CATALOG_ORDER: every entry; *_ORDER: shipped sets only.
+const shipped = (order, cat) => Object.freeze(order.filter((k) => isCosmeticSetShipped(cat[k].setCode)));
+export const PLAYMAT_CATALOG_ORDER = Object.freeze(MAT_ROWS.map((r) => r[0]));
+export const PLAYMAT_ORDER = shipped(PLAYMAT_CATALOG_ORDER, _mats);
 export const MATERIALS = PLAYMAT_CATALOG;
 
 // [key, pairedMat, pattern, glyph, name, nameEn, border, accent]
@@ -55,7 +61,8 @@ for (const [key, matId, pattern, emblemGlyph, name, nameEn, borderColor, accentC
   };
 }
 export const CARD_SLEEVE_CATALOG = freeze(_sleeves);
-export const CARD_SLEEVE_ORDER = Object.freeze(SLEEVE_ROWS.map((r) => r[0]));
+export const CARD_SLEEVE_CATALOG_ORDER = Object.freeze(SLEEVE_ROWS.map((r) => r[0]));
+export const CARD_SLEEVE_ORDER = shipped(CARD_SLEEVE_CATALOG_ORDER, _sleeves);
 
 const rngOf = (s) => () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 const wrap = (sz, x, y, r, fn) => {
@@ -255,20 +262,21 @@ export function buildCinnabarChopCanvas(glyph = '西行', { inverted = false, ca
   return c;
 }
 
-export const resolvePlaymat = (key) => PLAYMAT_CATALOG[key] || PLAYMAT_CATALOG[DEFAULT_PLAYMAT];
-export const resolveCardSleeve = (key) => CARD_SLEEVE_CATALOG[key] || CARD_SLEEVE_CATALOG[DEFAULT_CARD_SLEEVE];
+// Unknown or unshipped keys (an old save may hold one) resolve to the default.
+export const resolvePlaymat = (key) => PLAYMAT_CATALOG[PLAYMAT_ORDER.includes(key) ? key : DEFAULT_PLAYMAT];
+export const resolveCardSleeve = (key) => CARD_SLEEVE_CATALOG[CARD_SLEEVE_ORDER.includes(key) ? key : DEFAULT_CARD_SLEEVE];
 export function resolveUnlockedCosmetics(profile = null) {
   const cl = new Set(Array.isArray(profile?.cleared) ? profile.cleared : []);
   const fm = Boolean(profile?.activities?.['fire-mountain']?.bestClearStage >= 3 || profile?.activities?.['fire-mountain']?.clears > 0 || cl.has('fire-mountain-red'));
-  const owns = (e) => Boolean(e.ownedByDefault || (e.unlockRule === 'activity:fire-mountain' && fm));
+  const owns = (e) => Boolean(isCosmeticSetShipped(e.setCode) && (e.ownedByDefault || (e.unlockRule === 'activity:fire-mountain' && fm)));
   const playmats = {}, sleeves = {};
-  for (const k of PLAYMAT_ORDER) playmats[k] = owns(PLAYMAT_CATALOG[k]);
-  for (const k of CARD_SLEEVE_ORDER) sleeves[k] = owns(CARD_SLEEVE_CATALOG[k]);
+  for (const k of PLAYMAT_CATALOG_ORDER) playmats[k] = owns(PLAYMAT_CATALOG[k]);
+  for (const k of CARD_SLEEVE_CATALOG_ORDER) sleeves[k] = owns(CARD_SLEEVE_CATALOG[k]);
   return freeze({ playmats, sleeves });
 }
 const normLoadout = (p) => ({
-  playmat: PLAYMAT_CATALOG[p?.playmat] ? p.playmat : DEFAULT_PLAYMAT,
-  sleeve: CARD_SLEEVE_CATALOG[p?.sleeve] ? p.sleeve : DEFAULT_CARD_SLEEVE,
+  playmat: resolvePlaymat(p?.playmat).key,
+  sleeve: resolveCardSleeve(p?.sleeve).key,
   syncWithDeck: Boolean(p?.syncWithDeck),
 });
 export const loadCosmeticLoadout = (storage = globalThis.localStorage) => { try { return normLoadout(JSON.parse(storage?.getItem?.(COSMETIC_STORAGE_KEY) || 'null')); } catch { return normLoadout(null); } };

@@ -67,10 +67,18 @@ test('resolvePackCraftStyle maps equipped Playmat and Card Sleeve to pack ritual
   assert.equal(def.chopGlyph, '萬象');
   assert.equal(def.sleeveLight, false);
 
-  const lapis = resolvePackCraftStyle({ playmat: 'indigo', sleeve: 'liaozhai-moon' });
-  assert.equal(lapis.chopGlyph, '蘭若');
-  assert.equal(lapis.sleeveMaterial, 'dunhuang-lapis');
-  assert.equal(lapis.sleeveBorder, '#8ec4ff');
+  const flame = resolvePackCraftStyle({ playmat: 'vermilion', sleeve: 'fire-phoenix' });
+  assert.equal(flame.chopGlyph, '赤嶺');
+  assert.equal(flame.sleeveMaterial, 'tihong-bronze');
+  assert.equal(flame.sleeveBorder, '#f2a65a');
+
+  // Decision 31 (a): LZ-01 and HL-01 cosmetics stay hidden until those sets ship, so a loadout
+  // naming them dresses the pack ritual in the defaults.
+  const hidden = resolvePackCraftStyle({ playmat: 'indigo', sleeve: 'liaozhai-moon' });
+  assert.equal(hidden.playmat, 'obsidian');
+  assert.equal(hidden.sleeve, 'ming-gold');
+  assert.equal(hidden.chopGlyph, '萬象');
+  assert.notEqual(hidden.sleeveMaterial, 'dunhuang-lapis');
 
   const scroll = resolvePackCraftStyle({ playmat: 'scroll', sleeve: 'westward-scroll' });
   assert.equal(scroll.chopGlyph, '西行');

@@ -421,7 +421,7 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     if (!settingsMod) return;
     const loadout = loadCosmeticLoadout(win.localStorage ?? null);
 
-    // Native silk-bookmark 2-tab row: 聲息與節奏 (original) | 弈席古法 (live 6-Playmat / 5-Sleeve studio)
+    // Native silk-bookmark 2-tab row: 聲息與節奏 (original) | 弈席古法 (shipped playmats and sleeves only)
     const tabBar = doc.createElement('div');
     tabBar.className = 'viewport-module-tabs craft-settings-tabs';
     tabBar.setAttribute('role', 'tablist');
@@ -476,7 +476,7 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
       btn.disabled = locked;
       btn.setAttribute('aria-pressed', String(mat.key === loadout.playmat));
       btn.title = locked ? `${mat.fullName}（未解鎖）` : mat.fullName;
-      btn.innerHTML = `<i class="craft-swatch-dot" style="--sw:${mat.css.swatch};--sw2:${mat.css.swatchSecondary}"></i><span class="craft-swatch-copy"><b>${mat.name}</b><small>${locked ? '試煉／後章解鎖' : mat.craftLabel}</small></span><em class="craft-chop-tag" aria-hidden="true">${mat.chopGlyph}</em>`;
+      btn.innerHTML = `<i class="craft-swatch-dot" style="--sw:${mat.css.swatch};--sw2:${mat.css.swatchSecondary}"></i><span class="craft-swatch-copy"><b>${mat.name}</b><small>${locked ? '試煉解鎖' : mat.craftLabel}</small></span><em class="craft-chop-tag" aria-hidden="true">${mat.chopGlyph}</em>`;
       btn.addEventListener('click', () => selectCosmetic({ playmat: mat.key }));
       matRow.append(btn);
     }
