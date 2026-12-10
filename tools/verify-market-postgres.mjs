@@ -7,7 +7,8 @@ import { mintRpcDeletionProof } from '../server/auth-proofs.mjs';
 import { createLedgerHandler } from '../server/ledger-api.mjs';
 import { PostgresAuthoritativeLedger } from '../server/ledger-postgres.mjs';
 import { PostgresMarketEngine } from '../server/market-postgres.mjs';
-import { DAILY_CLAIM_CARD_POOL, DAILY_CLAIM_COINS } from '../market-core.mjs';
+import { DAILY_CLAIM_CARD_COUNT, DAILY_CLAIM_CARD_POOL, DAILY_CLAIM_COINS, pickDailyClaimTemplates } from '../market-core.mjs';
+import { defaultPrintId } from '../printing-catalogue.mjs';
 
 const { Pool } = pg;
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -89,13 +90,24 @@ async function run() {
     const claimStatusBefore = await market.getDailyClaimStatus(uIos);
     assert.equal(claimStatusBefore.claimedToday, false);
     assert.equal(claimStatusBefore.coins, DAILY_CLAIM_COINS);
+    assert.equal(claimStatusBefore.cardsPerClaim, DAILY_CLAIM_CARD_COUNT, 'SQL and JS cards per claim must match');
     assert.deepEqual(claimStatusBefore.cardPool, [...DAILY_CLAIM_CARD_POOL], 'SQL and JS daily claim pools must match');
     const claim = await market.claimDaily({ actorId: uIos, idempotencyKey: 'daily-claim-ios-1' });
     assert.equal(claim.claimDay, claimStatusBefore.claimDay);
     assert.equal(claim.coins, DAILY_CLAIM_COINS);
     assert.equal(claim.accountCoins, 2000 + DAILY_CLAIM_COINS);
-    assert.ok(DAILY_CLAIM_CARD_POOL.includes(claim.card.templateId));
-    assert.equal(claim.card.treatment, 'base');
+    assert.equal(claim.cards.length, DAILY_CLAIM_CARD_COUNT);
+    assert.deepEqual(
+      claim.cards.map(c => c.templateId),
+      pickDailyClaimTemplates(pid[uIos], claim.claimDay),
+      'Postgres derives the cards from the claim key (player_id and UTC day)',
+    );
+    assert.equal(new Set(claim.cards.map(c => c.templateId)).size, DAILY_CLAIM_CARD_COUNT, 'the cards are different characters');
+    for (const card of claim.cards) {
+      assert.ok(DAILY_CLAIM_CARD_POOL.includes(card.templateId));
+      assert.equal(card.printingId, defaultPrintId(card.templateId));
+      assert.equal(card.treatment, 'base');
+    }
     assert.deepEqual(await market.claimDaily({ actorId: uIos, idempotencyKey: 'daily-claim-ios-1' }), claim, 'claim retries replay the receipt');
     await assert.rejects(
       () => market.claimDaily({ actorId: uIos, idempotencyKey: 'daily-claim-ios-2' }),
@@ -104,12 +116,120 @@ async function run() {
     assert.equal((await market.getDailyClaimStatus(uIos)).claimedToday, true);
     const iosAfterClaim = await ledger.getAccountSnapshot(uIos);
     assert.equal(iosAfterClaim.coins, 2000 + DAILY_CLAIM_COINS);
-    assert.equal(iosAfterClaim.activeDeckAssetIds.includes(claim.card.assetId), false, 'the claimed card lands outside the deck');
-    assert.equal(iosAfterClaim.assets.find(a => a.assetId === claim.card.assetId)?.origin, 'daily-claim');
+    for (const card of claim.cards) {
+      assert.equal(iosAfterClaim.activeDeckAssetIds.includes(card.assetId), false, 'the claimed cards land outside the deck');
+      assert.equal(iosAfterClaim.assets.find(a => a.assetId === card.assetId)?.origin, 'daily-claim');
+    }
+    const claimCardRows = await pool.query(
+      'SELECT slot, template_id, printing_id, asset_id, claim_day::text AS claim_day FROM game_ledger.daily_claim_cards WHERE player_id = $1 ORDER BY slot',
+      [pid[uIos]],
+    );
+    assert.deepEqual(
+      claimCardRows.rows,
+      claim.cards.map((c, i) => ({ slot: i + 1, template_id: c.templateId, printing_id: c.printingId, asset_id: c.assetId, claim_day: claim.claimDay })),
+      'one daily_claim_cards row per card, in slot order',
+    );
     assert.doesNotMatch(JSON.stringify(claim), UUID_RE, 'LG2: the claim receipt carries no UUID');
+    // Postgres refuses a claim that differs, written directly as game_api and committed for real.
+    const asGameApi = async fn => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('SET LOCAL ROLE game_api');
+        await fn(client);
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    };
+    let probeSerial = 0;
+    const mintClaimCopies = async (client, playerId, templates) => {
+      const ids = [];
+      for (const templateId of templates) {
+        const assetId = `ms-asset-99${String(++probeSerial).padStart(4, '0')}`;
+        await client.query(
+          `INSERT INTO game_ledger.card_assets (asset_id, template_id, printing_id, owner_id, custody, origin)
+           VALUES ($1, $2, $3, $4, 'owned', 'daily-claim')`,
+          [assetId, templateId, defaultPrintId(templateId), playerId],
+        );
+        ids.push(assetId);
+      }
+      return ids;
+    };
+    const insertClaimCards = async (client, playerId, templates, assetIds) => {
+      for (const [i, templateId] of templates.entries()) {
+        await client.query(
+          `INSERT INTO game_ledger.daily_claim_cards (player_id, claim_day, slot, template_id, printing_id, asset_id)
+           VALUES ($1, (pg_catalog.now() AT TIME ZONE 'UTC')::date, $2, $3, $4, $5)`,
+          [playerId, i + 1, templateId, defaultPrintId(templateId), assetIds[i]],
+        );
+      }
+    };
+    const steamCoinsBefore = (await ledger.getAccountSnapshot(uSteam)).coins;
+    // Two cards: every insert succeeds, and the commit is refused (the engine reports the database's code).
+    await assert.rejects(
+      () =>
+        market._withTx(async client => {
+          const templates = ['qingxiao', 'chiling'];
+          const assetIds = await mintClaimCopies(client, pid[uSteam], templates);
+          await client.query('INSERT INTO game_ledger.daily_claims (player_id, claim_day, coins) VALUES ($1, CURRENT_DATE, $2)', [pid[uSteam], DAILY_CLAIM_COINS]);
+          await insertClaimCards(client, pid[uSteam], templates, assetIds);
+        }),
+      err => err.code === 'DAILY_CLAIM_CARD_COUNT_MISMATCH' && err.status === 500,
+    );
+    // Four cards: the fourth insert is refused.
+    await assert.rejects(
+      () =>
+        asGameApi(async client => {
+          const templates = ['qingxiao', 'chiling', 'shuangli', 'cangjiao'];
+          const assetIds = await mintClaimCopies(client, pid[uSteam], templates);
+          await client.query('INSERT INTO game_ledger.daily_claims (player_id, claim_day, coins) VALUES ($1, CURRENT_DATE, $2)', [pid[uSteam], DAILY_CLAIM_COINS]);
+          await insertClaimCards(client, pid[uSteam], templates, assetIds);
+        }),
+      err => /^DAILY_CLAIM_CARD_COUNT_MISMATCH/.test(err.message),
+    );
+    // Another amount, including the provisional 20 coins it replaced, is refused.
+    for (const coins of [20, DAILY_CLAIM_COINS + 1]) {
+      await assert.rejects(
+        () => asGameApi(client => client.query('INSERT INTO game_ledger.daily_claims (player_id, claim_day, coins) VALUES ($1, CURRENT_DATE, $2)', [pid[uSteam], coins])),
+        err => /^DAILY_CLAIM_AMOUNT_MISMATCH/.test(err.message),
+      );
+    }
+    // Three copies of one character are refused.
+    await assert.rejects(
+      () =>
+        asGameApi(async client => {
+          const templates = ['qingxiao', 'qingxiao', 'qingxiao'];
+          const assetIds = await mintClaimCopies(client, pid[uSteam], templates);
+          await client.query('INSERT INTO game_ledger.daily_claims (player_id, claim_day, coins) VALUES ($1, CURRENT_DATE, $2)', [pid[uSteam], DAILY_CLAIM_COINS]);
+          await insertClaimCards(client, pid[uSteam], templates, assetIds);
+        }),
+      err => /^DAILY_CLAIM_DUPLICATE_CARD/.test(err.message),
+    );
+    // A committed claim is closed: no later transaction can add a card to it.
+    await assert.rejects(
+      () =>
+        asGameApi(async client => {
+          const spare = DAILY_CLAIM_CARD_POOL.find(t => !claim.cards.some(c => c.templateId === t));
+          const [assetId] = await mintClaimCopies(client, pid[uIos], [spare]);
+          await client.query(
+            `INSERT INTO game_ledger.daily_claim_cards (player_id, claim_day, slot, template_id, printing_id, asset_id)
+             VALUES ($1, $2::date, 4, $3, $4, $5)`,
+            [pid[uIos], claim.claimDay, spare, defaultPrintId(spare), assetId],
+          );
+        }),
+      err => /^DAILY_CLAIM_CLOSED/.test(err.message),
+    );
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM game_ledger.daily_claims WHERE player_id = $1', [pid[uSteam]])).rows[0].n, 0);
+    assert.equal((await ledger.getAccountSnapshot(uSteam)).coins, steamCoinsBefore, 'a refused claim credits nothing');
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM game_ledger.card_assets WHERE origin = 'daily-claim' AND owner_id = $1", [pid[uSteam]])).rows[0].n, 0);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM game_ledger.daily_claim_cards WHERE player_id = $1', [pid[uIos]])).rows[0].n, DAILY_CLAIM_CARD_COUNT);
     // A fresh account cannot trade its claimed card yet (24 h by the database clock), whatever the engine clock says.
     await assert.rejects(
-      () => market.createListing({ actorId: uIos, assetId: claim.card.assetId, priceCoins: 40, platform: 'ios', idempotencyKey: 'claim-list-too-new' }),
+      () => market.createListing({ actorId: uIos, assetId: claim.cards[0].assetId, priceCoins: 40, platform: 'ios', idempotencyKey: 'claim-list-too-new' }),
       err => err.code === 'TRADE_ACCOUNT_TOO_NEW' && err.status === 403 && err.details.retryAfterSeconds > 86000,
     );
     // The database refuses the same trade written directly as game_api, too.
@@ -122,7 +242,7 @@ async function run() {
           directClient.query(
             `INSERT INTO game_ledger.trade_listings (listing_id, asset_id, seller_id, price_coins, status, expires_at)
              VALUES ('ms-trade-999990', $1, $2, 40, 'open', pg_catalog.now() + interval '1 day')`,
-            [claim.card.assetId, pid[uIos]],
+            [claim.cards[0].assetId, pid[uIos]],
           ),
         err => /^TRADE_ACCOUNT_TOO_NEW/.test(err.message),
       );
@@ -144,11 +264,12 @@ async function run() {
     await pool.query('UPDATE game_ledger.daily_claims SET claim_day = claim_day - 1 WHERE player_id = $1', [pid[uIos]]);
     const claim2 = await market.claimDaily({ actorId: uIos, idempotencyKey: 'daily-claim-ios-2' });
     assert.equal(claim2.accountCoins, 2000 + 2 * DAILY_CLAIM_COINS);
-    assert.notEqual(claim2.card.assetId, claim.card.assetId);
+    assert.equal(claim2.cards.length, DAILY_CLAIM_CARD_COUNT);
+    for (const card of claim2.cards) assert.ok(!claim.cards.some(c => c.assetId === card.assetId), 'each claim mints new copies');
     // The claimed card now trades under the normal rules: list it, then cancel.
     const claimListing = await market.createListing({
       actorId: uIos,
-      assetId: claim.card.assetId,
+      assetId: claim.cards[0].assetId,
       priceCoins: 40,
       platform: 'ios',
       idempotencyKey: 'claim-list-ok',

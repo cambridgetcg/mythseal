@@ -4,10 +4,11 @@
  * Web / iOS / Android / Steam to compare 0% vs 5% vs 8% earned-coin market sinks.
  *
  * Two models:
- *  - runDailyClaimSimulation (2026-12-09 rerun, Decisions 4 and 18): the supply the code actually has. Accounts
- *    start with 0 coins and the 8-card starter roster in the active deck; the only faucet is the daily claim;
- *    the 24 h account age, 5% fee, 20..100,000 price limits, 24 h cooldown and 72 h wash window are the coded
- *    values. Includes a sybil farm that funnels claims to one account.
+ *  - runDailyClaimSimulation (2026-12-09 rerun, Decisions 4 and 18; rerun 2026-12-10 at the owner's 100 coins and
+ *    3 cards): the supply the code actually has. Accounts start with 0 coins and the 8-card starter roster in the
+ *    active deck; the only faucet is the daily claim; the 24 h account age, 5% fee, 20..100,000 price limits,
+ *    24 h cooldown and 72 h wash window are the coded values. Includes a sybil farm that funnels claims to one
+ *    account.
  *  - runEconomySimulation (2026-12-02): the earlier assumed supply (280 starting coins, 3 tradable cards,
  *    a 35..105-coin daily battle faucet and 22% daily card drops), none of which exists in the server code. */
 import { pathToFileURL } from 'node:url';
@@ -16,6 +17,7 @@ import { CARD_RARITIES } from '../progression.mjs';
 import { defaultPrintId, getPrintForCard } from '../printing-catalogue.mjs';
 import {
   CrossPlatformMarket,
+  DAILY_CLAIM_CARD_COUNT,
   DAILY_CLAIM_CARD_POOL,
   DAILY_CLAIM_COINS,
   MARKET_FEE_BPS,
@@ -513,7 +515,13 @@ export function runEconomySimulation({ days = 90, players = 80, feeBps = 500, se
 const DAY_MS = 24 * 3600 * 1000;
 
 /**
- * 2026-12-09 rerun for Decisions 4 (c) and 18: the daily claim as the only faucet, with the coded fee and limits.
+ * 2026-12-09 rerun for Decisions 4 (c) and 18: the daily claim as the only faucet, with the coded fee and limits;
+ * rerun 2026-12-10 at the owner's claim (`claimCoins` 100, `claimCards` 3 distinct characters).
+ * Before a template has traded, every agent prices it at `openingPrice` (default 1.5 x the claim's coins, the
+ * 2026-12-09 rule); after that, at its honest reference median. The price level therefore follows the opening
+ * guess; the trend (sales by month, sell-through, the floor share, spare copies) is what the model can show.
+ * Sellers do not cut prices when listings go unsold, and buyers want only characters they lack, so a glut shows
+ * as sales stopping (and spare copies piling up), not as falling prices.
  * Agents (all deterministic from `seed`):
  *  - honest players (20% of them join on day 30): each day, with probability `activeShare`, claim; list one
  *    duplicate; buy pool cards they lack at up to 1.25x the reference price; swap duplicates by barter and friend
@@ -530,7 +538,9 @@ export function runDailyClaimSimulation({
   feeBps = MARKET_FEE_BPS,
   seed = 20261209,
   claimCoins = DAILY_CLAIM_COINS,
+  claimCards = DAILY_CLAIM_CARD_COUNT,
   claimPool = DAILY_CLAIM_CARD_POOL,
+  openingPrice = null,
   activeShare = 0.7,
   farmAccounts = 6,
   lateJoinerShare = 0.2,
@@ -543,11 +553,12 @@ export function runDailyClaimSimulation({
     nowFn: () => new Date(clockMs),
     feeBps,
     dailyClaimCoins: claimCoins,
+    dailyClaimCards: claimCards,
     dailyClaimPool: claimPool,
   });
   const pick = arr => arr[Math.floor(rng() * arr.length)];
   const pool = [...claimPool];
-  const baseAnchor = Math.max(MIN_LISTING_PRICE, Math.round(claimCoins * 1.5));
+  const baseAnchor = Math.max(MIN_LISTING_PRICE, Math.round(openingPrice ?? claimCoins * 1.5));
   let seq = 0;
   const key = prefix => `${prefix}-${++seq}`;
   const attempt = fn => {
@@ -616,6 +627,8 @@ export function runDailyClaimSimulation({
   const stallPricesByDay = [];
   const snapshots = [];
   let washAttempts = 0;
+  let honestListings = 0;
+  let farmClaims = 0;
   let farmTransfers = 0;
   let farmCoinsMoved = 0;
   let farmBuybacks = 0;
@@ -631,7 +644,8 @@ export function runDailyClaimSimulation({
     // 1) Daily claims: honest players when active; the wash ring and the farm every day.
     const activeToday = agents.filter(() => rng() < activeShare);
     for (const ag of [...activeToday, ...washers, ...farm, ...(farmMain ? [farmMain] : [])]) {
-      attempt(() => market.claimDaily({ actorId: ag.accountId, idempotencyKey: `claim-${ag.accountId}-${day}` }));
+      const claimed = attempt(() => market.claimDaily({ actorId: ag.accountId, idempotencyKey: `claim-${ag.accountId}-${day}` }));
+      if (claimed && (ag.role === 'farm' || ag.role === 'farm-main')) farmClaims++;
     }
 
     let index = tradableIndex();
@@ -644,7 +658,9 @@ export function runDailyClaimSimulation({
       const spare = tradable(ag.accountId).find(a => (counts.get(a.templateId) ?? 0) >= 2);
       if (!spare || (ag.role === 'casual' && rng() < 0.6)) continue;
       const ask = clamp(anchorFor(spare.templateId) * (0.9 + rng() * 0.25));
-      attempt(() => market.createListing({ actorId: ag.accountId, assetId: spare.assetId, priceCoins: ask, platform: ag.platform, durationHours: 72, idempotencyKey: key('cl') }));
+      if (attempt(() => market.createListing({ actorId: ag.accountId, assetId: spare.assetId, priceCoins: ask, platform: ag.platform, durationHours: 72, idempotencyKey: key('cl') }))) {
+        honestListings++;
+      }
     }
 
     // 3) Collectors and traders buy pool cards they lack.
@@ -786,6 +802,8 @@ export function runDailyClaimSimulation({
     if (day === 1 || day === 30 || day === 60 || day === days) {
       const audit = market.getEconomyAudit();
       const honestBalances = agents.map(a => market.accounts.get(a.accountId).coins);
+      const dayZero = agents.filter(a => a.joinDay === 0);
+      const fullPool = dayZero.filter(a => pool.every(t => ownedTemplates(a.accountId).has(t))).length;
       snapshots.push({
         day,
         players: agents.length,
@@ -793,6 +811,8 @@ export function runDailyClaimSimulation({
         burnedCoinsTotal: audit.burnedCoinsTotal,
         honestAvgCoins: Math.round(honestBalances.reduce((t, c) => t + c, 0) / Math.max(1, honestBalances.length)),
         completedTrades: audit.completedTrades,
+        // Day-0 joiners who hold every pool character: past that point a claim brings them only duplicates.
+        fullPoolSharePct: Math.round((fullPool / Math.max(1, dayZero.length)) * 1000) / 10,
       });
     }
   }
@@ -805,7 +825,21 @@ export function runDailyClaimSimulation({
   const honestTotal = honestFinal.reduce((t, c) => t + c, 0);
   const honestAvgCoins = Math.round(honestTotal / Math.max(1, honestFinal.length));
   const medianStallPrice = medianOf(stallPricesByDay.map(p => p.price));
-  const salesByMonth = [1, 2, 3].map(m => stallPricesByDay.filter(p => p.day > (m - 1) * 30 && p.day <= m * 30).length);
+  const salesInMonth = m => stallPricesByDay.filter(p => p.day > (m - 1) * 30 && p.day <= m * 30);
+  const salesByMonth = [1, 2, 3].map(m => salesInMonth(m).length);
+  const medianPriceByMonth = [1, 2, 3].map(m => medianOf(salesInMonth(m).map(p => p.price)));
+  // Spare copies: pool-character copies an honest player holds beyond one of each (the unsold surplus).
+  const spareCopies = list =>
+    list.length
+      ? Math.round(
+          (list.reduce((t, a) => {
+            const counts = ownedTemplates(a.accountId);
+            return t + pool.reduce((u, id) => u + Math.max(0, (counts.get(id) ?? 0) - 1), 0);
+          }, 0) /
+            list.length) *
+            10,
+        ) / 10
+      : 0;
   const floorShare = stallPricesByDay.length
     ? Math.round((stallPricesByDay.filter(p => p.price === MIN_LISTING_PRICE).length / stallPricesByDay.length) * 1000) / 10
     : 0;
@@ -821,7 +855,7 @@ export function runDailyClaimSimulation({
   };
   const farmMainCoins = farmMain ? market.accounts.get(farmMain.accountId).coins : 0;
   return {
-    config: { model: 'daily-claim', days, players, feeBps, feePct: feeBps / 100, seed, claimCoins, poolSize: pool.length, activeShare, farmAccounts },
+    config: { model: 'daily-claim', days, players, feeBps, feePct: feeBps / 100, seed, claimCoins, claimCards, poolSize: pool.length, openingPrice: baseAnchor, activeShare, farmAccounts },
     audit,
     summary: {
       totalTrades: pulse.totalTrades,
@@ -835,10 +869,15 @@ export function runDailyClaimSimulation({
       honestAvgCoins,
       honestGini: computeGini(honestFinal),
       medianStallPrice,
+      medianPriceByMonth,
       honestStallSalesByMonth: salesByMonth,
       claimsPerMedianCard: medianStallPrice ? Math.round((medianStallPrice / Math.max(1, claimCoins)) * 10) / 10 : null,
       floorPriceSharePct: floorShare,
       stallSales: stallPricesByDay.length,
+      honestListings,
+      sellThroughPct: honestListings ? Math.round((stallPricesByDay.length / honestListings) * 1000) / 10 : 0,
+      claimedCardsTotal: [...market.assets.values()].filter(a => a.origin === 'daily-claim').length,
+      spareCopiesEarly: spareCopies(early),
       poolTemplatesOwnedEarly: distinctOwned(early),
       poolTemplatesOwnedLate: distinctOwned(late),
       firstTradeEarly: daysToFirstTrade(early),
@@ -847,37 +886,56 @@ export function runDailyClaimSimulation({
       washFlaggedCount: audit.washExcludedTrades,
       farm: {
         accounts: farmAccounts,
+        claims: farmClaims,
+        // Cards the farm accounts claimed; the model moves only coins, but a 0%-fee barter could pass these on too.
+        cardsClaimed: farmClaims * claimCards,
         transfers: farmTransfers,
         buybacks: farmBuybacks,
         coinsMoved: farmCoinsMoved,
         mainFinalCoins: farmMainCoins,
         mainVsHonestAvg: honestAvgCoins ? Math.round((farmMainCoins / honestAvgCoins) * 10) / 10 : null,
+        mainShareOfMintedPct: Math.round((farmMainCoins / Math.max(1, audit.mintedCoinsTotal)) * 1000) / 10,
       },
     },
     snapshots,
   };
 }
 
-/** Claim-size sweep at the coded 5% fee, then a 0% / 5% / 8% fee comparison at the chosen claim. */
+/**
+ * The owner's claim (100 coins and 3 cards, 2026-12-10) against the 2026-12-09 provisional claim (20 coins and 1 card),
+ * split into its coin and card parts; then fee, pool, opening-price and sybil-farm sweeps at the owner's claim.
+ */
 export function compareDailyClaimScenarios({
   days = 90,
   players = 80,
   seed = 20261209,
-  claimSizes = [10, 20, 30, 50],
   feeScenarios = [0, 500, 800],
 } = {}) {
   const run = (label, opts) => ({ label, ...runDailyClaimSimulation({ days, players, seed, ...opts }) });
   const commons = DAILY_CLAIM_CARD_POOL.filter(id => (CARD_RARITIES[id] ?? 'common') === 'common');
+  const owner = `${DAILY_CLAIM_COINS} coins + ${DAILY_CLAIM_CARD_COUNT} cards`;
   return {
     days,
     players,
     seed,
-    claimSweep: claimSizes.map(claimCoins => run(`${claimCoins} coins`, { claimCoins })),
+    claimSweep: [
+      run('20 coins + 1 card (2026-12-09 provisional)', { claimCoins: 20, claimCards: 1 }),
+      run('100 coins + 1 card', { claimCoins: 100, claimCards: 1 }),
+      run('20 coins + 3 cards', { claimCoins: 20, claimCards: 3 }),
+      run(`${owner} (owner, 2026-12-10)`, {}),
+    ],
     feeSweep: feeScenarios.map(feeBps => run(`${feeBps / 100}% fee`, { feeBps })),
     poolSweep: [
       run(`all ${DAILY_CLAIM_CARD_POOL.length} characters`, {}),
       run(`${commons.length} commons only`, { claimPool: commons }),
     ],
+    openingSweep: [
+      run(`opening price ${Math.round(DAILY_CLAIM_COINS * 1.5)} (1.5x the claim's coins)`, {}),
+      run(`opening price ${Math.round((DAILY_CLAIM_COINS * 1.5) / DAILY_CLAIM_CARD_COUNT)} (1.5x the claim's coins per card)`, {
+        openingPrice: Math.round((DAILY_CLAIM_COINS * 1.5) / DAILY_CLAIM_CARD_COUNT),
+      }),
+    ],
+    farmSweep: [run('6 farm accounts', {}), run('20 farm accounts', { farmAccounts: 20 })],
     controls: [run('no sybil farm', { farmAccounts: 0 }), run('second seed (7)', { seed: 7 })],
   };
 }
@@ -915,18 +973,22 @@ function printMarkdownReport(comparison) {
 function printDailyClaimReport(claims) {
   console.log(`# Daily-claim rerun (Decisions 4 and 18): seed=${claims.seed}, players=${claims.players}, days=${claims.days}\n`);
   const header =
-    '| Scenario | Claim | Fee | Pool | Trades (stall/barter/want/code) | Burned / minted | Honest avg coins (day 90) | Gini | Honest stall sales (months 1/2/3) | Median honest price | Claims per median card | Honest sales at the 20-coin floor | Pool cards held, day-0 / day-30 joiners | Median days to first trade, day-0 / day-30 joiners | Farm coins moved | Farm main vs honest avg | Conservation |';
-  const rule = '|---|---:|---:|---:|---|---:|---:|---:|---|---:|---:|---:|---|---|---:|---:|:---:|';
+    '| Scenario | Claim | Fee | Pool | Opening price | Trades (stall/barter/want/code) | Burned / minted | Honest avg coins (day 90) | Gini | Honest stall sales (months 1/2/3) | Median honest price (all; months 1/2/3) | Sell-through | Honest sales at the 20-coin floor | Pool cards held, day-0 / day-30 joiners | Day-0 joiners holding all pool characters (day 30/60/90) | Spare copies per day-0 joiner | Median days to first trade, day-0 / day-30 joiners | Farm coins moved | Farm cards claimed | Farm main coins (day 90) | Farm main vs honest avg | Conservation |';
+  const rule = '|---|---|---:|---:|---:|---|---:|---:|---:|---|---|---:|---:|---|---|---:|---|---:|---:|---:|---:|:---:|';
   const row = sc => {
     const s = sc.summary;
     const ok = sc.audit.coinsConserved && sc.audit.cardsConserved ? 'PASS' : 'FAIL';
     const k = s.kinds;
-    return `| ${sc.label} | ${sc.config.claimCoins} | ${sc.config.feePct}% | ${sc.config.poolSize} | ${s.totalTrades} (${k.stall}/${k.barter}/${k.want}/${k.friendCode}) | ${s.burnedCoinsTotal.toLocaleString()} / ${s.mintedCoinsTotal.toLocaleString()} (${s.burnShareOfMintedPct}%) | ${s.honestAvgCoins.toLocaleString()} | ${s.honestGini} | ${s.honestStallSalesByMonth.join(' / ')} | ${s.medianStallPrice ?? '-'} | ${s.claimsPerMedianCard ?? '-'} | ${s.floorPriceSharePct}% | ${s.poolTemplatesOwnedEarly} / ${s.poolTemplatesOwnedLate} | ${s.firstTradeEarly.medianDays ?? '-'} / ${s.firstTradeLate.medianDays ?? '-'} | ${s.farm.coinsMoved.toLocaleString()} | ${s.farm.accounts ? `${s.farm.mainVsHonestAvg}x` : '-'} | ${ok} |`;
+    const full = sc.snapshots.filter(x => x.day !== 1).map(x => `${x.fullPoolSharePct}%`).join(' / ');
+    const months = s.medianPriceByMonth.map(v => v ?? '-').join(' / ');
+    return `| ${sc.label} | ${sc.config.claimCoins} + ${sc.config.claimCards} | ${sc.config.feePct}% | ${sc.config.poolSize} | ${sc.config.openingPrice} | ${s.totalTrades} (${k.stall}/${k.barter}/${k.want}/${k.friendCode}) | ${s.burnedCoinsTotal.toLocaleString()} / ${s.mintedCoinsTotal.toLocaleString()} (${s.burnShareOfMintedPct}%) | ${s.honestAvgCoins.toLocaleString()} | ${s.honestGini} | ${s.honestStallSalesByMonth.join(' / ')} | ${s.medianStallPrice ?? '-'}; ${months} | ${s.sellThroughPct}% | ${s.floorPriceSharePct}% | ${s.poolTemplatesOwnedEarly} / ${s.poolTemplatesOwnedLate} | ${full} | ${s.spareCopiesEarly} | ${s.firstTradeEarly.medianDays ?? '-'} / ${s.firstTradeLate.medianDays ?? '-'} | ${s.farm.coinsMoved.toLocaleString()} | ${s.farm.cardsClaimed.toLocaleString()} | ${s.farm.mainFinalCoins.toLocaleString()} | ${s.farm.accounts ? `${s.farm.mainVsHonestAvg}x` : '-'} | ${ok} |`;
   };
   for (const [title, list] of [
-    ['Claim size at the coded 5% fee', claims.claimSweep],
-    [`Fee at the chosen claim (${DAILY_CLAIM_COINS} coins)`, claims.feeSweep],
-    [`Pool at the chosen claim and fee`, claims.poolSweep],
+    ['Claim: the owner\'s 100 coins + 3 cards against the provisional 20 + 1, split into coins and cards (5% fee)', claims.claimSweep],
+    [`Fee at the owner's claim (${DAILY_CLAIM_COINS} coins + ${DAILY_CLAIM_CARD_COUNT} cards)`, claims.feeSweep],
+    ["Pool at the owner's claim and the coded fee", claims.poolSweep],
+    ["Opening price at the owner's claim", claims.openingSweep],
+    ["Sybil farm size at the owner's claim", claims.farmSweep],
     ['Controls', claims.controls],
   ]) {
     console.log(`## ${title}\n`);
@@ -946,7 +1008,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     printDailyClaimReport(claims);
     printMarkdownReport(comparison);
   }
-  const failed = [...claims.claimSweep, ...claims.feeSweep, ...claims.poolSweep, ...claims.controls, ...comparison.scenarios].filter(
+  const failed = [
+    ...claims.claimSweep,
+    ...claims.feeSweep,
+    ...claims.poolSweep,
+    ...claims.openingSweep,
+    ...claims.farmSweep,
+    ...claims.controls,
+    ...comparison.scenarios,
+  ].filter(
     sc => !sc.audit.coinsConserved || !sc.audit.cardsConserved || sc.audit.duplicateEscrowAssets !== 0,
   );
   if (failed.length) {

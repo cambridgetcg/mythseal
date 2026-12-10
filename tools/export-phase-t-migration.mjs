@@ -50,6 +50,16 @@ const REQUIRED_GATE_MARKERS = Object.freeze([
     pattern: /new\.printing_id is distinct from game_ledger\.daily_claim_printing\(new\.template_id\)/i,
     label: 'daily claim mints only the base printing',
   },
+  {
+    gate: 'Decision 4',
+    pattern: /create constraint trigger daily_claims_card_count_trg/i,
+    label: 'a daily claim commits only with exactly daily_claim_card_count() cards',
+  },
+  {
+    gate: 'Decision 4',
+    pattern: /constraint daily_claim_cards_distinct_character unique \(player_id, claim_day, template_id\)/i,
+    label: "a daily claim's cards are different characters",
+  },
 ]);
 
 function sha256(text) {
