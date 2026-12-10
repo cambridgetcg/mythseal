@@ -1,13 +1,14 @@
-// Guards for promoting /stage.html and stage/* as a public sibling route across
-// Web (Cloudflare), iOS (--target ios), and Android/Steam (--target native) with
-// 0 B index.html first-screen delta, strict CSP compliance, and Store Firewall parity.
+// Guards for /stage.html and stage/* as a public sibling route on the web (Cloudflare) with a
+// 0 B index.html first-screen delta and strict CSP compliance. Store builds (native, which Steam
+// also packs, ios and android) leave the Stage out: the owner's Decision 1 (a) of 2026-12-09 keeps
+// it on the web by URL only (tests/store-builds.test.mjs holds the store side).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync, existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { build, PUBLIC_FILES, NATIVE_EXCLUDED, localReferences } from '../tools/build.mjs';
+import { build, PUBLIC_FILES, STORE_TARGETS, isStoreExcluded, localReferences } from '../tools/build.mjs';
 
 const repository = new URL('../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, repository), 'utf8');
@@ -94,7 +95,7 @@ test('stage runtime ships strict-CSP PixiJS unsafe-eval polyfill and disables Bl
   assert.match(cardEntity, /resolveRootAssetUrl\(src\)/, 'card-entity.mjs resolves catalogue art URLs via import.meta.url for extensionless /stage Cloudflare routes');
 });
 
-test('stage.html closure resolves inside Web, Native (Android/Steam), and iOS builds with §7.2 CSP injected on iOS', async (t) => {
+test('stage.html closure resolves inside the web build, and every store build leaves the Stage out (Decision 1 (a))', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'mythseal-stage-promo-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const path of [...PUBLIC_FILES, 'account-native-transport.mjs', 'package.json', 'hosting/_headers', 'hosting/robots.txt']) {
@@ -106,11 +107,19 @@ test('stage.html closure resolves inside Web, Native (Android/Steam), and iOS bu
   }
 
   for (const opts of [
-    { target: 'web' },
     { target: 'native' },
     { target: 'ios', apiOrigin: 'https://mythseal.com', releaseGuard: true },
     { target: 'android', apiOrigin: 'https://mythseal.com', releaseGuard: true },
   ]) {
+    assert.ok(STORE_TARGETS.includes(opts.target));
+    const release = await build(root, opts);
+    const stage = release.assets.map((asset) => asset.path).filter(isStoreExcluded);
+    assert.deepEqual(stage, [], `${opts.target} ships no Stage file`);
+    assert.equal(existsSync(join(root, 'dist/stage.html')), false, `${opts.target}: no dist/stage.html`);
+    assert.equal(existsSync(join(root, 'dist/stage')), false, `${opts.target}: no dist/stage/`);
+  }
+
+  for (const opts of [{ target: 'web' }]) {
     const release = await build(root, opts);
     const shipped = new Set(release.assets.map((asset) => asset.path));
     assert.ok(shipped.has('stage.html'), `${opts.target} ships stage.html`);
@@ -130,19 +139,6 @@ test('stage.html closure resolves inside Web, Native (Android/Steam), and iOS bu
       }
     }
     assert.deepEqual(broken, [], `${opts.target}: every local reference from stage.html resolves in dist/`);
-    if (opts.target === 'native') {
-      for (const excluded of NATIVE_EXCLUDED) {
-        assert.equal(seen.has(excluded), false, `native stage.html never references excluded ${excluded}`);
-      }
-    }
-    if (opts.target === 'ios') {
-      const distStageHtml = await readFile(join(root, 'dist/stage.html'), 'utf8');
-      assert.match(
-        distStageHtml,
-        /<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self';/,
-        'iOS build injects §7.2 CSP meta tag into dist/stage.html',
-      );
-      assert.match(distStageHtml, /connect-src 'self' https:\/\/mythseal\.com;/);
-    }
+    assert.equal(await readFile(join(root, 'dist/stage.html'), 'utf8'), read('stage.html'), 'the web serves stage.html unchanged');
   }
 });

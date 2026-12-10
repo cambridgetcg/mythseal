@@ -3,6 +3,7 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isStoreExcluded } from './build.mjs';
 
 const PLAY_VERSION_CODE_MAX = 2100000000;
 const SECRETS = Object.freeze({
@@ -47,6 +48,9 @@ export function preflightProblems({ platform, env, version }) {
 
 export function summaryMarkdown({ platform, upload, version, number, release }) {
   if (release?.target !== 'native') throw new Error('dist/release.json is not a native build; run npm run build:native');
+  // The Stage stays on the web (the owner's Decision 1 (a), 2026-12-09); no store build may carry it.
+  const stage = (Array.isArray(release.assets) ? release.assets : []).map(asset => asset?.path).filter(isStoreExcluded);
+  if (stage.length) throw new Error(`dist/release.json lists Stage files, which store builds leave out (web only, Decision 1): ${stage.slice(0, 5).join(', ')}`);
   return [
     `### ${LABELS[platform]} · ${upload ? 'upload' : 'dry run'}`,
     '',

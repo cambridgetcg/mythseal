@@ -52,8 +52,14 @@ async function makeDepots(t, overrides = {}) {
     }
     const data = { ...manifest, ...(overrides[key]?.manifest ?? {}) };
     await writeFile(manifestPath, JSON.stringify(data));
+    // A store build's i18n.mjs carries the single-language scope (Decision 27 (b)).
+    if (overrides[key]?.i18n !== null) {
+      await writeFile(path.join(dir, spec.webRoot, 'i18n.mjs'), overrides[key]?.i18n ?? "export const LOCALE_SCOPE = 'store';\n");
+    }
     if (overrides[key]?.extraWebFile) {
-      await writeFile(path.join(dir, spec.webRoot, overrides[key].extraWebFile), 'forbidden');
+      const extra = path.join(dir, spec.webRoot, overrides[key].extraWebFile);
+      await mkdir(path.dirname(extra), { recursive: true });
+      await writeFile(extra, 'forbidden');
     }
   }
   return { root, dirs, manifest };
@@ -167,6 +173,20 @@ test('verifyDepots enforces identical native manifests, executables and zero exc
 
   const leaked = await makeDepots(t, { win: { extraWebFile: 'account-client.mjs' } });
   assert.throws(() => verifyDepots({ depots: leaked.dirs, config }), /excluded account file: account-client\.mjs/);
+});
+
+test('verifyDepots refuses a depot that carries the web-only Stage or offers more than 繁體中文 (Decisions 1 and 27)', async t => {
+  for (const [key, extraWebFile] of [['win', 'stage.html'], ['mac', 'stage/vendor/pixi.min.mjs'], ['linux', 'Stage.html']]) {
+    const leaked = await makeDepots(t, { [key]: { extraWebFile } });
+    assert.throws(() => verifyDepots({ depots: leaked.dirs, config }), new RegExp(`${key} depot contains the Stage, which store builds leave out \\(web only, Decision 1\\)`), extraWebFile);
+  }
+  const listed = await makeDepots(t, { linux: { manifest: { assets: [{ path: 'stage/arena-stage.mjs' }] } } });
+  assert.throws(() => verifyDepots({ depots: listed.dirs, config }), /linux depot contains the Stage.*stage\/arena-stage\.mjs/);
+
+  const web = await makeDepots(t, { mac: { i18n: "export const LOCALE_SCOPE = 'web';\n" } });
+  assert.throws(() => verifyDepots({ depots: web.dirs, config }), /mac depot i18n\.mjs must carry LOCALE_SCOPE 'store' \(zh-Hant only, Decision 27\), found web/);
+  const missing = await makeDepots(t, { win: { i18n: null } });
+  assert.throws(() => verifyDepots({ depots: missing.dirs, config }), /win depot i18n\.mjs must carry LOCALE_SCOPE 'store'.*found none/);
 });
 
 test('writeSteamVdfs writes app_build.vdf + 3 depot VDFs and summaryMarkdown reports non-secret release facts', async t => {

@@ -2,7 +2,10 @@
  * Deterministic single-command audit mirroring tools/steam-release.mjs doctor:
  *   1. Q1 Release Fence (7a7d03e is ancestor of HEAD)
  *   2. Store Isolation Firewall (hosting/public-assets.json & optional dist/ native build contain zero
- *      server/, contracts/, market-*, or web-account files; /stage.html sibling route approved by proposal#089aab)
+ *      server/, contracts/, market-*, or web-account files). A store dist/ must also leave out the Stage
+ *      (stage.html, stage/*: web only by URL, the owner's Decision 1 (a), 2026-12-09) and carry
+ *      i18n.mjs's store scope (zh-Hant only, Decision 27 (b)). public-assets.json keeps the Stage,
+ *      because the web serves it; tools/build.mjs removes it from every store target.
  *   3. First-Screen Payload Budget (< 1.50 MiB cap; warns if headroom < 120 KiB)
  *   4. AndroidManifest.xml offline guest hardening (no INTERNET, usesCleartextTraffic=false, portrait, game, MetricsOptOut=true)
  *   5. capacitor.config.json offline hardening (no server.url, CapacitorHttp/Cookies disabled, resolveServiceWorkerRequests=false)
@@ -16,6 +19,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isStoreExcluded, localeScopeOf } from './build.mjs';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const Q1_RELEASE_FENCE = '7a7d03e';
@@ -55,6 +59,30 @@ function check(id, label, passed, detail) {
   return { id, label, status: passed ? 'PASS' : 'FAIL', detail };
 }
 
+/** What the doctor holds a built dist/ to. Every build: no forbidden store file. A store build
+ * (release.json with a target, or none readable): no Stage file and i18n.mjs in the store's
+ * single-language scope. A web build serves the Stage and every language by design, so it is only
+ * noted. */
+export function checkStoreDist(distDir) {
+  if (!existsSync(distDir)) return { checked: false, leaks: [], storeProblems: [], note: '' };
+  const distFiles = walkFiles(distDir);
+  const leaks = distFiles.filter(f => FORBIDDEN_STORE_PATTERNS.some(rx => rx.test(f)));
+  let release = null;
+  try { release = JSON.parse(readFileSync(path.join(distDir, 'release.json'), 'utf8')); } catch {}
+  if (release && !release.target) {
+    return { checked: true, leaks, storeProblems: [], note: '; dist/ is a web build, so the Stage and language checks wait for a store build (--build)' };
+  }
+  const storeProblems = [];
+  const stageLeaks = distFiles.filter(isStoreExcluded);
+  if (stageLeaks.length) {
+    storeProblems.push(`Stage files in store dist/ (web only, Decision 1): ${stageLeaks.slice(0, 5).join(', ')}${stageLeaks.length > 5 ? ` and ${stageLeaks.length - 5} more` : ''}`);
+  }
+  const i18nPath = path.join(distDir, 'i18n.mjs');
+  const scope = existsSync(i18nPath) ? localeScopeOf(readFileSync(i18nPath, 'utf8')) : null;
+  if (scope !== 'store') storeProblems.push(`dist/i18n.mjs must carry LOCALE_SCOPE 'store' (zh-Hant only, Decision 27), found ${scope ?? 'none'}`);
+  return { checked: true, leaks, storeProblems, note: '' };
+}
+
 export function runAndroidReleaseDoctor({ root = DEFAULT_ROOT, runBuild = false, allowShallow = false } = {}) {
   const checks = [];
 
@@ -89,25 +117,19 @@ export function runAndroidReleaseDoctor({ root = DEFAULT_ROOT, runBuild = false,
   const publicAssetsPath = path.join(root, 'hosting/public-assets.json');
   const publicAssets = JSON.parse(readFileSync(publicAssetsPath, 'utf8'));
   const publicLeaks = publicAssets.filter(f => FORBIDDEN_STORE_PATTERNS.some(rx => rx.test(f)));
-  let distLeaks = [];
-  let distChecked = false;
   if (runBuild) {
     execFileSync('node', [path.join(root, 'tools/build.mjs'), '--target', 'native'], { cwd: root, stdio: 'pipe' });
   }
-  const distDir = path.join(root, 'dist');
-  if (existsSync(distDir)) {
-    distChecked = true;
-    const distFiles = walkFiles(distDir);
-    distLeaks = distFiles.filter(f => FORBIDDEN_STORE_PATTERNS.some(rx => rx.test(f)));
-  }
+  const { checked: distChecked, leaks: distLeaks, storeProblems, note: distNote } = checkStoreDist(path.join(root, 'dist'));
+  const leaks = [...publicLeaks, ...distLeaks];
   checks.push(
     check(
       'store-isolation',
       'Store Isolation Firewall (dist/ & public-assets.json)',
-      publicLeaks.length === 0 && distLeaks.length === 0,
-      publicLeaks.length || distLeaks.length
-        ? `Leaks detected: ${[...publicLeaks, ...distLeaks].join(', ')}`
-        : `0 forbidden files in public-assets.json (${publicAssets.length} entries)${distChecked ? ' and dist/' : ''}`,
+      leaks.length === 0 && storeProblems.length === 0,
+      leaks.length || storeProblems.length
+        ? [leaks.length ? `Leaks detected: ${leaks.join(', ')}` : '', ...storeProblems].filter(Boolean).join('; ')
+        : `0 forbidden files in public-assets.json (${publicAssets.length} entries)${distChecked ? ` and dist/${distNote || ', no Stage, zh-Hant only'}` : ''}`,
     ),
   );
 
