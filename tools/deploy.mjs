@@ -24,6 +24,8 @@ export const ALLOWED_APEX_SECRETS = Object.freeze([
   'REVIEW_EMAIL',
   'REVIEW_CODE_HMAC',
   'REVIEW_PASSWORD',
+  'REVIEW_TRADER_COUNTERPARTY_ID',
+  'MARKET_BETA_HEALTH_TOKEN',
 ]);
 
 const REVIEW_SECRETS = Object.freeze(['REVIEW_EMAIL', 'REVIEW_CODE_HMAC', 'REVIEW_PASSWORD']);
@@ -77,6 +79,12 @@ export function configWarnings(settings, { staging = false, secretNames = [] } =
   }
   if (!hasBinding(settings?.ratelimits, 'PUBLIC_IP')) {
     warnings.push('PUBLIC_IP is not bound: /api/v1/health and the deletion status route answer 503, so the health route cannot show a paused backend.');
+  }
+  if (vars.MARKET_BETA_ENABLED === 'true' && !hasBinding(settings?.hyperdrive, 'HYPERDRIVE')) {
+    warnings.push('MARKET_BETA_ENABLED is "true" but HYPERDRIVE is not bound: all /api/v1/ledger/* routes answer 503 TRADING_DB_UNAVAILABLE.');
+  }
+  if (!staging && vars.MARKET_BETA_ENABLED === 'true') {
+    warnings.push('MARKET_BETA_ENABLED is "true": confirm the LG10 consolidated Phase T ledger migration is applied in production and G-T passed on staging before this deploy.');
   }
   const migrationNotes = [
     ['JOURNEY_V2_ENABLED', ['20260922210000']],
