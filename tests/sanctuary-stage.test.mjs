@@ -174,7 +174,7 @@ test('createSanctuaryStage stays inert without DOM and tears down cleanly when m
   assert.equal(listeners.size, 0, 'destroy must remove every registered listener');
 });
 
-test('Phase 2 cultural Playmat shader palettes & composed tiles cover all 6 crafts safely', () => {
+test('Phase 2 cultural Playmat shader palettes & composed tiles cover every shipped craft safely', () => {
   assert.equal(COSMETIC_CHANGED_EVENT, 'mythseal:cosmetics-changed');
   clearComposedPlaymatCache();
 
@@ -228,4 +228,136 @@ test('Phase 2 cultural Playmat shader palettes & composed tiles cover all 6 craf
     assert.ok(tile && tile.width === 64 && tile.height === 64, `${key} composes opaque Playmat tile`);
   }
   assert.ok(drawCalls >= PLAYMAT_ORDER.length, 'composed tiles layer procedural cultural material canvases');
+
+  // Decision 31 (a): unshipped LZ-01 / HL-01 playmats resolve to the default craft.
+  for (const key of ['indigo', 'brocade']) {
+    assert.equal(PLAYMAT_ORDER.includes(key), false);
+    assert.equal(resolvePlaymatShaderPalette(key).key, 'obsidian');
+  }
+});
+
+test('Decision 31 (a): the settings craft picker lists only shipped playmats and sleeves and shrugs off a hidden saved loadout', () => {
+  const matches = (el, sel) => {
+    if (sel.startsWith('#')) return el.id === sel.slice(1);
+    const attr = sel.match(/^\[data-([a-z-]+)(?:="([^"]*)")?\]$/);
+    if (attr) {
+      const key = attr[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+      return attr[2] === undefined ? Object.hasOwn(el.dataset, key) : el.dataset[key] === attr[2];
+    }
+    const classes = el.className.split(/\s+/);
+    return sel.split('.').filter(Boolean).every(c => classes.includes(c));
+  };
+  class FakeEl {
+    constructor(tag) {
+      this.tagName = tag.toUpperCase();
+      this.children = [];
+      this.dataset = {};
+      this.attrs = {};
+      this.listeners = {};
+      this.className = '';
+      this.id = '';
+      this.hidden = false;
+      this.disabled = false;
+      this.textContent = '';
+      this.innerHTML = '';
+      this.title = '';
+    }
+    get classList() {
+      const el = this;
+      return {
+        toggle(c, on) {
+          const set = new Set(el.className.split(/\s+/).filter(Boolean));
+          if (on ?? !set.has(c)) set.add(c); else set.delete(c);
+          el.className = [...set].join(' ');
+        },
+      };
+    }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    addEventListener(type, fn) { this.listeners[type] = fn; }
+    append(...els) { this.children.push(...els); }
+    insertBefore(el, ref) {
+      const i = this.children.indexOf(ref);
+      this.children.splice(i < 0 ? this.children.length : i, 0, el);
+    }
+    remove() { this.removed = true; }
+    getContext() { return null; }
+    *walk() { for (const c of this.children) { yield c; yield* c.walk(); } }
+    querySelectorAll(sel) { return [...this.walk()].filter(e => matches(e, sel)); }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+  }
+  const el = (tag, props = {}, ...children) => {
+    const node = Object.assign(new FakeEl(tag), props);
+    node.append(...children);
+    return node;
+  };
+
+  // A save from before Decision 31 that names the LZ-01 playmat and sleeve.
+  const bag = new Map([['mythseal_cosmetics_v1', JSON.stringify({ playmat: 'indigo', sleeve: 'liaozhai-moon', syncWithDeck: false })]]);
+  const localStorage = { getItem: k => bag.get(k) ?? null, setItem: (k, v) => bag.set(k, String(v)) };
+  const overlay = el('div', { id: 'overlay-root' });
+  const rootProps = new Map();
+  const doc = {
+    hidden: false,
+    body: { prepend() {}, append() {} },
+    documentElement: { dataset: {}, style: { setProperty: (k, v) => rootProps.set(k, v) } },
+    createElement: tag => new FakeEl(tag),
+    getElementById: id => (id === 'overlay-root' ? overlay : null),
+    querySelector: sel => overlay.querySelector(sel),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  let observerCallback = null;
+  const winListeners = new Map();
+  const win = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    localStorage,
+    performance: { now: () => 1000 },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    addEventListener(type, fn) { winListeners.set(type, fn); },
+    removeEventListener(type) { winListeners.delete(type); },
+    dispatchEvent() {},
+    Event: class { constructor(type) { this.type = type; } },
+    MutationObserver: class {
+      constructor(cb) { observerCallback = cb; }
+      observe() {}
+      disconnect() {}
+    },
+  };
+
+  const stage = createSanctuaryStage({ document: doc, window: win, reducedMotion: () => true });
+  assert.equal(doc.documentElement.dataset.playmat, 'obsidian', 'a hidden saved playmat shows the default');
+  assert.equal(stage.getCosmeticLoadout().playmat, 'obsidian');
+  assert.equal(stage.setCulturalPlaymat('brocade').key, 'obsidian', 'the public API cannot apply a hidden playmat');
+  winListeners.get(COSMETIC_CHANGED_EVENT)({ detail: { playmat: 'indigo' } });
+  assert.equal(doc.documentElement.dataset.playmat, 'obsidian', 'a cosmetics event naming a hidden playmat shows the default');
+
+  // Open the settings dialog the way app.mjs renders it, then let the observer mount the picker.
+  const select = (id, keys) => el('select', { id, options: keys.map(value => ({ value, disabled: value === 'vermilion' || value === 'fire-phoenix' })) });
+  overlay.append(el('div', { className: 'modal experience-settings' },
+    el('div', { className: 'scene-dialog-surface' },
+      el('div', { dataset: { viewportModule: 'settings' } },
+        select('experience-playmat', PLAYMAT_ORDER),
+        select('experience-sleeve', ['ming-gold', 'westward-scroll', 'fire-phoenix'])),
+      el('div', { className: 'dialog-fixed-actions' }))));
+  observerCallback();
+
+  const panel = overlay.querySelector('.craft-picker-panel');
+  assert.ok(panel, 'craft picker mounted');
+  const mats = panel.querySelectorAll('[data-craft-playmat]');
+  const sleeves = panel.querySelectorAll('[data-craft-sleeve]');
+  assert.deepEqual(mats.map(b => b.dataset.craftPlaymat), ['obsidian', 'scroll', 'vermilion', 'jade']);
+  assert.deepEqual(sleeves.map(b => b.dataset.craftSleeve), ['ming-gold', 'westward-scroll', 'fire-phoenix']);
+  const markup = [...mats, ...sleeves].map(b => `${b.innerHTML} ${b.title}`).join(' ');
+  for (const text of ['蘭若', '大觀', '絳珠', '後章']) assert.equal(markup.includes(text), false, `no ${text} in the picker`);
+  const vermilion = mats.find(b => b.dataset.craftPlaymat === 'vermilion');
+  assert.equal(vermilion.disabled, true);
+  assert.match(vermilion.innerHTML, /試煉解鎖/);
+  assert.equal(mats.find(b => b.dataset.craftPlaymat === 'obsidian').getAttribute('aria-pressed'), 'true');
+  assert.equal(sleeves.find(b => b.dataset.craftSleeve === 'ming-gold').getAttribute('aria-pressed'), 'true');
+  assert.equal(JSON.parse(bag.get('mythseal_cosmetics_v1')).playmat, 'indigo', 'showing the picker never rewrites the save');
+  stage.destroy();
 });
