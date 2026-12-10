@@ -729,9 +729,32 @@ export class CardEntity {
     this.backCaption.style.fill = sl.light ? '#5e4226' : '#d6c294';
   }
 
-  flipToFace({ duration = 0.44, onReveal = null } = {}) {
+  flipToFace({ duration = 0.44, onReveal = null, instant = false } = {}) {
     if (!this.faceDown || this.flipState) return;
+    if (instant || duration <= 0) {
+      this.faceDown = false;
+      this.frontGroup.visible = true;
+      this.backGroup.visible = false;
+      this.body.scale.x = 1;
+      this.flipState = null;
+      if (onReveal) onReveal();
+      return;
+    }
     this.flipState = { age: 0, duration, swapped: false, onReveal };
+  }
+
+  completeFlip() {
+    if (!this.flipState) return;
+    const f = this.flipState;
+    this.flipState = null;
+    this.body.scale.x = 1;
+    if (!f.swapped) {
+      f.swapped = true;
+      this.faceDown = false;
+      this.frontGroup.visible = true;
+      this.backGroup.visible = false;
+      if (f.onReveal) f.onReveal();
+    }
   }
 
   _drawFrame(g, border, inner) {
@@ -834,7 +857,86 @@ export class CardEntity {
     this.root.alpha = this.targetAlpha;
   }
 
-  update(dt, time) {
+  update(dt, time, { reducedMotion = false } = {}) {
+    if (reducedMotion) {
+      // Calm, static placement under reduced motion: zero spring overshoot, breath, idle sheen, or idle holo.
+      this.x = this.targetX;
+      this.y = this.targetY;
+      this.vx = 0;
+      this.vy = 0;
+      this.scale = this.targetScale;
+      this.rot = this.targetRot;
+      this.lift = this.targetLift;
+      this.root.position.set(this.x, this.y);
+      this.root.scale.set(this.scale);
+      this.root.rotation = this.rot;
+      this.root.alpha = this.targetAlpha;
+
+      if (this.flipState) this.completeFlip();
+      this.body.scale.x = 1;
+      this.body.skew.x = 0;
+      this.body.position.y = -this.lift * 9;
+
+      this.shadow.position.set(this.lift * 4.5, 4 + this.lift * 12);
+      this.shadow.scale.set(1 + this.lift * 0.045, 1 + this.lift * 0.045);
+      this.shadow.alpha = Math.max(0.22, 0.56 - this.lift * 0.12);
+
+      this.damageCoin.group.scale.set(this.fury ? 1.12 : 1.0);
+
+      let targetAura = 0;
+      let auraTint = this.factionHex;
+      if (this.fury) {
+        targetAura = 0.72;
+        auraTint = 0xff4c29;
+      } else if (this.pills > 0) {
+        targetAura = 0.32 + Math.min(0.45, this.pills * 0.045);
+        auraTint = this.pillColor;
+      } else if (this.selected || this.announced) {
+        targetAura = 0.42;
+        auraTint = this.announced ? 0xe07454 : 0xe9cb82;
+      } else if (this.hovered && !this.used) {
+        targetAura = 0.3;
+      }
+      this.aura.tint = auraTint;
+      this.aura.alpha = targetAura;
+
+      const ringTarget = this.fury ? 0.95 : (this.selected ? 0.85 : (this.hovered && !this.used ? 0.65 : 0));
+      this.highlightRing.tint = this.fury ? 0xff6b47 : (this.pills > 0 ? this.pillColor : 0xf7e3a8);
+      this.highlightRing.alpha = ringTarget;
+
+      // No idle sheen sweep or idle holo animation under reduced motion.
+      this.sheenOffset = 0;
+      this.sheen.position.set(0, 0);
+      this.sheen.alpha = 0;
+
+      if (this.holoFilter) {
+        this.smoothTiltX = 0;
+        this.smoothTiltY = 0;
+        this.holoFilter.enabled = false;
+        const u = this.holoFilter.resources.holoUniforms.uniforms;
+        u.uTiltAndParams[0] = 0;
+        u.uTiltAndParams[1] = 0;
+        u.uTiltAndParams[2] = 0;
+        u.uTiltAndParams[3] = 0;
+        u.uTimeAndFoil[0] = 0;
+      }
+
+      if (this.bonusSpark) this.bonusSpark.scale.set(1);
+
+      if (this.pills > 0) {
+        const rx = CARD_W * 0.57;
+        const ry = CARD_H * 0.54;
+        for (let i = 0; i < this.pills; i++) {
+          const angle = (i / this.pills) * Math.PI * 2;
+          const m = this.motes[i];
+          m.position.set(Math.cos(angle) * rx, Math.sin(angle) * ry);
+          m.tint = this.fury ? 0xff8d5c : this.pillColor;
+          m.scale.set(1);
+        }
+      }
+      return;
+    }
+
     // 1. Damped spring physics for x/y
     const k = this.dragging ? 440 : this.springStiffness;
     const d = this.dragging ? 28 : this.springDamping;
@@ -939,6 +1041,7 @@ export class CardEntity {
     this.sheen.alpha = this.used ? 0.03 : this.palette.sheenAlpha * (this.hovered || this.dragging || this.inspecting ? 1.65 : 1.0);
 
     if (this.holoFilter) {
+      this.holoFilter.enabled = true;
       const engaged = this.hovered || this.dragging || this.inspecting || this.selected;
       const idleX = Math.sin(time * 1.35 + this.phase) * (this.inspecting ? 0.32 : 0.24);
       const idleY = Math.cos(time * 1.05 + this.phase) * (this.inspecting ? 0.22 : 0.16);

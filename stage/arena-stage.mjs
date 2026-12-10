@@ -28,8 +28,9 @@ import { initLocale, setActiveLocale, registerCatalog, localeOptions, localeLabe
 // The Stage is a sandbox (Decision 2 (a), 2026-12-09): it reads the journey through a
 // view with no write methods and records everything else under one Stage-only key.
 import {
-  browserStorage, readOnlyStorage, readJourney, openSandboxStore,
-  recordPractice, recordPull, setSandboxDeck, setSandboxRuleset, setSandboxChronicler, setSandboxLocale,
+  browserStorage, readOnlyStorage, readJourney, readSanctuaryComfort, resolveStageComfort, isStageReducedMotion,
+  openSandboxStore, recordPractice, recordPull, setSandboxDeck, setSandboxRuleset, setSandboxChronicler,
+  setSandboxLocale, setSandboxSound, setSandboxMotion, setSandboxPace,
   ownedStageCosmetics, STAGE_LOCALES, nextStageLocale,
   ownedCount, stageDeckIds, stagePrintMap, sandboxCopies, resolveRuleset, applyRuleset, stageDevMode,
 } from './sandbox.mjs';
@@ -66,6 +67,11 @@ registerCatalog({
   'stage.rules.classicHint': ['與靜室相同的對決規則；按 V 可試實驗規則', 'The same rules as the Sanctuary; press V to try the lab rules', '与静室相同的对决规则；按 V 可试实验规则'],
   'stage.sound.on': ['聲 · 開', 'SFX On', '声 · 开'],
   'stage.sound.off': ['聲 · 靜', 'Muted', '声 · 静'],
+  'stage.motion.system': ['動 · 隨', 'Motion: Auto', '动 · 随'],
+  'stage.motion.reduce': ['動 · 減', 'Reduced Motion', '动 · 减'],
+  'stage.pace.normal': ['速 · 常', 'Pace: Normal', '速 · 常'],
+  'stage.pace.fast': ['速 · 快', 'Pace: Fast', '速 · 快'],
+  'stage.skip': ['跳過', 'Skip', '跳过'],
   'stage.rematch': ['新局', 'Deal', '新局'],
   'stage.newPack': ['新包', 'New Pack', '新包'],
   'stage.binder.prefix': ['典藏', 'Mat', '典藏'],
@@ -182,8 +188,6 @@ const PRESETS = {
   },
 };
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 function makeRadialCanvas(size, stops) {
   const c = document.createElement('canvas');
   c.width = size;
@@ -198,8 +202,6 @@ function makeRadialCanvas(size, stops) {
 
 class MythsealStage {
   constructor() {
-    this.audio = new StageAudio();
-    this.vfx = new StageVfx();
     this.presetKey = 'westward';
     this.paletteKey = DEFAULT_PALETTE;
     this.palette = STAGE_PALETTES[DEFAULT_PALETTE];
@@ -213,11 +215,20 @@ class MythsealStage {
     this.sandbox = this.sandboxStore.load();
     this.journey = readJourney(storage);
     this.profile = this.journey.profile; // read only: the Stage never saves it
+    this.sanctuaryComfort = readSanctuaryComfort(storage);
+    this.comfort = resolveStageComfort(this.sandbox, this.sanctuaryComfort);
+    this.audio = new StageAudio({ enabled: this.comfort.sound, window, document });
+    this.vfx = new StageVfx();
     this.devMode = stageDevMode(window.location.search);
     this._destroyed = false;
     this._orientationTimer = null;
     this._domAbort = new AbortController();
     this._binderAbort = null;
+    this._motionMedia = null;
+    this._motionObserver = null;
+    this._skipRequested = false;
+    this._activeBeatCancel = null;
+    try { this._motionMedia = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null; } catch {}
     this._syncFromSandbox();
 
     this.deckFilter = 'all';
@@ -288,7 +299,149 @@ class MythsealStage {
     this.coins = sb.coins;
     this.rulesMode = resolveRuleset(sb.ruleset).key;
     this.chroniclerForm = sb.chronicler;
+    this.comfort = resolveStageComfort(sb, this.sanctuaryComfort);
     this.preferredPrints = { ...this._getOwnedPrintMap(), ...(this.preferredPrints || {}) };
+  }
+
+  _systemReducedMotion() {
+    return this._motionMedia?.matches === true;
+  }
+
+  isReducedMotion() {
+    return isStageReducedMotion({ motion: this.comfort.motion, window, document });
+  }
+
+  isFastPace() {
+    return this.comfort.pace === 'fast';
+  }
+
+  isFastOrReduced() {
+    return this.isFastPace() || this.isReducedMotion();
+  }
+
+  triggerShake(mag, dirX = 0, dirY = 0) {
+    if (this.isReducedMotion()) return;
+    if (mag > this.shakeMag) {
+      this.shakeMag = mag;
+      this.shakeDirX = dirX;
+      this.shakeDirY = dirY;
+    }
+  }
+
+  triggerHitstop(seconds) {
+    if (this.isReducedMotion()) return;
+    this.hitstop = Math.max(this.hitstop, seconds);
+  }
+
+  _syncComfortUi({ updateBodyMotion = false } = {}) {
+    const reduced = this.isReducedMotion();
+    const fast = this.isFastPace();
+    this.vfx.setReducedMotion(reduced);
+    if (reduced) {
+      this.hitstop = 0;
+      this.shakeMag = 0;
+      if (this.world && (this.world.x !== 0 || this.world.y !== 0)) this.world.position.set(0, 0);
+      if (this.playerLifeOrb) this.playerLifeOrb.flash.alpha = 0;
+      if (this.opponentLifeOrb) this.opponentLifeOrb.flash.alpha = 0;
+    }
+    if (document.body) {
+      if (updateBodyMotion) {
+        document.body.dataset.motion = (this.comfort.motion === 'reduce' || this._systemReducedMotion()) ? 'reduce' : 'full';
+      } else if (reduced && document.body.dataset.motion !== 'reduce') {
+        document.body.dataset.motion = 'reduce';
+      } else if (!document.body.dataset.motion) {
+        document.body.dataset.motion = 'full';
+      }
+      document.body.dataset.pace = fast ? 'fast' : 'normal';
+    }
+    const soundBtn = document.getElementById('stage-sound');
+    if (soundBtn) {
+      soundBtn.setAttribute('aria-pressed', String(this.audio.enabled));
+      soundBtn.textContent = t(this.audio.enabled ? 'stage.sound.on' : 'stage.sound.off', [], this.locale);
+    }
+    const motionBtn = document.getElementById('stage-motion');
+    if (motionBtn) {
+      motionBtn.setAttribute('aria-pressed', String(reduced));
+      motionBtn.textContent = t(reduced ? 'stage.motion.reduce' : 'stage.motion.system', [], this.locale);
+    }
+    const paceBtn = document.getElementById('stage-pace');
+    if (paceBtn) {
+      paceBtn.setAttribute('aria-pressed', String(fast));
+      paceBtn.textContent = t(fast ? 'stage.pace.fast' : 'stage.pace.normal', [], this.locale);
+    }
+    const skipBtn = document.getElementById('stage-skip');
+    if (skipBtn) skipBtn.textContent = t('stage.skip', [], this.locale);
+    this._syncSkipButton();
+  }
+
+  _syncSkipButton() {
+    const skipBtn = document.getElementById('stage-skip');
+    if (!skipBtn) return;
+    const canSkipBattle = this.mode === 'battle' && this.phase === 'resolving';
+    const canSkipPack = this.mode === 'pack' && (
+      this.packScene?.phase === 'tearing'
+      || this.packScene?.phase === 'revealing'
+      || Boolean(this.packScene?.packCards?.some((item) => item.entity.flipState))
+    );
+    const canSkipMap = this.mode === 'map' && Boolean(this.mapScene?.diving);
+    skipBtn.hidden = !(canSkipBattle || canSkipPack || canSkipMap);
+  }
+
+  setMotionPreference(mode) {
+    const next = mode === 'reduce' ? 'reduce' : 'system';
+    this._commitSandbox(setSandboxMotion(this.sandbox, next));
+    this._syncComfortUi({ updateBodyMotion: true });
+    if (this.isReducedMotion()) this.skipSequence();
+  }
+
+  setPacePreference(pace) {
+    const next = pace === 'fast' ? 'fast' : 'normal';
+    this._commitSandbox(setSandboxPace(this.sandbox, next));
+    this._syncComfortUi();
+    if (this.isFastPace()) this.skipSequence();
+  }
+
+  skipSequence() {
+    if (this._destroyed) return false;
+    if (this.mode === 'battle' && this.phase === 'resolving') {
+      this._skipRequested = true;
+      const cancel = this._activeBeatCancel;
+      this._activeBeatCancel = null;
+      if (cancel) cancel();
+      this._syncSkipButton();
+      return true;
+    }
+    if (this.mode === 'pack' && this.packScene) {
+      return this.packScene.skipReveal();
+    }
+    if (this.mode === 'map' && this.mapScene?.diving) {
+      const enc = this.mapScene.currentEncounters[this.mapScene.selectedIndex];
+      this.mapScene.diving = false;
+      this.mapScene.camContainer.scale.set(1);
+      this.mapScene.camContainer.alpha = 1;
+      if (enc) this.startMapEncounter(enc);
+      this._syncSkipButton();
+      return true;
+    }
+    return false;
+  }
+
+  _beatWait(ms, seq) {
+    if (this._destroyed || seq !== this.roundSeq || this._skipRequested || this.isFastOrReduced()) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (this._activeBeatCancel === finish) this._activeBeatCancel = null;
+        resolve();
+      };
+      const timer = setTimeout(finish, ms);
+      this._activeBeatCancel = finish;
+    });
   }
 
   /** Records the next sandbox state under the Stage's own key; never the journey's. */
@@ -309,6 +462,8 @@ class MythsealStage {
     this._updateCoinHud();
     this._updateSaveMeta();
     this._syncRulesUi();
+    this.audio.setEnabled(this.comfort.sound);
+    this._syncComfortUi({ updateBodyMotion: true });
     if (this.packScene) this.packScene.syncChroniclerForm?.(this.chroniclerForm);
     if (this.mapScene) this.mapScene.applyLocale?.(this.locale);
     if (this.binderOpen) this._renderMatBinder();
@@ -374,7 +529,27 @@ class MythsealStage {
     this._bindDomControls();
     this._syncRulesUi();
     this.applyLocale(this.locale, { persist: false });
+    this._syncComfortUi();
     this._updateCoinHud();
+
+    this._onMotionMediaChange = () => {
+      if (this._destroyed) return;
+      this._syncComfortUi({ updateBodyMotion: true });
+      if (this.isReducedMotion()) this.skipSequence();
+    };
+    if (this._motionMedia?.addEventListener) {
+      this._motionMedia.addEventListener('change', this._onMotionMediaChange);
+    } else if (this._motionMedia?.addListener) {
+      this._motionMedia.addListener(this._onMotionMediaChange);
+    }
+    if (typeof MutationObserver === 'function' && document.body) {
+      this._motionObserver = new MutationObserver(() => {
+        if (this._destroyed) return;
+        this._syncComfortUi();
+        if (this.isReducedMotion()) this.skipSequence();
+      });
+      this._motionObserver.observe(document.body, { attributes: true, attributeFilter: ['data-motion'] });
+    }
 
     this._onOrientationChange = () => {
       clearTimeout(this._orientationTimer);
@@ -392,6 +567,7 @@ class MythsealStage {
     };
     this._onPageHide = (e) => {
       if (e?.persisted) {
+        this.audio?.setHidden?.(true);
         this.app?.ticker?.stop();
         return;
       }
@@ -399,6 +575,7 @@ class MythsealStage {
     };
     this._onPageShow = (e) => {
       if (e?.persisted && !this._destroyed) {
+        this.audio?.setHidden?.(document.hidden === true);
         this.app?.ticker?.start();
         this._relayout();
       }
@@ -434,12 +611,26 @@ class MythsealStage {
     if (this._destroyed) return;
     this._destroyed = true;
     this.roundSeq += 1;
+    if (this._activeBeatCancel) {
+      const cancel = this._activeBeatCancel;
+      this._activeBeatCancel = null;
+      cancel();
+    }
     clearTimeout(this._orientationTimer);
     this._orientationTimer = null;
+    try { this._motionObserver?.disconnect?.(); } catch {}
+    this._motionObserver = null;
+    try {
+      if (this._motionMedia?.removeEventListener) this._motionMedia.removeEventListener('change', this._onMotionMediaChange);
+      else if (this._motionMedia?.removeListener) this._motionMedia.removeListener(this._onMotionMediaChange);
+    } catch {}
     try { this._domAbort?.abort?.(); } catch {}
     try { this._binderAbort?.abort?.(); } catch {}
     this._binderAbort = null;
-    if (this.packScene) this.packScene.active = false;
+    if (this.packScene) {
+      this.packScene.active = false;
+      this.packScene._clearFlipTimers?.();
+    }
     try { this.app?.ticker?.stop?.(); } catch {}
     try { window.removeEventListener('orientationchange', this._onOrientationChange); } catch {}
     try { window.removeEventListener('keydown', this._onKeyDown); } catch {}
@@ -451,6 +642,7 @@ class MythsealStage {
     try { this.app?.canvas?.removeEventListener('webglcontextlost', this._onContextLost); } catch {}
     try { this.app?.canvas?.removeEventListener('webglcontextrestored', this._onContextRestored); } catch {}
     try { this.audio?.setEnabled?.(false); } catch {}
+    try { this.audio?.destroy?.(); } catch {}
     try { this.app?.destroy?.(true, { children: true }); } catch {}
   }
 
@@ -499,7 +691,24 @@ class MythsealStage {
     if (binderTitle) binderTitle.textContent = t('stage.binder.title', [], this.locale);
 
     const soundBtn = document.getElementById('stage-sound');
-    if (soundBtn) soundBtn.textContent = t(this.audio.enabled ? 'stage.sound.on' : 'stage.sound.off', [], this.locale);
+    if (soundBtn) {
+      soundBtn.setAttribute('aria-pressed', String(this.audio.enabled));
+      soundBtn.textContent = t(this.audio.enabled ? 'stage.sound.on' : 'stage.sound.off', [], this.locale);
+    }
+    const motionBtn = document.getElementById('stage-motion');
+    if (motionBtn) {
+      const reduced = this.isReducedMotion();
+      motionBtn.setAttribute('aria-pressed', String(reduced));
+      motionBtn.textContent = t(reduced ? 'stage.motion.reduce' : 'stage.motion.system', [], this.locale);
+    }
+    const paceBtn = document.getElementById('stage-pace');
+    if (paceBtn) {
+      const fast = this.isFastPace();
+      paceBtn.setAttribute('aria-pressed', String(fast));
+      paceBtn.textContent = t(fast ? 'stage.pace.fast' : 'stage.pace.normal', [], this.locale);
+    }
+    const skipBtn = document.getElementById('stage-skip');
+    if (skipBtn) skipBtn.textContent = t('stage.skip', [], this.locale);
 
     const rematchBtn = document.getElementById('stage-rematch');
     if (rematchBtn) rematchBtn.textContent = t(this.mode === 'pack' ? 'stage.newPack' : 'stage.rematch', [], this.locale);
@@ -668,6 +877,7 @@ class MythsealStage {
       this.vfx.unrollSweep(this.palette.matBorderColor || 0xf0c975, this.palette.lightMode);
       this._announce('已返回萬象契對決弈壇。');
     }
+    this._syncSkipButton();
   }
 
   async startMapEncounter(enc) {
@@ -1868,8 +2078,22 @@ class MythsealStage {
       const next = !this.audio.enabled;
       this.audio.setEnabled(next);
       if (next) this.audio.unlock();
-      soundBtn.setAttribute('aria-pressed', String(next));
-      soundBtn.textContent = t(next ? 'stage.sound.on' : 'stage.sound.off', [], this.locale);
+      this._commitSandbox(setSandboxSound(this.sandbox, next));
+      this._syncComfortUi();
+    }, { signal });
+
+    document.getElementById('stage-motion')?.addEventListener('click', () => {
+      const next = this.isReducedMotion() ? 'system' : 'reduce';
+      this.setMotionPreference(next);
+    }, { signal });
+
+    document.getElementById('stage-pace')?.addEventListener('click', () => {
+      const next = this.isFastPace() ? 'normal' : 'fast';
+      this.setPacePreference(next);
+    }, { signal });
+
+    document.getElementById('stage-skip')?.addEventListener('click', () => {
+      this.skipSequence();
     }, { signal });
 
     document.getElementById('stage-rematch')?.addEventListener('click', () => {
@@ -1952,6 +2176,7 @@ class MythsealStage {
       if (e.key === 'Escape') {
         if (this.binderOpen) this._toggleBinder(false);
         else if (this.inspectedCard) this._closeInspect();
+        else this.skipSequence();
         return;
       }
       if (e.key === 'm' || e.key === 'M') {
@@ -2008,6 +2233,11 @@ class MythsealStage {
       }
       if (this.mode === 'map') {
         this.mapScene.handleKey(e);
+        return;
+      }
+      if (this.phase === 'resolving' && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        this.skipSequence();
         return;
       }
       if (this.phase === 'finished' && (e.key === 'Enter' || e.key === ' ')) {
@@ -2435,7 +2665,10 @@ class MythsealStage {
     this.enemyPillCrest.val.text = `${this.state.opponent.pills} 丹`;
 
     this._syncCardTargets();
-    await sleep(340);
+    if (this.isFastOrReduced()) {
+      for (const c of [...this.playerCards, ...this.opponentCards]) c.snapToTarget();
+    }
+    await this._beatWait(340, seq);
     if (this._destroyed || seq !== this.roundSeq) return;
 
     this._beginRound(seq);
@@ -2501,6 +2734,8 @@ class MythsealStage {
   async _beginRound(seq) {
     if (this._destroyed || seq !== this.roundSeq || !this.state || this.state.status !== 'playing') return;
     this.phase = 'planning';
+    this._skipRequested = false;
+    this._syncSkipButton();
     this.selectedCardId = null;
     this.draftPills = 0;
     this.draftFury = false;
@@ -2546,7 +2781,7 @@ class MythsealStage {
 
     // If opponent leads, AI commits fairly upfront and sweeps its card onto the right altar
     if (!playerLeads) {
-      await sleep(360);
+      await this._beatWait(360, seq);
       if (this._destroyed || seq !== this.roundSeq) return;
       this.aiCommittedMove = chooseAIMove(this.state, Math.random, null);
       const enemyEntity = this.cardByKey.get(`opponent:${this.aiCommittedMove.cardId}`);
@@ -2715,9 +2950,7 @@ class MythsealStage {
 
     if (this.draftFury) {
       const altar = this.layout.playerAltar;
-      this.shakeMag = Math.max(this.shakeMag, 8);
-      this.shakeDirX = 0;
-      this.shakeDirY = 1;
+      this.triggerShake(8, 0, 1);
       this.vfx.shockwave(altar.x, altar.y, { color: 0xff5a36, maxRadius: 155, lineWidth: 4, duration: 0.42 });
       this.vfx.burst(altar.x, altar.y, {
         count: 24,
@@ -2793,6 +3026,8 @@ class MythsealStage {
     if (!this._canCommit()) return;
     const seq = this.roundSeq;
     this.phase = 'resolving';
+    this._skipRequested = false;
+    this._syncSkipButton();
     this._dimWhisper();
     this._updateGongState();
     this._updatePillTrayVisuals();
@@ -2817,7 +3052,7 @@ class MythsealStage {
         lineWidth: 2.5,
         duration: 0.38,
       });
-      await sleep(340);
+      await this._beatWait(340, seq);
       if (seq !== this.roundSeq) return;
     }
 
@@ -2872,7 +3107,7 @@ class MythsealStage {
 
     // Ability suppression check (照心 / 破妄 / 定符)
     if (!result.player.abilityActive || !result.opponent.abilityActive) {
-      await sleep(180);
+      await this._beatWait(180, seq);
       if (seq !== this.roundSeq) return;
       this.audio.abilityCancel();
       if (!result.player.abilityActive && playerCard) {
@@ -2885,7 +3120,7 @@ class MythsealStage {
       }
     }
 
-    await sleep(420);
+    await this._beatWait(420, seq);
     if (seq !== this.roundSeq) return;
 
     // ── BEAT 2: POWER SURGE (braided clash arcs & live attack totals count up!) ──
@@ -2894,10 +3129,16 @@ class MythsealStage {
     this.opponentAtkBadge.group.visible = true;
     this.targetPlayerAtk = result.attacks.player;
     this.targetOpponentAtk = result.attacks.opponent;
+    if (this._skipRequested || this.isFastOrReduced()) {
+      this.displayedPlayerAtk = result.attacks.player;
+      this.displayedOpponentAtk = result.attacks.opponent;
+      this.playerAtkBadge.value.text = String(result.attacks.player);
+      this.opponentAtkBadge.value.text = String(result.attacks.opponent);
+    }
     this.playerAtkBadge.tag.text = result.player.bonusActive ? '✧ 同族共鳴' : `${result.player.pills} 丹`;
     this.opponentAtkBadge.tag.text = result.opponent.bonusActive ? '✧ 同族共鳴' : `${result.opponent.pills} 丹`;
-    this.playerAtkBadge.popScale = 1.26;
-    this.opponentAtkBadge.popScale = 1.26;
+    this.playerAtkBadge.popScale = this.isReducedMotion() ? 1 : 1.26;
+    this.opponentAtkBadge.popScale = this.isReducedMotion() ? 1 : 1.26;
 
     this.vfx.clashArc(pAltar.x + 56, pAltar.y, oAltar.x - 56, oAltar.y, { color: this.palette.clashArcColor, duration: 0.52 });
 
@@ -2911,10 +3152,10 @@ class MythsealStage {
       });
     }
 
-    await sleep(500);
+    await this._beatWait(500, seq);
     if (seq !== this.roundSeq) return;
 
-    // ── BEAT 3: ANTICIPATION → VIOLENT LUNGE → 65ms HITSTOP → IMPACT! ──
+    // ── BEAT 3: ANTICIPATION → LUNGE → IMPACT (calm & immediate under reduced motion / fast / skip) ──
     const playerWon = result.winner === 'player';
     const winnerCard = playerWon ? playerCard : enemyCard;
     const loserCard = playerWon ? enemyCard : playerCard;
@@ -2922,47 +3163,47 @@ class MythsealStage {
     const losePos = playerWon ? oAltar : pAltar;
     const dir = playerWon ? 1 : -1;
 
-    // Anticipation pullback
-    if (winnerCard) {
-      winnerCard.root.zIndex = 500;
-      winnerCard.springStiffness = 380;
-      winnerCard.springDamping = 24;
-      winnerCard.setTarget({
-        x: winPos.x - dir * 32,
-        y: winPos.y + 8,
-        scale: this.layout.altarCardScale * 1.12,
-        rot: -dir * 0.14,
-        lift: 1.8,
-      });
-    }
-    await sleep(140);
-    if (seq !== this.roundSeq) return;
+    if (!this._skipRequested && !this.isFastOrReduced()) {
+      // Anticipation pullback
+      if (winnerCard) {
+        winnerCard.root.zIndex = 500;
+        winnerCard.springStiffness = 380;
+        winnerCard.springDamping = 24;
+        winnerCard.setTarget({
+          x: winPos.x - dir * 32,
+          y: winPos.y + 8,
+          scale: this.layout.altarCardScale * 1.12,
+          rot: -dir * 0.14,
+          lift: 1.8,
+        });
+      }
+      await this._beatWait(140, seq);
+      if (seq !== this.roundSeq) return;
 
-    // Lunge straight into opponent!
-    if (winnerCard) {
-      winnerCard.springStiffness = 620;
-      winnerCard.springDamping = 26;
-      winnerCard.setTarget({
-        x: losePos.x - dir * 24,
-        y: losePos.y,
-        scale: this.layout.altarCardScale * 1.16,
-        rot: dir * 0.16,
-        lift: 2.3,
-      });
+      // Lunge straight into opponent!
+      if (!this._skipRequested && !this.isFastOrReduced() && winnerCard) {
+        winnerCard.springStiffness = 620;
+        winnerCard.springDamping = 26;
+        winnerCard.setTarget({
+          x: losePos.x - dir * 24,
+          y: losePos.y,
+          scale: this.layout.altarCardScale * 1.16,
+          rot: dir * 0.16,
+          lift: 2.3,
+        });
+      }
+      await this._beatWait(110, seq);
+      if (seq !== this.roundSeq) return;
     }
-    await sleep(110);
-    if (seq !== this.roundSeq) return;
 
     // IMPACT MOMENT!!
     const impactX = (winPos.x + losePos.x) * 0.5 + dir * 48;
     const impactY = losePos.y;
-    this.hitstop = 0.068; // 68ms physical freeze-frame for crunch!
-    this.shakeMag = Math.min(26, 10 + result.damage * 2.2);
-    this.shakeDirX = dir;
-    this.shakeDirY = 0.25;
+    this.triggerHitstop(0.068); // 68ms physical freeze-frame (suppressed under reduced motion)
+    this.triggerShake(Math.min(26, 10 + result.damage * 2.2), dir, 0.25);
     this.audio.clashImpact(result.damage, playerWon);
 
-    // Explosion of ink splatter, gold leaf, crimson sparks & shockwave!
+    // Explosion of ink splatter, gold leaf, crimson sparks & shockwave (suppressed under reduced motion)
     this.vfx.shockwave(impactX, impactY, {
       color: playerWon ? 0xf7e194 : 0xff5a3c,
       maxRadius: 190 + result.damage * 14,
@@ -2982,8 +3223,8 @@ class MythsealStage {
       gravity: 210,
     });
 
-    // Loser card recoil + Life Orb crimson crack flash!
-    if (loserCard) {
+    // Loser card recoil + Life Orb crimson crack flash (suppressed under reduced motion)
+    if (loserCard && !this.isReducedMotion() && !this._skipRequested) {
       loserCard.springStiffness = 280;
       loserCard.setTarget({
         x: losePos.x + dir * 34,
@@ -2995,7 +3236,7 @@ class MythsealStage {
     }
 
     const hurtOrb = playerWon ? this.opponentLifeOrb : this.playerLifeOrb;
-    hurtOrb.flash.alpha = 0.92;
+    hurtOrb.flash.alpha = this.isReducedMotion() ? 0 : 0.92;
     this.vfx.floatingStamp(losePos.x, losePos.y - 26, `−${result.damage}`, {
       color: '#ff5c42',
       strokeColor: '#1f0503',
@@ -3009,7 +3250,7 @@ class MythsealStage {
       `第 ${result.round} 回合：${result.cards.player.name} 攻擊 ${result.attacks.player} 對 ${result.cards.opponent.name} 攻擊 ${result.attacks.opponent}，${playerWon ? '你贏得本回合' : '對手贏得本回合'}，造成 ${result.damage} 點傷害。`
     );
 
-    await sleep(340);
+    await this._beatWait(340, seq);
     if (seq !== this.roundSeq) return;
 
     // Return winner card back to altar cleanly
@@ -3055,7 +3296,7 @@ class MythsealStage {
     this._updatePillTrayVisuals();
     this.audio.setTension(nextState.status === 'playing' && (nextState.player.hp <= 4 || nextState.opponent.hp <= 4));
 
-    await sleep(hadAftermath ? 560 : 380);
+    await this._beatWait(hadAftermath ? 560 : 380, seq);
     if (seq !== this.roundSeq) return;
 
     // ── BEAT 5: DISCARD SPENT CARDS & ADVANCE ROUND OR FINISH ──
@@ -3079,7 +3320,7 @@ class MythsealStage {
     this.opponentAtkBadge.group.visible = false;
     this._syncCardTargets();
 
-    await sleep(420);
+    await this._beatWait(420, seq);
     if (seq !== this.roundSeq) return;
 
     if (nextState.status === 'finished') {
@@ -3100,47 +3341,53 @@ class MythsealStage {
           const finalOppPills = nextState.opponent.pills + oGain;
           nextState.opponent.pills = finalOppPills;
 
-          // Staggered Clash Royale-style Elixir-Pop orb flight & elastic tray bounce!
-          for (let k = 0; k < pGain; k++) {
-            const stepNum = k;
-            this.vfx.flyOrb(cx - 12 + k * 24, cy, pDest.x, pDest.y, {
-              color: this.palette.pillActiveFill,
-              size: 14,
-              duration: 0.30 + k * 0.14,
-              arc: -48 - k * 18,
-              onArrive: () => {
-                if (seq !== this.roundSeq) return;
-                nextState.player.pills = Math.min(finalPlayerPills, nextState.player.pills + 1);
-                this.audio.pillRampPop(stepNum);
-                this.pillTrayPulse = 1;
-                this.vfx.shockwave(pDest.x, pDest.y, {
-                  color: this.palette.pillActiveFill,
-                  maxRadius: 56 + stepNum * 14,
-                  lineWidth: 2.6,
-                  duration: 0.34,
-                });
-                this.vfx.burst(pDest.x, pDest.y, {
-                  count: 8,
-                  colors: [this.palette.pillActiveFill, 0xffe9a6, 0xffffff],
-                  speedMin: 40,
-                  speedMax: 140,
-                  sizeMin: 4,
-                  sizeMax: 9,
-                  lifeMin: 0.22,
-                  lifeMax: 0.44,
-                  gravity: 60,
-                });
-                this._updatePillTrayVisuals();
-              },
-            });
-          }
-          for (let k = 0; k < oGain; k++) {
-            this.vfx.flyOrb(cx - 10 + k * 20, cy, oDest.x, oDest.y, {
-              color: 0xf2c272,
-              size: 12,
-              duration: 0.30 + k * 0.14,
-              arc: -36 - k * 12,
-            });
+          if (this._skipRequested || this.isFastOrReduced()) {
+            nextState.player.pills = finalPlayerPills;
+            this.audio.pillRampPop(0);
+            this._updatePillTrayVisuals();
+          } else {
+            // Staggered Clash Royale-style Elixir-Pop orb flight & elastic tray bounce!
+            for (let k = 0; k < pGain; k++) {
+              const stepNum = k;
+              this.vfx.flyOrb(cx - 12 + k * 24, cy, pDest.x, pDest.y, {
+                color: this.palette.pillActiveFill,
+                size: 14,
+                duration: 0.30 + k * 0.14,
+                arc: -48 - k * 18,
+                onArrive: () => {
+                  if (seq !== this.roundSeq) return;
+                  nextState.player.pills = Math.min(finalPlayerPills, nextState.player.pills + 1);
+                  this.audio.pillRampPop(stepNum);
+                  if (!this.isReducedMotion()) this.pillTrayPulse = 1;
+                  this.vfx.shockwave(pDest.x, pDest.y, {
+                    color: this.palette.pillActiveFill,
+                    maxRadius: 56 + stepNum * 14,
+                    lineWidth: 2.6,
+                    duration: 0.34,
+                  });
+                  this.vfx.burst(pDest.x, pDest.y, {
+                    count: 8,
+                    colors: [this.palette.pillActiveFill, 0xffe9a6, 0xffffff],
+                    speedMin: 40,
+                    speedMax: 140,
+                    sizeMin: 4,
+                    sizeMax: 9,
+                    lifeMin: 0.22,
+                    lifeMax: 0.44,
+                    gravity: 60,
+                  });
+                  this._updatePillTrayVisuals();
+                },
+              });
+            }
+            for (let k = 0; k < oGain; k++) {
+              this.vfx.flyOrb(cx - 10 + k * 20, cy, oDest.x, oDest.y, {
+                color: 0xf2c272,
+                size: 12,
+                duration: 0.30 + k * 0.14,
+                arc: -36 - k * 12,
+              });
+            }
           }
           this.vfx.floatingStamp(cx, cy - 58, en ? `+${rulesCfg.dripPills} Pills` : `+${rulesCfg.dripPills} 仙丹`, {
             color: this.palette.lightMode ? '#7a4a12' : '#fce39c',
@@ -3153,7 +3400,7 @@ class MythsealStage {
             rise: 30,
           });
           this.enemyPillCrest.val.text = en ? `${finalOppPills} Pills` : `${finalOppPills} 丹`;
-          await sleep(820);
+          await this._beatWait(820, seq);
           if (seq !== this.roundSeq) return;
           nextState.player.pills = finalPlayerPills;
           this._updatePillTrayVisuals();
@@ -3165,6 +3412,8 @@ class MythsealStage {
 
   _showFinish(state) {
     this.phase = 'finished';
+    this._skipRequested = false;
+    this._syncSkipButton();
     this.audio.matchEnd(state.winner);
     const p = this.palette;
     const title = state.winner === 'player'
@@ -3202,7 +3451,7 @@ class MythsealStage {
       : (this.activeEncounter ? `${this.activeEncounter.sourceRef} · ${this.activeEncounter.title}` : '');
     this.finishOverlay.unlockNote.text = rewardLine;
     this.finishOverlay.group.visible = true;
-    this.finishOverlay.crest.scale.set(0.6);
+    this.finishOverlay.crest.scale.set(this.isReducedMotion() ? (this.layout.narrow ? 0.82 : 1) : 0.6);
 
     if (state.winner === 'player') {
       this.vfx.shockwave(this.layout.cx, this.layout.cy, { color: 0xf7e199, maxRadius: 320, lineWidth: 5, duration: 0.72 });
@@ -3330,15 +3579,22 @@ class MythsealStage {
   _tick(dt) {
     if (this._destroyed || !this.world || this.world.destroyed) return;
     this.time += dt;
+    const reduced = this.isReducedMotion();
+    if (this.vfx.reducedMotion !== reduced) this.vfx.setReducedMotion(reduced);
 
-    // 1. Hitstop freeze frame for crunchy combat impact!
-    if (this.hitstop > 0) {
+    // 1. Hitstop freeze frame for crunchy combat impact (never under reduced motion)
+    if (reduced) {
+      this.hitstop = 0;
+    } else if (this.hitstop > 0) {
       this.hitstop -= dt;
       return;
     }
 
-    // 2. Directional decaying screenshake
-    if (this.shakeMag > 0.15) {
+    // 2. Directional decaying screenshake (never under reduced motion)
+    if (reduced) {
+      this.shakeMag = 0;
+      if (this.world.x !== 0 || this.world.y !== 0) this.world.position.set(0, 0);
+    } else if (this.shakeMag > 0.15) {
       const ang = Math.random() * Math.PI * 2;
       const biasX = this.shakeDirX * this.shakeMag * 0.45;
       const biasY = this.shakeDirY * this.shakeMag * 0.45;
@@ -3352,29 +3608,34 @@ class MythsealStage {
       this.world.position.set(0, 0);
     }
 
-    // 3. Slow hypnotic rotation of etched compass ring
-    this.compassRing.rotation += dt * 0.032;
+    // 3. Slow hypnotic rotation of etched compass ring (still under reduced motion)
+    if (!reduced) this.compassRing.rotation += dt * 0.032;
 
     // 4. Magnetic Altar glow while dragging a card near it
     let altarGlow = 0;
     if (this.dragCard && this.layout.playerAltar) {
       const d = Math.hypot(this.dragCard.x - this.layout.playerAltar.x, this.dragCard.y - this.layout.playerAltar.y);
-      altarGlow = d < 220 ? 0.85 : 0.32 + Math.sin(this.time * 6) * 0.12;
+      altarGlow = d < 220 ? 0.85 : (reduced ? 0.32 : 0.32 + Math.sin(this.time * 6) * 0.12);
     } else if (this.phase === 'planning' && !this.selectedCardId) {
-      altarGlow = 0.14 + Math.sin(this.time * 2.4) * 0.08;
+      altarGlow = reduced ? 0.14 : 0.14 + Math.sin(this.time * 2.4) * 0.08;
     }
-    this.playerAltar.glow.alpha += (altarGlow - this.playerAltar.glow.alpha) * (1 - Math.exp(-10 * dt));
+    this.playerAltar.glow.alpha = reduced
+      ? altarGlow
+      : this.playerAltar.glow.alpha + (altarGlow - this.playerAltar.glow.alpha) * (1 - Math.exp(-10 * dt));
 
-    // 5. Commit Gong gentle breathing pulse when ready
+    // 5. Commit Gong gentle breathing pulse when ready (steady under reduced motion)
     if (this._canCommit()) {
-      this.gong.halo.alpha = 0.48 + Math.sin(this.time * 4.4) * 0.22;
-      this.gong.halo.scale.set(1 + Math.sin(this.time * 4.4) * 0.08);
+      this.gong.halo.alpha = reduced ? 0.48 : 0.48 + Math.sin(this.time * 4.4) * 0.22;
+      this.gong.halo.scale.set(reduced ? 1 : 1 + Math.sin(this.time * 4.4) * 0.08);
     } else {
-      this.gong.halo.alpha *= Math.exp(-8 * dt);
+      this.gong.halo.alpha = reduced ? 0 : this.gong.halo.alpha * Math.exp(-8 * dt);
     }
 
     // 5b. Elastic pop-rebound on the player Pill Tray when +2 Pills land!
-    if (this.pillTrayPulse > 0.005 && this.pillTray?.group) {
+    if (reduced) {
+      this.pillTrayPulse = 0;
+      if (this.pillTray?.group && this.pillTray.group.scale.x !== 1) this.pillTray.group.scale.set(1);
+    } else if (this.pillTrayPulse > 0.005 && this.pillTray?.group) {
       this.pillTrayPulse *= Math.exp(-9.5 * dt);
       const bump = 1 + Math.sin(this.pillTrayPulse * Math.PI) * 0.14;
       this.pillTray.group.scale.set(bump);
@@ -3383,22 +3644,22 @@ class MythsealStage {
       this.pillTray.group.scale.set(1);
     }
 
-    // 6. Enemy hidden-pill orbiting "?" mist orbs
+    // 6. Enemy hidden-pill orbiting "?" mist orbs (static perimeter under reduced motion)
     if (this.mysteryGroup.visible && this.layout.opponentAltar) {
       const ox = this.layout.opponentAltar.x;
       const oy = this.layout.opponentAltar.y;
       const rx = CARD_W * this.layout.altarCardScale * 0.58;
       const ry = CARD_H * this.layout.altarCardScale * 0.52;
       this.mysteryOrbs.forEach((orb, i) => {
-        const a = this.time * 1.15 + (i / this.mysteryOrbs.length) * Math.PI * 2;
+        const a = (reduced ? 0 : this.time * 1.15) + (i / this.mysteryOrbs.length) * Math.PI * 2;
         orb.position.set(ox + Math.cos(a) * rx, oy + Math.sin(a) * ry);
-        orb.alpha = 0.72 + Math.sin(this.time * 3.2 + i) * 0.22;
+        orb.alpha = reduced ? 0.78 : 0.72 + Math.sin(this.time * 3.2 + i) * 0.22;
       });
     }
 
-    // 7. Smooth life orb drain & flash decay
+    // 7. Life orb drain & flash decay (instant HP settle & zero flash under reduced motion)
     if (this.state) {
-      const rate = 1 - Math.exp(-8 * dt);
+      const rate = reduced ? 1 : 1 - Math.exp(-8 * dt);
       if (Math.abs(this.displayedPlayerHp - this.state.player.hp) > 0.02) {
         this.displayedPlayerHp += (this.state.player.hp - this.displayedPlayerHp) * rate;
         this._redrawLifeOrb(this.playerLifeOrb, this.displayedPlayerHp);
@@ -3408,17 +3669,22 @@ class MythsealStage {
         this._redrawLifeOrb(this.opponentLifeOrb, this.displayedOpponentHp);
       }
     }
-    if (this.playerLifeOrb.flash.alpha > 0.01) this.playerLifeOrb.flash.alpha *= Math.exp(-7 * dt);
-    if (this.opponentLifeOrb.flash.alpha > 0.01) this.opponentLifeOrb.flash.alpha *= Math.exp(-7 * dt);
+    if (reduced) {
+      this.playerLifeOrb.flash.alpha = 0;
+      this.opponentLifeOrb.flash.alpha = 0;
+    } else {
+      if (this.playerLifeOrb.flash.alpha > 0.01) this.playerLifeOrb.flash.alpha *= Math.exp(-7 * dt);
+      if (this.opponentLifeOrb.flash.alpha > 0.01) this.opponentLifeOrb.flash.alpha *= Math.exp(-7 * dt);
+    }
 
-    // 8. Live Attack number roll & spring pop
-    const atkRate = 1 - Math.exp(-14 * dt);
+    // 8. Live Attack number roll & spring pop (snapped under reduced motion)
+    const atkRate = reduced ? 1 : 1 - Math.exp(-14 * dt);
     if (this.playerAtkBadge.group.visible) {
       if (Math.abs(this.displayedPlayerAtk - this.targetPlayerAtk) > 0.2) {
         this.displayedPlayerAtk += (this.targetPlayerAtk - this.displayedPlayerAtk) * atkRate;
         this.playerAtkBadge.value.text = String(Math.round(this.displayedPlayerAtk));
       }
-      this.playerAtkBadge.popScale += (1 - this.playerAtkBadge.popScale) * atkRate;
+      this.playerAtkBadge.popScale = reduced ? 1 : this.playerAtkBadge.popScale + (1 - this.playerAtkBadge.popScale) * atkRate;
       const bs = (this.layout.narrow ? 0.74 : this.layout.s) * this.playerAtkBadge.popScale;
       this.playerAtkBadge.group.scale.set(bs);
     }
@@ -3427,7 +3693,7 @@ class MythsealStage {
         this.displayedOpponentAtk += (this.targetOpponentAtk - this.displayedOpponentAtk) * atkRate;
         this.opponentAtkBadge.value.text = String(Math.round(this.displayedOpponentAtk));
       }
-      this.opponentAtkBadge.popScale += (1 - this.opponentAtkBadge.popScale) * atkRate;
+      this.opponentAtkBadge.popScale = reduced ? 1 : this.opponentAtkBadge.popScale + (1 - this.opponentAtkBadge.popScale) * atkRate;
       const bs = (this.layout.narrow ? 0.74 : this.layout.s) * this.opponentAtkBadge.popScale;
       this.opponentAtkBadge.group.scale.set(bs);
     }
@@ -3435,7 +3701,9 @@ class MythsealStage {
     // 9. Update finish crest entrance spring
     if (this.finishOverlay.group.visible) {
       const targetS = this.layout.narrow ? 0.82 : 1;
-      const ns = this.finishOverlay.crest.scale.x + (targetS - this.finishOverlay.crest.scale.x) * (1 - Math.exp(-10 * dt));
+      const ns = reduced
+        ? targetS
+        : this.finishOverlay.crest.scale.x + (targetS - this.finishOverlay.crest.scale.x) * (1 - Math.exp(-10 * dt));
       this.finishOverlay.crest.scale.set(ns);
     }
 
@@ -3445,11 +3713,11 @@ class MythsealStage {
     } else if (this.mode === 'map') {
       this.mapScene.update(dt, this.time);
     } else {
-      for (const c of this.playerCards) c.update(dt, this.time);
-      for (const c of this.opponentCards) c.update(dt, this.time);
+      for (const c of this.playerCards) c.update(dt, this.time, { reducedMotion: reduced });
+      for (const c of this.opponentCards) c.update(dt, this.time, { reducedMotion: reduced });
     }
     if (this.inspectOverlay.previewEntity) {
-      this.inspectOverlay.previewEntity.update(dt, this.time);
+      this.inspectOverlay.previewEntity.update(dt, this.time, { reducedMotion: reduced });
     }
     this.vfx.update(dt, this.time);
   }

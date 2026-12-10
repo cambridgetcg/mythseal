@@ -11,21 +11,80 @@ const PENTATONIC_HZ = [
 ];
 
 export class StageAudio {
-  constructor() {
+  constructor({ enabled = false, window: win = globalThis.window, document: doc = globalThis.document } = {}) {
+    this._win = win ?? null;
+    this._doc = doc ?? null;
     this.ctx = null;
     this.master = null;
     this.noiseBuffer = null;
-    this.enabled = true;
+    // Owner comfort rule (docs/IMMERSION.md, C7): first-run audio starts off until enabled.
+    this.enabled = Boolean(enabled);
+    this.hidden = Boolean(this._doc?.hidden === true);
     this.ambientStarted = false;
     this.ambientGain = null;
     this.tension = false;
     this.heartbeatTimer = null;
+    this._destroyed = false;
+
+    this._onVisibilityChange = () => {
+      this.setHidden(Boolean(this._doc?.hidden === true));
+    };
+    this._onPageHide = () => {
+      this.setHidden(true);
+    };
+    this._onPageShow = () => {
+      this.setHidden(Boolean(this._doc?.hidden === true));
+    };
+    this._doc?.addEventListener?.('visibilitychange', this._onVisibilityChange);
+    this._win?.addEventListener?.('pagehide', this._onPageHide);
+    this._win?.addEventListener?.('pageshow', this._onPageShow);
+  }
+
+  isHidden() {
+    return this.hidden || this._doc?.hidden === true;
+  }
+
+  setHidden(hidden) {
+    const next = Boolean(hidden);
+    if (next === this.hidden && (!next || !this.ctx || this.ctx.state === 'suspended')) return;
+    this.hidden = next;
+    if (next) {
+      this._pauseForHidden();
+    } else {
+      this._resumeFromVisible();
+    }
+  }
+
+  _pauseForHidden() {
+    this._stopHeartbeat();
+    if (this.master && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.master.gain.cancelScheduledValues(now);
+      this.master.gain.setValueAtTime(0.0001, now);
+    }
+    if (this.ctx && this.ctx.state !== 'closed' && this.ctx.state !== 'suspended') {
+      try { Promise.resolve(this.ctx.suspend?.()).catch(() => {}); } catch {}
+    }
+  }
+
+  _resumeFromVisible() {
+    if (this._destroyed || !this.enabled || this.isHidden() || !this.ctx || this.ctx.state === 'closed') return;
+    if (this.master) {
+      const now = this.ctx.currentTime;
+      this.master.gain.cancelScheduledValues(now);
+      this.master.gain.setTargetAtTime(0.82, now, 0.04);
+    }
+    if (this.ctx.state === 'suspended') {
+      try { Promise.resolve(this.ctx.resume?.()).catch(() => {}); } catch {}
+    }
+    if (this.tension) this._startHeartbeat();
   }
 
   unlock() {
-    if (!this.enabled) return false;
-    if (typeof window === 'undefined') return false;
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (this._destroyed || !this.enabled || this.isHidden()) return false;
+    const win = this._win;
+    if (!win) return false;
+    const AudioCtx = win.AudioContext || win.webkitAudioContext;
     if (!AudioCtx) return false;
     if (!this.ctx) {
       this.ctx = new AudioCtx();
@@ -42,11 +101,19 @@ export class StageAudio {
       comp.connect(this.ctx.destination);
       this.noiseBuffer = this._createNoiseBuffer(2.0);
     }
+    if (this.master) {
+      const now = this.ctx.currentTime;
+      this.master.gain.cancelScheduledValues(now);
+      this.master.gain.setTargetAtTime(0.82, now, 0.04);
+    }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      try { Promise.resolve(this.ctx.resume?.()).catch(() => {}); } catch {}
     }
     if (!this.ambientStarted) {
       this._startAmbient();
+    }
+    if (this.tension) {
+      this._startHeartbeat();
     }
     return true;
   }
@@ -56,12 +123,18 @@ export class StageAudio {
     if (this.master && this.ctx) {
       const now = this.ctx.currentTime;
       this.master.gain.cancelScheduledValues(now);
-      this.master.gain.setTargetAtTime(this.enabled ? 0.82 : 0.0001, now, 0.06);
+      this.master.gain.setTargetAtTime(this.enabled && !this.isHidden() ? 0.82 : 0.0001, now, 0.06);
     }
     if (!this.enabled) {
       this._stopHeartbeat();
-    } else if (this.tension && this.ctx) {
-      this._startHeartbeat();
+      if (this.ctx && this.ctx.state !== 'closed' && this.ctx.state !== 'suspended') {
+        try { Promise.resolve(this.ctx.suspend?.()).catch(() => {}); } catch {}
+      }
+    } else if (!this.isHidden() && this.ctx) {
+      if (this.ctx.state === 'suspended') {
+        try { Promise.resolve(this.ctx.resume?.()).catch(() => {}); } catch {}
+      }
+      if (this.tension) this._startHeartbeat();
     }
   }
 
@@ -69,8 +142,22 @@ export class StageAudio {
     const next = Boolean(lowHp);
     if (next === this.tension) return;
     this.tension = next;
-    if (next && this.enabled && this.ctx) this._startHeartbeat();
+    if (next && this.enabled && !this.isHidden() && this.ctx) this._startHeartbeat();
     else this._stopHeartbeat();
+  }
+
+  destroy() {
+    if (this._destroyed) return;
+    this._destroyed = true;
+    this.enabled = false;
+    this.tension = false;
+    this._stopHeartbeat();
+    try { this._doc?.removeEventListener?.('visibilitychange', this._onVisibilityChange); } catch {}
+    try { this._win?.removeEventListener?.('pagehide', this._onPageHide); } catch {}
+    try { this._win?.removeEventListener?.('pageshow', this._onPageShow); } catch {}
+    if (this.ctx && this.ctx.state !== 'closed') {
+      try { Promise.resolve(this.ctx.close ? this.ctx.close() : this.ctx.suspend?.()).catch(() => {}); } catch {}
+    }
   }
 
   _createNoiseBuffer(seconds) {
@@ -154,9 +241,9 @@ export class StageAudio {
   }
 
   _startHeartbeat() {
-    if (this.heartbeatTimer) return;
+    if (this.heartbeatTimer || !this.enabled || this.isHidden()) return;
     const beat = () => {
-      if (!this.enabled || !this.tension || !this.ctx || document.hidden) return;
+      if (!this.enabled || !this.tension || !this.ctx || this.isHidden()) return;
       const now = this.ctx.currentTime;
       this._drumThump(now, 66, 36, 0.09, 0.18);
       this._drumThump(now + 0.24, 58, 34, 0.06, 0.16);

@@ -98,6 +98,7 @@ export class PackOpeningScene {
     this.phase = 'idle'; // 'sealed' | 'tearing' | 'bursting' | 'revealing' | 'complete'
     this.dryCount = 0;
     this.packsOpened = 0;
+    this._flipTimers = new Set();
     this.currentPack = null;
     this.packCards = [];
     this.revealedCount = 0;
@@ -564,11 +565,18 @@ export class PackOpeningScene {
     }
   }
 
+  _clearFlipTimers() {
+    for (const timer of this._flipTimers) clearTimeout(timer);
+    this._flipTimers.clear();
+  }
+
   hide() {
     this.active = false;
     this.root.visible = false;
     this.tearingDrag = false;
     this.autoTearing = false;
+    this._clearFlipTimers();
+    this.stage._syncSkipButton?.();
   }
 
   relayout() {
@@ -628,6 +636,7 @@ export class PackOpeningScene {
 
   prepareFreshPack({ godShowcase = false } = {}) {
     this.seq++;
+    this._clearFlipTimers();
     this.forceGodNext = Boolean(godShowcase && this.stage.devMode);
     this.phase = 'sealed';
     this.tearProgress = 0;
@@ -654,6 +663,7 @@ export class PackOpeningScene {
 
     this._updatePityLabel();
     this.applyLocale();
+    this.stage._syncSkipButton?.();
     this.stage._announce('新的西行奇譚卡包已就位（弈境試抽，所得只留在弈境），向右劃開頂部金帶或按空白鍵啟封。');
   }
 
@@ -723,9 +733,14 @@ export class PackOpeningScene {
 
   triggerAutoTear() {
     if (this.phase !== 'sealed' && this.phase !== 'tearing') return;
+    if (this.stage.isFastOrReduced?.()) {
+      this._finishTear();
+      return;
+    }
     this.phase = 'tearing';
     this.autoTearing = true;
     this.lastTearTick = this.tearProgress;
+    this.stage._syncSkipButton?.();
   }
 
   _advanceTear(progress, globalX, globalY) {
@@ -784,11 +799,19 @@ export class PackOpeningScene {
     this.packsOpened += 1;
     this._updatePityLabel();
 
-    // Launch torn top cap spinning away!
-    this.capFlying = true;
-    this.capVx = 240;
-    this.capVy = -420;
-    this.capVrot = 4.2;
+    const fastOrReduced = Boolean(this.stage.isFastOrReduced?.());
+    // Launch torn top cap spinning away (hidden immediately under fast pace or reduced motion)
+    if (fastOrReduced) {
+      this.capFlying = false;
+      this.packAlpha = 0;
+      this.packContainer.alpha = 0;
+      this.packContainer.visible = false;
+    } else {
+      this.capFlying = true;
+      this.capVx = 240;
+      this.capVy = -420;
+      this.capVrot = 4.2;
+    }
 
     // Dramatic burst scaled to pack hit tier!
     const modeMeta = MODE_LABELS[pack.mode] || MODE_LABELS.ordinary;
@@ -799,12 +822,10 @@ export class PackOpeningScene {
 
     this.stage.audio.packBurst(pack.mode);
     if (isMythic) {
-      this.stage.hitstop = 0.075;
-      this.stage.shakeMag = 24;
-      this.stage.shakeDirX = 0;
-      this.stage.shakeDirY = -1;
+      this.stage.triggerHitstop?.(0.075);
+      this.stage.triggerShake?.(24, 0, -1);
     } else if (isSpecial) {
-      this.stage.shakeMag = 11;
+      this.stage.triggerShake?.(11, 0, 0);
     }
 
     this.stage.vfx.shockwave(px, py + TEAR_Y * 0.5, {
@@ -908,10 +929,14 @@ export class PackOpeningScene {
     this.phase = 'revealing';
     this.primaryBtn.txt.text = this._isEn() ? 'Flip All Cards (Space)' : '一鍵全翻 (Space)';
     this._positionRevealedCards();
+    if (this.stage.isFastOrReduced?.()) {
+      for (const item of this.packCards) item.entity.snapToTarget();
+    }
+    this.stage._syncSkipButton?.();
     this.stage._announce('卡包已啟封，請點擊或按 1 至 3 鍵逐張翻開三張戰卡。');
   }
 
-  flipCard(index) {
+  flipCard(index, { instant = false } = {}) {
     const item = this.packCards[index];
     if (!item || item.revealed || !item.entity.faceDown) return;
     item.revealed = true;
@@ -922,17 +947,19 @@ export class PackOpeningScene {
     const isMythic = treatment === 'ink' || treatment === 'treasure';
     const isSpecial = treatment !== 'base';
     const isNew = this.stage.recordPulledPrint(entry.cardId, entry.printId, treatment);
+    const fast = instant || Boolean(this.stage.isFastOrReduced?.());
 
     entity.flipToFace({
-      duration: isMythic ? 0.58 : (isSpecial ? 0.48 : 0.38),
+      duration: fast ? 0 : (isMythic ? 0.58 : (isSpecial ? 0.48 : 0.38)),
+      instant: fast,
       onReveal: () => {
         this.stage.audio.cardFlip(treatment, entry.rarity);
         const cx = entity.x;
         const cy = entity.y;
 
         if (isMythic) {
-          this.stage.hitstop = 0.06;
-          this.stage.shakeMag = Math.max(this.stage.shakeMag, 18);
+          this.stage.triggerHitstop?.(0.06);
+          this.stage.triggerShake?.(18, 0, 0);
           this.stage.vfx.sunburst(cx, cy, {
             color: treatment === 'ink' ? 0xff623b : 0xffd25c,
             rays: 14,
@@ -954,7 +981,7 @@ export class PackOpeningScene {
             gravity: 160,
           });
         } else if (isSpecial) {
-          this.stage.shakeMag = Math.max(this.stage.shakeMag, 9);
+          this.stage.triggerShake?.(9, 0, 0);
           this.stage.vfx.sunburst(cx, cy, {
             color: 0xffe184,
             rays: 10,
@@ -1001,16 +1028,47 @@ export class PackOpeningScene {
       this.phase = 'complete';
       this.primaryBtn.txt.text = this._isEn() ? 'Open Another (Space)' : '再啟一包 (Space)';
     }
+    this.stage._syncSkipButton?.();
   }
 
-  flipAllRemaining() {
+  flipAllRemaining({ instant = false } = {}) {
+    const fast = instant || Boolean(this.stage.isFastOrReduced?.());
+    if (fast) {
+      this._clearFlipTimers();
+      for (const item of this.packCards) item.entity.completeFlip();
+      this.packCards.forEach((item, idx) => {
+        if (!item.revealed) this.flipCard(idx, { instant: true });
+      });
+      return;
+    }
+    const seq = this.seq;
     this.packCards.forEach((item, idx) => {
       if (!item.revealed) {
-        setTimeout(() => {
-          if (this.active) this.flipCard(idx);
+        const timer = setTimeout(() => {
+          this._flipTimers.delete(timer);
+          if (this.active && seq === this.seq) this.flipCard(idx);
         }, idx * 180);
+        this._flipTimers.add(timer);
       }
     });
+  }
+
+  skipReveal() {
+    if (!this.active) return false;
+    if (this.phase === 'tearing') {
+      this._finishTear();
+      return true;
+    }
+    if (this.phase === 'revealing') {
+      this.flipAllRemaining({ instant: true });
+      return true;
+    }
+    if (this.packCards.some((item) => item.entity.flipState)) {
+      for (const item of this.packCards) item.entity.completeFlip();
+      this.stage._syncSkipButton?.();
+      return true;
+    }
+    return false;
   }
 
   handleKey(e) {
@@ -1024,6 +1082,7 @@ export class PackOpeningScene {
       e.preventDefault();
       this.stage.audio.unlock();
       if (this.phase === 'sealed') this.triggerAutoTear();
+      else if (this.phase === 'tearing') this._finishTear();
       else if (this.phase === 'revealing') this.flipAllRemaining();
       else if (this.phase === 'complete') this.prepareFreshPack();
       return true;
@@ -1038,111 +1097,166 @@ export class PackOpeningScene {
 
   update(dt, time) {
     if (!this.active) return;
+    const reduced = Boolean(this.stage.isReducedMotion?.());
 
     // Automated clean tear animation when triggered by tap/Space/God Showcase
     if (this.autoTearing && this.phase === 'tearing') {
-      this._advanceTear(this.tearProgress + dt * 2.9);
+      if (this.stage.isFastOrReduced?.()) {
+        this._finishTear();
+      } else {
+        this._advanceTear(this.tearProgress + dt * 2.9);
+      }
     }
 
-    // Animate sealed / tearing booster pack with Supercell escalating strain & tension wobble!
+    // Animate sealed / tearing booster pack (calm & static under reduced motion)
     if (this.packContainer.visible) {
-      const floatY = (this.phase === 'sealed' || this.phase === 'tearing') ? Math.sin(time * 2.1) * 5.5 : 0;
       const basePosX = this.stage.layout.cx;
       const basePosY = this.stage.layout.cy - (this.stage.layout.narrow ? 12 : 4);
       const strain = this.phase === 'tearing' ? this.tearProgress : 0;
-      const jitterAmp = strain * strain * 5.5;
-      const jitterX = jitterAmp > 0 ? Math.sin(time * 74) * jitterAmp : 0;
-      const jitterY = jitterAmp > 0 ? Math.cos(time * 68) * jitterAmp * 0.65 : 0;
-      this.packContainer.x = basePosX + jitterX;
-      this.packContainer.y = basePosY + floatY + jitterY;
 
-      // Chunky Supercell squash-strain as the seal pulls open!
-      const sx = this.basePackScale * (1 + strain * 0.065);
-      const sy = this.basePackScale * (1 - strain * 0.045);
-      this.packContainer.scale.set(sx, sy);
+      if (reduced) {
+        this.packContainer.x = basePosX;
+        this.packContainer.y = basePosY;
+        this.packContainer.scale.set(this.basePackScale);
+        this.packContainer.rotation = 0;
+        this.packBody.skew.x = 0;
+        this.packSheen.alpha = 0;
+        if (this.packAura) {
+          this.packAura.tint = this.forceGodNext ? 0xff6b3d : 0xf2c86b;
+          this.packAura.alpha = 0.24;
+          this.packAura.width = PACK_W * 1.65;
+          this.packAura.height = PACK_H * 1.48;
+        }
+        if (this.packEmblem) {
+          this.packEmblem.x = 0;
+          this.packEmblem.y = MEDALLION_Y;
+        }
+        if (this.packFigurineSprite && this.packFigurineSprite.visible) {
+          this.packFigurineSprite.y = this.chroniclerForm === 'crane' ? 4 : 9;
+          this.packFigurineSprite.rotation = 0;
+        }
+        if (this.packLanternGlow && this.packLanternGlow.visible) {
+          this.packLanternGlow.scale.set(0.95);
+          this.packLanternGlow.alpha = 0.36;
+        }
+        if (this.packPiyingSeals && this.packPiyingOrbit?.visible) {
+          this.packPiyingSeals.forEach((s, i) => {
+            const a = i * Math.PI;
+            s.position.set(Math.cos(a) * 38, 6 + Math.sin(a) * 14);
+            s.scale.set(0.84);
+          });
+        }
+        if (this.phase === 'sealed') {
+          this.tearGuide.x = 0;
+          this.tearGuide.alpha = 0.65;
+        }
+        if (this.capFlying) {
+          this.capFlying = false;
+          this.packAlpha = 0;
+          this.packContainer.alpha = 0;
+          this.packContainer.visible = false;
+        }
+      } else {
+        this.packSheen.alpha = 1;
+        const floatY = (this.phase === 'sealed' || this.phase === 'tearing') ? Math.sin(time * 2.1) * 5.5 : 0;
+        const jitterAmp = strain * strain * 5.5;
+        const jitterX = jitterAmp > 0 ? Math.sin(time * 74) * jitterAmp : 0;
+        const jitterY = jitterAmp > 0 ? Math.cos(time * 68) * jitterAmp * 0.65 : 0;
+        this.packContainer.x = basePosX + jitterX;
+        this.packContainer.y = basePosY + floatY + jitterY;
 
-      this.packContainer.rotation += (this.packTiltX * 0.09 + strain * 0.04 - this.packContainer.rotation) * (1 - Math.exp(-10 * dt));
-      this.packBody.skew.x += (this.packTiltX * 0.045 - this.packBody.skew.x) * (1 - Math.exp(-10 * dt));
-      this.packSheen.position.set(
-        (Math.sin(time * 1.05) * 0.5 + this.packTiltX * 0.85) * PACK_W * 0.65,
-        Math.sin(time * 0.8) * 40,
-      );
+        // Chunky Supercell squash-strain as the seal pulls open!
+        const sx = this.basePackScale * (1 + strain * 0.065);
+        const sy = this.basePackScale * (1 - strain * 0.045);
+        this.packContainer.scale.set(sx, sy);
 
-      // Escalating volumetric aura heat as tear builds!
-      if (this.packAura) {
-        this.packAura.tint = this.forceGodNext ? 0xff6b3d : 0xf2c86b;
-        this.packAura.alpha = 0.24 + Math.sin(time * 3.2) * 0.06 + strain * 0.52;
-        const glowBoost = 1 + strain * 0.18;
-        this.packAura.width = PACK_W * 1.65 * glowBoost;
-        this.packAura.height = PACK_H * 1.48 * glowBoost;
-      }
+        this.packContainer.rotation += (this.packTiltX * 0.09 + strain * 0.04 - this.packContainer.rotation) * (1 - Math.exp(-10 * dt));
+        this.packBody.skew.x += (this.packTiltX * 0.045 - this.packBody.skew.x) * (1 - Math.exp(-10 * dt));
+        this.packSheen.position.set(
+          (Math.sin(time * 1.05) * 0.5 + this.packTiltX * 0.85) * PACK_W * 0.65,
+          Math.sin(time * 0.8) * 40,
+        );
 
-      // Subtle painted Chronicler figurine parallax + live candlelight/orbit animations inside the gold medallion!
-      if (this.packEmblem) {
-        this.packEmblem.x += (this.packTiltX * 4.5 - this.packEmblem.x) * (1 - Math.exp(-8 * dt));
-        this.packEmblem.y += (MEDALLION_Y + this.packTiltY * 3.5 - this.packEmblem.y) * (1 - Math.exp(-8 * dt));
-      }
-      if (this.packFigurineSprite && this.packFigurineSprite.visible) {
-        const hoverBob = Math.sin(time * 2.4) * (this.chroniclerForm === 'crane' ? 3.5 : 1.4);
-        const baseY = this.chroniclerForm === 'crane' ? 4 : 9;
-        this.packFigurineSprite.y = baseY + hoverBob;
-        this.packFigurineSprite.rotation = Math.sin(time * 1.9) * (this.chroniclerForm === 'crane' ? 0.045 : 0.018);
-      }
-      if (this.packLanternGlow && this.packLanternGlow.visible) {
-        this.packLanternGlow.scale.set(0.92 + Math.sin(time * 4.8) * 0.14 + strain * 0.45);
-        this.packLanternGlow.alpha = 0.36 + Math.sin(time * 4.8) * 0.1 + strain * 0.4;
-      }
-      if (this.packPiyingSeals && this.packPiyingOrbit?.visible) {
-        this.packPiyingSeals.forEach((s, i) => {
-          const a = time * (2.2 + strain * 6) + i * Math.PI;
-          s.position.set(Math.cos(a) * 38, 6 + Math.sin(a) * 14);
-          s.scale.set(0.84 + Math.sin(a) * 0.18);
-        });
-      }
+        // Escalating volumetric aura heat as tear builds!
+        if (this.packAura) {
+          this.packAura.tint = this.forceGodNext ? 0xff6b3d : 0xf2c86b;
+          this.packAura.alpha = 0.24 + Math.sin(time * 3.2) * 0.06 + strain * 0.52;
+          const glowBoost = 1 + strain * 0.18;
+          this.packAura.width = PACK_W * 1.65 * glowBoost;
+          this.packAura.height = PACK_H * 1.48 * glowBoost;
+        }
 
-      // Tear guide gliding spark across ribbon
-      if (this.phase === 'sealed') {
-        const u = (time * 0.72) % 1;
-        this.tearGuide.x = -PACK_W * 0.44 + PACK_W * 0.88 * u;
-        this.tearGuide.alpha = Math.sin(u * Math.PI) * 0.95;
+        // Subtle painted Chronicler figurine parallax + live candlelight/orbit animations inside the gold medallion!
+        if (this.packEmblem) {
+          this.packEmblem.x += (this.packTiltX * 4.5 - this.packEmblem.x) * (1 - Math.exp(-8 * dt));
+          this.packEmblem.y += (MEDALLION_Y + this.packTiltY * 3.5 - this.packEmblem.y) * (1 - Math.exp(-8 * dt));
+        }
+        if (this.packFigurineSprite && this.packFigurineSprite.visible) {
+          const hoverBob = Math.sin(time * 2.4) * (this.chroniclerForm === 'crane' ? 3.5 : 1.4);
+          const baseY = this.chroniclerForm === 'crane' ? 4 : 9;
+          this.packFigurineSprite.y = baseY + hoverBob;
+          this.packFigurineSprite.rotation = Math.sin(time * 1.9) * (this.chroniclerForm === 'crane' ? 0.045 : 0.018);
+        }
+        if (this.packLanternGlow && this.packLanternGlow.visible) {
+          this.packLanternGlow.scale.set(0.92 + Math.sin(time * 4.8) * 0.14 + strain * 0.45);
+          this.packLanternGlow.alpha = 0.36 + Math.sin(time * 4.8) * 0.1 + strain * 0.4;
+        }
+        if (this.packPiyingSeals && this.packPiyingOrbit?.visible) {
+          this.packPiyingSeals.forEach((s, i) => {
+            const a = time * (2.2 + strain * 6) + i * Math.PI;
+            s.position.set(Math.cos(a) * 38, 6 + Math.sin(a) * 14);
+            s.scale.set(0.84 + Math.sin(a) * 0.18);
+          });
+        }
+
+        // Tear guide gliding spark across ribbon
+        if (this.phase === 'sealed') {
+          const u = (time * 0.72) % 1;
+          this.tearGuide.x = -PACK_W * 0.44 + PACK_W * 0.88 * u;
+          this.tearGuide.alpha = Math.sin(u * Math.PI) * 0.95;
+        }
+
+        // Cap flies off & pouch fades out cleanly after burst!
+        if (this.capFlying) {
+          this.capVy += 920 * dt;
+          this.packCap.x += this.capVx * dt;
+          this.packCap.y += this.capVy * dt;
+          this.packCap.rotation += this.capVrot * dt;
+          this.packCap.alpha = Math.max(0, this.packCap.alpha - dt * 2.1);
+          this.packAlpha = Math.max(0, this.packAlpha - dt * 2.6);
+          this.packContainer.alpha = this.packAlpha;
+          if (this.packAlpha <= 0.01) {
+            this.packContainer.visible = false;
+          }
+        }
       }
 
       // Tear progress peels the left side of the crinkled-foil cap UPWARD & pours bright golden light out of the seam!
       if (this.phase === 'tearing') {
-        this.packCap.rotation = this.tearProgress * 0.28;
+        this.packCap.rotation = reduced ? 0 : this.tearProgress * 0.28;
         this.packCap.y = TEAR_Y - this.tearProgress * 10;
         this.tearGlow.clear();
         const slitW = PACK_W * Math.min(0.96, this.tearProgress + 0.08);
         this.tearGlow.roundRect(-PACK_W / 2 + 6, TEAR_Y - 7, slitW, 14, 7)
           .fill({ color: 0xffd86b, alpha: 0.42 + this.tearProgress * 0.52 });
-        this.tearGlow.roundRect(-PACK_W / 2 + 8, TEAR_Y - 3, slitW - 4, 6, 3)
-          .fill({ color: 0xffffff, alpha: 0.85 });
-      }
-
-      // Cap flies off & pouch fades out cleanly after burst!
-      if (this.capFlying) {
-        this.capVy += 920 * dt;
-        this.packCap.x += this.capVx * dt;
-        this.packCap.y += this.capVy * dt;
-        this.packCap.rotation += this.capVrot * dt;
-        this.packCap.alpha = Math.max(0, this.packCap.alpha - dt * 2.1);
-        this.packAlpha = Math.max(0, this.packAlpha - dt * 2.6);
-        this.packContainer.alpha = this.packAlpha;
-        if (this.packAlpha <= 0.01) {
-          this.packContainer.visible = false;
+        if (!reduced) {
+          this.tearGlow.roundRect(-PACK_W / 2 + 8, TEAR_Y - 3, slitW - 4, 6, 3)
+            .fill({ color: 0xffffff, alpha: 0.85 });
         }
       }
     }
 
-    // Update all 3 pack cards + seductive pre-flip aura hint on special hits!
+    // Update all 3 pack cards + pre-flip aura hint on special hits (steady under reduced motion)
     for (const item of this.packCards) {
       const e = item.entity;
+      e.update(dt, time, { reducedMotion: reduced });
       if (e.faceDown && e.treatment !== 'base') {
         const mythic = e.treatment === 'ink' || e.treatment === 'treasure';
         e.aura.tint = mythic ? 0xff623b : 0xffd266;
-        e.aura.alpha = (e.hovered ? 0.72 : 0.36) + Math.sin(time * (mythic ? 6.5 : 4.2)) * 0.16;
+        e.aura.alpha = reduced
+          ? (e.hovered ? 0.65 : 0.36)
+          : (e.hovered ? 0.72 : 0.36) + Math.sin(time * (mythic ? 6.5 : 4.2)) * 0.16;
       }
-      e.update(dt, time);
     }
   }
 }

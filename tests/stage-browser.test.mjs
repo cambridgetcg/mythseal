@@ -397,3 +397,293 @@ test('the Stage page, run in a browser, writes only its sandbox key and plays on
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('C7 Stage comfort in a browser: first-run audio off, visibility pause, reduced motion, fast/skip pace, and zoom unlocked', { timeout: 120_000 }, async (t) => {
+  const { browser, reason } = await launchBrowser();
+  if (!browser) {
+    t.skip(reason);
+    return;
+  }
+  const { server, misses, origin } = await startServer();
+  const external = [];
+  const pageErrors = [];
+  const badResponses = [];
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await context.route('**/*', (route) => {
+      const url = route.request().url();
+      if (url.startsWith(`${origin}/`)) return route.continue();
+      external.push(url);
+      return route.abort();
+    });
+    await context.addInitScript(recordWrites);
+    const page = await context.newPage();
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    page.on('response', (response) => { if (response.status() >= 400) badResponses.push(`${response.status()} ${response.url()}`); });
+
+    await page.goto(`${origin}${SEED_PATH}`);
+    const hasWebGl = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      return Boolean(canvas.getContext('webgl2') || canvas.getContext('webgl'));
+    });
+    if (!hasWebGl) {
+      t.skip('the browser has no WebGL, which the Stage needs');
+      return;
+    }
+
+    const seed = seededRealKeys();
+    await page.evaluate((entries) => {
+      localStorage.clear();
+      for (const [name, value] of Object.entries(entries)) localStorage.setItem(name, value);
+    }, seed);
+
+    const stage = (fn, arg) => page.evaluate(fn, arg);
+    const waitFor = (fn, arg, timeout = 20_000) => page.waitForFunction(fn, arg, { timeout });
+    const sandbox = () => stage((key) => JSON.parse(localStorage.getItem(key) || 'null'), SANDBOX_KEY);
+    const waitPlanning = () => waitFor(() => window.__mythsealStage?.phase === 'planning' && window.__mythsealStage.state?.status === 'playing');
+
+    await page.goto(`${origin}/stage.html`);
+    await waitPlanning();
+
+    // 1. Viewport zoom unlocked, touch-action:none kept on the play surface, audio off at first run.
+    const initial = await stage(() => {
+      const s = window.__mythsealStage;
+      const meta = document.querySelector('meta[name="viewport"]')?.getAttribute('content') || '';
+      const rootStyle = getComputedStyle(document.getElementById('stage-root'));
+      const canvasStyle = getComputedStyle(document.querySelector('#stage-root canvas'));
+      const soundBtn = document.getElementById('stage-sound');
+      return {
+        meta,
+        rootTouch: rootStyle.touchAction,
+        canvasTouch: canvasStyle.touchAction,
+        audioEnabled: s.audio.enabled,
+        audioHasCtx: Boolean(s.audio.ctx),
+        soundPressed: soundBtn.getAttribute('aria-pressed'),
+        soundText: soundBtn.textContent,
+      };
+    });
+    assert.match(initial.meta, /viewport-fit=cover/);
+    assert.doesNotMatch(initial.meta, /user-scalable=no|maximum-scale=1/i);
+    assert.equal(initial.rootTouch, 'none');
+    assert.equal(initial.canvasTouch, 'none');
+    assert.equal(initial.audioEnabled, false, 'audio starts off at first run');
+    assert.equal(initial.audioHasCtx, false, 'no AudioContext allocated before sound is enabled');
+    assert.equal(initial.soundPressed, 'false');
+    assert.equal(initial.soundText, '聲 · 靜');
+
+    // Enabling audio persists only in SANDBOX_KEY, and hiding the page suspends audio cleanly.
+    await page.locator('#stage-sound').click();
+    assert.equal(await stage(() => window.__mythsealStage.audio.enabled), true);
+    assert.equal((await sandbox()).sound, true);
+    const audioPause = await stage(async () => {
+      const a = window.__mythsealStage.audio;
+      a.setHidden(true);
+      await Promise.resolve();
+      const hiddenBlocked = a.unlock();
+      const stateWhenHidden = a.ctx ? a.ctx.state : 'none';
+      a.setHidden(false);
+      await Promise.resolve();
+      return { hiddenBlocked, stateWhenHidden, ambientStarted: a.ambientStarted };
+    });
+    assert.equal(audioPause.hiddenBlocked, false, 'audio refuses unlock while page is hidden');
+    assert.ok(audioPause.stateWhenHidden === 'suspended' || audioPause.stateWhenHidden === 'none');
+    await page.locator('#stage-sound').click();
+    assert.equal(await stage(() => window.__mythsealStage.audio.enabled), false);
+
+    // 2. Skip in normal motion: commit a round, click #stage-skip while resolving -> settles immediately.
+    const roundBeforeSkip = await stage(() => window.__mythsealStage.state.round);
+    await page.keyboard.press('1');
+    await waitFor(() => window.__mythsealStage._canCommit());
+    await page.keyboard.press('Enter');
+    await waitFor(() => !document.getElementById('stage-skip').hidden);
+    await page.locator('#stage-skip').click();
+    await waitFor((r) => {
+      const s = window.__mythsealStage;
+      return s.state.status !== 'playing' || (s.phase === 'planning' && s.state.round > r);
+    }, roundBeforeSkip, 10_000);
+    assert.equal(await page.locator('#stage-skip').isHidden(), true, 'skip button hides once round settles');
+
+    // 3. Reduced motion via body[data-motion="reduce"] (same contract as Sanctuary app.mjs).
+    await stage(() => { document.body.dataset.motion = 'reduce'; });
+    await waitFor(() => window.__mythsealStage.isReducedMotion() === true && window.__mythsealStage.vfx.reducedMotion === true);
+    await page.waitForTimeout(80);
+    const bodyReducedCheck = await stage(() => {
+      const s = window.__mythsealStage;
+      s.triggerShake(24, 1, 0);
+      s.triggerHitstop(0.08);
+      s.vfx.burst(400, 400, { count: 20 });
+      s.vfx.shockwave(400, 400);
+      s.vfx.sunburst(400, 400);
+      const holoCards = [...s.playerCards, ...s.opponentCards].filter((c) => c.holoFilter);
+      return {
+        ambientVisible: s.vfx.ambientLayer.visible,
+        shakeMag: s.shakeMag,
+        hitstop: s.hitstop,
+        worldX: s.world.x,
+        worldY: s.world.y,
+        particles: s.vfx.particles.length,
+        rings: s.vfx.rings.length,
+        sunbursts: s.vfx.sunbursts.length,
+        holoCount: holoCards.length,
+        allHoloDisabled: holoCards.every((c) => c.holoFilter.enabled === false
+          && c.holoFilter.resources.holoUniforms.uniforms.uTiltAndParams[3] === 0
+          && c.holoFilter.resources.holoUniforms.uniforms.uTimeAndFoil[0] === 0
+          && c.sheen.alpha === 0),
+      };
+    });
+    assert.equal(bodyReducedCheck.ambientVisible, false);
+    assert.equal(bodyReducedCheck.shakeMag, 0);
+    assert.equal(bodyReducedCheck.hitstop, 0);
+    assert.equal(bodyReducedCheck.worldX, 0);
+    assert.equal(bodyReducedCheck.worldY, 0);
+    assert.equal(bodyReducedCheck.particles, 0);
+    assert.equal(bodyReducedCheck.rings, 0);
+    assert.equal(bodyReducedCheck.sunbursts, 0);
+    assert.ok(bodyReducedCheck.holoCount > 0, 'westward preset includes special cards with holoFilter');
+    assert.equal(bodyReducedCheck.allHoloDisabled, true, 'idle holo and sheen are disabled under body[data-motion="reduce"]');
+
+    // Clear manual body override and verify prefers-reduced-motion: reduce via emulateMedia.
+    await stage(() => { document.body.dataset.motion = 'full'; });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await waitFor(() => window.__mythsealStage.isReducedMotion() === true);
+
+    // Play a round (with Fury if affordable) under prefers-reduced-motion: fast & calm, zero shake/flash/burst.
+    await page.locator('#stage-rematch').click();
+    await waitPlanning();
+    const t0 = Date.now();
+    await page.keyboard.press('1');
+    await page.keyboard.press('f');
+    await waitFor(() => window.__mythsealStage._canCommit());
+    await page.keyboard.press('Enter');
+    await waitFor(() => {
+      const s = window.__mythsealStage;
+      return s.state.status !== 'playing' || (s.phase === 'planning' && s.state.round > 1);
+    }, null, 5_000);
+    const reducedRoundMs = Date.now() - t0;
+    const afterReducedRound = await stage(() => {
+      const s = window.__mythsealStage;
+      return {
+        shakeMag: s.shakeMag,
+        hitstop: s.hitstop,
+        playerFlash: s.playerLifeOrb.flash.alpha,
+        oppFlash: s.opponentLifeOrb.flash.alpha,
+        particles: s.vfx.particles.length,
+        rings: s.vfx.rings.length,
+        sunbursts: s.vfx.sunbursts.length,
+        round: s.state.round,
+      };
+    });
+    assert.ok(reducedRoundMs < 4000, `reduced-motion round settled quickly (${reducedRoundMs}ms)`);
+    assert.equal(afterReducedRound.shakeMag, 0);
+    assert.equal(afterReducedRound.hitstop, 0);
+    assert.equal(afterReducedRound.playerFlash, 0);
+    assert.equal(afterReducedRound.oppFlash, 0);
+    assert.equal(afterReducedRound.particles, 0);
+    assert.equal(afterReducedRound.rings, 0);
+    assert.equal(afterReducedRound.sunbursts, 0);
+
+    // Pack open + flip under reduced motion: instant tear & flip, zero shake/sunburst, 3 pulls saved.
+    await page.keyboard.press('p');
+    await waitFor(() => window.__mythsealStage.mode === 'pack' && window.__mythsealStage.packScene.phase === 'sealed');
+    await page.keyboard.press(' ');
+    await waitFor(() => window.__mythsealStage.packScene.phase === 'revealing', null, 5_000);
+    await page.keyboard.press(' ');
+    await waitFor(() => window.__mythsealStage.packScene.phase === 'complete', null, 5_000);
+    const packCheck = await stage(() => {
+      const s = window.__mythsealStage;
+      return {
+        shakeMag: s.shakeMag,
+        hitstop: s.hitstop,
+        sunbursts: s.vfx.sunbursts.length,
+        particles: s.vfx.particles.length,
+        allRevealed: s.packScene.packCards.every((item) => item.revealed && !item.entity.faceDown),
+      };
+    });
+    assert.equal(packCheck.shakeMag, 0);
+    assert.equal(packCheck.hitstop, 0);
+    assert.equal(packCheck.sunbursts, 0);
+    assert.equal(packCheck.particles, 0);
+    assert.equal(packCheck.allRevealed, true);
+    assert.equal((await sandbox()).prints.reduce((sum, entry) => sum + entry.count, 0), 3);
+
+    // 4. Fast pace works independently of reduced motion (battle + pack) and persists in SANDBOX_KEY.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await waitFor(() => window.__mythsealStage.isReducedMotion() === false);
+
+    // Pack skip under normal pace: start a fresh pack, enter revealing, and skip remaining flips via #stage-skip.
+    await page.locator('#stage-rematch').click();
+    await waitFor(() => window.__mythsealStage.packScene.phase === 'sealed');
+    await page.keyboard.press(' ');
+    await waitFor(() => window.__mythsealStage.packScene.phase === 'revealing', null, 10_000);
+    await waitFor(() => !document.getElementById('stage-skip').hidden);
+    await page.locator('#stage-skip').click();
+    await waitFor(() => window.__mythsealStage.packScene.phase === 'complete', null, 5_000);
+    assert.equal(await stage(() => window.__mythsealStage.packScene.packCards.every((item) => item.revealed && !item.entity.faceDown)), true);
+
+    // Toggle fast pace: persists in SANDBOX_KEY, sets body[data-pace="fast"], and settles pack & battle rapidly.
+    await page.locator('#stage-pace').click();
+    assert.equal(await page.locator('#stage-pace').getAttribute('aria-pressed'), 'true');
+    assert.equal(await stage(() => document.body.dataset.pace), 'fast');
+    assert.equal((await sandbox()).pace, 'fast');
+
+    const fastPackStart = Date.now();
+    await page.locator('#stage-rematch').click();
+    await waitFor(() => window.__mythsealStage.packScene.phase === 'sealed');
+    await page.keyboard.press(' ');
+    await waitFor(() => window.__mythsealStage.packScene.phase === 'revealing', null, 5_000);
+    await page.keyboard.press(' ');
+    await waitFor(() => window.__mythsealStage.packScene.phase === 'complete', null, 5_000);
+    assert.ok(Date.now() - fastPackStart < 4000, 'fast-pace pack tear and flip completed quickly');
+
+    await page.keyboard.press('p');
+    await waitPlanning();
+    const fastRoundBefore = await stage(() => window.__mythsealStage.state.round);
+    const nextCardKey = await stage(() => String(window.__mythsealStage.playerCards.findIndex((c) => !c.used) + 1));
+    const fastBattleStart = Date.now();
+    await page.keyboard.press(nextCardKey);
+    await waitFor(() => window.__mythsealStage._canCommit());
+    await page.keyboard.press('Enter');
+    await waitFor((r) => {
+      const s = window.__mythsealStage;
+      return s.state.status !== 'playing' || (s.phase === 'planning' && s.state.round > r);
+    }, fastRoundBefore, 5_000);
+    assert.ok(Date.now() - fastBattleStart < 4000, 'fast-pace battle round settled quickly');
+
+    // Phone viewport check: comfort bar stays inside viewport and never overlaps top toolbars.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(100);
+    const phoneRects = await stage(() => {
+      const box = (sel) => {
+        const r = document.querySelector(sel).getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+      };
+      return {
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+        tl: box('.stage-corner-tl'),
+        tr: box('.stage-corner-tr'),
+        comfort: box('.stage-comfort-bar'),
+      };
+    });
+    assert.ok(phoneRects.comfort.left >= 0 && phoneRects.comfort.right <= phoneRects.vw + 1, 'comfort bar fits phone width');
+    assert.ok(phoneRects.comfort.top > phoneRects.tl.bottom && phoneRects.comfort.top > phoneRects.tr.bottom, 'comfort bar does not overlap top bars on phone');
+
+    // Verify sandbox write isolation & zero errors/CSP violations across the whole comfort pass.
+    const writes = await page.evaluate(() => window.__stageTestWrites.slice());
+    const cspViolations = await page.evaluate(() => window.__stageTestCspViolations.slice());
+    const stageWrites = writes.filter((entry) => entry.page === '/stage.html');
+    const stray = stageWrites.filter((entry) => !(entry.store === 'localStorage' && entry.method !== 'clear' && entry.key === SANDBOX_KEY));
+    assert.deepEqual(stray, [], 'comfort toggles write only SANDBOX_KEY');
+    const after = await stage(() => Object.fromEntries(Object.keys(localStorage).map((key) => [key, localStorage.getItem(key)])));
+    for (const [key, value] of Object.entries(seed)) assert.equal(after[key], value, `${key} is unchanged`);
+
+    assert.deepEqual(cspViolations, [], 'zero strict-CSP violations');
+    assert.deepEqual(pageErrors, [], 'no uncaught errors');
+    assert.deepEqual(badResponses, [], 'every request succeeded');
+    assert.deepEqual(misses, [], 'every file loaded is in hosting/public-assets.json');
+    assert.deepEqual(external, [], 'no external origin requests');
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
