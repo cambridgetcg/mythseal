@@ -320,10 +320,17 @@ path now refuses to run without `AUTH_GUARD` (bound on staging). To rehearse it:
   `MythsealOps.configCheck()`.
 - Eight wrong review codes in 24 hours close the path for every IP
   (`429 code_window_closed`); rotate the code to reopen it.
-- A Trading Post host on staging needs `REVIEW_TRADING_SANDBOX="off"`, unless
-  you rehearse the review account there; then set `REVIEW_EMAIL`,
-  `REVIEW_TRADER_COUNTERPARTY_ID` and `REVIEW_TRADER_COIN_CAP` on the ledger
-  host as well ([PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md)).
+- A Trading Post host on staging runs inside the same `mythseal-staging` apex
+  Worker via Cloudflare Hyperdrive (`wrangler.staging.jsonc` omits the
+  `hyperdrive` binding and keeps `MARKET_BETA_ENABLED: "false"` until §3 of
+  [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md) is completed,
+  so this §5 deploy works before Hyperdrive exists and Trading Post fails
+  closed). When enabling Phase T later on staging, set
+  `"REVIEW_TRADING_SANDBOX": "off"` in `wrangler.staging.jsonc` `vars`, unless
+  you rehearse the review account there; then put `REVIEW_TRADER_COIN_CAP` (and
+  optional `REVIEW_TRADER_USER_ID`) in `vars` and set `REVIEW_EMAIL` and
+  `REVIEW_TRADER_COUNTERPARTY_ID` as secrets on `mythseal-staging`
+  ([PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md)).
 
 3. Deploy `mythseal-staging` (also automatically stamps `X-Robots-Tag: noindex`
    into `dist/_headers` and provisions `staging.mythseal.com` custom domain):

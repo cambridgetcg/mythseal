@@ -81,25 +81,96 @@ insert and update. The minimal Auth bootstrap is test-only, never a Supabase
 migration. On hosted development Supabase, only the real migration and optional
 rollback SQL suite apply; the test bootstrap must never run there.
 
-## Trading Post gateway (Phase T — `market-beta-gateway.mjs` & `ledger-api.mjs`)
+## Trading Post gateway (Phase T — `trading-worker.mjs`, `market-beta-gateway.mjs` & `ledger-api.mjs`)
 
-`server/market-beta-gateway.mjs` exposes the authoritative Trading Post and
-ledger routes behind explicit opt-in flags (`MARKET_BETA_ENABLED=true`, plus
-`NATIVE_ENABLED=true` on native) without top-level `node:http` or `node:crypto`
-imports so the same `Request -> Response` handler runs on Cloudflare Workers +
-Hyperdrive or a standalone Node 22 host (see `docs/PHASE-T-HOSTING-AND-GATES.md`
-for the LG9 hosting & PITR record):
+Per owner Decision 5 (a) (2026-12-09, `docs/GAME-DESIGN-V070.md` §12), the hosted
+Trading Post runs on **Cloudflare Workers + Hyperdrive** with HTTP polling rather
+than SSE. The apex Worker (`server/account-api.mjs`) routes `/api/v1/ledger/*` and
+`/api/native/v1/ledger/*` to `server/trading-worker.mjs` while leaving all live
+account and journey routes unchanged.
 
+- **Workers + Hyperdrive path (`server/trading-worker.mjs`):** lazily imported
+  (and memoized) inside `server/account-api.mjs`'s ledger branch only when
+  `MARKET_BETA_ENABLED === 'true'`, so live account sign-in and cloud backup
+  cold starts never evaluate `pg`, `viem`, or the Postgres engines while the
+  Trading Post is off. Reads `env.HYPERDRIVE.connectionString` and creates a
+  request-scoped `pg.Pool` (`max: 1`, closed in `finally`) under
+  `nodejs_compat`, backed by `PostgresAuthoritativeLedger` and
+  `PostgresMarketEngine` (each transaction runs
+  `BEGIN; SET LOCAL ROLE game_api; ...; COMMIT;`). Caps request bodies to
+  `16 KiB` (`413 REQUEST_TOO_LARGE`, rejecting oversized `Content-Length` and
+  cancelling oversized streams) before creating a pool or authenticating. Fails
+  closed with `503` whenever `MARKET_BETA_ENABLED !== 'true'`
+  (`MARKET_BETA_DISABLED`), `LEDGER_ENABLED === 'false'` (`LEDGER_DISABLED`),
+  `NATIVE_ENABLED !== 'true'` on native paths (`NATIVE_DISABLED`),
+  `env.HYPERDRIVE.connectionString` is missing/invalid
+  (`TRADING_DB_UNAVAILABLE`), or PostgreSQL/Hyperdrive connection or timeout
+  failures occur (`ECONNREFUSED`, `ETIMEDOUT`, `'Connection terminated'`,
+  SQLSTATE `57P01` or class `08xxx` -> `503 TRADING_DB_UNAVAILABLE`).
+  Production (`wrangler.jsonc`) keeps `MARKET_BETA_ENABLED` unset and binds no
+  Hyperdrive, so Trading Post stays OFF in production.
 - **Web door (`/api/v1/ledger/*`):** verifies Supabase HttpOnly cookies
   (`__Host-mythseal-access` / `__Host-mythseal-refresh`), requires exact
   `APP_ORIGIN`, ignores `Authorization`, and derives `user.platform = 'web'`.
 - **Native door (`/api/native/v1/ledger/*`):** uses exact-origin CORS from
   `NATIVE_ORIGINS` (including `Idempotency-Key` in preflight headers), ignores
   cookies (I1), unseals `Authorization: Mythseal ms1...` with `NATIVE_SESSION_KEYS`
-  / `NATIVE_SESSION_KID`, enforces the 5-minute refresh margin and P-256
+  / `NATIVE_SESSION_KID`, enforces the refresh margin and P-256
   `X-Mythseal-Binding` proof on refresh, derives `user.platform` strictly from
   the envelope (LG3), and blocks web-only wallet/sealing routes (`/wallet/*`,
-  `/seal`) with `403 STORE_FIREWALL_BLOCKED` (I3).
+  `/seal`) with `403 STORE_FIREWALL_BLOCKED` (I3) even if `WALLET_SEAL_ENABLED`
+  were ever turned on.
+- **Polling events route (Decision 5 (a) / LG9):**
+  - `GET /api/v1/ledger/market/events?after=<cursor>[&limit=50]` (and native
+    `GET /api/native/v1/ledger/market/events?after=<cursor>[&limit=50]`)
+  - **Auth & region rules:** identical to all other Trading Post reads — requires
+    a verified session (web cookies or native `ms1.` envelope), exact origin/CORS,
+    optional closed-beta allowlist, and per-account read rate limit; stays **open**
+    in the EU/EEA (no `451 REGION_HOLD` on reads, per Decision 10 (a)).
+  - **Query parameters:**
+    - `after` (optional, default `0`): non-negative integer cursor returned by the
+      previous poll. Malformed values return `400 INVALID_CURSOR`.
+    - `limit` (optional, default `50`, clamped `1..100`): max events per page.
+  - **Response (`200 OK`):**
+    ```json
+    {
+      "events": [
+        {
+          "eventId": 42,
+          "actorPublicId": "ms-trd-0123456789ab",
+          "eventType": "price_alert_triggered",
+          "listingId": "ms-trade-000001",
+          "barterId": null,
+          "wantOrderId": null,
+          "friendCode": null,
+          "alertId": "ms-alert-000001",
+          "assetId": "ms-asset-000009",
+          "title": "...",
+          "payload": {},
+          "readAt": null,
+          "createdAt": "2026-12-10T12:00:00.000Z"
+        }
+      ],
+      "cursor": "42",
+      "retryAfterSeconds": 15
+    }
+    ```
+    Events are ordered by `eventId ASC` strictly greater than `after` and scoped
+    strictly to the signed-in recipient (`market_events.recipient_id`), passed
+    through `stripInternalIds()` (LG2: zero internal or auth UUIDs). In
+    `PostgresMarketEngine._emitEvent`, each insert takes a per-recipient
+    transaction-scoped advisory lock (`pg_advisory_xact_lock`, acquired in
+    sorted lock-key order for multi-recipient price alerts after row updates) so
+    a recipient's `eventId` order matches commit order and sequential polls
+    using `after=<cursor>` never skip concurrent commits. When no new events
+    exist, `events` is `[]` and `cursor` stays equal to `after` (or `"0"` on
+    first poll). `retryAfterSeconds` defaults to `15` (optionally configured via
+    `MARKET_EVENTS_POLL_SECONDS`, clamped `5..300`).
+  - **SSE on Workers vs Node local dev:** on Workers + Hyperdrive,
+    `GET /api/v1/ledger/market/stream` answers `501 SSE_NOT_SUPPORTED` because
+    Hyperdrive does not support persistent `LISTEN/NOTIFY` streams. The standalone
+    Node host (`startMarketBetaServer` in `server/market-beta-gateway.mjs` and
+    `tools/market-dev-server.mjs`) keeps SSE working for local development.
 - **OD9 App Review trader sandbox (review T3):** the reviewer is the verified
   session whose email matches `REVIEW_EMAIL` (`REVIEW_TRADER_USER_ID` is an
   optional extra id). Every ledger account it touches is flagged
@@ -125,6 +196,9 @@ for the LG9 hosting & PITR record):
   migration (`> supabase/migrations/`) with
   `node tools/export-phase-t-migration.mjs --out /tmp/phase-t.sql` (or
   `--promote` only when owner signs off Phase T on staging).
-- **Verification:** run `node --test tests/phase-t-ledger-gates.test.mjs`,
+- **Verification:** run `node --test tests/phase-t-ledger-gates.test.mjs tests/trading-workers-hyperdrive.test.mjs`,
   `node tools/simulate-market-economy.mjs`, and (against disposable
   `mythseal_test`) `bash tools/test-backup-sql.sh && bash tools/test-ledger-sql.sh`.
+  Against staging (once owner provisions Hyperdrive and enables flags), run
+  `node tools/staging-trading-gates.mjs --origin https://staging.mythseal.com`
+  and `--mode full`.

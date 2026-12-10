@@ -26,7 +26,8 @@
     "NATIVE_ENABLED": "true",
     "NATIVE_ORIGINS": "capacitor://localhost,https://localhost",
     "NATIVE_SESSION_KID": "stg-1",
-    "AUTH_GUARD_PLAN": "free"
+    "AUTH_GUARD_PLAN": "free",
+    "MARKET_BETA_ENABLED": "false"
   },
   "durable_objects": {
     "bindings": [
