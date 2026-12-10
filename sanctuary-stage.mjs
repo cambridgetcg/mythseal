@@ -7,17 +7,12 @@ import { createSanctuaryBackdrop } from './sanctuary-webgl.mjs';
 import { createArenaFX } from './sanctuary-fx.mjs';
 import { createArenaAudio } from './sanctuary-audio.mjs';
 import {
-  CARD_SLEEVE_CATALOG,
-  CARD_SLEEVE_ORDER,
   COSMETIC_STORAGE_KEY,
   PLAYMAT_CATALOG,
-  PLAYMAT_ORDER,
   applyPlaymatCssVars,
   loadCosmeticLoadout,
   renderMaterialCanvas,
-  resolveCardSleeve,
   resolvePlaymat,
-  saveCosmeticLoadout,
 } from './cultural-materials.mjs';
 
 export const COSMETIC_CHANGED_EVENT = 'mythseal:cosmetics-changed';
@@ -267,6 +262,7 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     if (allowSound) audio.resume();
     else audio.suspend();
     if (reducedMotion()) {
+      fxActiveUntil = 0;
       stopLoop();
       backdrop.render(0.016);
     } else {
@@ -353,183 +349,10 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     const store = win.localStorage ?? null;
     const loadout = detail?.playmat ? { ...loadCosmeticLoadout(store), ...detail } : loadCosmeticLoadout(store);
     applyCulturalPlaymat(loadout.playmat, { instant });
-    syncCraftPickerState(loadout);
   }
 
-  function selectCosmetic(patch) {
-    // When app.mjs native #experience-playmat/#experience-sleeve selects exist, drive them as single source of truth.
-    const matSel = patch.playmat ? doc.getElementById?.('experience-playmat') : null;
-    if (matSel) {
-      const opt = [...matSel.options].find(o => o.value === patch.playmat);
-      if (opt && !opt.disabled) {
-        matSel.value = patch.playmat;
-        matSel.dispatchEvent(new win.Event('change', { bubbles: true }));
-        return loadCosmeticLoadout(win.localStorage ?? null);
-      }
-      return loadCosmeticLoadout(win.localStorage ?? null);
-    }
-    const slSel = patch.sleeve ? doc.getElementById?.('experience-sleeve') : null;
-    if (slSel) {
-      const opt = [...slSel.options].find(o => o.value === patch.sleeve);
-      if (opt && !opt.disabled) {
-        slSel.value = patch.sleeve;
-        slSel.dispatchEvent(new win.Event('change', { bubbles: true }));
-        return loadCosmeticLoadout(win.localStorage ?? null);
-      }
-      return loadCosmeticLoadout(win.localStorage ?? null);
-    }
-    const store = win.localStorage ?? null;
-    const current = loadCosmeticLoadout(store);
-    const next = saveCosmeticLoadout({ ...current, ...patch }, store);
-    applyCulturalPlaymat(next.playmat);
-    syncCraftPickerState(next);
-    if (typeof win.CustomEvent === 'function' && typeof win.dispatchEvent === 'function') {
-      win.dispatchEvent(new win.CustomEvent(COSMETIC_CHANGED_EVENT, { detail: next }));
-    }
-    return next;
-  }
-
-  function syncCraftPickerState(loadout = loadCosmeticLoadout(win.localStorage ?? null)) {
-    const picker = doc.querySelector?.('.craft-picker-panel');
-    if (!picker) return;
-    for (const btn of picker.querySelectorAll('[data-craft-playmat]')) {
-      const active = btn.dataset.craftPlaymat === loadout.playmat;
-      btn.setAttribute('aria-pressed', String(active));
-      btn.classList.toggle('is-active', active);
-    }
-    for (const btn of picker.querySelectorAll('[data-craft-sleeve]')) {
-      const active = btn.dataset.craftSleeve === loadout.sleeve;
-      btn.setAttribute('aria-pressed', String(active));
-      btn.classList.toggle('is-active', active);
-    }
-    const label = picker.querySelector('[data-craft-active-label]');
-    if (label) {
-      const mat = resolvePlaymat(loadout.playmat);
-      const sl = resolveCardSleeve(loadout.sleeve);
-      label.textContent = `${mat.fullName} · ${sl.name}`;
-    }
-  }
-
-  function mountCraftPickerInSettings() {
-    if (destroyed || typeof doc.getElementById !== 'function') return;
-    const overlay = doc.getElementById('overlay-root');
-    if (!overlay) return;
-    const settingsModal = overlay.querySelector?.('.modal.experience-settings');
-    if (!settingsModal || settingsModal.querySelector('.craft-picker-panel')) return;
-    const surface = settingsModal.querySelector('.scene-dialog-surface') || settingsModal;
-    const settingsMod = surface.querySelector('[data-viewport-module="settings"]');
-    if (!settingsMod) return;
-    const loadout = loadCosmeticLoadout(win.localStorage ?? null);
-
-    // Native silk-bookmark 2-tab row: 聲息與節奏 (original) | 弈席古法 (shipped playmats and sleeves only)
-    const tabBar = doc.createElement('div');
-    tabBar.className = 'viewport-module-tabs craft-settings-tabs';
-    tabBar.setAttribute('role', 'tablist');
-    tabBar.setAttribute('aria-label', '顯示與弈席分頁');
-    const soundTab = doc.createElement('button');
-    soundTab.type = 'button';
-    soundTab.setAttribute('role', 'tab');
-    soundTab.setAttribute('aria-selected', 'true');
-    soundTab.dataset.craftTab = 'settings';
-    soundTab.textContent = '聲息與節奏';
-    const craftTab = doc.createElement('button');
-    craftTab.type = 'button';
-    craftTab.setAttribute('role', 'tab');
-    craftTab.setAttribute('aria-selected', 'false');
-    craftTab.dataset.craftTab = 'craft';
-    craftTab.textContent = '弈席古法';
-    tabBar.append(soundTab, craftTab);
-
-    const panel = doc.createElement('section');
-    panel.className = 'craft-picker-panel';
-    panel.dataset.craftPicker = 'true';
-    panel.hidden = true;
-
-    const head = doc.createElement('div');
-    head.className = 'craft-picker-head';
-    const title = doc.createElement('span');
-    title.className = 'craft-picker-title';
-    title.textContent = '東方器物弈席與卡背';
-    const activeNote = doc.createElement('small');
-    activeNote.dataset.craftActiveLabel = 'true';
-    activeNote.className = 'craft-picker-meta';
-    head.append(title, activeNote);
-
-    const matSel = settingsModal.querySelector('#experience-playmat');
-    const slSel = settingsModal.querySelector('#experience-sleeve');
-    const isOptLocked = (sel, val) => Boolean(sel && [...sel.options].find(o => o.value === val)?.disabled);
-
-    const matLabel = doc.createElement('div');
-    matLabel.className = 'craft-section-label';
-    matLabel.textContent = '弈席古法（即時切換桌面材質與朱砂印章）';
-    const matRow = doc.createElement('div');
-    matRow.className = 'craft-swatch-grid';
-    matRow.setAttribute('role', 'group');
-    matRow.setAttribute('aria-label', '切換弈席古法');
-    for (const key of PLAYMAT_ORDER) {
-      const mat = PLAYMAT_CATALOG[key];
-      const locked = isOptLocked(matSel, mat.key);
-      const btn = doc.createElement('button');
-      btn.type = 'button';
-      btn.className = 'craft-swatch-btn';
-      btn.dataset.craftPlaymat = mat.key;
-      btn.disabled = locked;
-      btn.setAttribute('aria-pressed', String(mat.key === loadout.playmat));
-      btn.title = locked ? `${mat.fullName}（未解鎖）` : mat.fullName;
-      btn.innerHTML = `<i class="craft-swatch-dot" style="--sw:${mat.css.swatch};--sw2:${mat.css.swatchSecondary}"></i><span class="craft-swatch-copy"><b>${mat.name}</b><small>${locked ? '試煉解鎖' : mat.craftLabel}</small></span><em class="craft-chop-tag" aria-hidden="true">${mat.chopGlyph}</em>`;
-      btn.addEventListener('click', () => selectCosmetic({ playmat: mat.key }));
-      matRow.append(btn);
-    }
-
-    const sleeveLabel = doc.createElement('div');
-    sleeveLabel.className = 'craft-section-label';
-    sleeveLabel.textContent = '靈卡背紋（WX-01 開封卡背與戰局飾邊）';
-    const sleeveRow = doc.createElement('div');
-    sleeveRow.className = 'craft-swatch-row craft-sleeve-row';
-    sleeveRow.setAttribute('role', 'group');
-    sleeveRow.setAttribute('aria-label', '切換卡背紋飾');
-    for (const key of CARD_SLEEVE_ORDER) {
-      const sl = CARD_SLEEVE_CATALOG[key];
-      const locked = isOptLocked(slSel, sl.key);
-      const btn = doc.createElement('button');
-      btn.type = 'button';
-      btn.className = 'craft-swatch-btn is-sleeve';
-      btn.dataset.craftSleeve = sl.key;
-      btn.disabled = locked;
-      btn.setAttribute('aria-pressed', String(sl.key === loadout.sleeve));
-      btn.title = locked ? `${sl.fullName}（未解鎖）` : sl.fullName;
-      btn.innerHTML = `<i class="craft-swatch-dot" style="--sw:${sl.borderColor};--sw2:${sl.baseColor}"></i><span>${sl.name}${locked ? ' · 鎖' : ''}</span>`;
-      btn.addEventListener('click', () => selectCosmetic({ sleeve: sl.key }));
-      sleeveRow.append(btn);
-    }
-
-    panel.append(head, matLabel, matRow, sleeveLabel, sleeveRow);
-
-    const switchTab = target => {
-      const isCraft = target === 'craft';
-      soundTab.setAttribute('aria-selected', String(!isCraft));
-      craftTab.setAttribute('aria-selected', String(isCraft));
-      settingsMod.hidden = isCraft;
-      panel.hidden = !isCraft;
-      if (!isCraft && typeof win.Event === 'function' && typeof win.dispatchEvent === 'function') {
-        win.requestAnimationFrame?.(() => {
-          if (!destroyed) win.dispatchEvent(new win.Event('resize'));
-        });
-      }
-    };
-    soundTab.addEventListener('click', () => switchTab('settings'));
-    craftTab.addEventListener('click', () => switchTab('craft'));
-
-    const fixedActions = surface.querySelector('.dialog-fixed-actions');
-    surface.insertBefore(tabBar, settingsMod);
-    if (fixedActions) surface.insertBefore(panel, fixedActions);
-    else surface.append(panel);
-    syncCraftPickerState(loadout);
-    if (typeof win.Event === 'function' && typeof win.dispatchEvent === 'function') {
-      win.requestAnimationFrame?.(() => {
-        if (!destroyed) win.dispatchEvent(new win.Event('resize'));
-      });
-    }
+  function triggerFlash(strength) {
+    if (!reducedMotion()) backdrop.flash(strength);
   }
 
   function centerPoint() {
@@ -546,7 +369,7 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     if (kind === 'commit') {
       if (allowAudio) audio.sealStamp();
       fx.spawnSealBurst({ x: center.x, y: center.y, glyph: '契', color: '#d9553b' });
-      backdrop.flash(0.35);
+      triggerFlash(0.35);
       markFxWindow(900);
     } else if (kind === 'fury') {
       if (allowAudio) audio.furyToggle(options?.active !== false);
@@ -561,7 +384,7 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     } else if (kind === 'recovery') {
       if (allowAudio) audio.healChime();
       fx.spawnHealMist({ x: center.x, y: center.y + 40, count: 16 });
-      markFxWindow(1150);
+      if (!reducedMotion()) markFxWindow(1150);
     } else if (kind === 'win') {
       if (allowAudio) audio.matchEnd('player');
       fx.spawnRarityFlourish({ x: center.x, y: center.y, treatment: 'aa', glyph: '勝' });
@@ -570,7 +393,7 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
       const mode = options?.mode || 'ordinary';
       const meta = PACK_MOODS[mode] || PACK_MOODS.ordinary;
       if (allowAudio) audio.packUnseal(mode);
-      backdrop.flash(mode === 'ordinary' ? 0.55 : 0.95);
+      triggerFlash(mode === 'ordinary' ? 0.55 : 0.95);
       fx.spawnSealBurst({ x: center.x, y: center.y, glyph: meta.glyph, color: meta.color });
       markFxWindow(1100);
     } else if (kind === 'rarityCommon' || kind === 'rarityRare' || kind === 'rarityEpic') {
@@ -582,7 +405,7 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
   function onSpark({ x, y, fury = false } = {}) {
     if (destroyed || isHidden()) return;
     fx.spawnPillSpark({ x: x ?? centerPoint().x, y: y ?? centerPoint().y, fury });
-    markFxWindow(550);
+    if (!reducedMotion()) markFxWindow(550);
   }
 
   function onRibbonTear({ x, y, ratio = 0, mode = 'ordinary' } = {}) {
@@ -601,11 +424,16 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
       color: meta.color,
       intensity: 0.65 + clamped * 1.15,
     });
-    if (clamped >= 0.35 && PACK_MOODS[mode]) {
+    const auraUpdated = clamped >= 0.35 && Boolean(PACK_MOODS[mode]);
+    if (auraUpdated) {
       backdrop.setAura(meta.aura * (0.55 + clamped * 0.45), [...meta.tint]);
       if (mode === 'leader' || mode === 'god') backdrop.setFury(true);
     }
-    markFxWindow(700);
+    if (reducedMotion()) {
+      if (auraUpdated) backdrop.render(0.016);
+    } else {
+      markFxWindow(700);
+    }
   }
 
   function rectCenter(el) {
@@ -630,7 +458,7 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     if (opponentCost > 0) {
       fx.spawnPillArc({ fromX: oppFrom.x, fromY: oppFrom.y, toX: oppTo.x, toY: oppTo.y, count: Math.min(8, opponentCost), fury: opponentFury });
     }
-    if (playerCost > 0 || opponentCost > 0) markFxWindow(950);
+    if (!reducedMotion() && (playerCost > 0 || opponentCost > 0)) markFxWindow(950);
   }
 
   function onBattleImpact({ winner = 'player', damage = 0, fury = false, factionColor = '#f0ca78', sourcePoint = null, targetPoint = null, dialog = null } = {}) {
@@ -649,7 +477,7 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     const measuredTo = rectCenter(dialog?.querySelector?.(`.clash-side[data-side="${loser}"] .clash-card-frame`));
     const from = sourcePoint || measuredFrom || { x: winner === 'player' ? w * 0.36 : w * 0.64, y: h * 0.46 };
     const to = targetPoint || measuredTo || { x: winner === 'player' ? w * 0.64 : w * 0.36, y: h * 0.46 };
-    backdrop.flash(heavy ? 0.85 : 0.48);
+    triggerFlash(heavy ? 0.85 : 0.48);
     fx.spawnInkSlash({ fromX: from.x, fromY: from.y, toX: to.x, toY: to.y, color: factionColor, heavy });
     if (damage > 0) {
       fx.spawnFloater({ x: to.x, y: to.y - 22, text: `-${damage}`, color: heavy ? '#ff8b59' : '#f4cf84', size: heavy ? 38 : 30 });
@@ -670,7 +498,7 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
     const pt = { x: x ?? (win.innerWidth || 1280) * 0.5, y: y ?? (win.innerHeight || 800) * 0.48 };
     const glyph = PACK_MOODS[treatment]?.glyph || '';
     fx.spawnRarityFlourish({ x: pt.x, y: pt.y, treatment, glyph: treatment === 'base' ? '' : glyph });
-    if (treatment !== 'base') backdrop.flash(treatment === 'treasure' || treatment === 'ink' ? 0.85 : 0.48);
+    if (treatment !== 'base') triggerFlash(treatment === 'treasure' || treatment === 'ink' ? 0.85 : 0.48);
     markFxWindow(1200);
   }
 
@@ -688,13 +516,6 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
   const onCosmeticStorage = event => {
     if (event?.key === COSMETIC_STORAGE_KEY) syncCulturalCosmetics();
   };
-
-  let overlayObserver = null;
-  const overlayRoot = doc.getElementById?.('overlay-root') || null;
-  if (overlayRoot && typeof win.MutationObserver === 'function') {
-    overlayObserver = new win.MutationObserver(() => mountCraftPickerInSettings());
-    overlayObserver.observe(overlayRoot, { childList: true, subtree: true });
-  }
 
   win.addEventListener?.('resize', resize);
   win.addEventListener?.('pointermove', onPointerMove, { passive: true });
@@ -728,8 +549,6 @@ export function createSanctuaryStage({ document: doc = globalThis.document, wind
       destroyed = true;
       stopLoop();
       audio.suspend();
-      overlayObserver?.disconnect?.();
-      overlayObserver = null;
       win.removeEventListener?.('resize', resize);
       win.removeEventListener?.('pointermove', onPointerMove);
       doc.removeEventListener?.('visibilitychange', onVisibility);

@@ -107,7 +107,7 @@ export const SHELL_STRINGS = Object.freeze({
   'settings.closeJourney': ['返回旅途', 'Return to Journey'],
   'settings.localeAnnounce': [l => `已切換介面語言為 ${l}。`, l => `Language switched to ${l}.`, l => `已切换界面语言为 ${l}。`],
   'settings.playmat': ['弈席材質', 'Playmat Craft', '弈席材质'],
-  'settings.sleeve': ['卡牌卡背', 'Card Sleeve'],
+  'settings.sleeve': ['卡牌卡背', 'Card Sleeve', '卡牌卡背'],
   'settings.lockedSuffix': ['（試煉解鎖）', ' (Trial Unlock)', '（试炼解锁）'],
   'settings.playmatAnnounce': [n => `已切換弈席為 ${n}。`, n => `Playmat switched to ${n}.`, n => `已切换弈席为 ${n}。`],
   'settings.sleeveAnnounce': [n => `已切換卡背為 ${n}。`, n => `Card sleeve switched to ${n}.`, n => `已切换卡背为 ${n}。`],
