@@ -1,16 +1,15 @@
 # 萬象集市 · the T0 Trading Post screen
 
-**Status:** `current` on branch `feat/trading-post-screen` (2026-12-10), not on
-`main` and not deployed. Production still runs `250d17d`, where the Trading Post
-is off and its SQL is held back. With this branch, production's GET account
-reports `accountFeatures.tradingPost: false`, so 市集 shows no entry and no player
+**Status:** `current`, on `main` since PR #109 (merged 2026-12-10, `5e82b62`) and
+not deployed. Production still runs `250d17d`, where the Trading Post is off and
+its SQL is held back. Once deployed, production's GET account still reports `accountFeatures.tradingPost: false`, so 市集 shows no entry and no player
 reaches the screen (see "When the entry shows"). This document owns the screen; the server routes
 belong to `server/ledger-api.mjs` and [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md),
 and the rules to [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) §12.
 
 It is §3 item 5 of GAME-DESIGN-V070: a Trading Post screen inside 市集 in the web
 and store builds, with no wallet or seal UI anywhere (Decision 1 context, C17,
-OW6). That document's own §3 row is left to its owner.
+OW6). That document's §3 row records it as built (PR #109).
 
 ## What T0 does
 
@@ -150,7 +149,7 @@ before a path is built; an events cursor must match `[A-Za-z0-9._:~-]{1,128}`.
 | List | `POST /api/v1/ledger/market/listings` | `{assetId, priceCoins, durationHours: 72}`; no note |
 | Cancel | `DELETE /api/v1/ledger/market/listings/:id` | No body |
 | Buy | `POST /api/v1/ledger/market/listings/:id/buy` | Body `{}` |
-| Events | `GET /api/v1/ledger/market/events?after=` | Not on `main`; polled only when it answers (below) |
+| Events | `GET /api/v1/ledger/market/events?after=` | On `main` since PR #107: `{events[], cursor, retryAfterSeconds}`; polled only when it answers (below) |
 
 The legacy `GET /api/v1/ledger/listings` is not used. No route the client can
 build names a wallet, a seal or a collectible.
