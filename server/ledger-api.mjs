@@ -628,7 +628,10 @@ export function createLedgerHandler({
       // Optional P2P Market v2 endpoints (supports both in-memory CrossPlatformMarket and async PostgresMarketEngine).
       if (market) {
         // Decision 4 (c): the daily claim. One claim per UTC day; retries with the same Idempotency-Key
-        // return the same receipt. Held in the EU/EEA like a trade write (Decision 10 (a)).
+        // return the same receipt. Held in the EU/EEA like a trade write (Decision 10 (a)). GET answers
+        // { claimDay, claimedToday, nextClaimAt, coins, cardsPerClaim, cardPool }; POST answers 201 with
+        // { claimDay, coins, accountCoins, cards: [{ assetId, templateId, printingId, treatment }], nextClaimAt },
+        // DAILY_CLAIM_COINS (100) coins and DAILY_CLAIM_CARD_COUNT (3) cards of different characters (owner, 2026-12-10).
         if (path === '/api/v1/ledger/daily-claim' && (method === 'GET' || method === 'POST')) {
           if (typeof market.claimDaily !== 'function' || typeof market.getDailyClaimStatus !== 'function') {
             throw new LedgerError('DAILY_CLAIM_UNAVAILABLE', 'This market engine has no daily claim.', 503);

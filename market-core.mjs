@@ -7,7 +7,7 @@
  *    and Escrowed Want Board.
  *  - Anti-abuse: self-trade block, a 24h account-age gate (Decision 3 (b), 2026-12-09), 24h post-trade re-list
  *    cooldown (playable immediately), and 72h reciprocal wash-trade detection excluded from reference medians.
- *  - Supply: a small capped daily claim of coins and one card (Decision 4 (c), 2026-12-09). */
+ *  - Supply: a capped daily claim of coins and cards (Decision 4 (c), 2026-12-09; values decided 2026-12-10). */
 import { CARDS, FACTIONS, getCard } from './engine.mjs';
 import { getInstanceLevel, MAX_CARD_XP } from './collection.mjs';
 import { CARD_RARITIES } from './progression.mjs';
@@ -28,15 +28,23 @@ export const WASH_WINDOW_MS = 72 * 60 * 60 * 1000;
 export const TRADE_ACCOUNT_MIN_AGE_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Decision 4 (c), owner 2026-12-09: a small capped daily claim, once per UTC day per account.
- * PROVISIONAL: the amount and pool were chosen by an agent from the economy rerun recorded in
- * docs/MARKET-ECONOMY-REPORT.md §0; the owner has not confirmed them. Postgres holds the same values in
- * game_ledger.daily_claim_coins() and game_ledger.daily_claim_pool(), and refuses a claim that differs.
+ * Decision 4 (c), owner 2026-12-09: a capped daily claim, once per UTC day per account. The owner decided the
+ * values on 2026-12-10: 100 coins and 3 cards per claim (they replace the agent-chosen 20 coins and 1 card; the
+ * economy rerun for them is in docs/MARKET-ECONOMY-REPORT.md §0). Postgres holds the same values in
+ * game_ledger.daily_claim_coins(), game_ledger.daily_claim_card_count() and game_ledger.daily_claim_pool()
+ * (supabase/ledger-migrations/20261209230000_trading_rules_v070.sql), and refuses a claim that differs;
+ * tests/trading-rules-v070.test.mjs keeps the two equal.
  */
-export const DAILY_CLAIM_COINS = 20;
+export const DAILY_CLAIM_COINS = 100;
 /**
- * One base-printing copy of one of the 39 characters, each equally likely (PROVISIONAL, see above). The list is
- * fixed rather than read from CARDS, so a new set never joins the claim without a decision.
+ * Cards per claim (owner, 2026-12-10). The cards are distinct characters within one claim, so a claim never
+ * hands out two copies of the same character; the same character can come again on another day.
+ */
+export const DAILY_CLAIM_CARD_COUNT = 3;
+/**
+ * The characters a claim draws from: the base printing of each of the 39 characters, each equally likely to be
+ * among a claim's cards. The list is fixed rather than read from CARDS, so a new set never joins the claim
+ * without a decision.
  */
 export const DAILY_CLAIM_CARD_POOL = Object.freeze([
   'qingxiao', 'chiling', 'shuangli', 'cangjiao', 'yaoheng', 'yanxin', 'duying', 'cuixian',
@@ -330,13 +338,24 @@ export function nextUtcMidnightIso(at) {
 }
 
 /**
- * Picks the daily-claim card for one account and day. Deterministic, so a retried claim and every engine pick
- * the same card; `seedKey` is the engine's internal account key (the Postgres player_id), never shown to players.
+ * Picks the daily-claim cards for one claim, the account and its UTC day: `count` distinct characters from `pool`,
+ * in slot order. Deterministic in the claim key, so a retried claim and every engine pick the same cards; a
+ * partial Fisher-Yates shuffle seeded by one SHA-256 digest per slot, so each pool character is equally likely
+ * to be among them. `seedKey` is the engine's internal account key (the Postgres player_id), never shown to
+ * players.
  */
-export function pickDailyClaimTemplate(seedKey, claimDay, pool = DAILY_CLAIM_CARD_POOL) {
+export function pickDailyClaimTemplates(seedKey, claimDay, pool = DAILY_CLAIM_CARD_POOL, count = DAILY_CLAIM_CARD_COUNT) {
   if (!Array.isArray(pool) || !pool.length) throw new MarketError('DAILY_CLAIM_POOL_EMPTY', 'The daily claim pool is empty.', 500);
-  const digest = sha256Utf8Hex(`mythseal-daily-claim:v1:${seedKey}:${claimDay}`);
-  return pool[Number.parseInt(digest.slice(0, 8), 16) % pool.length];
+  if (!Number.isSafeInteger(count) || count < 1 || count > pool.length || new Set(pool).size !== pool.length) {
+    throw new MarketError('DAILY_CLAIM_POOL_TOO_SMALL', `The daily claim needs ${count} distinct characters in its pool.`, 500);
+  }
+  const deck = [...pool];
+  for (let slot = 0; slot < count; slot++) {
+    const digest = sha256Utf8Hex(`mythseal-daily-claim:v2:${seedKey}:${claimDay}:${slot}`);
+    const j = slot + (Number.parseInt(digest.slice(0, 8), 16) % (deck.length - slot));
+    [deck[slot], deck[j]] = [deck[j], deck[slot]];
+  }
+  return deck.slice(0, count);
 }
 
 /** Decision 4 (c): a second claim on the same UTC day. */
@@ -390,6 +409,7 @@ export class CrossPlatformMarket {
     feeBps = MARKET_FEE_BPS,
     // The live values are the constants; other values exist for tools/simulate-market-economy.mjs scenarios.
     dailyClaimCoins = DAILY_CLAIM_COINS,
+    dailyClaimCards = DAILY_CLAIM_CARD_COUNT,
     dailyClaimPool = DAILY_CLAIM_CARD_POOL,
   } = {}) {
     if (!Number.isSafeInteger(tradeAccountMinAgeMs) || tradeAccountMinAgeMs < 0) {
@@ -401,12 +421,19 @@ export class CrossPlatformMarket {
     if (!Array.isArray(dailyClaimPool) || !dailyClaimPool.length) {
       throw new MarketError('INVALID_SETTING', 'dailyClaimPool must list at least one card.', 500);
     }
+    if (new Set(dailyClaimPool).size !== dailyClaimPool.length) {
+      throw new MarketError('INVALID_SETTING', 'dailyClaimPool must not list a card twice.', 500);
+    }
+    if (!Number.isSafeInteger(dailyClaimCards) || dailyClaimCards < 1 || dailyClaimCards > dailyClaimPool.length) {
+      throw new MarketError('INVALID_SETTING', 'dailyClaimCards must be between 1 and the pool size.', 500);
+    }
     for (const templateId of dailyClaimPool) getCard(templateId);
     this.nowFn = nowFn;
     this.tradeCooldownMs = tradeCooldownMs;
     this.tradeAccountMinAgeMs = tradeAccountMinAgeMs;
     this.feeBps = feeBps;
     this.dailyClaimCoins = dailyClaimCoins;
+    this.dailyClaimCards = dailyClaimCards;
     this.dailyClaimPool = Object.freeze([...dailyClaimPool]);
 
     this.assetSerial = 0;
@@ -824,14 +851,16 @@ export class CrossPlatformMarket {
       claimedToday: Boolean(claim),
       nextClaimAt: claim ? nextUtcMidnightIso(now) : now,
       coins: this.dailyClaimCoins,
+      cardsPerClaim: this.dailyClaimCards,
       cardPool: [...this.dailyClaimPool],
     };
   }
 
   /**
-   * Decision 4 (c): once per UTC day, DAILY_CLAIM_COINS earned coins and one base-printing card from
-   * DAILY_CLAIM_CARD_POOL (or the simulation settings passed to the constructor). The card lands outside the active deck, so it trades under the normal rules
-   * (account age, cooldown, locks). Mirrors PostgresMarketEngine.claimDaily.
+   * Decision 4 (c): once per UTC day, DAILY_CLAIM_COINS earned coins and DAILY_CLAIM_CARD_COUNT base-printing
+   * cards of distinct characters from DAILY_CLAIM_CARD_POOL (or the simulation settings passed to the
+   * constructor), picked by pickDailyClaimTemplates. The cards land outside the active deck, so they trade under
+   * the normal rules (account age, cooldown, locks). Mirrors PostgresMarketEngine.claimDaily.
    */
   claimDaily({ actorId, idempotencyKey }) {
     return this._idempotent(actorId, idempotencyKey, { op: 'claimDaily' }, () => {
@@ -840,12 +869,14 @@ export class CrossPlatformMarket {
       const claimDay = utcClaimDay(now);
       const key = `${actorId}|${claimDay}`;
       if (this.dailyClaims.has(key)) throw dailyClaimTakenError(now);
-      const templateId = pickDailyClaimTemplate(actorId, claimDay, this.dailyClaimPool);
-      const card = this.grantCard({
-        ownerId: actorId,
-        templateId,
-        printingId: defaultPrintId(templateId),
-        origin: DAILY_CLAIM_ORIGIN,
+      const cards = pickDailyClaimTemplates(actorId, claimDay, this.dailyClaimPool, this.dailyClaimCards).map(templateId => {
+        const card = this.grantCard({
+          ownerId: actorId,
+          templateId,
+          printingId: defaultPrintId(templateId),
+          origin: DAILY_CLAIM_ORIGIN,
+        });
+        return { assetId: card.assetId, templateId: card.templateId, printingId: card.printingId, treatment: card.treatment };
       });
       acct.coins += this.dailyClaimCoins;
       this.mintedCoinsTotal += this.dailyClaimCoins;
@@ -853,7 +884,7 @@ export class CrossPlatformMarket {
         claimDay,
         coins: this.dailyClaimCoins,
         accountCoins: acct.coins,
-        card: { assetId: card.assetId, templateId: card.templateId, printingId: card.printingId, treatment: card.treatment },
+        cards,
         nextClaimAt: nextUtcMidnightIso(now),
       };
       this.dailyClaims.set(key, { ...claim, accountId: actorId, at: now });

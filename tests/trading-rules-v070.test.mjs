@@ -1,9 +1,10 @@
 /** v0.7.0 Trading Post rules from the owner's decisions of 2026-12-09 (docs/GAME-DESIGN-V070.md §12):
  *  - Decision 3 (b): 24 h account age before creating or accepting trades (replaces the one-match rule, C32);
- *  - Decision 4 (c): a small capped daily claim of coins and one card;
+ *  - Decision 4 (c): a capped daily claim, 100 coins and 3 cards of different characters (values decided by the owner
+ *    on 2026-12-10);
  *  - Decision 10 (a): trade writes and the daily claim held in the EU/EEA;
  *  - C17: wallet and seal routes behind their own default-off flag.
- * The Postgres half (triggers, daily_claims, created_at pinning) is proven against live Postgres by
+ * The Postgres half (triggers, daily_claims and daily_claim_cards, created_at pinning) is proven against live Postgres by
  * supabase/tests/authoritative_ledger_v1.sql and tools/verify-{ledger,market}-postgres.mjs. */
 import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,12 +14,13 @@ import test from 'node:test';
 import { CARDS } from '../engine.mjs';
 import {
   CrossPlatformMarket,
+  DAILY_CLAIM_CARD_COUNT,
   DAILY_CLAIM_CARD_POOL,
   DAILY_CLAIM_COINS,
   MarketError,
   MIN_LISTING_PRICE,
   nextUtcMidnightIso,
-  pickDailyClaimTemplate,
+  pickDailyClaimTemplates,
   TRADE_ACCOUNT_MIN_AGE_MS,
   utcClaimDay,
 } from '../market-core.mjs';
@@ -237,7 +239,7 @@ test('Decision 3: the HTTP error names the time remaining (body and Retry-After)
     () => new PostgresMarketEngine({ pool }).getEconomyAudit(),
     err => err instanceof MarketError && err.code === 'TRADE_ACCOUNT_TOO_NEW' && err.status === 403 && err.details.retryAfterSeconds === 3600,
   );
-  const claimRefusal = new Error('DAILY_CLAIM_AMOUNT_MISMATCH: a daily claim is 20 coins.');
+  const claimRefusal = new Error('DAILY_CLAIM_AMOUNT_MISMATCH: a daily claim is 100 coins.');
   pool.connect = async () => ({
     query: async sql => {
       if (/^(BEGIN|ROLLBACK|SET LOCAL ROLE)/.test(sql)) return { rows: [] };
@@ -249,18 +251,37 @@ test('Decision 3: the HTTP error names the time remaining (body and Retry-After)
     () => new PostgresMarketEngine({ pool }).getEconomyAudit(),
     err => err instanceof MarketError && err.code === 'DAILY_CLAIM_AMOUNT_MISMATCH' && err.status === 500,
   );
+  // A claim with the wrong number of cards is refused when it commits (a deferred check); that maps the same way.
+  const countRefusal = new Error('DAILY_CLAIM_CARD_COUNT_MISMATCH: a daily claim grants exactly 3 cards, not 2.');
+  pool.connect = async () => ({
+    query: async sql => {
+      if (/^COMMIT/.test(sql)) throw countRefusal;
+      return { rows: [] };
+    },
+    release() {},
+  });
+  await assert.rejects(
+    () => new PostgresMarketEngine({ pool })._withTx(async () => 'inserted'),
+    err => err instanceof MarketError && err.code === 'DAILY_CLAIM_CARD_COUNT_MISMATCH' && err.status === 500,
+  );
 });
 
-test('Decision 4: the provisional claim settings are one set of values, mirrored exactly in Postgres', () => {
-  assert.equal(DAILY_CLAIM_COINS, 20);
+test("Decision 4: the owner's claim settings (2026-12-10) are one set of values, mirrored exactly in Postgres", () => {
+  assert.equal(DAILY_CLAIM_COINS, 100);
+  assert.equal(DAILY_CLAIM_CARD_COUNT, 3);
   assert.ok(DAILY_CLAIM_COINS >= MIN_LISTING_PRICE, 'one claim pays for the cheapest listing');
   assert.equal(DAILY_CLAIM_CARD_POOL.length, 39);
   assert.equal(new Set(DAILY_CLAIM_CARD_POOL).size, DAILY_CLAIM_CARD_POOL.length);
+  assert.ok(DAILY_CLAIM_CARD_COUNT <= DAILY_CLAIM_CARD_POOL.length);
   assert.deepEqual([...DAILY_CLAIM_CARD_POOL].sort(), CARDS.map(c => c.id).sort(), 'the pool is the 39 live characters');
   for (const id of DAILY_CLAIM_CARD_POOL) assert.equal(getPrintForCard(id, defaultPrintId(id)).treatment, 'base');
 
   assert.match(MIGRATION, /function game_ledger\.daily_claim_coins\(\)[\s\S]*?select (\d+)::bigint/);
   assert.equal(Number(MIGRATION.match(/function game_ledger\.daily_claim_coins\(\)[\s\S]*?select (\d+)::bigint/)[1]), DAILY_CLAIM_COINS);
+  assert.equal(
+    Number(MIGRATION.match(/function game_ledger\.daily_claim_card_count\(\)\s+returns integer[\s\S]*?as \$\$ select (\d+) \$\$/)[1]),
+    DAILY_CLAIM_CARD_COUNT,
+  );
   const sqlPool = MIGRATION.match(/function game_ledger\.daily_claim_pool\(\)[\s\S]*?array\[([\s\S]*?)\]::text\[\]/)[1]
     .split(',')
     .map(s => s.trim().replace(/^'|'$/g, ''));
@@ -273,28 +294,64 @@ test('Decision 4: the provisional claim settings are one set of values, mirrored
     MIGRATION,
     /if new\.printing_id is distinct from game_ledger\.daily_claim_printing\(new\.template_id\) then\s+raise exception 'DAILY_CLAIM_PRINTING_MISMATCH/,
   );
+  // The amount, the card count (2 refused at commit, a 4th at insert), pool, printing, character and copy.
+  assert.match(MIGRATION, /if new\.coins is distinct from game_ledger\.daily_claim_coins\(\) then\s+raise exception 'DAILY_CLAIM_AMOUNT_MISMATCH/);
+  assert.match(
+    MIGRATION,
+    /create constraint trigger daily_claims_card_count_trg\s+after insert on game_ledger\.daily_claims\s+deferrable initially deferred\s+for each row execute function game_ledger\.check_daily_claim_card_count\(\);/,
+  );
+  assert.match(MIGRATION, /if v_count is distinct from game_ledger\.daily_claim_card_count\(\) then\s+raise exception 'DAILY_CLAIM_CARD_COUNT_MISMATCH/);
+  assert.match(
+    MIGRATION,
+    /if v_count >= game_ledger\.daily_claim_card_count\(\) or new\.slot > game_ledger\.daily_claim_card_count\(\) then\s+raise exception 'DAILY_CLAIM_CARD_COUNT_MISMATCH/,
+  );
+  assert.match(MIGRATION, /if not \(new\.template_id = any\(game_ledger\.daily_claim_pool\(\)\)\) then\s+raise exception 'DAILY_CLAIM_POOL_MISMATCH/);
+  assert.match(MIGRATION, /raise exception 'DAILY_CLAIM_DUPLICATE_CARD/);
+  assert.match(MIGRATION, /constraint daily_claim_cards_distinct_character unique \(player_id, claim_day, template_id\)/);
+  assert.match(MIGRATION, /raise exception 'DAILY_CLAIM_CLOSED/);
   assert.match(MIGRATION, /'game_ledger\.daily_claim_printing\(text\)'/, 'only game_api may call the printing map');
+  assert.match(MIGRATION, /'game_ledger\.daily_claim_card_count\(\)'/, 'only game_api may call the card count');
   assert.match(MIGRATION, /primary key \(player_id, claim_day\)/);
+  assert.match(MIGRATION, /primary key \(player_id, claim_day, slot\)/);
   assert.match(MIGRATION, /new\.claim_day := \(pg_catalog\.now\(\) at time zone 'UTC'\)::date/);
   assert.match(MIGRATION, /grant select, insert on game_ledger\.daily_claims to game_api;/);
+  assert.match(MIGRATION, /grant select, insert on game_ledger\.daily_claim_cards to game_api;/);
+  assert.match(MIGRATION, /alter table game_ledger\.daily_claim_cards enable row level security;/);
 });
 
-test('Decision 4: the card pick is deterministic per account and day and spreads over the whole pool', () => {
-  assert.equal(pickDailyClaimTemplate('acct', '2026-12-10'), pickDailyClaimTemplate('acct', '2026-12-10'));
+test('Decision 4: the cards are distinct, deterministic per account and day, and spread over the whole pool', () => {
+  const first = pickDailyClaimTemplates('acct', '2026-12-10');
+  assert.equal(first.length, DAILY_CLAIM_CARD_COUNT);
+  assert.equal(new Set(first).size, DAILY_CLAIM_CARD_COUNT, 'three different characters');
+  assert.deepEqual(pickDailyClaimTemplates('acct', '2026-12-10'), first, 'a retry picks the same cards in the same order');
+  assert.notDeepEqual(pickDailyClaimTemplates('acct', '2026-12-11'), first, 'the next day picks again');
+  assert.notDeepEqual(pickDailyClaimTemplates('acct-2', '2026-12-10'), first, 'another account picks its own');
   const counts = new Map();
-  for (let i = 0; i < 3900; i++) {
-    const id = pickDailyClaimTemplate(`player-${i}`, '2026-12-10');
-    counts.set(id, (counts.get(id) ?? 0) + 1);
+  for (let i = 0; i < 1300; i++) {
+    const picked = pickDailyClaimTemplates(`player-${i}`, '2026-12-10');
+    assert.equal(new Set(picked).size, DAILY_CLAIM_CARD_COUNT);
+    for (const id of picked) {
+      assert.ok(DAILY_CLAIM_CARD_POOL.includes(id));
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
   }
   assert.equal(counts.size, DAILY_CLAIM_CARD_POOL.length);
   for (const n of counts.values()) assert.ok(n > 50 && n < 160, `expected about 100 of each card, got ${n}`);
+  // Simulation settings: any count up to the pool size; never more cards than distinct characters.
+  assert.equal(pickDailyClaimTemplates('acct', '2026-12-10', ['wukong'], 1)[0], 'wukong');
+  assert.deepEqual(pickDailyClaimTemplates('acct', '2026-12-10', ['wukong', 'nezha', 'pangu'], 3).sort(), ['nezha', 'pangu', 'wukong']);
+  assert.throws(() => pickDailyClaimTemplates('acct', '2026-12-10', ['wukong', 'nezha'], 3), err => err.code === 'DAILY_CLAIM_POOL_TOO_SMALL');
+  assert.throws(() => pickDailyClaimTemplates('acct', '2026-12-10', ['wukong', 'wukong', 'nezha'], 3), err => err.code === 'DAILY_CLAIM_POOL_TOO_SMALL');
+  assert.throws(() => new CrossPlatformMarket({ dailyClaimCards: 4, dailyClaimPool: ['wukong', 'nezha', 'pangu'] }), err => err.code === 'INVALID_SETTING');
+  assert.throws(() => new CrossPlatformMarket({ dailyClaimPool: ['wukong', 'wukong', 'nezha'] }), err => err.code === 'INVALID_SETTING');
+  assert.throws(() => new CrossPlatformMarket({ dailyClaimCards: 0 }), err => err.code === 'INVALID_SETTING');
   assert.equal(utcClaimDay('2026-12-10T23:59:59.999Z'), '2026-12-10');
   assert.equal(utcClaimDay('2026-12-11T00:00:00.000Z'), '2026-12-11');
   assert.equal(nextUtcMidnightIso('2026-12-10T23:59:59.999Z'), '2026-12-11T00:00:00.000Z');
   assert.equal(nextUtcMidnightIso('2026-12-11T00:00:00.000Z'), '2026-12-12T00:00:00.000Z');
 });
 
-test('Decision 4: one claim per UTC day grants the coins and a tradable card, conserving the economy', () => {
+test('Decision 4: one claim per UTC day grants the coins and three tradable cards, conserving the economy', () => {
   const clock = makeClock('2026-12-10T23:30:00.000Z');
   const m = new CrossPlatformMarket({ nowFn: clock.now, tradeCooldownMs: 0 });
   m.registerAccount({ accountId: 'p', handle: 'P' });
@@ -306,17 +363,26 @@ test('Decision 4: one claim per UTC day grants the coins and a tradable card, co
   assert.equal(claim.claimDay, '2026-12-10');
   assert.equal(claim.coins, DAILY_CLAIM_COINS);
   assert.equal(claim.accountCoins, DAILY_CLAIM_COINS);
-  assert.equal(claim.card.templateId, pickDailyClaimTemplate('p', '2026-12-10'));
-  assert.equal(claim.card.treatment, 'base');
+  assert.equal(claim.cards.length, DAILY_CLAIM_CARD_COUNT);
+  assert.deepEqual(claim.cards.map(c => c.templateId), pickDailyClaimTemplates('p', '2026-12-10'));
+  assert.equal(new Set(claim.cards.map(c => c.templateId)).size, DAILY_CLAIM_CARD_COUNT, 'three different characters');
+  assert.equal(new Set(claim.cards.map(c => c.assetId)).size, DAILY_CLAIM_CARD_COUNT, 'three new copies');
+  for (const card of claim.cards) {
+    assert.equal(card.printingId, defaultPrintId(card.templateId));
+    assert.equal(card.treatment, 'base');
+    assert.equal(m.accounts.get('p').activeDeckAssetIds.includes(card.assetId), false, 'outside the active deck');
+    assert.equal(m.assets.get(card.assetId).origin, 'daily-claim');
+    assert.equal(m.assets.get(card.assetId).ownerId, 'p');
+  }
   assert.equal(claim.nextClaimAt, '2026-12-11T00:00:00.000Z');
-  assert.equal(m.accounts.get('p').activeDeckAssetIds.includes(claim.card.assetId), false, 'outside the active deck');
-  assert.equal(m.assets.get(claim.card.assetId).origin, 'daily-claim');
   assert.deepEqual(m.claimDaily({ actorId: 'p', idempotencyKey: 'c1' }), claim, 'a retry replays the receipt');
+  assert.equal([...m.assets.values()].filter(a => a.origin === 'daily-claim').length, DAILY_CLAIM_CARD_COUNT, 'a retry mints nothing');
   assert.deepEqual(m.getDailyClaimStatus('p'), {
     claimDay: '2026-12-10',
     claimedToday: true,
     nextClaimAt: '2026-12-11T00:00:00.000Z',
     coins: DAILY_CLAIM_COINS,
+    cardsPerClaim: DAILY_CLAIM_CARD_COUNT,
     cardPool: [...DAILY_CLAIM_CARD_POOL],
   });
   clock.advance(0.49);
@@ -334,17 +400,18 @@ test('Decision 4: one claim per UTC day grants the coins and a tradable card, co
   const second = m.claimDaily({ actorId: 'p', idempotencyKey: 'c2' });
   assert.equal(second.claimDay, '2026-12-11');
   assert.equal(second.accountCoins, 2 * DAILY_CLAIM_COINS);
-  assert.notEqual(second.card.assetId, claim.card.assetId);
+  assert.deepEqual(second.cards.map(c => c.templateId), pickDailyClaimTemplates('p', '2026-12-11'));
+  for (const card of second.cards) assert.ok(!claim.cards.some(c => c.assetId === card.assetId), 'each claim mints new copies');
 
   // Claimed cards trade under the normal rules: not before the account is 24 h old, then like any card.
   assert.throws(
-    () => m.createListing({ actorId: 'p', assetId: claim.card.assetId, priceCoins: 30 }),
+    () => m.createListing({ actorId: 'p', assetId: claim.cards[0].assetId, priceCoins: 30 }),
     err => err.code === 'TRADE_ACCOUNT_TOO_NEW',
   );
   clock.set('2026-12-11T23:30:00.000Z');
-  const listing = m.createListing({ actorId: 'p', assetId: claim.card.assetId, priceCoins: 30, idempotencyKey: 'l' });
+  const listing = m.createListing({ actorId: 'p', assetId: claim.cards[0].assetId, priceCoins: 30, idempotencyKey: 'l' });
   m.buyListing({ actorId: 'buyer', listingId: listing.listingId, idempotencyKey: 'b' });
-  assert.equal(m.assets.get(claim.card.assetId).ownerId, 'buyer');
+  assert.equal(m.assets.get(claim.cards[0].assetId).ownerId, 'buyer');
 
   const audit = m.getEconomyAudit();
   assert.equal(audit.coinsConserved, true);
@@ -362,7 +429,10 @@ test('Decision 4: the daily-claim route is idempotent, refuses a second claim, a
 
   const status = await handle(makeReq('/api/v1/ledger/daily-claim', { actor: accountId }), ENV);
   assert.equal(status.status, 200);
-  assert.equal((await status.json()).claimedToday, false);
+  const statusBody = await status.json();
+  assert.equal(statusBody.claimedToday, false);
+  assert.equal(statusBody.coins, DAILY_CLAIM_COINS);
+  assert.equal(statusBody.cardsPerClaim, DAILY_CLAIM_CARD_COUNT);
 
   const noKey = await handle(makeReq('/api/v1/ledger/daily-claim', { method: 'POST', actor: accountId }), ENV);
   assert.equal(noKey.status, 400);
@@ -374,6 +444,14 @@ test('Decision 4: the daily-claim route is idempotent, refuses a second claim, a
   assert.doesNotMatch(firstText, UUID_RE);
   const receipt = JSON.parse(firstText);
   assert.equal(receipt.coins, DAILY_CLAIM_COINS);
+  assert.equal(receipt.accountCoins, DAILY_CLAIM_COINS);
+  assert.equal(receipt.cards.length, DAILY_CLAIM_CARD_COUNT);
+  assert.equal(new Set(receipt.cards.map(c => c.templateId)).size, DAILY_CLAIM_CARD_COUNT);
+  for (const card of receipt.cards) {
+    assert.deepEqual(Object.keys(card).sort(), ['assetId', 'printingId', 'templateId', 'treatment']);
+    assert.ok(DAILY_CLAIM_CARD_POOL.includes(card.templateId));
+    assert.equal(card.treatment, 'base');
+  }
 
   const replay = await handle(makeReq('/api/v1/ledger/daily-claim', { method: 'POST', actor: accountId, key: 'claim-1' }), ENV);
   assert.deepEqual(await replay.json(), receipt);
@@ -534,6 +612,9 @@ test('LG10: the consolidated migration carries the v0.7.0 trading rules and refu
     /create trigger accounts_pin_created_at_trg/i,
     /create table if not exists game_ledger\.daily_claims/i,
     /new\.printing_id is distinct from game_ledger\.daily_claim_printing\(new\.template_id\)/i,
+    /create constraint trigger daily_claims_card_count_trg/i,
+    /constraint daily_claim_cards_distinct_character unique \(player_id, claim_day, template_id\)/i,
+    /create table if not exists game_ledger\.daily_claim_cards/i,
   ]) {
     assert.match(sql, needle);
   }
@@ -552,6 +633,14 @@ test('LG10: the consolidated migration carries the v0.7.0 trading rules and refu
         .replace(/if new\.printing_id is distinct from game_ledger\.daily_claim_printing\(new\.template_id\) then/, 'if false then'),
     );
     assert.throws(() => buildPhaseTMigration({ root, timestamp: '20261220000000' }), /Decision 4 gate/);
+    // Without the commit-time card count, a claim of two cards could commit: the export refuses that SQL too.
+    writeFileSync(
+      file,
+      readFileSync(file, 'utf8')
+        .replace(/if false then/, 'if new.printing_id is distinct from game_ledger.daily_claim_printing(new.template_id) then')
+        .replace(/create constraint trigger daily_claims_card_count_trg/, 'create trigger daily_claims_card_count_trg'),
+    );
+    assert.throws(() => buildPhaseTMigration({ root, timestamp: '20261220000000' }), /Decision 4 gate \(a daily claim commits only with exactly/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -571,12 +660,13 @@ test('§3 item 7: server-checked match routes stay off unless SERVER_MATCHES_ENA
   assert.equal(on.status, 201, 'the flag exists for a later online client');
 });
 
-test('docs index: the Phase T row records the 2026-12-09 rules and no longer calls T4 open', () => {
+test('docs index: the Phase T row records the 2026-12-09 rules, the owner\'s 2026-12-10 claim values, and no longer calls T4 open', () => {
   const index = readFileSync(new URL('../docs/README.md', import.meta.url), 'utf8');
   const row = index.split('\n').find((line) => line.startsWith('| [Phase T hosting and gates](PHASE-T-HOSTING-AND-GATES.md)'));
   assert.ok(row, 'docs/README.md lists PHASE-T-HOSTING-AND-GATES.md');
   assert.match(row, /updated 2026-12-09 for Decisions 3 \(b\), 4 \(c\) and 10 \(a\)/);
-  assert.match(row, /T4[^|]*answered by a daily claim[^|]*provisional/);
+  assert.match(row, /T4[^|]*answered by a daily claim[^|]*the owner decided on 2026-12-10 \(100 coins and 3 cards a day/);
+  assert.doesNotMatch(row, /T4[^|;]*provisional/);
   assert.match(row, /24 h account age replaces the one-match rule/);
   assert.match(row, /EU\/EEA/);
   assert.match(row, /wallet\/seal and server-match routes/);

@@ -12,6 +12,9 @@ declare
   p2 uuid;
   p3 uuid;
   claim_today date := (pg_catalog.now() at time zone 'UTC')::date;
+  refusal text;
+  probe_coins bigint;
+  coins_before bigint;
   pub1 text;
   denied boolean;
   rec record;
@@ -260,8 +263,10 @@ begin
   end;
   if not denied then raise exception 'game_api was allowed to UPDATE append-only market_trade_history'; end if;
 
-  -- 8b. Decision 4 (c): one daily claim per account per UTC day, with the amount, pool and card the database expects.
-  if game_ledger.daily_claim_coins() <> 20 or cardinality(game_ledger.daily_claim_pool()) <> 39 then
+  -- 8b. Decision 4 (c): one daily claim per account per UTC day: the amount and the number of cards the database
+  -- expects, each card the claimer's own new base-printing copy of a different pool character.
+  if game_ledger.daily_claim_coins() <> 100 or game_ledger.daily_claim_card_count() <> 3
+     or cardinality(game_ledger.daily_claim_pool()) <> 39 then
     raise exception 'Decision 4: daily claim settings changed without updating this test';
   end if;
   if game_ledger.daily_claim_printing('wukong') is distinct from 'legacy/wukong'
@@ -274,64 +279,133 @@ begin
     values ('ms-asset-000050', 'qingxiao', 'legacy/qingxiao', p2, 'owned', 'daily-claim'),
            ('ms-asset-000051', 'yaoheng', 'legacy/yaoheng', p2, 'owned', 'daily-claim'),
            ('ms-asset-000052', 'qingxiao', 'legacy/qingxiao', p1, 'owned', 'daily-claim'),
-           ('ms-asset-000053', 'wukong', 'wx01-005-aa1', p1, 'owned', 'daily-claim');
+           ('ms-asset-000053', 'wukong', 'wx01-005-aa1', p1, 'owned', 'daily-claim'),
+           ('ms-asset-000054', 'chiling', 'legacy/chiling', p2, 'owned', 'daily-claim'),
+           ('ms-asset-000055', 'shuangli', 'legacy/shuangli', p2, 'owned', 'daily-claim'),
+           ('ms-asset-000056', 'qingxiao', 'legacy/qingxiao', p2, 'owned', 'daily-claim'),
+           ('ms-asset-000057', 'cangjiao', 'legacy/cangjiao', p1, 'owned', 'daily-claim'),
+           ('ms-asset-000058', 'yanxin', 'legacy/yanxin', p1, 'owned', 'daily-claim');
   -- The caller's claim_day is ignored: the database uses today (UTC), then credits the coins with a ledger entry.
-  insert into game_ledger.daily_claims(player_id, claim_day, coins, template_id, printing_id, asset_id)
-    values (p2, date '2000-01-01', 20, 'qingxiao', 'legacy/qingxiao', 'ms-asset-000050');
+  insert into game_ledger.daily_claims(player_id, claim_day, coins)
+    values (p2, date '2000-01-01', 100);
   if not exists (select 1 from game_ledger.daily_claims where player_id = p2 and claim_day = claim_today) then
     raise exception 'Decision 4: the daily claim did not take the database day';
   end if;
-  if (select coins from game_ledger.accounts where player_id = p2) <> 520 then
-    raise exception 'Decision 4: the daily claim did not credit 20 coins';
+  if (select coins from game_ledger.accounts where player_id = p2) <> 600 then
+    raise exception 'Decision 4: the daily claim did not credit 100 coins';
   end if;
   if not exists (
     select 1 from game_ledger.currency_entries
-    where account_id = p2 and delta = 20 and reason = 'daily-claim'
+    where account_id = p2 and delta = 100 and reason = 'daily-claim'
       and settlement_key = 'daily-claim:' || p2::text || ':' || claim_today::text
   ) then
     raise exception 'Decision 4: the daily claim wrote no matching currency entry';
   end if;
+  insert into game_ledger.daily_claim_cards(player_id, claim_day, slot, template_id, printing_id, asset_id)
+    values (p2, date '2000-01-01', 1, 'qingxiao', 'legacy/qingxiao', 'ms-asset-000050'),
+           (p2, claim_today, 2, 'yaoheng', 'legacy/yaoheng', 'ms-asset-000051');
+  -- Three copies of one character are refused: a claim's cards are different characters.
+  refusal := null;
+  begin
+    insert into game_ledger.daily_claim_cards(player_id, claim_day, slot, template_id, printing_id, asset_id)
+      values (p2, claim_today, 3, 'qingxiao', 'legacy/qingxiao', 'ms-asset-000056');
+  exception when raise_exception then
+    refusal := sqlerrm;
+  end;
+  if coalesce(refusal, '') not like 'DAILY_CLAIM_DUPLICATE_CARD%' then
+    raise exception 'Decision 4: a claim holding the same character twice was accepted (got %)', refusal;
+  end if;
+  insert into game_ledger.daily_claim_cards(player_id, claim_day, slot, template_id, printing_id, asset_id)
+    values (p2, claim_today, 3, 'chiling', 'legacy/chiling', 'ms-asset-000054');
+  if (select count(*) from game_ledger.daily_claim_cards where player_id = p2 and claim_day = claim_today) <> 3 then
+    raise exception 'Decision 4: the card rows did not take the database day';
+  end if;
+  -- The commit-time check passes for exactly three cards (run now instead of at commit), then waits again.
+  execute 'set constraints game_ledger.daily_claims_card_count_trg immediate';
+  execute 'set constraints game_ledger.daily_claims_card_count_trg deferred';
+  -- A fourth card is refused.
+  refusal := null;
+  begin
+    insert into game_ledger.daily_claim_cards(player_id, claim_day, slot, template_id, printing_id, asset_id)
+      values (p2, claim_today, 4, 'shuangli', 'legacy/shuangli', 'ms-asset-000055');
+  exception when raise_exception then
+    refusal := sqlerrm;
+  end;
+  if coalesce(refusal, '') not like 'DAILY_CLAIM_CARD_COUNT_MISMATCH%' then
+    raise exception 'Decision 4: a fourth claim card was accepted (got %)', refusal;
+  end if;
   denied := false;
   begin
-    insert into game_ledger.daily_claims(player_id, claim_day, coins, template_id, printing_id, asset_id)
-      values (p2, claim_today, 20, 'yaoheng', 'legacy/yaoheng', 'ms-asset-000051');
+    insert into game_ledger.daily_claims(player_id, claim_day, coins)
+      values (p2, claim_today, 100);
   exception when unique_violation then
     denied := true;
   end;
   if not denied then raise exception 'Decision 4: a second claim on the same UTC day was accepted'; end if;
-  denied := false;
+  -- Any other amount is refused, including the provisional 20 coins it replaced.
+  foreach probe_coins in array array[20, 99, 101]::bigint[] loop
+    refusal := null;
+    begin
+      insert into game_ledger.daily_claims(player_id, claim_day, coins)
+        values (p1, claim_today, probe_coins);
+    exception when raise_exception then
+      refusal := sqlerrm;
+    end;
+    if coalesce(refusal, '') not like 'DAILY_CLAIM_AMOUNT_MISMATCH%' then
+      raise exception 'Decision 4: a claim of % coins was accepted (got %)', probe_coins, refusal;
+    end if;
+  end loop;
+  -- A claim for p1 that tries a card outside the pool, a non-base printing, another account's card and a slot past
+  -- the third, then commits with only two cards: each card is refused, and the commit-time check (run now) refuses
+  -- the claim, which undoes it and its coins.
+  coins_before := (select coins from game_ledger.accounts where player_id = p1);
+  refusal := null;
   begin
-    insert into game_ledger.daily_claims(player_id, claim_day, coins, template_id, printing_id, asset_id)
-      values (p1, claim_today, 21, 'qingxiao', 'legacy/qingxiao', 'ms-asset-000052');
+    insert into game_ledger.daily_claims(player_id, claim_day, coins) values (p1, claim_today, 100);
+    begin
+      insert into game_ledger.daily_claim_cards(player_id, claim_day, slot, template_id, printing_id, asset_id)
+        values (p1, claim_today, 1, 'not-in-pool', 'not-in-pool-base', 'ms-asset-000001');
+      raise exception 'Decision 4: a claim card outside the pool was accepted';
+    exception when raise_exception then
+      if sqlerrm not like 'DAILY_CLAIM_POOL_MISMATCH%' then raise; end if;
+    end;
+    -- The claimer's own daily-claim copy of a pool template is still refused unless it is the base printing.
+    begin
+      insert into game_ledger.daily_claim_cards(player_id, claim_day, slot, template_id, printing_id, asset_id)
+        values (p1, claim_today, 1, 'wukong', 'wx01-005-aa1', 'ms-asset-000053');
+      raise exception 'Decision 4: a claim card of a non-base printing was accepted';
+    exception when raise_exception then
+      if sqlerrm not like 'DAILY_CLAIM_PRINTING_MISMATCH%' then raise; end if;
+    end;
+    begin
+      insert into game_ledger.daily_claim_cards(player_id, claim_day, slot, template_id, printing_id, asset_id)
+        values (p1, claim_today, 1, 'yaoheng', 'legacy/yaoheng', 'ms-asset-000051');
+      raise exception 'Decision 4: a claim card naming another account''s card was accepted';
+    exception when raise_exception then
+      if sqlerrm not like 'DAILY_CLAIM_CARD_MISMATCH%' then raise; end if;
+    end;
+    begin
+      insert into game_ledger.daily_claim_cards(player_id, claim_day, slot, template_id, printing_id, asset_id)
+        values (p1, claim_today, 4, 'qingxiao', 'legacy/qingxiao', 'ms-asset-000052');
+      raise exception 'Decision 4: a claim card in slot 4 was accepted';
+    exception when raise_exception then
+      if sqlerrm not like 'DAILY_CLAIM_CARD_COUNT_MISMATCH%' then raise; end if;
+    end;
+    insert into game_ledger.daily_claim_cards(player_id, claim_day, slot, template_id, printing_id, asset_id)
+      values (p1, claim_today, 1, 'cangjiao', 'legacy/cangjiao', 'ms-asset-000057'),
+             (p1, claim_today, 2, 'yanxin', 'legacy/yanxin', 'ms-asset-000058');
+    execute 'set constraints game_ledger.daily_claims_card_count_trg immediate';
   exception when raise_exception then
-    denied := sqlerrm like 'DAILY_CLAIM_AMOUNT_MISMATCH%';
+    refusal := sqlerrm;
   end;
-  if not denied then raise exception 'Decision 4: a claim with the wrong amount was accepted'; end if;
-  denied := false;
-  begin
-    insert into game_ledger.daily_claims(player_id, claim_day, coins, template_id, printing_id, asset_id)
-      values (p1, claim_today, 20, 'not-in-pool', 'not-in-pool-base', 'ms-asset-000001');
-  exception when raise_exception then
-    denied := sqlerrm like 'DAILY_CLAIM_POOL_MISMATCH%';
-  end;
-  if not denied then raise exception 'Decision 4: a claim outside the pool was accepted'; end if;
-  -- The claimer's own daily-claim copy of a pool template is still refused unless it is the base printing.
-  denied := false;
-  begin
-    insert into game_ledger.daily_claims(player_id, claim_day, coins, template_id, printing_id, asset_id)
-      values (p1, claim_today, 20, 'wukong', 'wx01-005-aa1', 'ms-asset-000053');
-  exception when raise_exception then
-    denied := sqlerrm like 'DAILY_CLAIM_PRINTING_MISMATCH%';
-  end;
-  if not denied then raise exception 'Decision 4: a claim minting a non-base printing was accepted'; end if;
-  denied := false;
-  begin
-    insert into game_ledger.daily_claims(player_id, claim_day, coins, template_id, printing_id, asset_id)
-      values (p1, claim_today, 20, 'yaoheng', 'legacy/yaoheng', 'ms-asset-000051');
-  exception when raise_exception then
-    denied := sqlerrm like 'DAILY_CLAIM_CARD_MISMATCH%';
-  end;
-  if not denied then raise exception 'Decision 4: a claim naming another account''s card was accepted'; end if;
+  if coalesce(refusal, '') not like 'DAILY_CLAIM_CARD_COUNT_MISMATCH%not 2.' then
+    raise exception 'Decision 4: a claim of two cards was accepted (got %)', refusal;
+  end if;
+  if exists (select 1 from game_ledger.daily_claims where player_id = p1)
+     or exists (select 1 from game_ledger.daily_claim_cards where player_id = p1)
+     or (select coins from game_ledger.accounts where player_id = p1) <> coins_before then
+    raise exception 'Decision 4: a refused claim left its row, cards or coins behind';
+  end if;
   denied := false;
   begin
     update game_ledger.daily_claims set coins = 1000 where player_id = p2;
@@ -346,6 +420,20 @@ begin
     denied := true;
   end;
   if not denied then raise exception 'Decision 4: game_api was allowed to DELETE daily_claims'; end if;
+  denied := false;
+  begin
+    update game_ledger.daily_claim_cards set template_id = 'wukong' where player_id = p2;
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then raise exception 'Decision 4: game_api was allowed to UPDATE append-only daily_claim_cards'; end if;
+  denied := false;
+  begin
+    delete from game_ledger.daily_claim_cards where player_id = p2;
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then raise exception 'Decision 4: game_api was allowed to DELETE daily_claim_cards'; end if;
   execute 'reset role';
   execute 'set local role authenticated';
   denied := false;
@@ -355,6 +443,20 @@ begin
     denied := true;
   end;
   if not denied then raise exception 'authenticated role read game_ledger.daily_claims'; end if;
+  denied := false;
+  begin
+    perform 1 from game_ledger.daily_claim_cards;
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then raise exception 'authenticated role read game_ledger.daily_claim_cards'; end if;
+  denied := false;
+  begin
+    perform game_ledger.daily_claim_card_count();
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then raise exception 'authenticated role executed game_ledger.daily_claim_card_count'; end if;
   denied := false;
   begin
     perform game_ledger.trade_account_wait(p1);
