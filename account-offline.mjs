@@ -47,6 +47,7 @@ export function createOfflineAccount() {
     setDraft() {},
     markLocalChanged() {},
     invalidateSession() {},
+    getTransport: () => null,
   };
 }
 

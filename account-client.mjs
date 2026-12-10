@@ -825,5 +825,7 @@ export function createAccountController({
       publish({ localChanged: localDiffers(state.backup), confirmation: null });
     },
     invalidateSession() { clearSession(messages.unauthenticated); },
+    // The Trading Post's carrier: this controller's own fetch and lock (docs/TRADING-POST-SCREEN.md).
+    getTransport: () => Object.freeze({ fetchImpl, withSessionLock, platform }),
   };
 }

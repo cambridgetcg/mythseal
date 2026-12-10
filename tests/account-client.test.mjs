@@ -502,3 +502,16 @@ test('N19 a ledger-only difference is not a local change, while restore confirma
   assert.equal(game.restores.length, 1);
   assert.equal(game.controller.getState().localChanged, false);
 });
+
+test('getTransport hands the Trading Post screen this controller’s own fetch and session lock, nothing new', async () => {
+  const fetchImpl = async () => reply({ authenticated: false, emailEnabled: true });
+  const withSessionLock = operation => operation();
+  const controller = createAccountController({ getLocalProfile: () => null, restoreLocalProfile: async () => null, fetchImpl, withSessionLock, platform: 'ios', clientVersion: '0.7.0' });
+  const transport = controller.getTransport();
+  assert.equal(transport.fetchImpl, fetchImpl);
+  assert.equal(transport.withSessionLock, withSessionLock);
+  assert.equal(transport.platform, 'ios');
+  assert.equal(Object.isFrozen(transport), true);
+  assert.deepEqual(Object.keys(transport).sort(), ['fetchImpl', 'platform', 'withSessionLock']);
+  assert.equal(createAccountController({ getLocalProfile: () => null, restoreLocalProfile: async () => null }).getTransport().platform, 'web');
+});
