@@ -16,8 +16,8 @@ import { PUBLIC_FILES } from '../tools/build.mjs';
 test('price-watch alerts auto-trigger on matching cross-platform listings, push live events, and drive 5-tab dock badges', () => {
   let nowMs = Date.parse('2026-12-02T15:00:00Z');
   const m = new CrossPlatformMarket({ nowFn: () => new Date(nowMs) });
-  m.registerAccount({ accountId: 'ios-1', handle: '青燈', platform: 'ios', startingCoins: 500, completedMatches: 4 });
-  m.registerAccount({ accountId: 'steam-1', handle: '霧隱', platform: 'steam', startingCoins: 500, completedMatches: 4 });
+  m.registerAccount({ accountId: 'ios-1', handle: '青燈', platform: 'ios', startingCoins: 500, completedMatches: 4, createdAt: '2026-11-01T00:00:00.000Z' });
+  m.registerAccount({ accountId: 'steam-1', handle: '霧隱', platform: 'steam', startingCoins: 500, completedMatches: 4, createdAt: '2026-11-01T00:00:00.000Z' });
 
   const pushed = [];
   const unsub = m.subscribe(ev => pushed.push(ev));
@@ -73,10 +73,10 @@ test('price-watch alerts auto-trigger on matching cross-platform listings, push 
 
 test('Web-only Base Sepolia Seal firewall blocks iOS/Android/Steam and isolates sealed Web cards permanently', () => {
   const m = new CrossPlatformMarket({ tradeCooldownMs: 0 });
-  m.registerAccount({ accountId: 'ios-u', handle: 'iOS', platform: 'ios', startingCoins: 300, completedMatches: 3 });
-  m.registerAccount({ accountId: 'steam-u', handle: 'Steam', platform: 'steam', startingCoins: 300, completedMatches: 3 });
-  m.registerAccount({ accountId: 'android-u', handle: 'Android', platform: 'android', startingCoins: 300, completedMatches: 3 });
-  m.registerAccount({ accountId: 'web-u', handle: 'Web', platform: 'web', startingCoins: 300, completedMatches: 3 });
+  m.registerAccount({ accountId: 'ios-u', handle: 'iOS', platform: 'ios', startingCoins: 300, completedMatches: 3, createdAt: '2026-11-01T00:00:00.000Z' });
+  m.registerAccount({ accountId: 'steam-u', handle: 'Steam', platform: 'steam', startingCoins: 300, completedMatches: 3, createdAt: '2026-11-01T00:00:00.000Z' });
+  m.registerAccount({ accountId: 'android-u', handle: 'Android', platform: 'android', startingCoins: 300, completedMatches: 3, createdAt: '2026-11-01T00:00:00.000Z' });
+  m.registerAccount({ accountId: 'web-u', handle: 'Web', platform: 'web', startingCoins: 300, completedMatches: 3, createdAt: '2026-11-01T00:00:00.000Z' });
 
   for (const plat of ['ios', 'android', 'steam']) {
     const pol = resolvePlatformSurfacePolicy(plat);
@@ -123,8 +123,8 @@ test('Web-only Base Sepolia Seal firewall blocks iOS/Android/Steam and isolates 
 test('HTTP market alert & notification routes work end-to-end and market-tab-adapter stays strictly out of dist/', async () => {
   const ledger = new AuthoritativeLedger();
   const market = new CrossPlatformMarket({ tradeCooldownMs: 0 });
-  market.registerAccount({ accountId: 'a', handle: 'A', platform: 'ios', startingCoins: 500, completedMatches: 3 });
-  market.registerAccount({ accountId: 'b', handle: 'B', platform: 'steam', startingCoins: 500, completedMatches: 3 });
+  market.registerAccount({ accountId: 'a', handle: 'A', platform: 'ios', startingCoins: 500, completedMatches: 3, createdAt: '2026-11-01T00:00:00.000Z' });
+  market.registerAccount({ accountId: 'b', handle: 'B', platform: 'steam', startingCoins: 500, completedMatches: 3, createdAt: '2026-11-01T00:00:00.000Z' });
   const cB = market.grantCard({ ownerId: 'b', templateId: 'guanyin', printingId: 'wx01-003-aa1', xp: 200 });
 
   const handle = createLedgerHandler({

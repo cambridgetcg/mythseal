@@ -151,6 +151,12 @@ test('T0/M3 off-chain P2P trading conserves earned coins and preserves exact ass
 
   ledger.grantStarterRoster({ actorId: 'seller', idempotencyKey: 'init-seller', startingCoins: 100 });
   ledger.grantStarterRoster({ actorId: 'buyer', idempotencyKey: 'init-buyer', startingCoins: 500 });
+  // Decision 3 (b): the legacy in-memory trade path applies the same 24 h account-age rule as the markets.
+  assert.throws(
+    () => ledger.createTradeListing({ actorId: 'seller', assetId: 'ms-asset-000001', priceCoins: 50, idempotencyKey: 'too-new' }),
+    err => err.code === 'TRADE_ACCOUNT_TOO_NEW' && err.status === 403 && err.details.retryAfterSeconds === 86400,
+  );
+  for (const id of ['seller', 'buyer']) ledger.accounts.get(id).createdAt = '2026-11-01T00:00:00.000Z';
 
   // Grant a tradable spare earned copy of wukong to seller and train it in an authoritative match.
   const spare = ledger.grantEarnedAsset({
@@ -274,6 +280,8 @@ test('SIWE wallet link, one-way Seal to Chain, reorg-safe index, and battle-vs-t
 
   ledger.grantStarterRoster({ actorId: 'acct-a', idempotencyKey: 'a-init' });
   ledger.grantStarterRoster({ actorId: 'acct-b', idempotencyKey: 'b-init' });
+  // Both accounts predate the 24 h trading age (Decision 3 (b)), so the listing checks below reach the card rules.
+  for (const id of ['acct-a', 'acct-b']) ledger.accounts.get(id).createdAt = '2026-11-01T00:00:00.000Z';
 
   // Cryptographic SIWE wallet linking for A & B.
   const chA = ledger.issueWalletLinkChallenge({

@@ -32,7 +32,7 @@ async function waitFor(check, label, timeoutMs = 2000) {
 /** One gate per stage; a test arms a stage so the next request parks there until released. */
 function makeGatedMarket() {
   const market = new CrossPlatformMarket();
-  market.registerAccount({ accountId: USER, handle: '雲闕藏家', platform: 'web', startingCoins: 100, completedMatches: 5 });
+  market.registerAccount({ accountId: USER, handle: '雲闕藏家', platform: 'web', startingCoins: 100, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
   const gates = { auth: null, publicId: null, playerId: null };
   const parkAt = async stage => {
     const gate = gates[stage];

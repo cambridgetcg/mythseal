@@ -34,6 +34,22 @@ const REQUIRED_GATE_MARKERS = Object.freeze([
   { gate: 'LG11', pattern: /create table if not exists game_ledger\.ugc_reports/i, label: 'append-only ugc_reports table' },
   { gate: 'LG11', pattern: /create table if not exists game_ledger\.blocked_traders/i, label: 'blocked_traders table' },
   { gate: 'G-T', pattern: /add column if not exists review_sandbox boolean/i, label: 'monotonic App Review sandbox flag' },
+  {
+    gate: 'Decision 3',
+    pattern: /create trigger market_trade_history_account_age_trg/i,
+    label: '24 h account age before any trade settles',
+  },
+  { gate: 'Decision 3', pattern: /create trigger accounts_pin_created_at_trg/i, label: 'API role cannot change an account creation time' },
+  {
+    gate: 'Decision 4',
+    pattern: /create table if not exists game_ledger\.daily_claims/i,
+    label: 'once-per-UTC-day daily claim',
+  },
+  {
+    gate: 'Decision 4',
+    pattern: /new\.printing_id is distinct from game_ledger\.daily_claim_printing\(new\.template_id\)/i,
+    label: 'daily claim mints only the base printing',
+  },
 ]);
 
 function sha256(text) {

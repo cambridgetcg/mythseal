@@ -13,6 +13,7 @@ import {
 } from '../engine.mjs';
 import { getInstanceLevel, MAX_CARD_XP } from '../collection.mjs';
 import { defaultPrintId } from '../printing-catalogue.mjs';
+import { TRADE_ACCOUNT_MIN_AGE_MS, tradeAccountTooNewError } from '../market-core.mjs';
 import {
   buildCanonicalCardMetadata,
   computeCheckpointDigest,
@@ -31,11 +32,13 @@ export const BATTLE_COINS_DRAW = 40;
 export const BATTLE_COINS_LOSS = 20;
 
 export class LedgerError extends Error {
-  constructor(code, message, status = 400) {
+  /** `details` holds extra public fields for the error body (numbers and timestamps only, never ids). */
+  constructor(code, message, status = 400, details = null) {
     super(message);
     this.name = 'LedgerError';
     this.code = code;
     this.status = status;
+    if (details && typeof details === 'object') this.details = Object.freeze({ ...details });
   }
 }
 
@@ -224,7 +227,9 @@ export class AuthoritativeLedger {
     editions = [],
     chainIndex = null,
     nowFn = () => new Date(),
+    tradeAccountMinAgeMs = TRADE_ACCOUNT_MIN_AGE_MS,
   } = {}) {
+    this.tradeAccountMinAgeMs = tradeAccountMinAgeMs;
     this.rulesVersion = rulesVersion;
     this.rulesHash = keccak256String(`mythseal-rules-${rulesVersion}`);
     this.chainId = Number(chainId);
@@ -330,6 +335,17 @@ export class AuthoritativeLedger {
     return account;
   }
 
+  /** Decision 3 (b): the same 24 h account-age rule as the market engines, for the legacy in-memory trade path. */
+  _assertTradeAccountAge(account) {
+    const createdMs = Date.parse(account.createdAt);
+    const nowMs = this.nowFn().getTime();
+    const tradableAtMs = (Number.isFinite(createdMs) ? createdMs : nowMs) + this.tradeAccountMinAgeMs;
+    if (tradableAtMs - nowMs > 0) {
+      const err = tradeAccountTooNewError(tradableAtMs - nowMs, tradableAtMs);
+      throw new LedgerError(err.code, err.message, err.status, err.details);
+    }
+  }
+
   grantStarterRoster({ actorId, idempotencyKey, startingCoins = 0, payload }) {
     if (payload !== undefined) assertNotUntrustedClientSave(payload);
     return this._executeIdempotent(actorId, idempotencyKey, { op: 'grantStarterRoster', startingCoins }, () => {
@@ -347,6 +363,7 @@ export class AuthoritativeLedger {
         coins: startingCoins,
         revision: 1,
         activeDeckAssetIds: created.map(a => a.assetId),
+        createdAt: this.nowFn().toISOString(),
       };
       this.accounts.set(actorId, account);
       if (startingCoins > 0) {
@@ -713,6 +730,7 @@ export class AuthoritativeLedger {
     assertNotUntrustedClientSave({ assetId });
     return this._executeIdempotent(actorId, idempotencyKey, { op: 'createTradeListing', assetId, priceCoins }, () => {
       const account = this._requireAccount(actorId);
+      this._assertTradeAccountAge(account);
       if (!Number.isInteger(priceCoins) || priceCoins <= 0) {
         throw new LedgerError('INVALID_PRICE', 'Listing price must be a positive integer in earned coins.');
       }
@@ -767,6 +785,7 @@ export class AuthoritativeLedger {
   fillTradeListing({ actorId, listingId, idempotencyKey }) {
     return this._executeIdempotent(actorId, idempotencyKey, { op: 'fillTradeListing', listingId }, () => {
       const buyer = this._requireAccount(actorId);
+      this._assertTradeAccountAge(buyer);
       const listing = this.listings.get(listingId);
       if (!listing) throw new LedgerError('UNKNOWN_LISTING', `Unknown listing ${listingId}`, 404);
       if (listing.status !== 'open') throw new LedgerError('LISTING_NOT_OPEN', `Listing is ${listing.status}`, 409);

@@ -47,4 +47,4 @@ node tools/verify-sepolia-dryrun.mjs
    forge script --root contracts script/DeployMythsealCardsV1.s.sol:DeployMythsealCardsV1 \
      --rpc-url https://sepolia.base.org --chain-id 84532 --account <keystore-alias>
    ```
-4. Broadcast + Basescan verify only after explicit owner approval (`--broadcast --verify`), record deployed address in `game_ledger.chain_checkpoints`, and keep Web UI strictly gated behind `WEB_COLLECTIBLE_SEALING_ENABLED=true` on `mythseal.com` only.
+4. Broadcast + Basescan verify only after explicit owner approval (`--broadcast --verify`), record deployed address in `game_ledger.chain_checkpoints`, and keep the wallet and seal routes behind the server flag `WALLET_SEAL_ENABLED` (default off; C17). Collectible issuance is a retired objective (AGENTS.md; GAME-DESIGN-V070 OW6), so this runbook is kept for reference only.

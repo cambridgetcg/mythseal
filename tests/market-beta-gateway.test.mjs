@@ -24,8 +24,8 @@ function makeFixture({
 } = {}) {
   const ledger = new AuthoritativeLedger();
   const market = new CrossPlatformMarket();
-  market.registerAccount({ accountId: userId, handle: '雲闕藏家', platform: 'web', startingCoins: 500, completedMatches: 5 });
-  market.registerAccount({ accountId: 'ios-trader', handle: '青燈弈客', platform: 'ios', startingCoins: 500, completedMatches: 5 });
+  market.registerAccount({ accountId: userId, handle: '雲闕藏家', platform: 'web', startingCoins: 500, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
+  market.registerAccount({ accountId: 'ios-trader', handle: '青燈弈客', platform: 'ios', startingCoins: 500, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
   const wukong = market.grantCard({ ownerId: userId, templateId: 'wukong', printingId: 'wx01-005-aa1', xp: 240, wins: 6 });
   const nezha = market.grantCard({ ownerId: 'ios-trader', templateId: 'nezha', xp: 100, wins: 3 });
 

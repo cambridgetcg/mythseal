@@ -8,12 +8,14 @@
  *  - Pure WebCrypto + Fetch at top level (lazy `node:http` only in startMarketBetaServer) so
  *    createMarketBetaGateway runs on both Cloudflare Workers + Hyperdrive and Node 22 hosts (LG9).
  *  - Fail-closed behind env.MARKET_BETA_ENABLED === 'true' (and env.NATIVE_ENABLED === 'true' on native).
+ *    Wallet and seal routes stay off unless env.WALLET_SEAL_ENABLED === 'true' as well (C17); trade writes
+ *    and the daily claim answer 451 REGION_HOLD from the EU/EEA (Decision 10 (a), server/ledger-api.mjs).
  *  - Strict I1 carrier separation: web routes ignore Authorization; native routes ignore Cookies.
  *  - Actor identity and platform ALWAYS derive from the verified session/envelope (LG3).
  *  - Enforces exact Origin CSRF / NATIVE_ORIGINS CORS, X-Mythseal-Account stale-tab guard (409),
  *    closed-beta invite allowlist, per-account rate limits (429), and constant-time health probes. */
 import { createClient as defaultCreateSupabaseClient } from '@supabase/supabase-js';
-import { createLedgerHandler, stripInternalIds } from './ledger-api.mjs';
+import { createLedgerHandler, resolveRequestCountry, stripInternalIds } from './ledger-api.mjs';
 import {
   applyNativeCorsHeaders,
   checkNativeOrigin,
@@ -734,6 +736,9 @@ export function createMarketBetaGateway({
         market,
         authenticate: async () => user,
         allowNativeOrigin: isNative,
+        // Decision 10 (a): the region comes from the request the host received. Native requests are rebuilt
+        // above, and a rebuilt Request has no Cloudflare request.cf.
+        resolveCountry: (_forwarded, ledgerEnv) => resolveRequestCountry(request, ledgerEnv),
       });
       const res = await ledgerHandler(forwardedRequest, { ...env, LEDGER_ENABLED: 'true' });
       return withSecurityHeaders(res, rotatedCookies, sessionHeaders, nativeOrigin);

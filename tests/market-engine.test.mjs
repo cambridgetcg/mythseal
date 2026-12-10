@@ -20,18 +20,25 @@ function makeClock(start = '2026-12-02T10:00:00Z') {
   };
 }
 
-test('T0 stalls enforce maturity, 5% coin sink, 24h re-list cooldown (playable immediately), and wash exclusion', () => {
+test('T0 stalls enforce the 24 h account age, 5% coin sink, 24h re-list cooldown (playable immediately), and wash exclusion', () => {
   const clock = makeClock();
   const m = new CrossPlatformMarket({ nowFn: clock.now });
 
-  m.registerAccount({ accountId: 'fresh', handle: '新人', platform: 'android', startingCoins: 500, completedMatches: 0 });
-  m.registerAccount({ accountId: 'ios-a', handle: '青燈', platform: 'ios', startingCoins: 300, completedMatches: 5 });
-  m.registerAccount({ accountId: 'steam-b', handle: '霧隱', platform: 'steam', startingCoins: 600, completedMatches: 8 });
+  // Decision 3 (b): a brand-new account waits 24 h, however many matches it has played.
+  m.registerAccount({ accountId: 'fresh', handle: '新人', platform: 'android', startingCoins: 500, completedMatches: 9 });
+  m.registerAccount({ accountId: 'ios-a', handle: '青燈', platform: 'ios', startingCoins: 300, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
+  m.registerAccount({ accountId: 'steam-b', handle: '霧隱', platform: 'steam', startingCoins: 600, completedMatches: 8, createdAt: '2026-11-01T00:00:00.000Z' });
 
   const freshCard = m.grantCard({ ownerId: 'fresh', templateId: 'guanyu', xp: 80 });
   assert.throws(
     () => m.createListing({ actorId: 'fresh', assetId: freshCard.assetId, priceCoins: 100 }),
-    err => err instanceof MarketError && err.code === 'MATURITY_REQUIRED',
+    err =>
+      err instanceof MarketError &&
+      err.code === 'TRADE_ACCOUNT_TOO_NEW' &&
+      err.status === 403 &&
+      err.details.retryAfterSeconds === 24 * 3600 &&
+      err.details.tradableAt === '2026-12-03T10:00:00.000Z' &&
+      /about 24 h 0 min/.test(err.message),
   );
 
   // Offline save card-000001 rejected.
@@ -94,10 +101,10 @@ test('T0 stalls enforce maturity, 5% coin sink, 24h re-list cooldown (playable i
 test('reciprocal wash-trade detection excludes BOTH legs of A<->B ping-pong from honest reference median', () => {
   const clock = makeClock();
   const m = new CrossPlatformMarket({ nowFn: clock.now });
-  m.registerAccount({ accountId: 'a', handle: 'A', platform: 'ios', startingCoins: 2000, completedMatches: 5 });
-  m.registerAccount({ accountId: 'b', handle: 'B', platform: 'steam', startingCoins: 2000, completedMatches: 5 });
-  m.registerAccount({ accountId: 'c', handle: 'C', platform: 'web', startingCoins: 2000, completedMatches: 5 });
-  m.registerAccount({ accountId: 'd', handle: 'D', platform: 'android', startingCoins: 2000, completedMatches: 5 });
+  m.registerAccount({ accountId: 'a', handle: 'A', platform: 'ios', startingCoins: 2000, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
+  m.registerAccount({ accountId: 'b', handle: 'B', platform: 'steam', startingCoins: 2000, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
+  m.registerAccount({ accountId: 'c', handle: 'C', platform: 'web', startingCoins: 2000, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
+  m.registerAccount({ accountId: 'd', handle: 'D', platform: 'android', startingCoins: 2000, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
 
   // Honest C->D trade establishes true 300-coin reference median.
   const honestCard = m.grantCard({ ownerId: 'c', templateId: 'wukong', printingId: 'wx01-005-aa1', xp: 200 });
@@ -130,9 +137,9 @@ test('direct barter swaps (0% pure swap fee), competing offer escrow refunds, fr
   const clock = makeClock();
   const m = new CrossPlatformMarket({ nowFn: clock.now });
 
-  m.registerAccount({ accountId: 'ios', handle: '青燈', platform: 'ios', startingCoins: 500, completedMatches: 5 });
-  m.registerAccount({ accountId: 'steam', handle: '霧隱', platform: 'steam', startingCoins: 500, completedMatches: 5 });
-  m.registerAccount({ accountId: 'web', handle: '雲闕', platform: 'web', startingCoins: 500, completedMatches: 5 });
+  m.registerAccount({ accountId: 'ios', handle: '青燈', platform: 'ios', startingCoins: 500, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
+  m.registerAccount({ accountId: 'steam', handle: '霧隱', platform: 'steam', startingCoins: 500, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
+  m.registerAccount({ accountId: 'web', handle: '雲闕', platform: 'web', startingCoins: 500, completedMatches: 5, createdAt: '2026-11-01T00:00:00.000Z' });
 
   const iosCard = m.grantCard({ ownerId: 'ios', templateId: 'wukong', printingId: 'wx01-005-aa1', xp: 400 });
   const steamCard = m.grantCard({ ownerId: 'steam', templateId: 'baigu', printingId: 'wx01-009-laa1', xp: 300 });
@@ -215,9 +222,9 @@ test('direct barter swaps (0% pure swap fee), competing offer escrow refunds, fr
 test('ledger HTTP API exposes P2P market v2 endpoints and preview files stay strictly out of dist/', async () => {
   const ledger = new AuthoritativeLedger();
   const market = new CrossPlatformMarket({ tradeCooldownMs: 0 });
-  market.registerAccount({ accountId: 'a', handle: 'A', platform: 'ios', startingCoins: 400, completedMatches: 3 });
-  market.registerAccount({ accountId: 'b', handle: 'B', platform: 'steam', startingCoins: 400, completedMatches: 3 });
-  market.registerAccount({ accountId: 'c', handle: 'C', platform: 'android', startingCoins: 400, completedMatches: 3 });
+  market.registerAccount({ accountId: 'a', handle: 'A', platform: 'ios', startingCoins: 400, completedMatches: 3, createdAt: '2026-11-01T00:00:00.000Z' });
+  market.registerAccount({ accountId: 'b', handle: 'B', platform: 'steam', startingCoins: 400, completedMatches: 3, createdAt: '2026-11-01T00:00:00.000Z' });
+  market.registerAccount({ accountId: 'c', handle: 'C', platform: 'android', startingCoins: 400, completedMatches: 3, createdAt: '2026-11-01T00:00:00.000Z' });
   const cA = market.grantCard({ ownerId: 'a', templateId: 'wukong', xp: 100 });
   const cB = market.grantCard({ ownerId: 'b', templateId: 'guanyu', xp: 120 });
 
