@@ -4,6 +4,14 @@
  * Purely cosmetic; zero combat impact.
  */
 
+// Sets whose playmats and sleeves the Stage shows. LZ-01 and HL-01 wait until they ship (owner,
+// Decision 31 (a), 2026-12-09). This is the same list as SHIPPED_COSMETIC_SETS in
+// cultural-materials.mjs. stage.html cannot load that module, because it writes the Sanctuary's
+// cosmetics key and the Stage loads no save writer (Decision 2 (a)). tests/cultural-materials.test.mjs
+// holds the two lists equal, so ship a set in both.
+export const SHIPPED_COSMETIC_SETS = Object.freeze(['CORE', 'WX-01', 'EVENT', 'LEGACY']);
+export const isCosmeticSetShipped = (setCode) => SHIPPED_COSMETIC_SETS.includes(setCode);
+
 export const STAGE_PALETTES = {
   obsidian: {
     key: 'obsidian',
@@ -535,8 +543,13 @@ export const STAGE_PALETTES = {
 };
 
 export const PLAYMATS = STAGE_PALETTES;
-export const PALETTE_ORDER = ['obsidian', 'scroll', 'vermilion', 'indigo', 'brocade', 'jade'];
+// *_CATALOG_ORDER: every entry. PALETTE_ORDER and SLEEVE_ORDER: shipped sets only; the binder, the
+// owned counts, the C key and atlas rewards use these.
+export const PALETTE_CATALOG_ORDER = Object.freeze(['obsidian', 'scroll', 'vermilion', 'indigo', 'brocade', 'jade']);
+export const PALETTE_ORDER = Object.freeze(PALETTE_CATALOG_ORDER.filter((key) => isCosmeticSetShipped(STAGE_PALETTES[key].setCode)));
 export const DEFAULT_PALETTE = 'obsidian';
+/** The playmat the Stage shows for a key; a hidden or unknown key shows the default. */
+export const resolveStagePalette = (key) => STAGE_PALETTES[PALETTE_ORDER.includes(key) ? key : DEFAULT_PALETTE];
 
 /** Release-aligned Collectible Card Sleeves (卡背) — shown on face-down pack cards & decks. */
 export const CARD_SLEEVES = {
@@ -633,6 +646,9 @@ export const CARD_SLEEVES = {
   },
 };
 
-export const SLEEVE_ORDER = ['ming-gold', 'westward-scroll', 'fire-phoenix', 'liaozhai-moon', 'honglou-petal'];
+export const SLEEVE_CATALOG_ORDER = Object.freeze(['ming-gold', 'westward-scroll', 'fire-phoenix', 'liaozhai-moon', 'honglou-petal']);
+export const SLEEVE_ORDER = Object.freeze(SLEEVE_CATALOG_ORDER.filter((key) => isCosmeticSetShipped(CARD_SLEEVES[key].setCode)));
 export const DEFAULT_SLEEVE = 'ming-gold';
+/** The sleeve the Stage shows for a key; a hidden or unknown key shows the default. */
+export const resolveStageSleeve = (key) => CARD_SLEEVES[SLEEVE_ORDER.includes(key) ? key : DEFAULT_SLEEVE];
 

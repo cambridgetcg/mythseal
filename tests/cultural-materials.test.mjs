@@ -281,27 +281,43 @@ test('Decision 31 (a): a saved loadout naming a hidden cosmetic still loads, as 
   assert.deepEqual(JSON.parse(bag.get(COSMETIC_STORAGE_KEY)), saved);
 });
 
-// The web Stage page keeps its own binder lists, and Decision 31 (a) covers it too. stage/* belongs
-// to the Stage pod, so while it still lists unshipped sets this test alerts instead of failing.
-test('Decision 31 (a): the Stage binder can share the shipped-set rule; alert while it lists unshipped sets', async (t) => {
+// The web Stage page keeps its own binder lists, and Decision 31 (a) covers it too. stage.html
+// cannot load this module (it writes the cosmetics key, and the Stage loads no save writer), so
+// stage/palettes.mjs carries the same shipped-set list; this test holds the two equal.
+test('Decision 31 (a): the Stage binder lists shipped sets only, by the same rule as the Sanctuary', async () => {
   const stage = await import('../stage/palettes.mjs');
-  const mats = stage.PALETTE_ORDER ?? [];
-  const sleeves = stage.SLEEVE_ORDER ?? [];
-  // A key both catalogues hold sits in the same set in both, so one list can decide both pages.
-  for (const key of mats) {
+  assert.deepEqual([...stage.SHIPPED_COSMETIC_SETS], [...SHIPPED_COSMETIC_SETS], 'one shipped-set list on both pages');
+  for (const code of ['CORE', 'WX-01', 'EVENT', 'LEGACY', 'LZ-01', 'HL-01', undefined]) {
+    assert.equal(stage.isCosmeticSetShipped(code), isCosmeticSetShipped(code), `set ${code}`);
+  }
+  // A key both catalogues hold sits in the same set in both, so one list decides both pages.
+  for (const key of stage.PALETTE_CATALOG_ORDER) {
     if (PLAYMAT_CATALOG_ORDER.includes(key)) assert.equal(stage.PLAYMATS[key]?.setCode, PLAYMAT_CATALOG[key].setCode, `playmat ${key} set code`);
   }
-  for (const key of sleeves) {
+  for (const key of stage.SLEEVE_CATALOG_ORDER) {
     if (CARD_SLEEVE_CATALOG_ORDER.includes(key)) assert.equal(stage.CARD_SLEEVES[key]?.setCode, CARD_SLEEVE_CATALOG[key].setCode, `sleeve ${key} set code`);
   }
-  const unshipped = [
-    ...mats.filter((key) => !isCosmeticSetShipped(stage.PLAYMATS[key]?.setCode)),
-    ...sleeves.filter((key) => !isCosmeticSetShipped(stage.CARD_SLEEVES[key]?.setCode)),
-  ];
-  if (unshipped.length) {
-    t.diagnostic(`ALERT (Decision 31 (a)): the Stage binder still lists ${unshipped.join(', ')} from unshipped sets. `
-      + 'stage/* belongs to the Stage pod, which should filter PALETTE_ORDER and SLEEVE_ORDER with isCosmeticSetShipped from cultural-materials.mjs.');
-  }
+  // What the Stage lists is its catalogue filtered by this module's rule: nothing hidden, nothing extra.
+  assert.equal(Object.isFrozen(stage.PALETTE_ORDER), true);
+  assert.equal(Object.isFrozen(stage.SLEEVE_ORDER), true);
+  assert.deepEqual([...stage.PALETTE_ORDER], stage.PALETTE_CATALOG_ORDER.filter((key) => isCosmeticSetShipped(stage.PLAYMATS[key].setCode)));
+  assert.deepEqual([...stage.SLEEVE_ORDER], stage.SLEEVE_CATALOG_ORDER.filter((key) => isCosmeticSetShipped(stage.CARD_SLEEVES[key].setCode)));
+  assert.deepEqual([...stage.PALETTE_ORDER], [...PLAYMAT_ORDER]);
+  assert.deepEqual([...stage.SLEEVE_ORDER], [...CARD_SLEEVE_ORDER]);
+  for (const key of ['indigo', 'brocade']) assert.equal(stage.PALETTE_ORDER.includes(key), false, `${key} hidden on the Stage`);
+  for (const key of ['liaozhai-moon', 'honglou-petal']) assert.equal(stage.SLEEVE_ORDER.includes(key), false, `${key} hidden on the Stage`);
+
+  // A hidden or unknown key shows the default there too.
+  assert.equal(stage.resolveStagePalette('indigo').key, stage.DEFAULT_PALETTE);
+  assert.equal(stage.resolveStagePalette('brocade').key, stage.DEFAULT_PALETTE);
+  assert.equal(stage.resolveStagePalette('__proto__').key, stage.DEFAULT_PALETTE);
+  assert.equal(stage.resolveStagePalette('vermilion').key, 'vermilion');
+  assert.equal(stage.resolveStageSleeve('liaozhai-moon').key, stage.DEFAULT_SLEEVE);
+  assert.equal(stage.resolveStageSleeve('honglou-petal').key, stage.DEFAULT_SLEEVE);
+  assert.equal(stage.resolveStageSleeve('constructor').key, stage.DEFAULT_SLEEVE);
+  assert.equal(stage.resolveStageSleeve('fire-phoenix').key, 'fire-phoenix');
+  assert.equal(stage.DEFAULT_PALETTE, DEFAULT_PLAYMAT);
+  assert.equal(stage.DEFAULT_SLEEVE, DEFAULT_CARD_SLEEVE);
 });
 
 test('loadout persistence & CSS custom-property sync handle invalid keys and storage errors cleanly', () => {

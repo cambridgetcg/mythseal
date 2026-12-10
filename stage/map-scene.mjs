@@ -2,14 +2,18 @@
  * Mythseal 60fps PixiJS Multi-Realm Interactive Ink-Scroll World Map (萬象九洲星圖).
  *
  * Features 5 playable classical-literature PvE realms across Mythseal's 4 painted WebP scroll maps,
- * explicit branching & converging routes (岐路抉擇), and the main character's Chronicle storyline
- * (封契行者 · 執卷人 carrying the Blank Scroll of Ten Thousand Realms / 萬象無字卷).
+ * explicit branching & converging routes (岐路抉擇) and a practice chronicle. The player is the
+ * Sanctuary's 執令者 (Decision 30 (b), 2026-12-09: 執令者 and the oaths are canon); 執卷人 is
+ * the Stage's chronicler-guide, the figurine who walks the atlas and records the 執令者's
+ * practice in the Blank Scroll of Ten Thousand Realms (萬象無字卷). Atlas clears stay in the
+ * Stage sandbox (stage/sandbox.mjs) and never count as Sanctuary clears.
  */
 import * as PIXI from './vendor/pixi.min.mjs';
 import { getPrintForCard } from '../printing-catalogue.mjs';
 import { CAMPAIGN_NODES } from '../campaign-content.mjs';
 import { FIRE_MOUNTAIN } from '../activity-content.mjs';
 import { STAGE_PALETTES, CARD_SLEEVES } from './palettes.mjs';
+import { encounterUnlocks } from './sandbox.mjs';
 import { preloadPrintTextures, getPrintTexture } from './card-entity.mjs';
 import { t } from '../i18n.mjs';
 
@@ -36,13 +40,18 @@ const FIGURINE_URLS = {
   crane: new URL('./art/chronicler-crane.webp', import.meta.url).href,
 };
 
-/** Main character framing tying all 5 classical realms into one Mythseal arc. */
+/**
+ * Narrative framing for the Stage atlas. The player is 執令者, as in the Sanctuary; the Stage
+ * adds no protagonist of its own. 執卷人 is the chronicler-guide who records the practice.
+ */
 export const PROTAGONIST = Object.freeze({
-  title: '封契行者 · 執卷人',
-  titleEn: 'Sealbearer · Chronicler',
+  title: '執令者 · 弈境練習',
+  titleEn: 'Sealbearer · Stage practice',
+  guide: '執卷人',
+  guideEn: 'Chronicler',
   relic: '萬象無字卷',
   relicEn: 'Blank Scroll of Ten Thousand Realms',
-  premise: '古卷散佚，許多典籍只記住了最響亮的勝者。你攜一冊《萬象無字卷》踏入山海與諸子古典，在每條岐路落子問心，替被遺忘的同行者留下一筆真實回聲。',
+  premise: '古卷散佚，許多典籍只記住了最響亮的勝者。執卷人攜一冊《萬象無字卷》陪你——執令者——在弈境的山海與諸子古典中練習落子，記下每條岐路的回聲；練習所得只留在弈境。',
 });
 
 /** Concise literary English translations for all 5 realms & 29 branching encounters. */
@@ -51,7 +60,7 @@ const EN_REALMS = Object.freeze({
     shortTitle: 'Shanhai',
     title: 'Vol. I · Shanhai Awakening',
     source: 'Mythseal Original · Sealbearer Prologue',
-    arc: 'At Misty Ferry you claim the Blank Scroll, choosing the northern Flame peaks or southern Moon Lake to awaken the four clan oaths.',
+    arc: 'At Misty Ferry the Chronicler opens the Blank Scroll for you, Sealbearer: take the northern Flame peaks or southern Moon Lake to gather the four clan seals.',
   },
   westward: {
     shortTitle: 'Westward',
@@ -83,9 +92,9 @@ const EN_NODES = Object.freeze({
   'mist-gate': {
     title: 'Misty Ferry', branch: 'Start', source: 'Mythseal Original · Awakening',
     opp: 'Ferryman of No Shore · Duying',
-    lore: 'A lone lantern sways over the shoreless river. Duying slides the Blank Scroll across the boat table: "Play four rounds and hear the voices left behind."',
+    lore: 'A lone lantern sways over the shoreless river. Duying hands the Chronicler the Blank Scroll: "Sealbearer, play four rounds; hear the voices left behind."',
     epilogue: 'Chronicle: The mist parts into two paths—north to Jade Forest & Ember Pass, south across Moon Lake.',
-    tactic: 'Practice pill ramp & clan resonance; watch Duying’s power reduction.',
+    tactic: 'Practice pill allocation & clan resonance; watch Duying’s power reduction.',
   },
   'jade-forest': {
     title: 'Jade Forest', branch: 'North · Gale', source: 'Four Clans · Grove Timber',
@@ -98,28 +107,28 @@ const EN_NODES = Object.freeze({
     title: 'Ember Pass', branch: 'North · Gale', source: 'Four Clans · Ember Beacon',
     opp: 'Pass Keeper · Chiling',
     lore: 'Basalt stones radiate furnace heat as Chiling spreads cinder wings: "If you cannot answer straight flame, how will you cross Westward fires?"',
-    epilogue: 'Chronicle: The embers bow aside. You note Chiling’s lesson: fire yields to those who keep pills for the counter-strike.',
+    epilogue: 'Chronicle: The embers bow aside. The Chronicler notes Chiling’s lesson: fire yields to those saving pills to strike back.',
     tactic: 'High-damage Ember rush; protect your HP or win ties with lower stars.',
   },
   'sky-palace': {
     title: 'Cloud Steps', branch: 'North · Gale', source: 'Four Clans · Cloud Astrolabe',
     opp: 'Star Arbiter · Qingxiao',
     lore: 'Stairs of cloud rise like an inverted Milky Way. Qingxiao weighs pills like starlight across a calm four-round trial.',
-    epilogue: 'Chronicle: The Cloud Arbiter stamps your Blank Scroll with starlight—the northern road stands open to the Abyss Throne.',
-    tactic: 'Cloud healing and ability locks; lean on late-round pill ramp to close out.',
+    epilogue: 'Chronicle: The Cloud Arbiter stamps the Blank Scroll with starlight—the northern road stands open to the Abyss Throne.',
+    tactic: 'Cloud healing and ability locks; keep pills for the last rounds to close out.',
   },
   'moon-lake': {
     title: 'Moon Lake', branch: 'South · Inquiry', source: 'Four Clans · Moon Reflection',
     opp: 'Mirror Questioner · Shuangli',
     lore: 'Starlight ripples on dark water. Shuangli seals card abilities with a sweep of frost: "Stripped of tricks, what remains of your resolve?"',
-    epilogue: 'Chronicle: The lake reflects your own lantern—the Blank Scroll records the move you kept steady under silence.',
+    epilogue: 'Chronicle: The lake mirrors the Sealbearer’s face—the Blank Scroll records the move you kept steady under silence.',
     tactic: 'Shuangli & Xuanjian lock abilities; base Power and clean pill math decide the clash.',
   },
   'sea-throne': {
     title: 'Abyss Throne', branch: 'Finale', source: 'Shanhai Finale · Gate of Classics',
     opp: 'Throne Watcher · Xuanjian',
     lore: 'Four currents converge before an empty throne and four glowing literary gates. Xuanjian unrolls a fragment: "Pass here to enter the Classics."',
-    epilogue: 'Chronicle: The Abyss Gate swings wide—Westward, Investiture, White Snake, and Red Chamber resonate in your scroll.',
+    epilogue: 'Chronicle: The Abyss Gate swings wide—Westward, Investiture, White Snake, and Red Chamber resonate in the Blank Scroll.',
     tactic: 'All-clan elites; pace your pills for Rounds 3 and 4.',
   },
   'west-huaguo': {
@@ -140,7 +149,7 @@ const EN_NODES = Object.freeze({
     title: 'White Bone Ridge', branch: 'North · Inquiry', source: 'Journey to the West (Ch. 27)',
     opp: 'Witness of Three Forms · Baigu',
     lore: 'Three contradictory accounts meet on the cold ridge. Baigu lays all three side by side, asking you not to erase them into one verdict.',
-    epilogue: 'Chronicle: Three silhouettes stand distinct in your scroll. Mountain winds carry echoes toward Six-Eared Woods.',
+    epilogue: 'Chronicle: Three silhouettes stand distinct in the Blank Scroll. Mountain winds carry echoes toward Six-Eared Woods.',
     tactic: 'Pill refunds, damage reduction, and locks overlap; count remaining pills before Round 4.',
   },
   'west-liuer': {
@@ -196,7 +205,7 @@ const EN_NODES = Object.freeze({
     title: 'Apricot Altar', branch: 'South · Mortal', source: 'Shiji · House of Confucius',
     opp: 'Sage of the Altar · Confucius',
     lore: 'Soft rain falls on apricot blossoms. Confucius sets the stones: "Never mind omens—show me how you weigh advance and restraint."',
-    epilogue: 'Chronicle: Low-star harmony rivals titans. You record "Harmony Without Uniformity" and march toward Muye.',
+    epilogue: 'Chronicle: Low-star harmony rivals titans. The Chronicler records "Harmony Without Uniformity" as you march toward Muye.',
     tactic: 'All low-star tactical roster—lower stars win Attack ties, with constant heals & debuffs.',
   },
   'gods-muye': {
@@ -231,7 +240,7 @@ const EN_NODES = Object.freeze({
     title: 'Lanruo Lantern', branch: 'South · Tide', source: 'Strange Tales (Liaozhai) · Lanruo Temple',
     opp: 'Dream Weaver · Zhimeng',
     lore: 'A quiet lantern flickers in the ruined shrine as lute notes drift past paper screens: "Between spirit and mortal, whose oath outlasts dawn?"',
-    epilogue: 'Chronicle: The lamp sparks and stamps a moonlit Liaozhai seal onto your scroll. Leifeng Pagoda looms by the lake.',
+    epilogue: 'Chronicle: The lamp sparks and stamps a moonlit Liaozhai seal onto the Blank Scroll. Leifeng Pagoda looms by the lake.',
     tactic: 'Moon clan synergy stacks debuffs; track the enemy’s banked late-round pills.',
   },
   'snake-pagoda': {
@@ -239,7 +248,7 @@ const EN_NODES = Object.freeze({
     opp: 'Pagoda Guardian · Guanyin Aspect',
     lore: 'Sunset gilds West Lake before one last eternal lamp: "Will you spend your final pills to conquer, or to leave a path home?"',
     epilogue: 'Chronicle: The oiled-paper umbrella returns to waiting hands—and the story keeps one unlocked door.',
-    tactic: 'Guanyin & Lin Daiyu pair dual damage reduction with locks; use 5-pick-4 to ambush Round 4.',
+    tactic: 'Guanyin & Lin Daiyu pair dual damage reduction with locks; hold your key card back to ambush Round 4.',
   },
   'dream-daiyu': {
     title: 'Bamboo Pavilion', branch: 'Start', source: 'Dream of the Red Chamber (Ch. 3)',
@@ -252,7 +261,7 @@ const EN_NODES = Object.freeze({
     title: 'Phoenix Ledger', branch: 'North · Garden', source: 'Dream of the Red Chamber (Ch. 3)',
     opp: 'Master of Accounts · Wang Xifeng',
     lore: 'Laughter arrives before her crimson-gold phoenix hairpin. Wang Xifeng flicks an abacus: "Lose one round? I’ll bill the pills right back!"',
-    epilogue: 'Chronicle: Even the sharpest ledger bends before an unpredictable 5-card hand. Lute music rises deeper in the court.',
+    epilogue: 'Chronicle: Even the sharpest ledger bends before a Sealbearer who holds cards back. Lute music rises deeper in the court.',
     tactic: 'Multiple refund-on-loss cards—never overbid into a card that refunds 2 pills.',
   },
   'dream-diaochan': {
@@ -280,7 +289,7 @@ const EN_NODES = Object.freeze({
     title: 'Wolong’s Board', branch: 'Finale', source: 'Three Kingdoms (Ch. 38) · Grand Assembly',
     opp: 'Sleeping Dragon · Zhuge Liang',
     lore: 'Bamboo shadows sway as Zhuge Liang sweeps his feather fan across all five realms’ legends: "Sign your own Mythseal with this final match."',
-    epilogue: 'Chronicle: The feather fan closes under a sky of stars—all five literary volumes live inside your Blank Scroll.',
+    epilogue: 'Chronicle: The feather fan closes under a sky of stars—all five literary volumes live inside the Blank Scroll.',
     tactic: 'All-star Classics finale mixing debuffs, locks, refunds, mitigation, and healing.',
   },
 });
@@ -314,8 +323,8 @@ export const STAGE_REALMS = [
     seal: '山',
     shortTitle: '山海初行',
     title: '卷一 · 山海初行',
-    source: '萬象原創 · 執卷人覺醒篇',
-    protagonistArc: '執卷人於霧隱渡口拾起無字古卷，分赴北路赤焰與南路鏡月，集齊四族初誓方啟古典大門。',
+    source: '萬象原創 · 執令者序篇',
+    protagonistArc: '執令者於霧隱渡口遇上執卷人，借無字古卷記下北路赤焰與南路鏡月的每一局，集齊四族印記方啟古典大門。',
     mapUrl: MAP_URLS.shanhai,
     mapTint: 0xffffff,
     matKey: 'obsidian',
@@ -334,7 +343,7 @@ export const STAGE_REALMS = [
         id: 'mist-gate',
         title: '霧隱渡口',
         subtitle: '序章 · 渡影試燈',
-        sourceRef: '萬象原創 · 執卷啟程',
+        sourceRef: '萬象原創 · 渡口啟程',
         branchTag: '起點',
         x: 0.13,
         y: 0.56,
@@ -343,9 +352,9 @@ export const STAGE_REALMS = [
         opponentName: '無岸舟人 · 渡影',
         opponentDeck: ['duying', 'qingxiao', 'yaoheng', 'cuixian', 'yunya', 'yanxin', 'shuangli', 'cangjiao'], // 23★
         opponentPrints: {},
-        lore: '沒有岸的河上孤燈微晃。渡影將一冊《萬象無字卷》推過船案：「先落四子，看你能否在進退間聽見他人的聲音。」',
+        lore: '沒有岸的河上孤燈微晃。渡影將《萬象無字卷》交到執卷人手上，對執令者說：「先落四子，看你能否在進退間聽見他人的聲音。」',
         epilogue: '行者手記：霧散處分出南北兩道——北赴青玉森庭與赤燼關，南渡鏡月澤。古卷扉頁浮現第一枚印記。',
-        tactic: '初試漸丹節奏與同族共鳴；留意渡影的減力效果。',
+        tactic: '初試仙丹分配與同族共鳴；留意渡影的減力效果。',
         matKey: 'obsidian',
         sleeveKey: 'ming-gold',
         rewardCoins: 120,
@@ -386,7 +395,7 @@ export const STAGE_REALMS = [
         opponentDeck: ['chiling', 'jinlin', 'yanxin', 'qingxiao', 'cuixian', 'yunya', 'duying', 'yaoheng'], // 24★
         opponentPrints: {},
         lore: '玄石炙熱如炭，赤翎張開燼羽擋住關隘：「若連這把直火都接不住，又如何踏進西行與封神的烈焰？」',
-        epilogue: '行者手記：赤燼關火勢收斂。你記下赤翎一句話——「敢於留丹反擊者，火亦讓路。」',
+        epilogue: '行者手記：赤燼關火勢收斂。執卷人記下赤翎一句話——「敢於留丹反擊者，火亦讓路。」',
         tactic: '赤燼高傷快攻；保留血線或以低星同攻奪回先手。',
         matKey: 'vermilion',
         sleeveKey: 'fire-phoenix',
@@ -408,7 +417,7 @@ export const STAGE_REALMS = [
         opponentPrints: {},
         lore: '雲端長階如星河倒懸。青霄執丹秤量天意，邀你在星輝共鳴間較量四局定力。',
         epilogue: '行者手記：雲闕司星為無字卷蓋下星印，北路三境全通，直指歸墟王座。',
-        tactic: '雲闕回復與封鎖兼備；善用漸丹後期優勢鎖定勝局。',
+        tactic: '雲闕回復與封鎖兼備；為後兩局保留仙丹，鎖定勝局。',
         matKey: 'jade',
         sleeveKey: 'ming-gold',
         rewardCoins: 170,
@@ -428,7 +437,7 @@ export const STAGE_REALMS = [
         opponentDeck: ['shuangli', 'zhimeng', 'duying', 'xuanjian', 'yanxin', 'cuixian', 'yunya', 'diaochan'], // 23★
         opponentPrints: {},
         lore: '星河倒映澤面，真假難辨。霜璃一揮寒袖封住異能：「剝去天賦之後，你的落子還剩多少本心？」',
-        epilogue: '行者手記：澤面映出執卷人自己的身影——無字卷從不替人決定真假，只記住你未曾動搖的那一著。',
+        epilogue: '行者手記：澤面映出執令者自己的身影——無字卷從不替人決定真假，只記住你未曾動搖的那一著。',
         tactic: '霜璃與玄箋皆能封鎖技能；基礎力量與仙丹分配最關鍵。',
         matKey: 'indigo',
         sleeveKey: 'liaozhai-moon',
@@ -449,7 +458,7 @@ export const STAGE_REALMS = [
         opponentDeck: ['xuanjian', 'jinlin', 'cangjiao', 'shuangli', 'yaoheng', 'yanxin', 'cuixian', 'yunya'], // 24★
         opponentPrints: {},
         lore: '山海盡頭四流匯聚，空著的王座旁懸著四卷古書光門。玄箋展開殘卷：「過了此關，你便可步入西遊、封神、白蛇與紅樓。」',
-        epilogue: '行者手記：歸墟之門洞開！四冊典籍在卷中齊鳴，執卷人的遠行正式啟程。',
+        epilogue: '行者手記：歸墟之門洞開！四冊典籍在卷中齊鳴，執令者的遠行正式啟程，執卷人一路記下。',
         tactic: '四族菁英合陣；結合前幾關所學，守住關鍵第三、四局。',
         matKey: 'jade',
         sleeveKey: 'ming-gold',
@@ -465,7 +474,7 @@ export const STAGE_REALMS = [
     shortTitle: '西遊雲路',
     title: '卷二 · 西遊雲路',
     source: '《西遊記》第一、四、廿七、五十八、六十一、九十八回',
-    protagonistArc: '取經歸來後無字經失去沿途人聲。執卷人自花果山與長安出發，可擇北道「白骨與六耳問心」或南道「火焰山借扇」，終匯靈山雷音。',
+    protagonistArc: '取經歸來後無字經失去沿途人聲。執令者自花果山與長安出發，執卷人隨行記錄；可擇北道「白骨與六耳問心」或南道「火焰山借扇」，終匯靈山雷音。',
     mapUrl: MAP_URLS.westward,
     mapTint: 0xffffff,
     matKey: 'scroll',
@@ -637,7 +646,7 @@ export const STAGE_REALMS = [
     shortTitle: '封神蓮火',
     title: '卷三 · 封神蓮火',
     source: '《封神演義》第十四回 · 《史記》五帝本紀與孔子世家',
-    protagonistArc: '一朵不肯熄滅的蓮火映出空名冊。執卷人自陳塘海口與哪吒同行，抉擇「昆崙問命」或「人間杏壇」，最後在牧野長風為凡人寫下歸途。',
+    protagonistArc: '一朵不肯熄滅的蓮火映出空名冊。執令者自陳塘海口與哪吒同行，抉擇「昆崙問命」或「人間杏壇」，最後在牧野長風為凡人寫下歸途。',
     mapUrl: MAP_URLS.investiture,
     mapTint: 0xffffff,
     matKey: 'vermilion',
@@ -728,7 +737,7 @@ export const STAGE_REALMS = [
         opponentDeck: ['kongzi', 'zhugeliang', 'yaoheng', 'lindaiyu', 'diaochan', 'yunya', 'cuixian', 'tangsanzang'], // 18★
         opponentPrints: {},
         lore: '杏花微雨，琴聲徐徐。夫子推來棋案：「不語怪力亂神，唯看四局之間，君子如何取捨進退。」',
-        epilogue: '行者手記：低星齊心亦能勝巨靈。你在無字卷記下「和而不同」，舉步前往牧野。',
+        epilogue: '行者手記：低星齊心亦能勝巨靈。執卷人在無字卷記下「和而不同」，執令者舉步前往牧野。',
         tactic: '全低星技巧陣：同攻時低星先勝，且回血與減力頻仍！',
         matKey: 'jade',
         sleeveKey: 'ming-gold',
@@ -748,7 +757,7 @@ export const STAGE_REALMS = [
         opponentName: '開天守卷巨靈 · 盤古',
         opponentDeck: ['pangu', 'nezha', 'huangdi', 'guanyu', 'kongzi', 'lindaiyu', 'cuixian', 'yanxin'], // 24★
         opponentPrints: {},
-        lore: '長風捲起最後一頁。盤古巨影立於清濁交界，問執卷人：「開天闢地以來皆論強弱，你敢把凡人的名字寫在榜首嗎？」',
+        lore: '長風捲起最後一頁。盤古巨影立於清濁交界，問執令者：「開天闢地以來皆論強弱，你敢把凡人的名字寫在榜首嗎？」',
         epilogue: '行者手記：蓮火化作長燈，封神空卷合攏——名冊之外，人間依舊明亮。',
         tactic: '盤古 7 點基礎傷害極具威脅；封鎖其力量加乘或避開其爆發局！',
         matKey: 'vermilion',
@@ -765,7 +774,7 @@ export const STAGE_REALMS = [
     shortTitle: '白蛇煙雨',
     title: '卷四 · 白蛇煙雨',
     source: '《白蛇傳》斷橋借傘／水漫金山／雷峰塔 · 《聊齋誌異》映照',
-    protagonistArc: '西湖煙雨中一把遺落油紙傘繫著未完之約。執卷人可走「保安堂藥香線」或「金山潮寺與蘭若夜燈線」，於雷峰暮塔前為相逢留一扇門。',
+    protagonistArc: '西湖煙雨中一把遺落油紙傘繫著未完之約。執令者可走「保安堂藥香線」或「金山潮寺與蘭若夜燈線」，於雷峰暮塔前為相逢留一扇門。',
     mapUrl: MAP_URLS.whiteSnake,
     mapTint: 0xffffff,
     matKey: 'indigo',
@@ -878,7 +887,7 @@ export const STAGE_REALMS = [
         opponentPrints: { guanyin: 'wx01-003-aa1' },
         lore: '夕照染金湖面，塔前只剩最後一盞長明燈。護燈人問你：「最後兩枚仙丹，是要贏盡眼前，還是替等待的人留一條歸路？」',
         epilogue: '行者手記：油紙傘終回到等它的人手中。塔影雖長，故事卻留下一扇未曾上鎖的門。',
-        tactic: '觀音與林黛玉雙減傷配封技；善用五選四留牌在終局打出錯位奇襲！',
+        tactic: '觀音與林黛玉雙減傷配封技；把關鍵一張留到終局，打出錯位奇襲！',
         matKey: 'indigo',
         sleeveKey: 'liaozhai-moon',
         rewardCoins: 270,
@@ -943,7 +952,7 @@ export const STAGE_REALMS = [
         opponentDeck: ['wangxifeng', 'lindaiyu', 'diaochan', 'zhugeliang', 'baigu', 'wujing', 'kongzi', 'cuixian'], // 19★
         opponentPrints: {},
         lore: '未見其人先聞笑聲，紅金鳳釵閃爍生輝。王熙鳳撥動算珠：「輸了一局又何妨？只要把丹籌算回來，後頭兩局全是我的！」',
-        epilogue: '行者手記：精於算計者最怕遇見不按常理留牌的執卷人。紅樓深處琴音再起。',
+        epilogue: '行者手記：精於算計者最怕遇見不按常理留牌的執令者。紅樓深處琴音再起。',
         tactic: '多張敗北回丹卡！切勿輕率投入過多仙丹去贏一張回丹牌。',
         matKey: 'brocade',
         sleeveKey: 'honglou-petal',
@@ -1085,7 +1094,7 @@ function makeFireflyTexture() {
 }
 
 export const CHRONICLER_FORMS = Object.freeze([
-  { key: 'lantern', zh: '掌燈', en: 'Lantern', shortZh: '燈', titleZh: '執卷掌燈行者', titleEn: 'Lantern Chronicler', lightColor: 0xffd26e },
+  { key: 'lantern', zh: '掌燈', en: 'Lantern', shortZh: '燈', titleZh: '掌燈執卷人', titleEn: 'Lantern Chronicler', lightColor: 0xffd26e },
   { key: 'piying', zh: '皮影', en: 'Piying', shortZh: '影', titleZh: '皮影掌印使', titleEn: 'Piying Artisan', lightColor: 0xff8a4c },
   { key: 'crane', zh: '墨鶴', en: 'Crane', shortZh: '鶴', titleZh: '紙鳶墨鶴使', titleEn: 'Ink-Crane Envoy', lightColor: 0x9ef0d0 },
 ]);
@@ -2285,10 +2294,17 @@ export class WorldMapScene {
     const en = this._isEn();
     const cleared = this.stage.clearedNodes.has(enc.id);
     const mat = STAGE_PALETTES[enc.matKey];
-    const sleeve = CARD_SLEEVES[enc.sleeveKey];
-    const ownsMat = this.stage.ownedMats.has(enc.matKey);
-    const matLabel = en ? (EN_MAT_NAMES[enc.matKey] || mat.shortTitle) : mat.shortTitle;
-    const sleeveLabel = en ? (EN_SLEEVE_NAMES[enc.sleeveKey] || sleeve.name) : sleeve.name;
+    // Only what a first clear would grant: shipped sets, not yet owned (Decision 31 (a)).
+    const unlocks = encounterUnlocks(this.stage.sandbox, enc);
+    const rewardParts = [];
+    if (unlocks.mat) {
+      const title = STAGE_PALETTES[unlocks.mat].shortTitle;
+      rewardParts.push(en ? `"${EN_MAT_NAMES[unlocks.mat] || title}" Mat` : `「${title}」弈席`);
+    }
+    if (unlocks.sleeve) {
+      const name = CARD_SLEEVES[unlocks.sleeve].name;
+      rewardParts.push(en ? `"${EN_SLEEVE_NAMES[unlocks.sleeve] || name}" Sleeve` : `「${name}」卡背`);
+    }
 
     this.encSetTag.text = `${enc.sourceRef} · ${enc.branchTag}${cleared ? (en ? '  ★ Chronicle Recorded' : '  ★ 已收錄手記') : ''}`;
     this.encTitle.scale.set(1);
@@ -2297,13 +2313,13 @@ export class WorldMapScene {
       this.encTitle.scale.set(346 / this.encTitle.width);
     }
     this.encLore.text = cleared && enc.epilogue ? enc.epilogue : enc.lore;
-    this.encReward.text = ownsMat
+    this.encReward.text = rewardParts.length
       ? (en
-          ? `Tactic: ${enc.tactic} (+${enc.rewardCoins} Coins)`
-          : `戰術提示：${enc.tactic}（勝賞 ${enc.rewardCoins} 靈錢）`)
+          ? `★ Stage first clear: ${rewardParts.join(' + ')} + ${enc.rewardCoins} Stage coins (kept on the Stage)`
+          : `★ 弈境首破：${rewardParts.join(' ＋')} ＋ ${enc.rewardCoins} 弈境靈錢（只留在弈境）`)
       : (en
-          ? `★ First-Clear Unlock: "${matLabel}" Mat + "${sleeveLabel}" Sleeve + ${enc.rewardCoins} Coins`
-          : `★ 首破解鎖「${matLabel}」弈席 ＋「${sleeveLabel}」卡背 ＋ ${enc.rewardCoins} 靈錢`);
+          ? `Tactic: ${enc.tactic} (+${enc.rewardCoins} Stage coins)`
+          : `戰術提示：${enc.tactic}（弈境勝賞 ${enc.rewardCoins} 靈錢）`);
 
     const print = getPrintForCard(enc.bossId, enc.bossPrintId);
     const tex = getPrintTexture(print);

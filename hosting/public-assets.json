@@ -146,6 +146,7 @@
   "stage/pack-scene.mjs",
   "stage/map-scene.mjs",
   "stage/arena-stage.mjs",
+  "stage/sandbox.mjs",
   "stage/art/chronicler-lantern.webp",
   "stage/art/chronicler-piying.webp",
   "stage/art/chronicler-crane.webp",
