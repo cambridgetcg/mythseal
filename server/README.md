@@ -89,15 +89,24 @@ than SSE. The apex Worker (`server/account-api.mjs`) routes `/api/v1/ledger/*` a
 `/api/native/v1/ledger/*` to `server/trading-worker.mjs` while leaving all live
 account and journey routes unchanged.
 
-- **Workers + Hyperdrive path (`server/trading-worker.mjs`):** reads
-  `env.HYPERDRIVE.connectionString` and creates a request-scoped `pg.Pool`
-  (`max: 1`, closed in `finally`) under `nodejs_compat`, backed by
-  `PostgresAuthoritativeLedger` and `PostgresMarketEngine` (each transaction runs
-  `BEGIN; SET LOCAL ROLE game_api; ...; COMMIT;`). Fails closed with `503` before
-  opening any connection whenever `MARKET_BETA_ENABLED !== 'true'`
+- **Workers + Hyperdrive path (`server/trading-worker.mjs`):** lazily imported
+  (and memoized) inside `server/account-api.mjs`'s ledger branch only when
+  `MARKET_BETA_ENABLED === 'true'`, so live account sign-in and cloud backup
+  cold starts never evaluate `pg`, `viem`, or the Postgres engines while the
+  Trading Post is off. Reads `env.HYPERDRIVE.connectionString` and creates a
+  request-scoped `pg.Pool` (`max: 1`, closed in `finally`) under
+  `nodejs_compat`, backed by `PostgresAuthoritativeLedger` and
+  `PostgresMarketEngine` (each transaction runs
+  `BEGIN; SET LOCAL ROLE game_api; ...; COMMIT;`). Caps request bodies to
+  `16 KiB` (`413 REQUEST_TOO_LARGE`, rejecting oversized `Content-Length` and
+  cancelling oversized streams) before creating a pool or authenticating. Fails
+  closed with `503` whenever `MARKET_BETA_ENABLED !== 'true'`
   (`MARKET_BETA_DISABLED`), `LEDGER_ENABLED === 'false'` (`LEDGER_DISABLED`),
-  `NATIVE_ENABLED !== 'true'` on native paths (`NATIVE_DISABLED`), or
-  `env.HYPERDRIVE.connectionString` is missing/invalid (`TRADING_DB_UNAVAILABLE`).
+  `NATIVE_ENABLED !== 'true'` on native paths (`NATIVE_DISABLED`),
+  `env.HYPERDRIVE.connectionString` is missing/invalid
+  (`TRADING_DB_UNAVAILABLE`), or PostgreSQL/Hyperdrive connection or timeout
+  failures occur (`ECONNREFUSED`, `ETIMEDOUT`, `'Connection terminated'`,
+  SQLSTATE `57P01` or class `08xxx` -> `503 TRADING_DB_UNAVAILABLE`).
   Production (`wrangler.jsonc`) keeps `MARKET_BETA_ENABLED` unset and binds no
   Hyperdrive, so Trading Post stays OFF in production.
 - **Web door (`/api/v1/ledger/*`):** verifies Supabase HttpOnly cookies
@@ -148,10 +157,15 @@ account and journey routes unchanged.
     ```
     Events are ordered by `eventId ASC` strictly greater than `after` and scoped
     strictly to the signed-in recipient (`market_events.recipient_id`), passed
-    through `stripInternalIds()` (LG2: zero internal or auth UUIDs). When no new
-    events exist, `events` is `[]` and `cursor` stays equal to `after` (or `"0"`
-    on first poll). `retryAfterSeconds` defaults to `15` (optionally configured
-    via `MARKET_EVENTS_POLL_SECONDS`, clamped `5..300`).
+    through `stripInternalIds()` (LG2: zero internal or auth UUIDs). In
+    `PostgresMarketEngine._emitEvent`, each insert takes a per-recipient
+    transaction-scoped advisory lock (`pg_advisory_xact_lock`, acquired in
+    sorted lock-key order for multi-recipient price alerts after row updates) so
+    a recipient's `eventId` order matches commit order and sequential polls
+    using `after=<cursor>` never skip concurrent commits. When no new events
+    exist, `events` is `[]` and `cursor` stays equal to `after` (or `"0"` on
+    first poll). `retryAfterSeconds` defaults to `15` (optionally configured via
+    `MARKET_EVENTS_POLL_SECONDS`, clamped `5..300`).
   - **SSE on Workers vs Node local dev:** on Workers + Hyperdrive,
     `GET /api/v1/ledger/market/stream` answers `501 SSE_NOT_SUPPORTED` because
     Hyperdrive does not support persistent `LISTEN/NOTIFY` streams. The standalone

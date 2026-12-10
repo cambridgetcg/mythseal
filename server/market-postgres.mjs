@@ -4,7 +4,7 @@
  *  - Cross-Platform Friend Trade Codes (MS-XXXX-XXXX, 0% fee atomic swap)
  *  - Escrowed Want Board (funded earned-coin bounties)
  *  - 72h Reciprocal Wash-Trade SQL detection & non-wash percentile_cont(0.5) reference medians
- *  - Deadlock-free canonical lock ordering: listing -> barter/code/want -> card_assets(id) -> accounts(uuid).
+ *  - Deadlock-free canonical lock ordering: listing -> barter/code/want -> card_assets(id) -> accounts(uuid) -> price_alerts(alert_id) -> market-events advisory lock (key order).
  * Server-only module (excluded from dist/ web and native store bundles). */
 import { randomBytes } from 'node:crypto';
 import { CARDS, FACTIONS, getCard } from '../engine.mjs';
@@ -213,7 +213,9 @@ export class PostgresMarketEngine {
     return this.tradeCooldownMs > 0 ? new Date(now.getTime() + this.tradeCooldownMs).toISOString() : null;
   }
 
-  /** Inserts into game_ledger.market_events inside the active transaction (fires ACID pg_notify on commit). */
+  /** Inserts into game_ledger.market_events inside the active transaction (fires ACID pg_notify on commit).
+   *  Acquires a per-recipient transaction-scoped advisory lock before INSERT so per-recipient event_id order
+   *  matches commit order, preventing cursor-based polling from skipping out-of-order commits. */
   async _emitEvent(
     client,
     {
@@ -231,6 +233,12 @@ export class PostgresMarketEngine {
       nowIso,
     },
   ) {
+    await client.query(
+      `SELECT pg_catalog.pg_advisory_xact_lock(
+         pg_catalog.hashtextextended('market-events:' || ($1::uuid)::text, ${GAME_LEDGER_ADVISORY_SEED})
+       )`,
+      [recipientId],
+    );
     const res = await client.query(
       `INSERT INTO game_ledger.market_events
          (recipient_id, actor_id, event_type, listing_id, barter_id, want_order_id, friend_code, alert_id, asset_id, title, payload, created_at)
@@ -271,7 +279,7 @@ export class PostgresMarketEngine {
     );
     if (!matches.rows.length) return 0;
 
-    const card = getCard(asset.template_id);
+    // Update all matched price_alerts rows before taking per-recipient event advisory locks.
     for (const row of matches.rows) {
       await client.query(
         `UPDATE game_ledger.price_alerts
@@ -279,6 +287,26 @@ export class PostgresMarketEngine {
          WHERE alert_id = $1`,
         [row.alert_id, listingId, nowIso],
       );
+    }
+
+    // Acquire all distinct recipients' event locks in ascending lock-key order to prevent deadlocks
+    // when two concurrent listings trigger alerts for overlapping watchers.
+    const uniqueRecipients = [...new Set(matches.rows.map(r => r.account_id))].sort();
+    await client.query(
+      `WITH lock_keys AS MATERIALIZED (
+         SELECT DISTINCT pg_catalog.hashtextextended('market-events:' || r::text, ${GAME_LEDGER_ADVISORY_SEED}) AS k
+         FROM pg_catalog.unnest($1::uuid[]) AS r
+         ORDER BY 1
+       )
+       SELECT pg_catalog.pg_advisory_xact_lock(k) FROM lock_keys`,
+      [uniqueRecipients],
+    );
+
+    const orderedMatches = [...matches.rows].sort(
+      (a, b) => a.account_id.localeCompare(b.account_id) || a.alert_id.localeCompare(b.alert_id),
+    );
+    const card = getCard(asset.template_id);
+    for (const row of orderedMatches) {
       await this._emitEvent(client, {
         recipientId: row.account_id,
         actorId: sellerId,
@@ -1828,7 +1856,8 @@ export class PostgresMarketEngine {
   }
 
   /** Cursor-based polling read of game_ledger.market_events (Decision 5 (a) / LG9: Workers + Hyperdrive).
-   *  Returns events strictly after afterEventId in ascending event_id order so sequential polls never skip rows. */
+   *  Returns committed events strictly after afterEventId in ascending event_id order; _emitEvent holds a
+   *  per-recipient pg_advisory_xact_lock before INSERT so per-recipient event_id order equals commit order. */
   async getEventsAfter(actorId, { afterEventId = 0, limit = 50 } = {}) {
     const authUserId = assertUuid(actorId, 'actorId');
     const floor = Math.max(0, Number.isSafeInteger(afterEventId) ? afterEventId : Number(afterEventId) || 0);
