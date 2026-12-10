@@ -428,6 +428,15 @@ function openSavePanel() {
   const copy=mirror?(startupReady&&mirrorHold.held()?{state:'held',at:null,error:null}:mirror.status()):null;
   modal(savePanelMarkup({status:saves.status(),mirror:copy,recovery:recoveryMarkup(),setAside:mirrorSetAside,desktop:DESKTOP_SHELL}),'saves-panel',true,'saves-panel');
 }
+// 萬象集市 loads only when opened (docs/TRADING-POST-SCREEN.md); the native build makes the loader null.
+const loadTradingPost=()=>import('./trading-post-ui.mjs');
+function openTradingPost() {
+  if(NATIVE_SHELL||!loadTradingPost)return;
+  modal('<div class="trading-post-surface" data-trading-post data-viewport-surface="trading-post" aria-busy="true"><h2 tabindex="-1">萬象集市</h2><p role="status">正在開啟萬象集市…</p></div>','trading-post-dialog',true,'trading-post');
+  const root=overlay.querySelector('[data-trading-post]');
+  loadTradingPost().then(({mountTradingPost})=>{if(root?.isConnected&&modalKind==='trading-post')mountTradingPost(root,{account,announce,relayout:fitOverlay});})
+    .catch(()=>{if(root?.isConnected)root.innerHTML='<h2 tabindex="-1">萬象集市</h2><p>萬象集市暫時未能開啟，請稍後再試。</p><button type="button" class="secondary" data-action="trading-post-open">再試一次</button>';});
+}
 // The store app's launch. A journey this device has just started, because no journey key
 // existed, is what iOS leaves after clearing a WKWebView's storage; if the app's file copy
 // holds a journey, restoreFromMirror checks it as an imported file is checked and restores it
@@ -863,7 +872,7 @@ function render() {
   if(screen==='bag'&&bagView.tab==='decks'&&!deckDraftReady)loadBagDeck(profile.activeDeckId);
   bindScreenProfile();
   const motion=pendingNavMotion||{kind:'none',direction:'none'};pendingNavMotion=null;
-  const pages={home:homeMarkup,collection:collectionMarkup,battle:()=>revealPending||match.status==='finished'?roundHoldMarkup():battleMarkup(),world:()=>worldMarkup(profile,selectedNode,{pieceId:worldPieces.get(getWorldForNode(selectedNode).id),oathId:protagonistOath}),market:()=>marketMarkup(profile,cardMarkup,selectedPack),arena:()=>arenaMarkup(profile),bag:()=>backpackMarkup(profile,bagView,cardMarkup,{showTabs:false}),account:()=>`<main><button class="text-button game-back" data-action="account-back">← 返回旅途</button>${accountMarkup(account.getState(),profile)}${saveToolsMarkup(saves.status())}${recoveryMarkup()}</main>`};
+  const pages={home:homeMarkup,collection:collectionMarkup,battle:()=>revealPending||match.status==='finished'?roundHoldMarkup():battleMarkup(),world:()=>worldMarkup(profile,selectedNode,{pieceId:worldPieces.get(getWorldForNode(selectedNode).id),oathId:protagonistOath}),market:()=>marketMarkup(profile,cardMarkup,selectedPack,{tradingPost:!NATIVE_SHELL&&Boolean(loadTradingPost)}),arena:()=>arenaMarkup(profile),bag:()=>backpackMarkup(profile,bagView,cardMarkup,{showTabs:false}),account:()=>`<main><button class="text-button game-back" data-action="account-back">← 返回旅途</button>${accountMarkup(account.getState(),profile)}${saveToolsMarkup(saves.status())}${recoveryMarkup()}</main>`};
   const cardsScreen=['bag','collection'].includes(screen);
   const shellClass=`shell game-shell screen-${screen}${screen==='battle'&&isMistGate()?' is-mist-gate':''}`;
   const bannerHtml=screen==='battle'?'':screen==='home'?((profile.wx01.receipt||profile.expansion.fireMountain.run)?pendingBanner():''):pendingBanner();
@@ -1686,6 +1695,7 @@ document.addEventListener('click', event=>{
   if(action==='result-card')return resultCardModal(id);
   if(action==='return-result')return dismissModal();
   if(action==='account-open')return requestNavigation('account');
+  if(action==='trading-post-open')return openTradingPost();
   if(action==='account-back')return navigate(accountReturn);
   if(action==='quests')return questsModal(id==='weekly'?'weekly':'daily');
   if(action==='quest-tab'){

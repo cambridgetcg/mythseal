@@ -7,6 +7,9 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { TRADING_POST_CATALOG, tradingPostMarkup, tileMarkup, messageFor, feeText, mountTradingPost } from '../trading-post-ui.mjs';
 import { KNOWN_CODES, KINDS, PHASES, initialState, reduce, checkPrice } from '../trading-post-core.mjs';
+import { marketMarkup } from '../adventure-ui.mjs';
+import { createProfile } from '../progression.mjs';
+import { prepareDialog } from '../scene-dialogs.mjs';
 import { createFakeLedger, fakeLedgerFetch, FIXED_NOW, sampleListings } from './support/trading-post-ledger.mjs';
 
 const ACCOUNT_ID = '11111111-2222-4333-8444-555555555555';
@@ -152,6 +155,16 @@ test('LG11: a handle outside the presets reads 旅人 and an unknown note is lef
   assert.match(known, /style="background-image/);
 });
 
+test('市集 shows the 萬象集市 entry only when the build ships the screen', () => {
+  const profile = createProfile({ now: '2026-12-10T12:00:00Z' });
+  const cardMarkup = card => `<div class="card" data-card-id="${card.id}"></div>`;
+  const off = marketMarkup(profile, cardMarkup);
+  const on = marketMarkup(profile, cardMarkup, 'wx01', { tradingPost: true });
+  assert.doesNotMatch(off, /trading-post-open|萬象集市/);
+  assert.match(on, /<button type="button" class="small-button market-tradingpost-entry" data-action="trading-post-open" aria-label="進入萬象集市：與其他旅人交易" style="min-height:44px">萬象集市 ↗<\/button>/);
+  assert.equal((on.match(/data-viewport-module=/g) || []).length, (off.match(/data-viewport-module=/g) || []).length, 'no eighth tab');
+});
+
 test('the screen modules import only i18n, engine, card presentation and each other', () => {
   const allowed = new Set(['./i18n.mjs', './engine.mjs', './card-presentation.mjs', './trading-post-core.mjs']);
   for (const file of ['trading-post-core.mjs', 'trading-post-ui.mjs']) {
@@ -162,6 +175,13 @@ test('the screen modules import only i18n, engine, card presentation and each ot
     assert.doesNotMatch(code, /market-core|market-tab-adapter|progression\.mjs|profile-store|local-commands|cloud-save|localStorage|indexedDB/, file);
   }
   assert.match(readFileSync(new URL('trading-post-core.mjs', repository), 'utf8'), /^\/\*\*[\s\S]*?\*\/\n\nexport const MIN_PRICE/m, 'the core imports nothing');
+});
+
+test('prepareDialog leaves a .trading-post-surface dialog as it is', () => {
+  const touched = [];
+  const dialog = new Proxy({}, { get: (_, key) => key === 'querySelector' ? selector => (selector.includes('.trading-post-surface') ? {} : null) : (touched.push(key), () => {}) });
+  prepareDialog(dialog, { kind: 'trading-post' });
+  assert.deepEqual(touched, []);
 });
 
 // ---- The controller, on a minimal fake DOM -------------------------------------------------

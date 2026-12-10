@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { verifyDerivatives } from '../tools/assets/build.mjs';
@@ -12,9 +14,11 @@ import {
   FIRST_SCREEN_ALERT_HEADROOM_BYTES,
   FIRST_SCREEN_BUDGET_BYTES,
   GATED_SCENARIO,
+  LAZY_ENTRIES,
   budgetAlerts,
   formatPayloadReport,
   measurePayloadBudget,
+  staticClosure,
 } from '../tools/payload-budget.mjs';
 import { ingestGeneratedArt, readPngDimensions } from '../tools/art-brief.mjs';
 
@@ -216,4 +220,34 @@ test('unified platform brand icons and Play/Steam store capsules pass dimension 
   assert.deepEqual(result.findings, [], `Unexpected brand asset findings: ${result.findings.join('; ')}`);
   assert.equal(result.ok, true);
   assert.equal(result.count, 32);
+});
+
+test('the Trading Post screen is lazy: outside the first-visit closure, listed in report.lazy, and a static load of it is refused', t => {
+  assert.deepEqual([...LAZY_ENTRIES], ['trading-post-ui.mjs', 'trading-post.css']);
+  const report = budgetReport();
+  const firstVisit = staticClosure(fileURLToPath(ROOT), 'index.html');
+  for (const file of ['trading-post-core.mjs', 'trading-post-ui.mjs', 'trading-post.css']) {
+    assert.equal(firstVisit.includes(file), false, `${file} is not in the first visit`);
+    assert.ok(report.lazy.files.includes(file), `${file} is in report.lazy`);
+  }
+  assert.ok(firstVisit.includes('app.mjs') && firstVisit.includes('i18n.mjs'));
+  assert.deepEqual(report.lazy.files.filter(file => firstVisit.includes(file)), [], 'report.lazy counts only what the first visit does not load');
+  assert.ok(report.lazy.gzip > 0 && report.lazy.gzip < report.text.gzip);
+  assert.equal(report.gate.passed, true, 'the gate is unchanged and still passes');
+  assert.match(formatPayloadReport(report), /Lazy screens, not in the first visit \(3 files\)/);
+
+  const root = mkdtempSync(join(tmpdir(), 'mythseal-lazy-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const publicFiles = ['index.html', 'app.mjs', 'trading-post-ui.mjs', 'trading-post-core.mjs', 'trading-post.css'];
+  writeFileSync(join(root, 'index.html'), '<!doctype html>\n<script type="module" src="app.mjs"></script>\n');
+  writeFileSync(join(root, 'trading-post-ui.mjs'), "import { x } from './trading-post-core.mjs';\nexport const y = x;\n");
+  writeFileSync(join(root, 'trading-post-core.mjs'), 'export const x = 1;\n');
+  writeFileSync(join(root, 'trading-post.css'), '.x{}\n');
+  writeFileSync(join(root, 'app.mjs'), "const load = () => import('./trading-post-ui.mjs');\n");
+  assert.deepEqual(staticClosure(root, 'index.html', { publicFiles }), ['app.mjs', 'index.html'], 'import() of a lazy entry is not followed');
+  writeFileSync(join(root, 'app.mjs'), "import { mountTradingPost } from './trading-post-ui.mjs';\n");
+  assert.throws(() => staticClosure(root, 'index.html', { publicFiles }), /app\.mjs loads trading-post-ui\.mjs statically/);
+  writeFileSync(join(root, 'app.mjs'), 'export {};\n');
+  writeFileSync(join(root, 'index.html'), '<!doctype html>\n<link rel="stylesheet" href="trading-post.css">\n<script type="module" src="app.mjs"></script>\n');
+  assert.throws(() => staticClosure(root, 'index.html', { publicFiles }), /index\.html loads trading-post\.css statically/);
 });
