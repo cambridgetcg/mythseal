@@ -1469,10 +1469,9 @@ physical-device evidence ([HANDOVER.md:361-365](HANDOVER.md)).
    first-visit-only scope. *Updated 2026-12-10:* the owner recorded a
    first-visit-only scope on 2026-12-09 (Decision 14 (b) in
    [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md#12-decisions-for-the-owner)), with
-   an alert for returning players. So this item needs only the first-visit
-   profile at ≤ 1.5 MiB gzip. At `main` `8bff1bf` (measured 2026-12-10, Node 26,
-   gzip-6) it passes with 120,362 B of headroom, under the 120 KiB alert line;
-   the returning profile is 484,656 B over, which alerts and does not fail.
+   an alert for returning players and for low headroom (PR #100). So this item
+   needs only the first-visit profile at ≤ 1.5 MiB gzip. Current figures:
+   [CONTENT-RELEASE-PIPELINE.md §3](CONTENT-RELEASE-PIPELINE.md#3-圖片與動畫預算).
 4. B3: separate schema and `private_backup` data dumps succeeded, their
    disposable read-back succeeded, and the restored `private_backup.journeys`
    count equals both recorded live counts taken around the data dump (B3 step

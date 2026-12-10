@@ -22,7 +22,8 @@ state and permissions can change; dated evidence below is not a permanent health
 
 Updated on 2026-12-09 after the owner ran the production restore runbook
 (`main` `250d17d`), and on 2026-12-10 for build wave 1 (PRs #99–#102, `main`
-`8bff1bf`, not deployed). It supersedes older lines in this file that call
+`8bff1bf`, not deployed); the heading keeps its first date so links to it
+still work. It supersedes older lines in this file that call
 v0.5.1 live, the repository private, or `mythseal-dev` the only Supabase
 project.
 
@@ -59,7 +60,8 @@ branches fix the agent-side ones: `fix/account-server-sql` (Worker and six
 (Trading Post ledger, still quarantined), `fix/ops-tools-supabase` (the
 `npm run supabase` wrapper, deploy preflight and probe, `verify:hosting --health`,
 staging smoke, `mythseal-watch`) and this documentation branch. Open PR #82
-(stage unification) is unrelated.
+(Stage unification) is retired by Decisions 1 (a) and 2 (a); closing it is
+the owner's call.
 - Contract changes (routes, fields, error codes, RPCs, migrations, switches,
   `MythsealOps`, the client rules): [ACCOUNTS.md](ACCOUNTS.md#account-changes-in-the-2026-12-07-fix-set).
 - Ops tools, settings record, credentials, purge, watcher:
@@ -92,11 +94,13 @@ Main is `8bff1bf`; production still runs `250d17d`. The wave built the owner's
   account age before trading (`TRADE_ACCOUNT_TOO_NEW`); the daily claim
   (`POST /api/v1/ledger/daily-claim`; provisional 20 coins and one base
   printing a day, [MARKET-ECONOMY-REPORT.md §0](MARKET-ECONOMY-REPORT.md#0-2026-12-09-rerun-the-daily-claim-as-the-only-supply-decisions-4-and-18));
-  451 `REGION_HOLD` for the EU/EEA, with `TRADING_REGION_FAIL_CLOSED` for an
-  unknown country; `WALLET_SEAL_ENABLED` default off; server match routes off
-  unless `SERVER_MATCHES_ENABLED`. Its SQL stays quarantined in
-  `supabase/ledger-migrations/`;
-  [PHASE-T-HOSTING-AND-GATES.md §2a](PHASE-T-HOSTING-AND-GATES.md) records it.
+  trade writes and the daily claim from the EU/EEA answer 451 `REGION_HOLD`,
+  and requests from an unknown country are allowed unless
+  `TRADING_REGION_FAIL_CLOSED` is `"true"`; `WALLET_SEAL_ENABLED` default off;
+  server match routes off unless `SERVER_MATCHES_ENABLED`. Its SQL stays
+  quarantined in `supabase/ledger-migrations/`;
+  [PHASE-T-HOSTING-AND-GATES.md §2a](PHASE-T-HOSTING-AND-GATES.md#2a-v070-trading-rules-owners-decisions-2026-12-09)
+  records it.
 
 **What the owner does next**
 - [PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2026-12.md) Parts A–C are
@@ -106,6 +110,13 @@ Main is `8bff1bf`; production still runs `250d17d`. The wave built the owner's
 - [STAGING-RUNBOOK.md](STAGING-RUNBOOK.md): the allowlist hook, Auth
   settings, Resend domain, the new migrations, deploys and the smokes (OD3b is
   done; check that staging is not paused first).
+- Build wave 1: deploy `main` `8bff1bf` (or later) when ready, by the
+  authenticated-release procedure in [HOSTING.md](HOSTING.md); production
+  still runs `250d17d`. Deploys are the owner's; agents do not deploy
+  (OD13b (a)).
+- Confirm or change the provisional daily claim, 20 coins and one base
+  printing a day ([MARKET-ECONOMY-REPORT.md §0](MARKET-ECONOMY-REPORT.md#0-2026-12-09-rerun-the-daily-claim-as-the-only-supply-decisions-4-and-18)).
+- Decide whether to close PR #82, which Decisions 1 (a) and 2 (a) retire.
 
 **Rules for agents now**
 - No `supabase login`, `wrangler login`, link or deploy (OD13b (a)). Database
@@ -119,11 +130,10 @@ Main is `8bff1bf`; production still runs `250d17d`. The wave built the owner's
   set guards it.
 - First-screen budget (Decision 14 (b), PR #100): only the first-visit
   1.5 MiB gzip cap fails `npm run assets:budget -- --check` and
-  `tests/asset-pipeline.test.mjs`. At `8bff1bf` (measured 2026-12-10 with Node
-  26, gzip-6) first-visit headroom is 120,362 B (117.5 KiB), under the 120 KiB
-  alert line, so the low-headroom alert prints: raise it with orchard-ios
-  (STUDIO-GOVERNANCE §4.1 #5). The returning-player first screen is 484,656 B
-  over the cap; under Decision 14 (b) that is an alert too, never a failure.
+  `tests/asset-pipeline.test.mjs`. First-visit headroom under 120 KiB and a
+  returning-player first screen over the cap only alert; when the low-headroom
+  alert prints, raise it with orchard-ios (STUDIO-GOVERNANCE §4.1 #5). Current
+  figures: [CONTENT-RELEASE-PIPELINE.md §3](CONTENT-RELEASE-PIPELINE.md#3-圖片與動畫預算).
 - The Stage (`/stage.html`) is web-only and a sandbox (Decisions 1 (a), 2 (a)):
   keep it out of store builds, and never let it write a key other than
   `mythseal-stage-sandbox-v1` or import a save writer or the account client
