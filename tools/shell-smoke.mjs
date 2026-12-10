@@ -40,6 +40,16 @@ const SAFARI_LANDSCAPES = [[[852, 343], { top: 0, right: 59, bottom: 21, left: 5
 // Narrow landscape phones keep their scene tabs reachable. test:landscape adds the full size/inset matrix,
 // real tab taps, resume states, primary actions and dialogs.
 const NARROW_LANDSCAPES = [[667, 375], [640, 360], [568, 320]];
+// C24 portrait vertical fit: multi-copy 我的戰卡 tiles (6 Wukong copies) must never flag overflow or run under the pager
+// across 741-797px heights (360/390/414px widths) or taller phones with top/bottom safe-area insets.
+const PORTRAIT_BAG_FIT = [
+  [[390, 741], null], [[390, 760], null], [[390, 780], null], [[390, 797], null],
+  [[360, 741], null], [[360, 780], null], [[360, 797], null],
+  [[414, 741], null], [[414, 760], null], [[414, 797], null],
+  [[390, 844], { top: 47, right: 0, bottom: 34, left: 0 }],
+  [[393, 852], { top: 59, right: 0, bottom: 34, left: 0 }],
+  [[412, 839], { top: 48, right: 0, bottom: 34, left: 0 }],
+];
 const INPUT_IDS = ['bag-search', 'bag-faction', 'bag-filter', 'bag-sort', 'source-filter', 'training-select', 'experience-sound', 'experience-ambience', 'experience-effects', 'experience-motion', 'experience-pace', 'guide-hints', 'account-email', 'account-token', 'pill-slider'];
 // A placeholder address for the mocked one-time-code request; it never leaves the page's route handler.
 const FIXTURE_EMAIL = 'shell-smoke@example.com';
@@ -402,6 +412,44 @@ try {
     }
     expect(results.some(r => r.art) && results.some(r => r.overscroll.find(([selector]) => selector === '.modal').length > 1), 'card art and a dialog were measured');
     passed(`${DEVICE}: touch-action, overscroll-behavior and card-art user-select compute as declared; -webkit-touch-callout parsed: ${results[0].calloutParsed} (declared for iOS Safari, not observable here)`);
+    await page.context().close(); contexts.delete(page.context());
+  }
+
+  // 8 · Portrait vertical fit (C24): multi-copy 我的戰卡 tiles stay above the list box bottom and clear of the pager
+  // across the 741-797px band (360/390/414px widths) and inset portrait phones, under reduced motion.
+  {
+    const page = await pageFor(PORTRAIT_BAG_FIT[0][0]);
+    await go(page, 'bag');
+    const results = [];
+    for (const [[width, height], insets] of PORTRAIT_BAG_FIT) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(ins => {
+        for (const side of ['top', 'right', 'bottom', 'left']) {
+          const px = ins?.[side];
+          if (px) document.documentElement.style.setProperty(`--safe-area-inset-${side}`, `${px}px`);
+          else document.documentElement.style.removeProperty(`--safe-area-inset-${side}`);
+        }
+      }, insets);
+      await viewportFrames(page);
+      const measured = await page.evaluate(() => {
+        const list = document.querySelector('[data-viewport-list="cards"]');
+        const frame = list?.closest('.viewport-list-frame');
+        const pager = frame?.querySelector('.viewport-pagination');
+        const lr = list.getBoundingClientRect(), pr = pager.getBoundingClientRect();
+        const visible = [...list.children].filter(el => !el.hidden);
+        const past = visible.map(el => ({ id: el.dataset.viewportId || '', pastBox: +(el.getBoundingClientRect().bottom - lr.bottom).toFixed(1), underPager: +(el.getBoundingClientRect().bottom - pr.top).toFixed(1), height: +el.getBoundingClientRect().height.toFixed(1) }));
+        const maxPastBox = Math.max(-999, ...past.map(p => p.pastBox));
+        const maxUnderPager = Math.max(-999, ...past.map(p => p.underPager));
+        const tallest = Math.max(0, ...past.map(p => p.height));
+        return { overflow: list.dataset.viewportOverflow === 'true', tallest, maxPastBox, maxUnderPager, visible: visible.length };
+      });
+      const tag = `${width}x${height}` + (insets ? `+${insets.top}/${insets.bottom}` : '');
+      results.push({ size: tag, ...measured });
+      expect(!measured.overflow && measured.maxPastBox <= 0.5 && measured.maxUnderPager <= 0.5,
+        `${tag}/bag: multi-copy 我的戰卡 tile must fit inside list and above pager ${JSON.stringify(measured)}`);
+    }
+    records.push({ check: 'portrait-bag-fit', results });
+    passed(`C24 portrait bag fit: ${results.length} portrait/inset sizes keep multi-copy 我的戰卡 tiles clear of the pager (max underPager ${Math.max(...results.map(r => r.maxUnderPager))}px)`);
     await page.context().close(); contexts.delete(page.context());
   }
   assert.deepEqual(errors, []);

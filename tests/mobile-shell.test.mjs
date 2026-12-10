@@ -83,8 +83,18 @@ test('short-landscape cards hub tabs are anchored to the shell, clear of 旅程�
   assert.doesNotMatch(hub, /safe-area/);
 });
 
+const containerBlock = (path, query) => {
+  const css = read(path), marker = `@container ${query}{`, start = css.indexOf(marker);
+  assert.ok(start >= 0, `${path} has @container ${query}`);
+  let depth = 0, end = start;
+  for (let i = start + marker.length - 1; i < css.length; i++) {
+    if (css[i] === '{') depth++; else if (css[i] === '}' && --depth === 0) { end = i + 1; break; }
+  }
+  return css.slice(start, end);
+};
+
 test('narrow phones: compact card grids shrink with the shell and market tabs wrap instead of overlapping', () => {
-  const grids = /\.scene-surface \.bag-grid,\.scene-surface \.collection-grid\{grid-template-columns:repeat\(auto-fit,minmax\(([^,]+(?:,[^,)]+\))?),1fr\)\)/.exec(mediaBlock('scene-content.css', 'max-height:740px'))?.[1];
+  const grids = /\.scene-surface \.bag-grid,\.scene-surface \.collection-grid\{grid-template-columns:repeat\(auto-fit,minmax\(([^,]+(?:,[^,)]+\))?),1fr\)\)/.exec(containerBlock('scene-content.css', 'bag-list (max-height:460px)'))?.[1];
   assert.equal(grids, 'min(285px,100%)', 'a 285px track would run past a 302px screen\'s 278px shell');
   assert.match(mediaBlock('expansion.css', 'max-width:349px'), /\.scene-market>\.viewport-module-tabs\{grid-template-columns:repeat\(4,minmax\(0,1fr\)\)\}/);
 });

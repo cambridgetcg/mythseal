@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { paginateItems, measurePageCapacity, createViewportController } from '../viewport.mjs';
 
 test('pagination covers every exact identity once, clamps pages, and never changes input', () => {
@@ -247,4 +248,19 @@ test('D3 forget(key) lets the next refresh of that key open as new, and leaves o
   root = open('modal-round-result'); assert.equal(shown(root), 1, 'other keys keep their page'); root.remove();
   env.controller.forget('never-opened');
   env.controller.destroy();
+});
+
+test('C24: scene-content.css keys compact bag/codex rows to list-frame container height between mobile and short-landscape rules', () => {
+  const css = readFileSync(new URL('../scene-content.css', import.meta.url), 'utf8');
+  const mobileIdx = css.indexOf('@media(max-width:600px){');
+  const containerDeclIdx = css.indexOf('.scene-surface .viewport-list-frame:has(>.bag-grid,>.collection-grid){container:bag-list/size}');
+  const containerQueryIdx = css.indexOf('@container bag-list (max-height:460px){');
+  const shortLandscapeIdx = css.indexOf('@media(max-height:500px){');
+  assert.ok(mobileIdx >= 0, 'mobile breakpoint present');
+  assert.ok(containerDeclIdx > mobileIdx, 'bag-list size container declared after mobile rules');
+  assert.ok(containerQueryIdx > containerDeclIdx, 'bag-list container query follows its container declaration');
+  assert.ok(shortLandscapeIdx > containerQueryIdx, 'short-landscape @media(max-height:500px) stays after @container so landscape card sizing still wins');
+  const containerBlock = css.slice(containerQueryIdx, shortLandscapeIdx);
+  assert.match(containerBlock, /\.scene-surface \.bag-character-group\{display:grid;grid-template-columns:100px 1fr;gap:12px\}/, 'multi-copy tiles switch to compact horizontal row inside short frames');
+  assert.match(containerBlock, /\.scene-surface \.bag-grid \.card,\.scene-surface \.collection-grid \.card\{height:150px;/, 'compact row cards use 150px height inside short frames');
 });
