@@ -69,11 +69,19 @@ test('committed assets/studies PNGs match docs/ART-STUDIES.md SHA-256 table and 
   assert.deepEqual(actualFiles, [...expected.keys()].sort());
   const previewAllowlist = new Set(JSON.parse(readFileSync(new URL('hosting/preview-assets.json', ROOT), 'utf8')));
   const publicAllowlist = new Set(JSON.parse(readFileSync(new URL('hosting/public-assets.json', ROOT), 'utf8')));
+  const stageCardEntity = readFileSync(new URL('stage/card-entity.mjs', ROOT), 'utf8');
+  const stageDepthFiles = new Set(readdirSync(new URL('stage/art/card-depth', ROOT)));
   for (const [file, hash] of expected) {
     assert.equal(sha256Buffer(readFileSync(new URL(file, ROOT))), hash, `${file} SHA-256 mismatch`);
     const derived = file.replace(/^assets\//, 'assets/derived/display/').replace(/\.png$/, '.webp');
     assert(previewAllowlist.has(derived), `${derived} must be in hosting/preview-assets.json`);
     assert(!publicAllowlist.has(file), `${file} must stay out of hosting/public-assets.json`);
     assert(!publicAllowlist.has(derived), `${derived} must stay out of hosting/public-assets.json`);
+    // C11: preview-only study depth maps must never ship publicly under stage/art/.
+    const stem = file.split('/').pop().replace(/\.png$/, '');
+    const depthRel = `stage/art/card-depth/${stem}.webp`;
+    assert(!stageDepthFiles.has(`${stem}.webp`), `${depthRel} must not exist in stage/art/card-depth/ (C11)`);
+    assert(!publicAllowlist.has(depthRel), `${depthRel} must stay out of hosting/public-assets.json (C11)`);
+    assert(!stageCardEntity.includes(depthRel), `${depthRel} must not be referenced in stage/card-entity.mjs (C11)`);
   }
 });
