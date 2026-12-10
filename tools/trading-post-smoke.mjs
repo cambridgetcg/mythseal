@@ -1,14 +1,16 @@
 /** Browser smoke for the 萬象集市 (Trading Post) screen (docs/TRADING-POST-SCREEN.md).
  * A loopback game server (tools/serve.py) and a scripted ledger (tests/support/trading-post-ledger.mjs)
  * behind context.route: no hosted service, account or email is used, and every other origin is
- * blocked. Reduced motion, at 390x844 and 1280x800. Screenshots are written to test-results/ only
- * with KEEP_SCREENSHOTS=1. BROWSER=webkit runs it in WebKit. */
+ * blocked. The scripted GET account reports accountFeatures.tradingPost true, as a Worker with the
+ * Trading Post open does; the hidden scenario reports false or no field, and 市集 then has no entry.
+ * Reduced motion, at 390x844 and 1280x800. Screenshots are written to test-results/ only with
+ * KEEP_SCREENSHOTS=1. BROWSER=webkit runs it in WebKit. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { revealViewportItem } from './viewport-browser-helpers.mjs';
+import { revealViewportItem, viewportFrames } from './viewport-browser-helpers.mjs';
 import { createProfile, PROFILE_KEY } from '../progression.mjs';
 import { createFakeLedger, FIXED_NOW } from '../tests/support/trading-post-ledger.mjs';
 
@@ -41,7 +43,12 @@ async function startServer() {
   return { base, stop: () => child.kill() };
 }
 
-async function newPage(browser, base, { ledger, signedIn = true, size = 'mobile', name }) {
+// What GET account reports: the four account controls off, as production's Worker does, and the
+// Trading Post's flag. OPEN is a Worker with the Trading Post open; null sends no accountFeatures.
+const CONTROLS_OFF = Object.freeze({ deletion: false, sessions: false, export: false, shelf: false });
+const OPEN = Object.freeze({ ...CONTROLS_OFF, tradingPost: true });
+
+async function newPage(browser, base, { ledger, signedIn = true, features = OPEN, size = 'mobile', name }) {
   const mobile = size === 'mobile';
   const context = await browser.newContext({
     viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 },
@@ -70,7 +77,7 @@ async function newPage(browser, base, { ledger, signedIn = true, size = 'mobile'
     const method = request.method(), path = url.pathname + url.search;
     api.paths.push(`${method} ${path}`);
     const reply = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: JSON.stringify(body) });
-    if (url.pathname === '/api/v1/account' && method === 'GET') return reply({ authenticated: signedIn, user: signedIn ? USER : null, emailEnabled: true, journeyVersions: [1, 3] });
+    if (url.pathname === '/api/v1/account' && method === 'GET') return reply({ authenticated: signedIn, user: signedIn ? USER : null, emailEnabled: true, journeyVersions: [1, 3], ...(features === null ? {} : { accountFeatures: features }) });
     if (/^\/api\/v[13]\/journey$/.test(url.pathname) && method === 'GET') return reply({ backup: null, revision: 0 });
     if (url.pathname.startsWith('/api/v1/ledger/')) {
       api.ledgerCalls += 1;
@@ -147,7 +154,7 @@ async function scenarioClosed(browser, base, size) {
   await page.keyboard.press('Escape');
   await dialog(page).waitFor({ state: 'detached' });
   assert.equal(api.ledgerCalls, 1, 'one look at the account, nothing more');
-  passed(`${size}: closed (404 not_found, as production answers today) is calm, lazy-loaded, and Escape closes it`);
+  passed(`${size}: closed after the entry showed (the ledger answers 404 not_found while GET account said open) is calm, lazy-loaded, and Escape closes it`);
 }
 
 async function scenarioSignedOut(browser, base, size) {
@@ -161,7 +168,7 @@ async function scenarioSignedOut(browser, base, size) {
   await page.locator('#overlay-root [data-action="account-open"]').click();
   await dialog(page).waitFor({ state: 'detached' });
   await page.locator('[data-account-form="email"]').waitFor({ state: 'attached' });
-  passed(`${size}: signed out shows 旅程閣 sign-in, makes no ledger request, and its button leads to 旅程閣`);
+  passed(`${size}: open (tradingPost true) and signed out, 市集 shows the entry; the screen shows 旅程閣 sign-in, makes no ledger request, and its button leads to 旅程閣`);
 }
 
 async function scenarioFlow(browser, base, size) {
@@ -277,12 +284,50 @@ async function scenarioHolds(browser, base, size) {
   passed(`${size}: too new shows a countdown timer that survives closing and reopening; the region hold is a plain message and holds the claim`);
 }
 
+// The owner's choice of 2026-12-10: while GET account does not say the Trading Post is open, 市集
+// has no entry, the screen is never loaded, and a forged trading-post-open action opens nothing.
+async function scenarioHidden(browser, base, size, [label, features]) {
+  const ledger = createFakeLedger({ starter: true });
+  const { page, api, modules } = await newPage(browser, base, { ledger, signedIn: false, features, size, name: `hidden-${label}-${size}` });
+  const looked = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/account');
+  await page.locator('.game-dock [data-action="market"]').click();
+  await looked;
+  await page.locator('main [data-viewport-list="market-stock"]').waitFor({ state: 'attached' });
+  await viewportFrames(page);
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-action="trading-post-open"]').count(), 0, `${label}: no 萬象集市 entry`);
+  assert.doesNotMatch(await page.locator('main').innerText(), /萬象集市/);
+  // Leave 市集 and come back: it asked once this page and does not ask again.
+  await page.locator('.game-dock [data-action="home"]').click();
+  await page.locator('.game-dock [data-action="market"]').click();
+  await page.locator('main [data-viewport-list="market-stock"]').waitFor({ state: 'attached' });
+  await page.waitForTimeout(200);
+  assert.equal(api.paths.filter(path => path === 'GET /api/v1/account').length, 1, '市集 asks once a page');
+  assert.equal(await page.locator('[data-action="trading-post-open"]').count(), 0);
+  // openTradingPost refuses too: a trading-post-open button put into the page opens no dialog and loads nothing.
+  await page.evaluate(() => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.dataset.action = 'trading-post-open'; button.textContent = '萬';
+    document.querySelector('main').append(button);
+    button.click();
+  });
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('#overlay-root [data-trading-post]').count(), 0, 'no 萬象集市 dialog');
+  assert.deepEqual(modules, [], 'the screen is never requested');
+  assert.equal(api.ledgerCalls, 0, 'no ledger request');
+  await look(page, `hidden-${label}-${size}`);
+  passed(`${size}: ${label} hides the 萬象集市 entry, 市集 asks GET account once, and openTradingPost opens nothing`);
+}
+
 const server = await startServer();
 await mkdir(OUTPUT, { recursive: true });
 const engine = WEBKIT ? playwright.webkit : playwright.chromium;
 const browser = await engine.launch({ headless: true, ...(!WEBKIT && existsSync(chrome) ? { executablePath: chrome } : {}) });
 try {
   for (const size of ['mobile', 'desktop']) {
+    for (const variant of [['tradingPost-false', { ...CONTROLS_OFF, tradingPost: false }], ['no-tradingPost', CONTROLS_OFF], ['no-accountFeatures', null]]) {
+      await scenarioHidden(browser, server.base, size, variant);
+    }
     await scenarioClosed(browser, server.base, size);
     await scenarioSignedOut(browser, server.base, size);
     await scenarioFlow(browser, server.base, size);

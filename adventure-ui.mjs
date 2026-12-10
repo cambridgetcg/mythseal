@@ -55,6 +55,11 @@ export function dailyMarkup(p, trainingId, tab='daily') {
     <section class="daily-arena-chest" data-viewport-module="chest" data-viewport-label="三戰"><div class="eyebrow">ARENA DAILY CHEST</div><h2>三戰之約</h2><p>擂台三場，不論勝負，都有磨練的回報。</p><div class="chest-progress">${[0,1,2].map(i=>`<span class="${p.daily.arenaMatches>i?'done':''}">${p.daily.arenaMatches>i?'✓':'◇'}</span>`).join('')}</div><p>${rewardText(ARENA_CHEST_REWARD)}</p><button class="secondary" data-action="arena-chest" ${p.daily.arenaChestClaimed||p.daily.arenaMatches<3?'disabled':''}>${p.daily.arenaChestClaimed?'今日寶箱已開啟 ✓':'開啟擂台寶箱 →'}</button></section></div></main>`;
 }
 
+// 萬象集市's entry shows only when the build ships the screen and the server says the Trading Post
+// answers: accountFeatures.tradingPost exactly true, signed in or not, so a signed-out player is
+// invited to sign in. Unknown, absent or false hides it (the owner, 2026-12-10; App Review 2.1).
+export const tradingPostEntryShown=(ships,accountState)=>Boolean(ships)&&accountState?.accountFeatures?.tradingPost===true;
+
 // tradingPost: 萬象集市's entry is the last 商旅 item, paged with the stock (docs/TRADING-POST-SCREEN.md).
 export function marketMarkup(p, cardMarkup, selectedPack='wx01', {tradingPost=false}={}) {
   const pack=PACK_SETS[selectedPack]||PACK_SETS.classics, listings=getMarket(p), surplus=p.instances.filter(i=>owned(p,i.cardId)>1);

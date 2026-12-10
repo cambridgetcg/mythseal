@@ -747,7 +747,8 @@ strip wins when both apply), never a dialog and never in a battle:
   **新卡入藏 · 留份備份？** after the first win and the first pack opening this
   device records, for a player who has not made a cloud backup since:
   **匯出備份** and **旅程閣**, which opens 旅程閣 on its 雲端旅程 tab (a guest's sign-in,
-  or 備份此裝置 brought onto its page for a signed-in player). A player is skipped only when 旅程閣 has already found them signed in
+  or 備份此裝置 brought onto its page for a signed-in player). A player is skipped only when 旅程閣 (or 市集's one lookup for
+  萬象集市, [TRADING-POST-SCREEN.md](TRADING-POST-SCREEN.md)) has already found them signed in
   during this page; the lobby makes no account request. Each appears at most once
   ever and stays for that page until dismissed or a cloud backup is made. An
   export from the strip leaves it up: the page cannot tell whether the browser

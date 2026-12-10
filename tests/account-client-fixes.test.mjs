@@ -24,7 +24,8 @@ import { base64UrlEncode } from '../server/auth-proofs.mjs';
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const now = '2026-12-07T12:00:00.000Z';
 const user = { id: 'owner-one', email: 'player@example.com' };
-const ALL = Object.freeze({ deletion: true, sessions: true, export: true, shelf: true });
+// Every account control on. The Trading Post's flag does not touch 旅程閣, so it stays as today's Workers send it.
+const ALL = Object.freeze({ deletion: true, sessions: true, export: true, shelf: true, tradingPost: false });
 const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 function profileWith({ coins = 420, played = 0 } = {}) {
@@ -88,10 +89,13 @@ const signedInState = extra => ({ ...OFFLINE_ACCOUNT_STATE, initialized: true, b
 // ---- L2: Phase 3/4 controls follow accountFeatures ----
 
 test('L2 readAccountFeatures: absent or malformed means an older Worker (null); each flag is true only when exactly true', () => {
-  assert.deepEqual(ACCOUNT_FEATURES, ['deletion', 'sessions', 'export', 'shelf']);
+  assert.deepEqual(ACCOUNT_FEATURES, ['deletion', 'sessions', 'export', 'shelf', 'tradingPost']);
   for (const value of [{}, { accountFeatures: null }, { accountFeatures: [] }, { accountFeatures: 'all' }, null]) assert.equal(readAccountFeatures(value), null);
   assert.deepEqual(readAccountFeatures({ accountFeatures: { deletion: true, sessions: 'true', export: 1, extra: true } }),
-    { deletion: true, sessions: false, export: false, shelf: false });
+    { deletion: true, sessions: false, export: false, shelf: false, tradingPost: false }, 'a Worker that sends no tradingPost reads as false');
+  assert.deepEqual(readAccountFeatures({ accountFeatures: { tradingPost: true } }),
+    { deletion: false, sessions: false, export: false, shelf: false, tradingPost: true });
+  for (const value of ['true', 1, {}, null]) assert.equal(readAccountFeatures({ accountFeatures: { tradingPost: value } }).tradingPost, false, JSON.stringify(value));
 });
 
 test('L2 a Worker without accountFeatures shows no device list, shelf, export or deletion control; 登出其他裝置 stays', async () => {

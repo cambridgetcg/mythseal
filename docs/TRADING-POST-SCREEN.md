@@ -2,8 +2,9 @@
 
 **Status:** `current` on branch `feat/trading-post-screen` (2026-12-10), not on
 `main` and not deployed. Production still runs `250d17d`, where the Trading Post
-is off and its SQL is held back, so today every player who opens the screen sees
-the calm "not open yet" panel. This document owns the screen; the server routes
+is off and its SQL is held back. With this branch, production's GET account
+reports `accountFeatures.tradingPost: false`, so 市集 shows no entry and no player
+reaches the screen (see "When the entry shows"). This document owns the screen; the server routes
 belong to `server/ledger-api.mjs` and [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md),
 and the rules to [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) §12.
 
@@ -29,10 +30,44 @@ OW6). That document's own §3 row is left to its owner.
   when the account is too new to trade (with a countdown), when trading is held in
   the region, and when the App Review sandbox limits the account.
 
+## When the entry shows
+
+**The entry is hidden until the Trading Post is open on the server** (the owner's
+choice of 2026-12-10). Why: App Review guideline 2.1 (App Completeness) expects a
+submitted build to have no feature that does not work, and an entry that only ever
+says 萬象集市尚未開放 reads as one. The same rule holds on the web.
+
+- **Open** means `GET /api/v1/account` (or `/api/native/v1/account`) reports
+  `accountFeatures.tradingPost: true`. The Worker computes it from configuration
+  only, with the same checks the Trading Post routes make before they answer:
+  `MARKET_BETA_ENABLED === 'true'`, `LEDGER_ENABLED !== 'false'`, a usable
+  `env.HYPERDRIVE.connectionString`, and for `ios`, `android` and `desktop` callers
+  `NATIVE_ENABLED === 'true'` (`tradingPostGaps` in `server/capabilities.mjs`;
+  [server/README.md](../server/README.md)). Production today sets no flag and binds no
+  Hyperdrive, so it reports `false`.
+- The flag needs no sign-in, so a **signed-out** player sees the entry too when the
+  Trading Post is open; the screen then invites them to sign in (the signed-out
+  phase below).
+- **Hidden** while the account is not looked up yet, when the lookup fails, when the
+  Worker sends no `accountFeatures` or no `tradingPost` (an older Worker), and when
+  it is anything but exactly `true` (`tradingPostEntryShown` in `adventure-ui.mjs`;
+  `readAccountFeatures` in `account-client.mjs` reads an absent flag as `false`).
+  `openTradingPost` refuses on the same test, so a stale or forged
+  `trading-post-open` action opens nothing and loads nothing.
+- **The lookup.** 旅程閣 and the screen ask the account API themselves; 市集 asks
+  once a page, on its first visit, while the account is not known yet
+  (`askTradingPost` in app.mjs runs `account.init()`, which for a signed-in player
+  also reads the cloud copy, as opening 旅程閣 does). The answer redraws 市集 only
+  when it opens or closes the entry. A build that does not ship the screen asks
+  nothing. A side effect: the lobby's save strips then know what that lookup found,
+  as they would after a visit to 旅程閣.
+- The **closed** phase stays for the race in which the flag said open and the ledger
+  then answers with a closing code.
+
 ## Where it opens
 
 市集 → 商旅 → **進入萬象集市 ↗**, the last item of 商旅's paged stock, styled as one
-more stall with a 44 px button. app.mjs opens a dialog
+more stall with a 44 px button, shown only when the rule above says so. app.mjs opens a dialog
 (`modalKind` `trading-post`) and only then imports `trading-post-ui.mjs`, which
 adds `trading-post.css` with a `<link>`. The dialog is one Back layer: ×, Escape,
 the backdrop and Back close it, and navigating to 旅程閣 closes it.
@@ -47,8 +82,8 @@ dedicated tab is on the later list, with a tab-row redesign.
 
 The offline `native` build (and the Steam depot made from it) ships none of the
 screen: `tools/build.mjs` leaves out its three files and turns the loader into
-`null`, so the entry is hidden and nothing can load. `web`, `ios` and `android`
-ship it.
+`null`, so the entry is hidden, nothing can load and 市集 asks nothing. `web`, `ios`
+and `android` ship it, and show the entry only when the rule above says so.
 
 ## States
 
@@ -56,7 +91,7 @@ ship it.
 | --- | --- | --- |
 | loading | 正在開啟萬象集市… | Opening, or re-reading after a retry |
 | signed-out | 登入後即可使用萬象集市, and a button to 旅程閣 (`data-action="account-open"`) | The account client has no signed-in account. **No ledger request is made.** |
-| closed | 萬象集市尚未開放。你的旅程不受影響。 No error styling, no `role=alert`, no retry, no polling | Any closing answer (below) |
+| closed | 萬象集市尚未開放。你的旅程不受影響。 No error styling, no `role=alert`, no retry, no polling | Any closing answer (below); with the entry rule, only when the ledger closes after GET account said open |
 | invite-only | 萬象集市目前只向受邀旅人開放。 | 403 `BETA_INVITE_REQUIRED` |
 | needs-starter | 開設集市行囊：領取 8 張起始戰卡（出戰牌組，不可交易）。開設滿 24 小時後才可上架與購入。 | 404 `UNKNOWN_ACCOUNT` from `GET /ledger/account` |
 | account-changed | 登入帳戶已改變 and a retry | 409 `ACCOUNT_MISMATCH` after one automatic re-read |
@@ -215,14 +250,22 @@ On mount the screen probes `GET …/market/events` once with no cursor:
   the poll plan, and the native carrier sharing the account controller's queue.
 - `tests/trading-post-ui.test.mjs`: markup for every phase and note, 狀態's rule
   in place of a promise, 集市行囊 rather than 行囊 in every string, catalog
-  coverage, no wallet vocabulary, LG11, the fallback tile, the 市集 entry, the
-  import list, `prepareDialog`, and the controller on a fake DOM, including the
-  learned holds kept across mounts and per account.
+  coverage, no wallet vocabulary, LG11, the fallback tile, the 市集 entry and its
+  rule (hidden when `tradingPost` is unknown, absent or false, shown when true,
+  signed in or out), app.mjs's gate, opener and once-a-page lookup, the import
+  list, `prepareDialog`, and the controller on a fake DOM, including the learned
+  holds kept across mounts and per account.
+- `tests/account-features.test.mjs`: `tradingPost` is false on production's
+  configuration (`wrangler.jsonc`), false when any prerequisite is missing, true
+  when all are present (web, ios, android, desktop), reported by web and native
+  GET account, and in agreement with the Trading Post routes' fail-closed checks.
 - `tests/trading-post-build.test.mjs`: real web, native, ios and android builds.
 - `tests/asset-pipeline.test.mjs`: the lazy entries and the static-load refusal.
 - `npm run test:trading-post` (`tools/trading-post-smoke.mjs`): a loopback server
   and the scripted ledger behind `context.route`, reduced motion, 390x844 and
-  1280x800; closed, signed-out, starter, claim, list, cancel, buy, too-new and
+  1280x800. Its GET account reports `tradingPost: true`; with `false`, without the
+  flag and without `accountFeatures`, 市集 has no entry, asks GET account once, and
+  a forged `trading-post-open` opens nothing. Then closed, signed-out, starter, claim, list, cancel, buy, too-new and
   region, the countdown kept after closing and reopening, 狀態's rule straight
   after the starter, and 集市行囊 in the buy and cancel receipts; lazy loading,
   focus, Escape and Back, no request after closing, no wallet or seal request,

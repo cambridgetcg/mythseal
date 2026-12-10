@@ -62,7 +62,9 @@ const capability = value => { const journeyVersions = supportedVersions(value); 
 // Announced as Mythseal-Client web/<version>; tests pin it to package.json.
 export const WEB_CLIENT_VERSION = '0.6.1';
 
-export const ACCOUNT_FEATURES = Object.freeze(['deletion', 'sessions', 'export', 'shelf']);
+// The four account controls, and tradingPost: whether the Trading Post (萬象集市) answers, which
+// app.mjs needs before it shows the entry (docs/TRADING-POST-SCREEN.md). Absent reads as false.
+export const ACCOUNT_FEATURES = Object.freeze(['deletion', 'sessions', 'export', 'shelf', 'tradingPost']);
 
 export function readAccountFeatures(value) {
   const features = value?.accountFeatures;

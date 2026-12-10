@@ -28,6 +28,9 @@ async function seededPage(seed, width = 1440) {
   const mobile = width < 600;
   const context = await browser.newContext({ viewport: { width, height: mobile ? 800 : 1000 }, reducedMotion: 'reduce', ...(mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 1 } : {}) });
   contexts.push(context);
+  // 市集 asks GET account once a page, for 萬象集市's entry (docs/TRADING-POST-SCREEN.md). A guest on a
+  // Worker with the Trading Post closed, as production answers, so 市集 draws no entry and the lobby is unchanged.
+  await context.route('**/api/v1/account', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ authenticated: false, user: null, emailEnabled: true, journeyVersions: [1, 3], accountFeatures: { deletion: false, sessions: false, export: false, shelf: false, tradingPost: false } }) }));
   await context.addInitScript(({ seed, key, now }) => {
     const NativeDate = Date, fixed = new NativeDate(now).getTime();
     globalThis.Date = class extends NativeDate {

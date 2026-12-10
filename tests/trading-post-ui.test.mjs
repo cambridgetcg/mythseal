@@ -7,7 +7,9 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { TRADING_POST_CATALOG, tradingPostMarkup, tileMarkup, messageFor, feeText, mountTradingPost } from '../trading-post-ui.mjs';
 import { KNOWN_CODES, KINDS, PHASES, initialState, reduce, checkPrice } from '../trading-post-core.mjs';
-import { marketMarkup } from '../adventure-ui.mjs';
+import { marketMarkup, tradingPostEntryShown } from '../adventure-ui.mjs';
+import { readAccountFeatures } from '../account-client.mjs';
+import { OFFLINE_ACCOUNT_STATE } from '../account-offline.mjs';
 import { createProfile } from '../progression.mjs';
 import { prepareDialog } from '../scene-dialogs.mjs';
 import { createFakeLedger, fakeLedgerFetch, FIXED_NOW, sampleListings } from './support/trading-post-ledger.mjs';
@@ -187,7 +189,7 @@ test('LG11: a handle outside the presets reads 旅人 and an unknown note is lef
   assert.match(known, /style="background-image/);
 });
 
-test('市集 shows the 萬象集市 entry only when the build ships the screen', () => {
+test('市集 draws the 萬象集市 entry only when asked to, as the last 商旅 item', () => {
   const profile = createProfile({ now: '2026-12-10T12:00:00Z' });
   const cardMarkup = card => `<div class="card" data-card-id="${card.id}"></div>`;
   const off = marketMarkup(profile, cardMarkup);
@@ -196,6 +198,48 @@ test('市集 shows the 萬象集市 entry only when the build ships the screen',
   assert.match(on, /<div class="market-item market-tradingpost-item" data-viewport-id="trading-post">[\s\S]*?<button type="button" class="market-buy" data-action="trading-post-open" aria-label="進入萬象集市：與其他旅人交易，帳戶內另計">/);
   assert.match(on, /data-viewport-id="trading-post">[\s\S]*?<\/div><\/div><p class="market-note">/, 'the last item of the paged 商旅 stock');
   assert.equal((on.match(/data-viewport-module=/g) || []).length, (off.match(/data-viewport-module=/g) || []).length, 'no eighth tab');
+});
+
+test('萬象集市 is hidden until GET account says the Trading Post is open (owner, 2026-12-10)', () => {
+  const profile = createProfile({ now: '2026-12-10T12:00:00Z' });
+  const cardMarkup = card => `<div class="card" data-card-id="${card.id}"></div>`;
+  const state = (accountFeatures, account = null) => ({ ...OFFLINE_ACCOUNT_STATE, initialized: accountFeatures !== undefined, account, accountFeatures });
+  const shown = [];
+  const cases = [
+    ['not looked up yet', state(undefined), false],
+    ['an older Worker: no accountFeatures', { ...OFFLINE_ACCOUNT_STATE, initialized: true, accountFeatures: readAccountFeatures({ authenticated: false }) }, false],
+    ['a Worker that sends no tradingPost', state(readAccountFeatures({ accountFeatures: { deletion: true, sessions: true, export: true, shelf: true } })), false],
+    ['production today: tradingPost false', state(readAccountFeatures({ accountFeatures: { deletion: false, sessions: false, export: false, shelf: false, tradingPost: false } })), false],
+    ['tradingPost "true" (not exactly true)', state({ tradingPost: 'true' }), false],
+    ['open, signed out', state(readAccountFeatures({ accountFeatures: { tradingPost: true } })), true],
+    ['open, signed in', state(readAccountFeatures({ accountFeatures: { tradingPost: true } }), { id: ACCOUNT_ID, email: 'player@example.invalid' }), true],
+  ];
+  for (const [label, accountState, expected] of cases) {
+    assert.equal(tradingPostEntryShown(true, accountState), expected, label);
+    const html = marketMarkup(profile, cardMarkup, 'wx01', { tradingPost: tradingPostEntryShown(true, accountState) });
+    assert.equal(/data-action="trading-post-open"|萬象集市/.test(html), expected, `${label}: the 市集 markup`);
+    if (expected) shown.push(label);
+  }
+  assert.deepEqual(shown, ['open, signed out', 'open, signed in'], 'signed-out players see it too, so they are invited to sign in');
+  // A build that does not ship the screen never shows it, whatever the server says; nor does the offline controller.
+  assert.equal(tradingPostEntryShown(false, state({ tradingPost: true })), false);
+  assert.equal(tradingPostEntryShown(true, OFFLINE_ACCOUNT_STATE), false);
+  assert.equal(tradingPostEntryShown(true, null), false);
+});
+
+test('app.mjs gates the entry and the opener on accountFeatures.tradingPost, and 市集 looks it up once', () => {
+  const app = readFileSync(new URL('app.mjs', repository), 'utf8');
+  assert.match(app, /^function tradingPostShown\(\)\{return tradingPostEntryShown\(!NATIVE_SHELL&&Boolean\(loadTradingPost\),account\.getState\(\)\);\}$/m);
+  assert.match(app, /market:\(\)=>marketMarkup\(profile,cardMarkup,selectedPack,\{tradingPost:tradingPostShown\(\)\}\)/, '市集 draws the entry only when it is shown');
+  const opener = app.slice(app.indexOf('function openTradingPost() {'), app.indexOf('// The store app\'s launch.'));
+  assert.match(opener, /^function openTradingPost\(\) \{\n  if\(!tradingPostShown\(\)\)return;\n/, 'openTradingPost refuses while the Trading Post is closed');
+  const ask = app.slice(app.indexOf('function askTradingPost(){'), app.indexOf('function openTradingPost() {'));
+  assert.match(ask, /if\(tradingPostAsked\|\|NATIVE_SHELL\|\|!loadTradingPost\)return;/, 'no lookup where the build ships no screen');
+  assert.match(ask, /if\(known\.initialized\|\|known\.busy\)return;\n  tradingPostAsked=true;account\.init\(\);/, 'once a page, and only while the account is not known');
+  assert.match(app, /  if\(screen==='account'\) account\.init\(\);\n  else if\(screen==='market'\) askTradingPost\(\);\n\}/, '市集 asks on arrival');
+  assert.match(app, /if \(screen === 'market' && Boolean\(app\.querySelector\('main \[data-action="trading-post-open"\]'\)\) !== tradingPostShown\(\)\) render\(\);/, '市集 redraws when the answer changes the entry');
+  // The lazy loader stays exactly as the native build's edit expects it, once.
+  assert.equal(app.split("()=>import('./trading-post-ui.mjs')").length - 1, 1);
 });
 
 test('the screen modules import only i18n, engine, card presentation and each other', () => {
