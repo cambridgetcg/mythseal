@@ -1,6 +1,6 @@
 # Mythseal Stage (`/stage.html`)
 
-> **Status:** web-only practice sandbox, reachable by URL. Updated 2026-12-09 for the owner's Decisions 1, 2, 15, 19 and 30 in [GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner). The design summary and open conflicts are in [§9](GAME-DESIGN-V070.md#9-the-stage-page).
+> **Status:** web-only practice sandbox, reachable by URL. Updated 2026-12-09 for the owner's Decisions 1, 2, 15, 19, 27, 30 and 31 in [GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner). The design summary and open conflicts are in [§9](GAME-DESIGN-V070.md#9-the-stage-page).
 
 ## Overview
 
@@ -14,7 +14,14 @@ The Sanctuary (`index.html`) never imports `stage/*`, so the Stage adds 0 B to t
 
 ## Scope: web only (Decision 1 (a))
 
-The owner decided on 2026-12-09 that the Stage stays web only, by URL, and is kept out of store builds. The ios, android and native (Steam) targets must not ship `stage.html` or `stage/*` ([GAME-DESIGN-V070.md §3](GAME-DESIGN-V070.md#3-v070-release-scope), item 9). Leaving it out is a change to `tools/build.mjs` and the release guards, made separately from the sandbox. Until that change is merged, the store builds still ship the Stage; `tools/build.mjs` and `tests/stage-promotion.test.mjs` show what each target ships.
+The owner decided on 2026-12-09 that the Stage stays web only, by URL, and is kept out of store builds ([GAME-DESIGN-V070.md §3](GAME-DESIGN-V070.md#3-v070-release-scope), item 9). The store builds leave it out; only the web build ships `stage.html` and `stage/*`:
+
+- `tools/build.mjs` drops `stage.html` by name and everything under `stage/` by prefix (`STORE_EXCLUDED`, `STORE_EXCLUDED_PREFIXES`) for the `native`, `ios` and `android` targets, and stops the build if a shipped page, module or stylesheet still refers to the Stage.
+- The release guards refuse an artifact that carries it: `tools/android-release-doctor.mjs`, `tools/android-aab-guard.mjs`, `tools/mobile-release.mjs info`, `tools/steam-release.mjs verify-depots` and `npm run steam:doctor`. The desktop shell's packing filter (`desktop/electron-builder.json`) skips the Stage files and `desktop/src/protocol.mjs` refuses Stage URLs.
+- `tools/native-smoke.mjs` asks the store bundle for `stage.html` and two `stage/` files and passes only on 404.
+- `tests/stage-promotion.test.mjs` builds every target and checks that only the web build ships the Stage.
+
+[MOBILE-RELEASE.md](MOBILE-RELEASE.md) and [STEAM-RELEASE.md](STEAM-RELEASE.md) describe the same rules for each store.
 
 Before the Stage could enter any app, it needs the comfort settings: reduced motion, no default screen shake or hitstop, sound off at first run, a skip or fast path, and pinch zoom. This is Decision 15 (a), conflict C7. Today it has none of them: sound is on by default, the duel and the pack shake the screen, holo effects animate while idle and the viewport locks zoom. Entering an app would also need a new owner decision, because Decision 1 (a) keeps it out.
 
@@ -31,7 +38,8 @@ The Stage is a practice sandbox. It writes nothing to the player's journey, stat
   - It offered a backup restore that bypassed the fenced restore, and free "模擬收藏解鎖" unlock buttons (C12).
 
   All of that is gone. Backups belong to the Sanctuary's 旅程存檔.
-- **The language.** The Stage reads the Sanctuary's language key. A language chosen on the Stage is stored in the sandbox and does not change the Sanctuary's.
+- **The language.** The Stage reads the Sanctuary's language key. A language chosen on the Stage is stored in the sandbox and does not change the Sanctuary's. Its languages and their labels come from `i18n.mjs` (`localesFor`, `localeOptions`, `localeLabel`), so the Stage follows `LOCALE_SCOPE`: on the web, 繁體中文 plus "English (preview)" and "简体中文（预览）" (Decision 27 (b)). The L key and the language button share one cycle, and the button's title lists the labels.
+- **Playmats and sleeves (Decision 31 (a)).** The binder, the owned counts, the C key and the atlas's first-clear rewards offer shipped sets only: CORE, WX-01, EVENT and LEGACY. LZ-01 and HL-01 (蘭若月夜, 大觀花夢, 蘭若幽燈, 絳珠海棠) stay hidden until they ship. `stage/palettes.mjs` keeps every entry in `PALETTE_CATALOG_ORDER` and `SLEEVE_CATALOG_ORDER` and filters `PALETTE_ORDER` and `SLEEVE_ORDER` by `SHIPPED_COSMETIC_SETS`. That list is a copy of the one in `cultural-materials.mjs`, which the Stage cannot load because it writes the Sanctuary's cosmetics key; `tests/cultural-materials.test.mjs` holds the two equal, so shipping a set means changing both. An LZ-01 or HL-01 encounter plays on the default playmat and grants no cosmetic. A sandbox that already holds a hidden key keeps it stored, but the Stage does not show, count or equip it.
 - **Reset.** The binder's 清空弈境 button clears the sandbox record only.
 - **Earlier Stage keys** (`mythseal-stage-*-v1`, `shanhai.stage.chronicler.v1`) are no longer read or written, and are left as they are.
 - **Imports.** No Stage module imports the Sanctuary's save writers (`profile-store.mjs`, `local-commands.mjs`, `cloud-save.mjs`, `profile-fence.mjs`, `save-ui.mjs`) or the account client. The Stage never calls `/api` (C27).
@@ -47,7 +55,8 @@ The Stage is a practice sandbox. It writes nothing to the player's journey, stat
 [`tests/stage-browser.test.mjs`](../tests/stage-browser.test.mjs) checks the same thing at runtime. It serves the web build's allowlisted files on 127.0.0.1 under the production Content-Security-Policy, with every other origin blocked, and runs `/stage.html` in headless Chrome:
 
 - It seeds a journey and the Sanctuary's other keys, then records every `localStorage`, `sessionStorage`, IndexedDB, cookie, Cache Storage and Web Locks call the page makes.
-- It boots on the classic rules, plays a round from the keyboard, finishes a match, toggles the lab rules both ways, cycles the language, saves a Stage deck, opens a pack, clears an atlas encounter, changes the guide's form and resets the sandbox. It then reloads with `?dev=1` and opens the rarest pack; without `?dev`, the G key does nothing.
+- It boots on the classic rules, plays a round from the keyboard, finishes a match, toggles the lab rules both ways, cycles the language (checking the preview labels in the button's title), saves a Stage deck, opens a pack, clears an atlas encounter, changes the guide's form and resets the sandbox. It then reloads with `?dev=1` and opens the rarest pack; without `?dev`, the G key does nothing.
+- It seeds a sandbox that already holds an LZ-01 playmat and sleeve, and checks that the binder lists and the C key offer shipped sets only, that asking for a hidden key shows the default, and that the held keys stay stored.
 - It passes only if every write was to `mythseal-stage-sandbox-v1`, every seeded key is byte-identical and no other key appeared. Page errors, failed requests, files missing from `hosting/public-assets.json` and requests to other origins also fail it.
 - It runs in `npm test` wherever Chrome or Playwright's Chromium starts with WebGL (`CHROME_PATH` picks the browser), and takes about 10–15 s. Where no browser starts, as in CI, it is skipped with the reason. It covers one desktop viewport in Chromium. Mobile viewports, safe areas, WebKit and WebGL teardown are not covered.
 
@@ -70,7 +79,7 @@ The Stage is a practice sandbox. It writes nothing to the player's journey, stat
 
 ## Strict CSP compliance (no `'unsafe-eval'`, no `blob:` workers)
 
-The web (`hosting/_headers`) and iOS (`tools/build.mjs --target ios` generated §7.2 `<meta http-equiv="Content-Security-Policy">`) policies are:
+The Stage runs under the web policy in `hosting/_headers`. It also meets the iOS policy, the §7.2 `<meta http-equiv="Content-Security-Policy">` that `tools/build.mjs --target ios` writes into each page. No store build ships the Stage today (Decision 1 (a)); the iOS policy and the invariants below are kept so that any later decision to put it in an app starts from a page that already complies. The two policies are:
 
 ```text
 default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' [apiOrigin]; object-src 'none'; base-uri 'none'; form-action 'none'
