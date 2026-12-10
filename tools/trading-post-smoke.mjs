@@ -1,0 +1,282 @@
+/** Browser smoke for the 萬象集市 (Trading Post) screen (docs/TRADING-POST-SCREEN.md).
+ * A loopback game server (tools/serve.py) and a scripted ledger (tests/support/trading-post-ledger.mjs)
+ * behind context.route: no hosted service, account or email is used, and every other origin is
+ * blocked. Reduced motion, at 390x844 and 1280x800. Screenshots are written to test-results/ only
+ * with KEEP_SCREENSHOTS=1. BROWSER=webkit runs it in WebKit. */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { createProfile, PROFILE_KEY } from '../progression.mjs';
+import { createFakeLedger, FIXED_NOW } from '../tests/support/trading-post-ledger.mjs';
+
+const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
+const OUTPUT = fileURLToPath(new URL('../test-results/', import.meta.url));
+const KEEP = process.env.KEEP_SCREENSHOTS === '1';
+const WEBKIT = process.env.BROWSER === 'webkit';
+const chrome = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const USER = { id: '11111111-2222-4333-8444-555555555555', email: 'traveller@example.invalid' };
+const WALLET_OR_SEAL = /wallet|\/seal\b|\/ledger\/seal/i;
+const checks = [], errors = [], screenshots = [], contexts = [], blocked = new Set();
+const passed = message => { checks.push(message); console.log(`PASS ${message}`); };
+
+async function startServer() {
+  if (process.env.GAME_URL) {
+    const url = new URL(process.env.GAME_URL);
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw new Error('The Trading Post smoke needs a loopback game server.');
+    return { base: url.origin, stop() {} };
+  }
+  const child = spawn('python3', ['tools/serve.py', '--port', String(18900 + Math.floor(Math.random() * 80))], { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] });
+  const base = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('the game server did not start')), 10_000);
+    child.stdout.on('data', chunk => {
+      const match = /http:\/\/127\.0\.0\.1:\d+/.exec(String(chunk));
+      if (match) { clearTimeout(timer); resolve(match[0]); }
+    });
+    child.on('exit', code => reject(new Error(`the game server exited (${code})`)));
+  });
+  return { base, stop: () => child.kill() };
+}
+
+async function newPage(browser, base, { ledger, signedIn = true, size = 'mobile', name }) {
+  const mobile = size === 'mobile';
+  const context = await browser.newContext({
+    viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+    reducedMotion: 'reduce',
+    ...(mobile && !WEBKIT ? { isMobile: true, hasTouch: true, deviceScaleFactor: 1 } : {}),
+  });
+  contexts.push(context);
+  const seed = createProfile({ now: new Date(FIXED_NOW).toISOString() });
+  await context.addInitScript(({ seed, key, now }) => {
+    const NativeDate = Date, fixed = new NativeDate(now).getTime();
+    globalThis.Date = class extends NativeDate {
+      constructor(...args) { super(...(args.length ? args : [fixed])); }
+      static now() { return fixed; }
+    };
+    if (!localStorage.getItem('tp-smoke.seeded')) {
+      localStorage.setItem('tp-smoke.seeded', 'true');
+      localStorage.setItem(key, JSON.stringify(seed));
+    }
+  }, { seed, key: PROFILE_KEY, now: FIXED_NOW });
+  const origin = new URL(base).origin;
+  const api = { ledgerCalls: 0, paths: [] };
+  await context.route('**/*', async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin !== origin) { blocked.add(url.origin); return route.abort('blockedbyclient'); }
+    if (!url.pathname.startsWith('/api/')) return route.continue();
+    const method = request.method(), path = url.pathname + url.search;
+    api.paths.push(`${method} ${path}`);
+    const reply = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: JSON.stringify(body) });
+    if (url.pathname === '/api/v1/account' && method === 'GET') return reply({ authenticated: signedIn, user: signedIn ? USER : null, emailEnabled: true, journeyVersions: [1, 3] });
+    if (/^\/api\/v[13]\/journey$/.test(url.pathname) && method === 'GET') return reply({ backup: null, revision: 0 });
+    if (url.pathname.startsWith('/api/v1/ledger/')) {
+      api.ledgerCalls += 1;
+      let body = null;
+      try { body = request.postDataJSON(); } catch {}
+      const headers = Object.fromEntries(Object.entries(await request.allHeaders()).map(([key, value]) => [key.toLowerCase(), value]));
+      if (headers['x-mythseal-account'] !== USER.id) errors.push(`${name}: ${path} without the account guard`);
+      const answer = ledger.handle({ method, path, headers, body });
+      return route.fulfill({ status: answer.status, contentType: typeof answer.body === 'string' ? 'text/html' : 'application/json', body: typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body) });
+    }
+    errors.push(`${name}: unexpected API request ${method} ${path}`);
+    return reply({ error: { code: 'not_found' } }, 404);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  const modules = [];
+  page.on('request', request => { const path = new URL(request.url()).pathname; if (path.startsWith('/trading-post')) modules.push(path); });
+  page.on('pageerror', error => errors.push(`${name}: ${error.message}`));
+  page.on('console', message => { if (message.type() === 'error' && !/Failed to load resource/.test(message.text())) errors.push(`${name}: console ${message.text()}`); });
+  page.on('response', response => {
+    const url = new URL(response.url());
+    if (url.origin === origin && !url.pathname.startsWith('/api/') && response.status() >= 400) errors.push(`${name}: ${response.status()} ${url.pathname}`);
+  });
+  await page.goto(base, { waitUntil: 'networkidle' });
+  await page.locator('.game-dock').waitFor();
+  return { page, api, modules, context };
+}
+
+const dialog = page => page.locator('#overlay-root .modal');
+const surface = page => page.locator('#overlay-root [data-trading-post]');
+const tab = (page, id) => page.locator(`#overlay-root [data-viewport-action="module"][data-viewport-target="${id}"]`);
+const tp = (page, action, id) => page.locator(`#overlay-root [data-tp-action="${action}"]${id ? `[data-tp-id="${id}"]` : ''}`);
+const idle = page => page.locator('#overlay-root [data-trading-post][aria-busy="false"]').waitFor();
+
+async function noOverflow(page, label) {
+  const result = await page.evaluate(() => ({
+    viewport: innerWidth, page: document.documentElement.scrollWidth,
+    modal: [...document.querySelectorAll('.modal')].map(element => ({ width: element.clientWidth, scroll: element.scrollWidth })),
+  }));
+  assert(result.page <= result.viewport + 1, `${label}: page overflow ${JSON.stringify(result)}`);
+  assert(result.modal.every(modal => modal.scroll <= modal.width + 1), `${label}: dialog overflow ${JSON.stringify(result)}`);
+}
+async function look(page, name) {
+  await noOverflow(page, name);
+  if (!KEEP) return;
+  await page.screenshot({ path: `${OUTPUT}trading-post-${name}.png` });
+  screenshots.push(`trading-post-${name}.png`);
+}
+
+async function openTradingPost(page, modules, label) {
+  await page.locator('.game-dock [data-action="market"]').click();
+  assert.deepEqual(modules, [], 'the screen is not requested before it is opened');
+  const stock = page.locator('main [data-viewport-action="module"][data-viewport-target="newcards"]');
+  await stock.click();
+  const entry = page.locator('main [data-action="trading-post-open"]');
+  const box = await entry.boundingBox();
+  assert.ok(box && box.height >= 43.5 && box.width >= 43.5, `the 市集 entry is a 44 px target: ${JSON.stringify(box)}`);
+  await look(page, `entry-${label}`);
+  await entry.click();
+  await surface(page).waitFor();
+  await page.locator('#overlay-root [data-trading-post] .tp-heading').waitFor();
+  assert.ok(modules.includes('/trading-post-ui.mjs'), 'the screen loads when opened');
+}
+
+async function scenarioClosed(browser, base, size) {
+  const ledger = createFakeLedger({ open: false, closedAnswer: { status: 404, body: { error: { code: 'not_found', message: 'This account endpoint does not exist.' } } } });
+  const { page, api, modules } = await newPage(browser, base, { ledger, size, name: `closed-${size}` });
+  await openTradingPost(page, modules, size);
+  await idle(page);
+  assert.match(await surface(page).innerText(), /萬象集市尚未開放。你的旅程不受影響。/);
+  assert.equal(await page.locator('#overlay-root [role="alert"]').count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement?.closest('#overlay-root') !== null), true, 'focus is in the dialog');
+  await look(page, `closed-${size}`);
+  await page.keyboard.press('Escape');
+  await dialog(page).waitFor({ state: 'detached' });
+  assert.equal(api.ledgerCalls, 1, 'one look at the account, nothing more');
+  passed(`${size}: closed (404 not_found, as production answers today) is calm, lazy-loaded, and Escape closes it`);
+}
+
+async function scenarioSignedOut(browser, base, size) {
+  const ledger = createFakeLedger({ starter: true });
+  const { page, api, modules } = await newPage(browser, base, { ledger, signedIn: false, size, name: `signed-out-${size}` });
+  await openTradingPost(page, modules, size);
+  await idle(page);
+  assert.match(await surface(page).innerText(), /登入後即可使用萬象集市/);
+  await look(page, `signed-out-${size}`);
+  assert.equal(api.ledgerCalls, 0, 'signed out: no ledger request');
+  await page.locator('#overlay-root [data-action="account-open"]').click();
+  await dialog(page).waitFor({ state: 'detached' });
+  await page.locator('[data-account-form="email"]').waitFor({ state: 'attached' });
+  passed(`${size}: signed out shows 旅程閣 sign-in, makes no ledger request, and its button leads to 旅程閣`);
+}
+
+async function scenarioFlow(browser, base, size) {
+  const ledger = createFakeLedger({ coins: 200 });
+  const { page, api, modules } = await newPage(browser, base, { ledger, size, name: `flow-${size}` });
+  await openTradingPost(page, modules, size);
+  await idle(page);
+  assert.match(await surface(page).innerText(), /領取 8 張起始戰卡/);
+  await look(page, `starter-${size}`);
+  await tp(page, 'starter').click();
+  await page.locator('#overlay-root [data-viewport-module="status"]').waitFor({ state: 'attached' });
+  await idle(page);
+  assert.equal(await page.evaluate(() => document.activeElement?.matches('h2[data-tp-focus="heading"]')), true, 'the heading takes focus on first load');
+  assert.match(await surface(page).innerText(), /集市金幣/);
+  await look(page, `status-${size}`);
+
+  await tab(page, 'daily').click();
+  await tp(page, 'claim').click();
+  await page.locator('#overlay-root .tp-receipt[data-tp-focus="receipt"]').waitFor();
+  await idle(page);
+  const receipt = await page.locator('#overlay-root .tp-receipt').innerText();
+  assert.match(receipt, /\+100 集市金幣/);
+  assert.match(receipt, /下次可領 .+（UTC 00:00）/);
+  assert.equal(await page.locator('#overlay-root .tp-receipt .tp-tile').count(), 3);
+  assert.equal(await page.evaluate(() => document.activeElement?.matches('.tp-receipt')), true, 'focus moves to the receipt');
+  await look(page, `claim-${size}`);
+
+  await tab(page, 'sell').click();
+  await page.locator('#overlay-root input[name="tp-asset"]').first().check();
+  const price = page.locator('#tp-price');
+  await price.fill('19');
+  assert.match(await page.locator('#tp-price-fee').innerText(), /最低售價為 20/);
+  assert.equal(await page.locator('#overlay-root [data-tp-submit]').isDisabled(), true);
+  await price.fill('150');
+  assert.equal(await page.locator('#tp-price-fee').innerText(), '5% 契稅 7 會燒毀 · 實得 143');
+  await page.locator('#overlay-root [data-tp-submit]').click();
+  assert.match(await page.locator('#overlay-root .tp-confirm').innerText(), /確認以 150 集市金幣上架/);
+  await tp(page, 'list-confirm').click();
+  await page.locator('#overlay-root .tp-live', { hasText: '已上架' }).waitFor();
+  await idle(page);
+  assert.match(await page.locator('#overlay-root .tp-live').innerText(), /售價 150 集市金幣/);
+  assert.equal(await page.evaluate(() => document.activeElement?.matches('.tp-live[role="status"]')), true, 'focus moves to the outcome');
+  await look(page, `listed-${size}`);
+
+  await tab(page, 'mine').click();
+  const cancel = page.locator('#overlay-root [data-tp-action="cancel"]').first();
+  await cancel.click();
+  await page.locator('#overlay-root .tp-live', { hasText: '已撤回' }).waitFor();
+  await idle(page);
+
+  await tab(page, 'stalls').click();
+  const listText = await page.locator('#overlay-root [data-viewport-module="stalls"]').innerText();
+  assert.match(listText, /旅人/, 'a free-text handle reads 旅人');
+  assert.doesNotMatch(listText, /evil\.example|free coins/);
+  await tp(page, 'buy', 'ms-trade-000101').click();
+  assert.match(await page.locator('#overlay-root .tp-confirm').innerText(), /確認以 60 集市金幣購入？購入後 24 小時內不可再上架。/);
+  await look(page, `buy-confirm-${size}`);
+  await tp(page, 'buy-confirm').click();
+  await page.locator('#overlay-root .tp-live', { hasText: '已購入' }).waitFor();
+  await idle(page);
+  await look(page, `bought-${size}`);
+
+  assert.ok(api.paths.every(path => !WALLET_OR_SEAL.test(path)), 'no wallet or seal request');
+  assert.doesNotMatch(await surface(page).innerText(), /wallet|錢包|封印|上鏈|0x[0-9a-f]{6}/i);
+  await page.goBack();
+  await dialog(page).waitFor({ state: 'detached' });
+  const after = api.ledgerCalls;
+  await page.waitForTimeout(1500);
+  assert.equal(api.ledgerCalls, after, 'no ledger request after the dialog closes');
+  passed(`${size}: starter → claim (3-card receipt) → list → cancel → buy, focus follows each outcome, Back closes it, nothing polls after`);
+}
+
+async function scenarioHolds(browser, base, size) {
+  const tradableAt = new Date(FIXED_NOW + (21 * 60 + 30) * 60_000).toISOString();
+  const ledger = createFakeLedger({ starter: true, coins: 500, tradableAt });
+  const { page, modules } = await newPage(browser, base, { ledger, size, name: `holds-${size}` });
+  await openTradingPost(page, modules, size);
+  await page.locator('#overlay-root [data-viewport-module="stalls"]').waitFor({ state: 'attached' });
+  await idle(page);
+  await tab(page, 'stalls').click();
+  await tp(page, 'buy', 'ms-trade-000101').click();
+  await tp(page, 'buy-confirm').click();
+  await idle(page);
+  assert.match(await page.locator('#overlay-root .tp-live').innerText(), /帳戶建立未滿 24 小時/);
+  await tab(page, 'status').click();
+  const timer = page.locator('#overlay-root [role="timer"]');
+  assert.match(await timer.innerText(), /還需 21 小時 30 分 · 可於 .+ 開始交易/);
+  await look(page, `too-new-${size}`);
+  ledger.config.region = true;
+  await tab(page, 'daily').click();
+  await tp(page, 'claim').click();
+  await idle(page);
+  assert.match(await page.locator('#overlay-root .tp-live').innerText(), /歐盟及歐洲經濟區/);
+  assert.equal(await tp(page, 'claim').isDisabled(), true);
+  await look(page, `region-${size}`);
+  passed(`${size}: too new shows a countdown timer; the region hold is a plain message and holds the claim`);
+}
+
+const server = await startServer();
+await mkdir(OUTPUT, { recursive: true });
+const engine = WEBKIT ? playwright.webkit : playwright.chromium;
+const browser = await engine.launch({ headless: true, ...(!WEBKIT && existsSync(chrome) ? { executablePath: chrome } : {}) });
+try {
+  for (const size of ['mobile', 'desktop']) {
+    await scenarioClosed(browser, server.base, size);
+    await scenarioSignedOut(browser, server.base, size);
+    await scenarioFlow(browser, server.base, size);
+    await scenarioHolds(browser, server.base, size);
+  }
+  assert.deepEqual(errors, [], 'browser errors, unexpected API requests or failed static files');
+  console.log(JSON.stringify({ ok: true, browser: WEBKIT ? 'webkit' : 'chromium', evidence: 'Loopback server and a scripted ledger behind context.route; no hosted service.', checks, screenshots, externalOriginsBlocked: blocked.size }, null, 2));
+} catch (error) {
+  console.error(JSON.stringify({ ok: false, passed: checks, errors, error: error.stack }, null, 2));
+  process.exitCode = 1;
+} finally {
+  await Promise.allSettled(contexts.map(context => context.close()));
+  await browser.close();
+  server.stop();
+}
