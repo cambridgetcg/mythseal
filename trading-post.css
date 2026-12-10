@@ -1,0 +1,69 @@
+/* 萬象集市 · the Trading Post dialog (trading-post-ui.mjs). Loaded with the screen, never on the first visit.
+   It reuses the shell's buttons, eyebrow, empty-state and section headings; this file only lays out
+   the tiles, stalls, receipt, confirmation and countdown. Nothing here animates. */
+.trading-post-dialog .trading-post-surface{flex:1 1 0%;min-height:0;min-width:0;display:flex;flex-direction:column;gap:8px}
+.trading-post-surface>.tp-heading{order:-2;flex:0 0 auto;margin:0}
+.trading-post-surface>.viewport-module-tabs{order:-1;margin-right:0}
+.trading-post-surface .tp-heading .eyebrow{font-size:9px;letter-spacing:2px}
+.trading-post-surface .tp-heading h2{font:24px var(--serif);letter-spacing:2px;margin:2px 44px 0 0;outline-offset:4px}
+.trading-post-surface .tp-live{flex:0 0 auto;margin:0;min-height:0;font-size:12px;line-height:1.7;color:var(--gold)}
+.trading-post-surface .tp-live:empty{display:none}
+.trading-post-surface .tp-module{overflow-y:auto;overscroll-behavior:contain;gap:10px;padding-right:2px}
+.trading-post-surface .tp-section-heading{margin:4px 0 0}
+.trading-post-surface .tp-section-heading h3{font:18px var(--serif);letter-spacing:1px;margin:0}
+.trading-post-surface .tp-section-heading>span{font-size:10px;color:var(--muted)}
+.trading-post-surface p{margin:0}
+.trading-post-surface .tp-small{font-size:11px;line-height:1.75;color:var(--muted)}
+.trading-post-surface .tp-calm{display:flex;flex-direction:column;gap:10px;padding:18px;border:1px solid var(--line);border-radius:4px;background:#12231b80}
+.trading-post-surface .tp-calm>p:first-child{font:17px/1.7 var(--serif);letter-spacing:1px;color:var(--paper)}
+.trading-post-surface .tp-actions{display:flex;flex-wrap:wrap;gap:8px;flex:0 0 auto}
+.trading-post-surface button,.trading-post-surface .small-button{min-height:44px;min-width:44px}
+.trading-post-surface .primary,.trading-post-surface .secondary{gap:12px;font-size:12px;padding:8px 18px}
+.trading-post-surface .tp-coins{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.trading-post-surface .tp-coins strong{font:28px var(--serif);color:var(--gold)}
+.trading-post-surface .tp-hold{padding:10px 12px;border-left:2px solid #d8bd8366;background:#1a2b2166;font-size:12px;line-height:1.75}
+.trading-post-surface .tp-hold h4{margin:0 0 4px;font-size:13px;letter-spacing:1px}
+.trading-post-surface .tp-countdown{font-size:13px;color:var(--paper)}
+.trading-post-surface .tp-offer{font-size:13px;line-height:1.7}
+.trading-post-surface .tp-receipt{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid #d8bd8355;border-radius:4px;background:#1d2f2299}
+.trading-post-surface .tp-receipt h4{margin:0;font-size:14px;letter-spacing:1px}
+.trading-post-surface .tp-receipt-coins{font:20px var(--serif);color:var(--gold)}
+.trading-post-surface .tp-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.trading-post-surface .tp-tile{display:grid;grid-template-columns:44px minmax(0,1fr);gap:8px;align-items:center;min-width:0;padding:6px;border:1px solid var(--line);border-radius:3px;background:#0f1f1880}
+.trading-post-surface .tp-tile-art{display:grid;place-items:center;width:44px;height:58px;border-radius:2px;background-color:#183026;color:var(--muted);font-size:16px}
+.trading-post-surface .tp-tile-copy{display:flex;flex-direction:column;min-width:0}
+.trading-post-surface .tp-tile-copy b{font-size:13px;font-weight:500;letter-spacing:1px;overflow-wrap:anywhere}
+.trading-post-surface .tp-tile-copy small{font-size:10px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
+.trading-post-surface .tp-list{display:flex;flex-direction:column;gap:8px}
+.trading-post-surface .tp-listing{display:grid;grid-template-columns:minmax(0,280px) minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.trading-post-surface .tp-listing>.tp-confirm{grid-column:1/-1}
+.trading-post-surface .tp-listing-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
+.trading-post-surface .tp-seller{font-size:11px;color:var(--muted)}
+.trading-post-surface .tp-price{font-size:12px}
+.trading-post-surface .tp-price b{font:18px var(--serif);color:var(--gold)}
+.trading-post-surface .tp-listing-action{display:flex;flex-direction:column;align-items:flex-end;gap:4px;min-width:0}
+.trading-post-surface .tp-why{font-size:10px;color:var(--muted);text-align:right}
+.trading-post-surface .tp-confirm{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid #d8bd8366;border-radius:4px;background:#1a2b21cc}
+.trading-post-surface .tp-confirm p{font-size:12px;line-height:1.7}
+.trading-post-surface .tp-sell{display:flex;flex-direction:column;gap:10px}
+.trading-post-surface .tp-pick{margin:0;padding:0;border:0;min-width:0}
+.trading-post-surface .tp-pick legend{padding:0;margin:0 0 6px;font-size:12px}
+.trading-post-surface .tp-pick-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
+.trading-post-surface .tp-pick-item{display:grid;grid-template-columns:24px minmax(0,1fr);align-items:center;gap:6px;min-height:44px;cursor:pointer}
+.trading-post-surface .tp-pick-item input{width:20px;height:20px;margin:0;accent-color:var(--gold)}
+.trading-post-surface .tp-field{display:flex;flex-direction:column;gap:6px}
+.trading-post-surface .tp-field label{font-size:12px}
+.trading-post-surface .tp-field input{min-height:44px;max-width:220px;padding:8px 10px;border:1px solid #b4a17066;border-radius:3px;background:#0b1913;color:var(--paper);font-size:16px}
+.trading-post-surface .tp-fee{font-size:12px;color:var(--gold)}
+.trading-post-surface [tabindex="-1"]:focus{outline:none}
+.trading-post-surface [tabindex="-1"]:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+@media(max-width:600px){
+  .trading-post-surface .tp-listing{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"tile action" "copy copy"}
+  .trading-post-surface .tp-listing>.tp-tile{grid-area:tile}
+  .trading-post-surface .tp-listing>.tp-listing-copy{grid-area:copy}
+  .trading-post-surface .tp-listing>.tp-listing-action{grid-area:action}
+  .trading-post-surface .tp-tiles,.trading-post-surface .tp-pick-list{grid-template-columns:minmax(0,1fr)}
+  .trading-post-surface .tp-heading h2{font-size:21px}
+}
+@media(prefers-reduced-motion:reduce){.trading-post-surface,.trading-post-surface *{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+body[data-motion="reduce"] .trading-post-surface,body[data-motion="reduce"] .trading-post-surface *{transition:none!important;animation:none!important;scroll-behavior:auto!important}

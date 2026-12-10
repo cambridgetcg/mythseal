@@ -29,6 +29,10 @@ export const DEFAULT_IOS_API_ORIGIN = 'https://mythseal.com';
 export const DEFAULT_ANDROID_API_ORIGIN = 'https://mythseal.com';
 export const PRODUCTION_API_ORIGIN = 'https://mythseal.com';
 const STORE_FORBIDDEN_RE = /MythsealCardsV1|collectible-protocol|authoritative-ledger|\bviem\b/;
+/** C17 and OW6: no store bundle names a wallet-link or seal route, or the account snapshot's linked
+ * addresses. The Trading Post screen ships in ios and android with none of them; this refuses a file
+ * that would. */
+export const STORE_WALLET_ROUTE_RE = /\/ledger\/(?:wallet|seal)\b|wallet\/(?:challenge|link)|linkedWallets/;
 
 /** Validate an online store build's baked-in API origin (PLATFORM-AUTH-DESIGN-2026-12.md §7.2–§7.3).
  * Must be a canonical HTTPS origin (no path, query, hash, or trailing slash). When
@@ -163,6 +167,10 @@ function assertStoreFirewall(target, files) {
       const hit = bytes.toString('utf8').match(STORE_FORBIDDEN_RE);
       if (hit) throw new Error(`${target} build: forbidden store symbol ${JSON.stringify(hit[0])} in ${path}`);
     }
+    if (STORE_TEXT_RE.test(path)) {
+      const hit = bytes.toString('utf8').match(STORE_WALLET_ROUTE_RE);
+      if (hit) throw new Error(`${target} build: ${path} names a wallet or seal route (${JSON.stringify(hit[0])}), which store builds never ship (C17, OW6)`);
+    }
   }
 }
 
@@ -175,7 +183,11 @@ function assertStoreFirewall(target, files) {
  * no client left to call: the record says what, and why it cannot run. cloud-save.mjs stays:
  * despite its name it is the local journey's validator, which profile-store.mjs,
  * local-commands.mjs and D2's file import use, and it makes no request. */
-export const NATIVE_EXCLUDED = Object.freeze(['account-client.mjs', 'account-ui.mjs', 'account.css']);
+export const NATIVE_EXCLUDED = Object.freeze([
+  'account-client.mjs', 'account-ui.mjs', 'account.css',
+  // 萬象集市 needs an account, so the offline build leaves its screen out too (docs/TRADING-POST-SCREEN.md).
+  'trading-post-core.mjs', 'trading-post-ui.mjs', 'trading-post.css',
+]);
 /** The only edits the store build makes, so nothing it ships points at an excluded file. Each
  * must match exactly once, or the build stops: a silent miss would ship a broken import.
  * account-offline.mjs exports the same names as the two modules it replaces, inert, and the
@@ -185,6 +197,7 @@ export const NATIVE_EDITS = Object.freeze({
   'app.mjs': Object.freeze([
     ["from './account-client.mjs';", "from './account-offline.mjs';"],
     ["from './account-ui.mjs';", "from './account-offline.mjs';"],
+    ["()=>import('./trading-post-ui.mjs')", 'null'],
   ]),
   'index.html': Object.freeze([['  <link rel="stylesheet" href="account.css">\n', '']]),
 });
@@ -394,9 +407,10 @@ export async function build(
     hostingHeadersSHA256: headers ? sha256(headers) : null,
     contractRefs: [],
     // Offline native builds strip 旅程閣 (journey-archive-ui); web, ios, and android ship it.
-    enabledFeatures: ['offline-game', 'local-backpack', 'npc-market', ...(target === 'native' ? [] : ['journey-archive-ui'])],
+    enabledFeatures: ['offline-game', 'local-backpack', 'npc-market', ...(target === 'native' ? [] : ['journey-archive-ui', 'trading-post-ui'])],
     // Offline native builds start no account client (account-offline.mjs); web, ios, and android gate these at runtime.
-    runtimeGatedFeatures: target === 'native' ? [] : ['email-login', 'private-journey-backup'],
+    // The Trading Post screen ships in web, ios and android; whether it is open is the server's answer.
+    runtimeGatedFeatures: target === 'native' ? [] : ['email-login', 'private-journey-backup', 'trading-post'],
   };
   await rm(output, { recursive: true, force: true });
   for (const { path, bytes } of files) {

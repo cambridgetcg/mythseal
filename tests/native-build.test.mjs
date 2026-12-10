@@ -19,7 +19,7 @@ import {
 const HEADERS_FIXTURE = "/*\n  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\n";
 
 const repository = new URL('../', import.meta.url);
-const APP = "import { createAccountController as createAccountClient } from './account-client.mjs';\nimport { accountMarkup, accountButtonMarkup } from './account-ui.mjs';\nimport { createOfflineAccount } from './account-offline.mjs';\n";
+const APP = "import { createAccountController as createAccountClient } from './account-client.mjs';\nimport { accountMarkup, accountButtonMarkup } from './account-ui.mjs';\nimport { createOfflineAccount } from './account-offline.mjs';\nconst loadTradingPost=()=>import('./trading-post-ui.mjs');\n";
 const INDEX = '<!doctype html>\n<head>\n  <link rel="stylesheet" href="styles.css">\n  <link rel="stylesheet" href="account.css">\n</head>\n<script type="module" src="bootstrap.mjs"></script>\n';
 const OFFLINE = "export function createOfflineAccount() { return {}; }\nexport const createAccountController = () => createOfflineAccount();\nexport const accountMarkup = () => '';\nexport const accountButtonMarkup = () => '';\n";
 const PRIVACY = '<!doctype html>\n<head>\n  <title>Privacy</title>\n</head>\n';
@@ -51,7 +51,7 @@ test('the build targets are web, native, ios and android, and native leaves out 
   assert.deepEqual(BUILD_TARGETS, ['web', 'native', 'ios', 'android']);
   assert.equal(DEFAULT_IOS_API_ORIGIN, 'https://mythseal.com');
   assert.equal(DEFAULT_ANDROID_API_ORIGIN, 'https://mythseal.com');
-  assert.deepEqual([...NATIVE_EXCLUDED], ['account-client.mjs', 'account-ui.mjs', 'account.css']);
+  assert.deepEqual([...NATIVE_EXCLUDED], ['account-client.mjs', 'account-ui.mjs', 'account.css', 'trading-post-core.mjs', 'trading-post-ui.mjs', 'trading-post.css']);
   for (const file of NATIVE_EXCLUDED) assert.ok(PUBLIC_FILES.includes(file), `${file} is served on the web`);
   assert.ok(PUBLIC_FILES.includes('cloud-save.mjs'), 'cloud-save.mjs is the local journey validator and ships in both');
   assert.ok(PUBLIC_FILES.includes('account-offline.mjs'));
@@ -85,7 +85,7 @@ test('a web build is unchanged: every file byte for byte, _headers, no target ke
   assert.equal('target' in release, false);
   assert.match(release.hostingHeadersSHA256, /^[0-9a-f]{64}$/);
   assert.ok(release.enabledFeatures.includes('journey-archive-ui'));
-  assert.deepEqual(release.runtimeGatedFeatures, ['email-login', 'private-journey-backup']);
+  assert.deepEqual(release.runtimeGatedFeatures, ['email-login', 'private-journey-backup', 'trading-post']);
 });
 
 test('the native build stops, writing nothing, when an edit does not match exactly once', async t => {
@@ -200,7 +200,7 @@ test('iOS and Android build targets ship accounts, account-native-transport.mjs,
     assert.equal(release.cspConnectSrc, 'https://staging.mythseal.com');
     assert.equal(release.hostingHeadersSHA256, null);
     assert.ok(release.enabledFeatures.includes('journey-archive-ui'));
-    assert.deepEqual(release.runtimeGatedFeatures, ['email-login', 'private-journey-backup']);
+    assert.deepEqual(release.runtimeGatedFeatures, ['email-login', 'private-journey-backup', 'trading-post']);
     const html = await readFile(join(root, 'dist/index.html'), 'utf8');
     const privacyHtml = await readFile(join(root, 'dist/privacy.html'), 'utf8');
     const expectedCsp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://staging.mythseal.com; object-src 'none'; base-uri 'none'; form-action 'none'";

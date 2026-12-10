@@ -19,8 +19,9 @@ const snapshot = () => {
 const backup = (revision = 1, saved = snapshot()) => ({ revision, updatedAt: '2026-09-21T12:00:00Z', snapshot: saved });
 const cookie = '__Host-mythseal-access=old.access.token; __Host-mythseal-refresh=old_refresh';
 // This fixture has production's bindings (AUTH_RATE_LIMIT, BACKUP_RATE_LIMIT, the publishable
-// key): no account control can work, so every feature reports false (review L2).
-const NO_ACCOUNT_FEATURES = Object.freeze({ deletion: false, sessions: false, export: false, shelf: false });
+// key): no account control can work and the Trading Post is closed, so every feature reports
+// false (review L2).
+const NO_ACCOUNT_FEATURES = Object.freeze({ deletion: false, sessions: false, export: false, shelf: false, tradingPost: false });
 
 function setup(overrides = {}) {
   const calls = [];

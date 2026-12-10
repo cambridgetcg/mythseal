@@ -56,6 +56,11 @@ async function newContext(values, { quota = false, width = 390 } = {}) {
   }, { values, quota, key: PROFILE_KEY, now });
   await context.route('**/*', route => {
     const request = route.request(), url = new URL(request.url());
+    // 市集 asks GET account once a page, for 萬象集市's entry (docs/TRADING-POST-SCREEN.md): a guest on a
+    // Worker with the Trading Post closed, as production answers, so 市集 draws no entry.
+    if (url.origin === base.origin && url.pathname === '/api/v1/account' && request.method() === 'GET') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ authenticated: false, user: null, emailEnabled: true, journeyVersions: [1, 3], accountFeatures: { deletion: false, sessions: false, export: false, shelf: false, tradingPost: false } }) });
+    }
     if (url.origin !== base.origin || url.pathname.startsWith('/api/') || !['GET', 'HEAD'].includes(request.method())) {
       errors.push(`Unexpected network ${request.method()} ${url.origin}${url.pathname}`); return route.abort('blockedbyclient');
     }

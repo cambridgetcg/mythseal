@@ -201,14 +201,15 @@ changed so that other branches and the owner can find it.
 `BACKUP_RATE_LIMIT`; migrations v1 only, then v2 and v3 after the owner's L1
 step): email sign-in and v1/v3 backup work as before; `accountFeatures` reports
 all four features `false`, so the game hides deletion, the device list, export
-and the shelf; every Phase 3/4 route still answers 503. This is covered by
-tests, not by a deploy.
+and the shelf; every Phase 3/4 route still answers 503. Its fifth flag,
+`tradingPost` (added 2026-12-10), is `false` too, so 市集 shows no 萬象集市 entry.
+This is covered by tests, not by a deploy.
 
 ### Routes, fields and error codes
 
 | Where | Change |
 | --- | --- |
-| `GET /api/v1/account`, `GET /api/native/v1/account` | New `accountFeatures: { deletion, sessions, export, shelf }`, booleans, always present (anonymous replies too), computed from configuration only (`server/capabilities.mjs`, review L2). **deletion** needs `ACCOUNT_SENSITIVE`, `AUTH_GUARD` with `EMAIL_HMAC_KEY`, `RPC_PROOF_KEY`, `ERASURE_LIST`, `STEPUP_KEY` with a `MAILER` binding, `PUBLIC_IP`, and no `CAP_OFF_ACCOUNT_DELETION`; **sessions** needs `ACCOUNT_CONTROLS_ENABLED`, `SESSION_REGISTRY_ENABLED` and `ACCOUNT_SENSITIVE`; **export** needs `ACCOUNT_CONTROLS_ENABLED` and `ACCOUNT_SENSITIVE`; **shelf** needs `ACCOUNT_CONTROLS_ENABLED`, `BACKUP_RATE_LIMIT` and no `CAP_OFF_SHELF_WRITES`. All four also need Supabase configured |
+| `GET /api/v1/account`, `GET /api/native/v1/account` | New `accountFeatures: { deletion, sessions, export, shelf, tradingPost }`, booleans, always present (anonymous replies too), computed from configuration only (`server/capabilities.mjs`, review L2). **deletion** needs `ACCOUNT_SENSITIVE`, `AUTH_GUARD` with `EMAIL_HMAC_KEY`, `RPC_PROOF_KEY`, `ERASURE_LIST`, `STEPUP_KEY` with a `MAILER` binding, `PUBLIC_IP`, and no `CAP_OFF_ACCOUNT_DELETION`; **sessions** needs `ACCOUNT_CONTROLS_ENABLED`, `SESSION_REGISTRY_ENABLED` and `ACCOUNT_SENSITIVE`; **export** needs `ACCOUNT_CONTROLS_ENABLED` and `ACCOUNT_SENSITIVE`; **shelf** needs `ACCOUNT_CONTROLS_ENABLED`, `BACKUP_RATE_LIMIT` and no `CAP_OFF_SHELF_WRITES`. All four also need Supabase configured. **tradingPost** (added 2026-12-10, [TRADING-POST-SCREEN.md](TRADING-POST-SCREEN.md)) makes the trading handler's flag and Hyperdrive checks instead (`server/trading-worker.mjs`): `MARKET_BETA_ENABLED` `"true"`, `LEDGER_ENABLED` not `"false"`, a usable `HYPERDRIVE` connection string, and on the native route `NATIVE_ENABLED` `"true"`; it needs no Supabase |
 | `POST auth/otp`, `POST auth/verify` (web and native) | `503 auth_service_unavailable` when Supabase cannot be reached: network, DNS or timeout failures, 5xx including Cloudflare 52x and a paused project's 540, and non-JSON replies (config A1). Each Auth call has a 12 s deadline |
 | Signed-in account routes and `GET account/delete/status` | `503 account_service_unavailable` for the same outages; cookies and envelopes are kept. A non-JWT cookie is a bad session (sign-out), not an outage |
 | `email_unavailable` | Now means only: email sign-in off by configuration, a GoTrue 4xx refusal, the global send budget, or a misconfigured review address |
@@ -236,7 +237,7 @@ tests, not by a deploy.
 
 ### Owner and operator interfaces
 
-- **`MythsealOps`**, a named `WorkerEntrypoint` on the apex (`services: [{ binding, service: "<apex worker>", entrypoint: "MythsealOps" }]`; no route reaches it): `counters()`, `ackAlerts(seen)` (subtracts the counts given), `staleIntents()`, `recoverIntent(reqHash)`, `diskUsage()`, `intent(reqHash)` (includes the uid), `closeIntent(reqHash)` and `configCheck()`. Every method except `configCheck()` rejects with `guard_unavailable` without `AUTH_GUARD`. `configCheck()` returns `{ emailSignIn, accountFeatures, featureGaps, review, retentionPurge, problems }` and no secret values; an empty `problems` list means nothing was found. Note: `closeIntent` takes the request hash only, where design §5.5a says `(reqHash, receipt)`.
+- **`MythsealOps`**, a named `WorkerEntrypoint` on the apex (`services: [{ binding, service: "<apex worker>", entrypoint: "MythsealOps" }]`; no route reaches it): `counters()`, `ackAlerts(seen)` (subtracts the counts given), `staleIntents()`, `recoverIntent(reqHash)`, `diskUsage()`, `intent(reqHash)` (includes the uid), `closeIntent(reqHash)` and `configCheck()`. Every method except `configCheck()` rejects with `guard_unavailable` without `AUTH_GUARD`. `configCheck()` returns `{ emailSignIn, accountFeatures, featureGaps, review, retentionPurge, problems }` and no secret values; an empty `problems` list means nothing was found. A closed Trading Post shows in `featureGaps.tradingPost` but never in `problems`, because it stays closed on purpose until the owner opens it. Note: `closeIntent` takes the request hash only, where design §5.5a says `(reqHash, receipt)`.
 - **Alert counters:** `globalBudgetTrips`, `ipBudgetTrips`, `addressLockouts`, `reviewSignIns`, `reviewCodeFailures`, `reviewLockouts`, `reviewConfigInvalid`, `stepUpMailFailures`, `erasureWriteFailures`, `deletionProofRejected`, `deletionRpcRefused`, `deletionsRecovered`; `deletionIntents { open, stale }` flags intents open 7 days or more.
 - **Open-intent index:** AuthGuard's `global` object keeps `sha256(d)` and the open time of each open deletion intent, with no uid, for at most 30 days (inside the privacy page's 30-day limit for deletion intents).
 - Nothing reads these counters yet: the `mythseal-watch` Worker only probes reachability ([HOSTING.md](HOSTING.md#mythseal-watch)).
@@ -260,7 +261,7 @@ How the owner applies them: [PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2
 
 ### Web client
 
-- **Feature gating:** 裝置與登入紀錄, 30 日暫存架, 下載帳戶資料 and 刪除帳戶 (and their lists and dialogs) show only when the matching `accountFeatures` flag is exactly `true`; with no field every one is hidden. 登出其他裝置 stays on every Worker.
+- **Feature gating:** 裝置與登入紀錄, 30 日暫存架, 下載帳戶資料 and 刪除帳戶 (and their lists and dialogs) show only when the matching `accountFeatures` flag is exactly `true`; with no field every one is hidden. 登出其他裝置 stays on every Worker. 市集's 萬象集市 entry follows `tradingPost` the same way, signed in or not; 市集 looks the account up once a page for it ([TRADING-POST-SCREEN.md](TRADING-POST-SCREEN.md)).
 - **`Mythseal-Client: web/<WEB_CLIENT_VERSION>`** is sent on every `GET account`; on other routes only to a Worker that sent `accountFeatures`; on journey calls only when `accountFeatures.shelf` is true. `WEB_CLIENT_VERSION` in `account-client.mjs` (`0.6.1`) must equal `package.json`'s version; a test enforces it, so bump both together.
 - **Older cloud copies** (review C1): non-empty older namespaces show as 較早的雲端備份 with a restore button; after the first v3 upload the v1 copy moves there instead of disappearing.
 - **First-sign-in chooser** (review C4, only with the shelf flag): when the cloud copy differs from the device, the player chooses; 保留此裝置的旅程 first shelves the account's v3 copy (`POST /api/v3/shelf`, reason `first_sign_in`), and a restore over a played device journey first tries to shelve the device copy (reason `chooser`). Shelf keys are reused across retries per account and content.

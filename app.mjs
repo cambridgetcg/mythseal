@@ -10,7 +10,7 @@ import { isCharacterCollected } from './collection-display.mjs';
 import { codexMarkup } from './codex-ui.mjs';
 import { getInheritanceMaterials, previewInheritance, inheritInstances } from './inheritance.mjs';
 import { inheritanceMarkup, inheritanceConfirmMarkup, inheritanceResultMarkup } from './inheritance-ui.mjs';
-import { worldMarkup, dailyMarkup, marketMarkup, arenaMarkup, rewardText } from './adventure-ui.mjs';
+import { worldMarkup, dailyMarkup, marketMarkup, arenaMarkup, rewardText, tradingPostEntryShown } from './adventure-ui.mjs';
 import { gameHeaderMarkup, gameDockMarkup, lobbyMarkup, resolveNavigationMotion } from './navigation-ui.mjs';
 import { mistGateArrivalMarkup, mistGateBattleMarkup, mistGateResonanceMarkup, mistGateResultMarkup, mistGateRevealMarkup, mistGateRuleMarkup } from './mist-gate-ui.mjs';
 import { guardianStyle, styleById, aiOptions } from './guardian-style.mjs';
@@ -236,6 +236,8 @@ const account = createAccountController({
     else {
       const button = app.querySelector('[data-action="account"], [data-action="account-open"]');
       if (button) button.outerHTML = accountButtonMarkup(account.getState());
+      // 市集 redraws when the account lookup opens or closes 萬象集市's entry.
+      if (screen === 'market' && Boolean(app.querySelector('main [data-action="trading-post-open"]')) !== tradingPostShown()) render();
     }
   },
   notify: message => toast(message),
@@ -384,7 +386,7 @@ function invalidateImport() { importGeneration++;if(!importDraft?.restoring)impo
 function lobbySaveNotice() {
   // The resume strip for a WX receipt or an activity has this place first.
   if(profile.wx01.receipt||profile.expansion.fireMountain.run)return '';
-  // The lobby makes no account request: it knows only what 旅程閣 looked up in this page.
+  // The lobby makes no account request: it knows only what 旅程閣 (or 市集's one lookup) found in this page.
   const known=account.getState();
   // A store build has no cloud: its strips offer the file and nothing that leads to 旅程閣.
   if(saves.showRestoreOffer(profile))return saveNoticeMarkup('restore-offer',{cloud:!NATIVE_SHELL&&(Boolean(known.account)||!known.initialized||known.emailEnabled)});
@@ -427,6 +429,26 @@ async function exportSave() {
 function openSavePanel() {
   const copy=mirror?(startupReady&&mirrorHold.held()?{state:'held',at:null,error:null}:mirror.status()):null;
   modal(savePanelMarkup({status:saves.status(),mirror:copy,recovery:recoveryMarkup(),setAside:mirrorSetAside,desktop:DESKTOP_SHELL}),'saves-panel',true,'saves-panel');
+}
+// 萬象集市 loads only when opened (docs/TRADING-POST-SCREEN.md); the native build makes the loader null.
+const loadTradingPost=()=>import('./trading-post-ui.mjs');
+// Its entry shows only while GET account says the Trading Post answers (accountFeatures.tradingPost).
+function tradingPostShown(){return tradingPostEntryShown(!NATIVE_SHELL&&Boolean(loadTradingPost),account.getState());}
+// 旅程閣 and the screen ask the account API themselves; 市集 asks once a page, on its first visit,
+// so the entry can appear for a player who has not opened 旅程閣. onChange redraws 市集 if it changes.
+let tradingPostAsked=false;
+function askTradingPost(){
+  if(tradingPostAsked||NATIVE_SHELL||!loadTradingPost)return;
+  const known=account.getState();
+  if(known.initialized||known.busy)return;
+  tradingPostAsked=true;account.init();
+}
+function openTradingPost() {
+  if(!tradingPostShown())return;
+  modal('<div class="trading-post-surface" data-trading-post data-viewport-surface="trading-post" aria-busy="true"><h2 tabindex="-1">萬象集市</h2><p role="status">正在開啟萬象集市…</p></div>','trading-post-dialog',true,'trading-post');
+  const root=overlay.querySelector('[data-trading-post]');
+  loadTradingPost().then(({mountTradingPost})=>{if(root?.isConnected&&modalKind==='trading-post')mountTradingPost(root,{account,announce,relayout:fitOverlay});})
+    .catch(()=>{if(root?.isConnected)root.innerHTML='<h2 tabindex="-1">萬象集市</h2><p>萬象集市暫時未能開啟，請稍後再試。</p><button type="button" class="secondary" data-action="trading-post-open">再試一次</button>';});
 }
 // The store app's launch. A journey this device has just started, because no journey key
 // existed, is what iOS leaves after clearing a WKWebView's storage; if the app's file copy
@@ -863,7 +885,7 @@ function render() {
   if(screen==='bag'&&bagView.tab==='decks'&&!deckDraftReady)loadBagDeck(profile.activeDeckId);
   bindScreenProfile();
   const motion=pendingNavMotion||{kind:'none',direction:'none'};pendingNavMotion=null;
-  const pages={home:homeMarkup,collection:collectionMarkup,battle:()=>revealPending||match.status==='finished'?roundHoldMarkup():battleMarkup(),world:()=>worldMarkup(profile,selectedNode,{pieceId:worldPieces.get(getWorldForNode(selectedNode).id),oathId:protagonistOath}),market:()=>marketMarkup(profile,cardMarkup,selectedPack),arena:()=>arenaMarkup(profile),bag:()=>backpackMarkup(profile,bagView,cardMarkup,{showTabs:false}),account:()=>`<main><button class="text-button game-back" data-action="account-back">← 返回旅途</button>${accountMarkup(account.getState(),profile)}${saveToolsMarkup(saves.status())}${recoveryMarkup()}</main>`};
+  const pages={home:homeMarkup,collection:collectionMarkup,battle:()=>revealPending||match.status==='finished'?roundHoldMarkup():battleMarkup(),world:()=>worldMarkup(profile,selectedNode,{pieceId:worldPieces.get(getWorldForNode(selectedNode).id),oathId:protagonistOath}),market:()=>marketMarkup(profile,cardMarkup,selectedPack,{tradingPost:tradingPostShown()}),arena:()=>arenaMarkup(profile),bag:()=>backpackMarkup(profile,bagView,cardMarkup,{showTabs:false}),account:()=>`<main><button class="text-button game-back" data-action="account-back">← 返回旅途</button>${accountMarkup(account.getState(),profile)}${saveToolsMarkup(saves.status())}${recoveryMarkup()}</main>`};
   const cardsScreen=['bag','collection'].includes(screen);
   const shellClass=`shell game-shell screen-${screen}${screen==='battle'&&isMistGate()?' is-mist-gate':''}`;
   const bannerHtml=screen==='battle'?'':screen==='home'?((profile.wx01.receipt||profile.expansion.fireMountain.run)?pendingBanner():''):pendingBanner();
@@ -1517,6 +1539,7 @@ function navigate(destination) {
   else if(motion.kind==='portal-out')playTone('navStep',{direction:'back'});
   render();window.scrollTo({top:screenScroll.get(viewKey())||0,behavior:'instant'});
   if(screen==='account') account.init();
+  else if(screen==='market') askTradingPost();
 }
 function viewKey(){return screen==='bag'?`bag-${bagView.tab}${bagView.tab==='cards'?`-${bagView.expandedCardId||bagView.layout}`:''}`:screen;}
 // Back model (docs/NAVIGATION.md, "Back model"). The layers are read from the existing return
@@ -1686,6 +1709,7 @@ document.addEventListener('click', event=>{
   if(action==='result-card')return resultCardModal(id);
   if(action==='return-result')return dismissModal();
   if(action==='account-open')return requestNavigation('account');
+  if(action==='trading-post-open')return openTradingPost();
   if(action==='account-back')return navigate(accountReturn);
   if(action==='quests')return questsModal(id==='weekly'?'weekly':'daily');
   if(action==='quest-tab'){

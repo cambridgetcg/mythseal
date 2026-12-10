@@ -50,10 +50,18 @@ tombstone revision, preventing a stale device from recreating or replacing a
 newer journey. Revision conflicts return 409. All errors use
 `{error:{code,message}}`; raw provider errors are never returned.
 
-`accountFeatures` is `{deletion,sessions,export,shelf}`, computed from the
-Worker's configuration only (`server/capabilities.mjs`). Each flag is true only
-when the flags, bindings and secrets its routes need are present; those routes
-answer 503 otherwise, and the client hides their controls. When Supabase
+`accountFeatures` is `{deletion,sessions,export,shelf,tradingPost}`, computed
+from the Worker's configuration only (`server/capabilities.mjs`, no Supabase or
+database call). Each flag is true only when the flags, bindings and secrets its
+routes need are present; those routes answer 503 otherwise, and the client hides
+their controls. `tradingPost` makes the trading handler's flag and Hyperdrive
+checks (`tradingPostGaps`, below; `server/trading-worker.mjs`): `MARKET_BETA_ENABLED === 'true'`,
+`LEDGER_ENABLED !== 'false'`, a usable `env.HYPERDRIVE.connectionString`, and
+on the native route (`ios`, `android`, `desktop`) `NATIVE_ENABLED === 'true'`.
+It needs neither Supabase nor a signed-in player, so anonymous replies carry
+it too; production reports `false`. The client shows 萬象集市's entry only when
+it is `true` (the owner's choice of 2026-12-10,
+[TRADING-POST-SCREEN.md](../docs/TRADING-POST-SCREEN.md)). When Supabase
 cannot be reached (network, DNS or timeout failure, or a 5xx), sign-in routes
 answer `503 auth_service_unavailable` and signed-in account routes
 `503 account_service_unavailable`, keeping cookies and envelopes.
@@ -108,7 +116,11 @@ account and journey routes unchanged.
   failures occur (`ECONNREFUSED`, `ETIMEDOUT`, `'Connection terminated'`,
   SQLSTATE `57P01` or class `08xxx` -> `503 TRADING_DB_UNAVAILABLE`).
   Production (`wrangler.jsonc`) keeps `MARKET_BETA_ENABLED` unset and binds no
-  Hyperdrive, so Trading Post stays OFF in production.
+  Hyperdrive, so Trading Post stays OFF in production. The flag and connection
+  checks are also `tradingPostGaps(env, platform)` in `server/capabilities.mjs`
+  (which owns `resolveHyperdriveConnectionString`; this module re-exports it), so
+  GET account's `accountFeatures.tradingPost` answers the same question without
+  loading `pg`; `tests/account-features.test.mjs` checks the two agree.
 - **Web door (`/api/v1/ledger/*`):** verifies Supabase HttpOnly cookies
   (`__Host-mythseal-access` / `__Host-mythseal-refresh`), requires exact
   `APP_ORIGIN`, ignores `Authorization`, and derives `user.platform = 'web'`.

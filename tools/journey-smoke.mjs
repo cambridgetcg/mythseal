@@ -52,6 +52,9 @@ const waitProfile = async (page, predicate, argument) => {
 const totalCopies = p => Object.values(p.inventory).reduce((sum, count) => sum + count, 0);
 async function contextWithSeed(seed, mobile = false) {
   const context = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 }, reducedMotion: 'reduce', ...(mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 1 } : {}) });
+  // 市集 asks GET account once a page, for 萬象集市's entry (docs/TRADING-POST-SCREEN.md). A guest on a
+  // Worker with the Trading Post closed, as production answers, so 市集 draws no entry and the lobby is unchanged.
+  await context.route('**/api/v1/account', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ authenticated: false, user: null, emailEnabled: true, journeyVersions: [1, 3], accountFeatures: { deletion: false, sessions: false, export: false, shelf: false, tradingPost: false } }) }));
   await context.addInitScript(({ seed, key }) => {
     Math.random = () => 0.23;
     if (localStorage.getItem('journey-smoke.seeded')) return;

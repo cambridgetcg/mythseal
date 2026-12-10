@@ -44,7 +44,7 @@ async function realRoot(t) {
   return root;
 }
 
-const APP = "import { createAccountController as createAccountClient } from './account-client.mjs';\nimport { accountMarkup, accountButtonMarkup } from './account-ui.mjs';\nimport { createOfflineAccount } from './account-offline.mjs';\n";
+const APP = "import { createAccountController as createAccountClient } from './account-client.mjs';\nimport { accountMarkup, accountButtonMarkup } from './account-ui.mjs';\nimport { createOfflineAccount } from './account-offline.mjs';\nconst loadTradingPost=()=>import('./trading-post-ui.mjs');\n";
 const INDEX = '<!doctype html>\n<head>\n  <link rel="stylesheet" href="styles.css">\n  <link rel="stylesheet" href="account.css">\n</head>\n<script type="module" src="bootstrap.mjs"></script>\n';
 const PRIVACY = '<!doctype html>\n<head>\n  <title>Privacy</title>\n</head>\n';
 const OFFLINE = "export function createOfflineAccount() { return {}; }\nexport const createAccountController = () => createOfflineAccount();\nexport const accountMarkup = () => '';\nexport const accountButtonMarkup = () => '';\n";
@@ -132,7 +132,7 @@ test('a store build stops, writing nothing, when anything it ships links to or l
     ['bootstrap.mjs', "await import('./stage/arena-stage.mjs');\n", /bootstrap\.mjs still refers to stage\/arena-stage\.mjs/],
     ['styles.css', '.pouch{background:url(stage/art/wx01-foil-pack.webp)}\n', /styles\.css still refers to stage\/art\/wx01-foil-pack\.webp/],
     ['navigation-ui.mjs', "export const go = () => { location.href = './stage.html'; };\n", /navigation-ui\.mjs:1 links to the Stage/],
-    ['app.mjs', `${APP}const DOOR = '/stage';\n`, /app\.mjs:4 links to the Stage/],
+    ['app.mjs', `${APP}const DOOR = '/stage';\n`, /app\.mjs:5 links to the Stage/],
     ['privacy.html', `${PRIVACY}<a href="https://mythseal.com/stage">弈境</a>\n`, /privacy\.html:\d+ links to the Stage/],
   ]) {
     const root = await fixtureRoot(t, { [path]: text });

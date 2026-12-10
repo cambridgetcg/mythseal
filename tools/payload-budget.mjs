@@ -20,8 +20,16 @@ export const FIRST_SCREEN_BUDGET_BYTES = 1_572_864; // 1.5 MiB
 export const FIRST_SCREEN_ALERT_HEADROOM_BYTES = 122_880; // 120 KiB (STUDIO-GOVERNANCE §4.1 #5)
 export const GATED_SCENARIO = 'liveFirstVisit';
 export const ALERT_ONLY_SCENARIOS = Object.freeze(['liveReturning']);
+/** Screens loaded only on demand, by import() or by a stylesheet link the screen adds itself: the
+ * closure does not descend into them, so they never count toward the first visit. A static
+ * reference to one (an import statement, an HTML src/href, a CSS @import or url()) is an error,
+ * so an eager load cannot hide behind this list. report.lazy measures them, for information. */
+export const LAZY_ENTRIES = Object.freeze(['trading-post-ui.mjs', 'trading-post.css']);
+const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g;
 
-function staticClosure(root, entry) {
+/** Files reached from `entry` the way a first visit loads them. Dynamic imports are followed (a
+ * lazy screen is listed in LAZY_ENTRIES instead), except into a lazy entry. */
+export function staticClosure(root, entry, { publicFiles = PUBLIC_FILES, lazyEntries = LAZY_ENTRIES } = {}) {
   const seen = new Set();
   const queue = [entry];
   while (queue.length) {
@@ -30,11 +38,31 @@ function staticClosure(root, entry) {
     seen.add(current);
     if (!/\.(?:html|mjs|css)$/.test(current)) continue;
     const text = readFileSync(resolve(root, current), 'utf8');
+    const eager = new Set(localReferences(current, current.endsWith('.mjs') ? text.replace(DYNAMIC_IMPORT_RE, '') : text));
     for (const ref of localReferences(current, text)) {
-      if (PUBLIC_FILES.includes(ref) && !seen.has(ref)) queue.push(ref);
+      if (lazyEntries.includes(ref)) {
+        if (eager.has(ref)) {
+          throw new Error(`${current} loads ${ref} statically, but ${ref} is a lazy entry (LAZY_ENTRIES): load it with import() or drop it from the list`);
+        }
+        continue;
+      }
+      if (publicFiles.includes(ref) && !seen.has(ref)) queue.push(ref);
     }
   }
   return [...seen].sort();
+}
+
+/** The lazy screens' own files: their closures, minus everything the first visit already loads. */
+function lazyClosure(root, firstVisit, { publicFiles = PUBLIC_FILES, lazyEntries = LAZY_ENTRIES } = {}) {
+  const loaded = new Set(firstVisit);
+  const files = new Set();
+  for (const entry of lazyEntries) {
+    if (!publicFiles.includes(entry)) continue;
+    for (const path of staticClosure(root, entry, { publicFiles, lazyEntries: lazyEntries.filter(other => other !== entry) })) {
+      if (!loaded.has(path)) files.add(path);
+    }
+  }
+  return [...files].sort();
 }
 
 function measureTextFiles(root, paths) {
@@ -143,6 +171,9 @@ export function formatPayloadReport(report) {
     lines.push(`[${status.padEnd(4)}] ${s.label}${role}`);
     lines.push(`       images: ${(s.imageBytes / 1024).toFixed(1)} KiB | total: ${s.brotliMiB} MiB (br) – ${s.gzipMiB} MiB (gz) | headroom (gz): ${(s.headroomGzipBytes / 1024).toFixed(1)} KiB`);
   }
+  if (report.lazy?.files?.length) {
+    lines.push('', `Lazy screens, not in the first visit (${report.lazy.files.length} files): gzip-6 ${(report.lazy.gzip / 1024).toFixed(1)} KiB | brotli-11 ${(report.lazy.brotli / 1024).toFixed(1)} KiB (${report.lazy.files.join(', ')})`);
+  }
   lines.push('', `Gate (first visit, gzip-6): ${report.gate.passed ? 'PASS' : 'FAIL'}`);
   lines.push(...(report.alerts.length ? report.alerts.map(a => a.message) : ['No alerts.']));
   return lines.join('\n');
@@ -152,6 +183,8 @@ export function measurePayloadBudget({ root = ROOT } = {}) {
   const reached = staticClosure(root, 'index.html');
   const textPaths = reached.filter(p => /\.(?:html|mjs|css|svg)$/.test(p));
   const text = measureTextFiles(root, textPaths);
+  const lazyFiles = lazyClosure(root, reached);
+  const lazyText = measureTextFiles(root, lazyFiles.filter(p => /\.(?:html|mjs|css|svg)$/.test(p)));
   const reachedImages = reached.filter(p => /\.(?:png|webp|avif|jpe?g)$/.test(p));
 
   const liveFirstVisit = scenarioSummary(
@@ -201,6 +234,8 @@ export function measurePayloadBudget({ root = ROOT } = {}) {
     alertHeadroomBytes: FIRST_SCREEN_ALERT_HEADROOM_BYTES,
     text,
     liveImages: reachedImages,
+    // Information only: loaded when a player opens the screen, never on the first visit.
+    lazy: { entries: [...LAZY_ENTRIES], files: lazyFiles, raw: lazyText.raw, gzip: lazyText.gzip, brotli: lazyText.brotli },
     gate: { scenario: GATED_SCENARIO, passed: liveFirstVisit.withinBudgetGzip },
     alerts: budgetAlerts(scenarios),
     scenarios,
