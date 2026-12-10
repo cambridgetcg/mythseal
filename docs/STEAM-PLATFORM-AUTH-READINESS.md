@@ -37,6 +37,8 @@ On Linux / SteamOS (Steam Deck Game Mode), Electron's `safeStorage` uses `kwalle
 
 ## 3. Sibling Route `/stage.html` Protocol Readiness
 
+> **Superseded 2026-12-10.** The owner's Decision 1 (a) of 2026-12-09 ([GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner)) keeps the Stage on the web by URL only, and PR #99 built it: the desktop shell no longer serves the Stage. `desktop/src/protocol.mjs` refuses `mythseal://app/stage.html` and `mythseal://app/stage/*` in any letter case (`isStagePath`), `desktop/electron-builder.json` skips `stage.html` and `stage/**` when it copies `dist/`, and the `native` build leaves them out. The Stage is also a sandbox with no account client (Decision 2 (a)), so it never shares a session lock with `index.html`. The 2026-12-03 findings below, and the `/stage.html` note in the §2 table, record the shell as it was then. [STEAM-RELEASE.md](STEAM-RELEASE.md) describes the current rules.
+
 `desktop/src/protocol.mjs` (`resolveBundleAsset`) already serves any regular non-dotfile asset inside the allowlisted `dist/` bundle under `mythseal://app/<path>` while blocking symlinks, traversal, dotfiles, and other hosts:
 - `mythseal://app/stage.html` → `text/html; charset=utf-8` (strict `DESKTOP_CSP` applied automatically)
 - `mythseal://app/stage/vendor/pixi.min.mjs` → `text/javascript; charset=utf-8`

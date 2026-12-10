@@ -1329,7 +1329,9 @@ budget**.
 WX-01 atlases or specials in the deck push it higher. Either
 `tools/payload-budget.mjs` (§10) also measures a returning-player profile, or
 the owner records that the budget covers only a first visit with the default
-deck.
+deck. *Updated 2026-12-10:* both are now true. The tool measures the returning
+profile as an alert only, and the owner limited the gate to first visits
+(Decision 14 (b), 2026-12-09; §10 item 4).
 
 **`tools/assets/build.mjs` specification** (build tooling only; the runtime
 stays dependency-free):
@@ -1417,6 +1419,13 @@ Add a separate `browser` job (`needs: prototype`, `timeout-minutes: 30`):
    fail the job above 1.5 MiB (text counted at brotli or gzip size). Measure a
    first-visit guest **and** a returning player whose deck includes a welcome
    card (§9), unless the owner has limited the budget to first visits.
+   *Updated 2026-12-10:* `tools/payload-budget.mjs` exists and measures both
+   profiles. The owner limited the gate to first visits on 2026-12-09
+   (Decision 14 (b) in [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md#12-decisions-for-the-owner)),
+   and PR #100 built that: `--check` and `tests/asset-pipeline.test.mjs` fail
+   only when the first-visit profile is over 1.5 MiB gzip (`report.gate`). A
+   returning player over the cap, and first-visit headroom under 120 KiB, are
+   printed as alerts (`report.alerts`) and never fail the job.
 5. Upload `test-results/` **on failure only**, keeping it 7 days. The suites use
    synthetic profiles and intercepted account APIs, with no secrets.
 
@@ -1457,7 +1466,13 @@ physical-device evidence ([HANDOVER.md:361-365](HANDOVER.md)).
    §12 item 13, resolved), SQL harness.
 3. The first screen is ≤ 1.5 MiB as measured, for both the first-visit and the
    returning-player profiles (§9), or the owner has recorded a waiver or a
-   first-visit-only scope.
+   first-visit-only scope. *Updated 2026-12-10:* the owner recorded a
+   first-visit-only scope on 2026-12-09 (Decision 14 (b) in
+   [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md#12-decisions-for-the-owner)), with
+   an alert for returning players. So this item needs only the first-visit
+   profile at ≤ 1.5 MiB gzip. At `main` `8bff1bf` (measured 2026-12-10, Node 26,
+   gzip-6) it passes with 120,362 B of headroom, under the 120 KiB alert line;
+   the returning profile is 484,656 B over, which alerts and does not fail.
 4. B3: separate schema and `private_backup` data dumps succeeded, their
    disposable read-back succeeded, and the restored `private_backup.journeys`
    count equals both recorded live counts taken around the data dump (B3 step
@@ -1595,6 +1610,10 @@ disables cloud upload for new clients, so the owner decides.
    tells those players (C4).
 10. The WebP-only gap on older Safari: accept it, or keep a PNG fallback (§9).
 11. Whether the first-screen budget also covers returning players (§9).
+    *Answered by the owner on 2026-12-09:* no. The gate covers first visits
+    only, and returning players raise an alert (Decision 14 (b) in
+    [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md#12-decisions-for-the-owner);
+    built in PR #100, `tools/payload-budget.mjs`).
 12. **Q1 in v0.6.0** (G9). Q1 must ship in this release (§1), so before GO
     either review the [LOCAL-COMMANDS §15](LOCAL-COMMANDS.md#15-owner-decisions)
     decisions or record in writing that v0.6.0 ships them as proposed.

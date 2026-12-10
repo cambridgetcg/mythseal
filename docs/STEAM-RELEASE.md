@@ -37,7 +37,7 @@ Electron and `electron-builder` live exclusively in `desktop/package.json` with 
 
 Key desktop shell guarantees (`desktop/src/`):
 
-- **Fixed secure origin (`mythseal://app`)** (`protocol.mjs`): Registered as `standard: true, secure: true`, so ES modules, `localStorage`, `IndexedDB` and `navigator.locks` (Q1 profile fence) work without opening a local TCP port or triggering OS firewall prompts. Rejects symlinks, dotfiles, other hosts and path traversal.
+- **Fixed secure origin (`mythseal://app`)** (`protocol.mjs`): Registered as `standard: true, secure: true`, so ES modules, `localStorage`, `IndexedDB` and `navigator.locks` (Q1 profile fence) work without opening a local TCP port or triggering OS firewall prompts. Rejects symlinks, dotfiles, other hosts, path traversal and, since PR #99 (2026-12-10), any Stage URL (`stage.html`, `stage/*`; `isStagePath`): the shell never serves the web-only Stage.
 - **Process-level zero-network enforcement** (`main.mjs`, `protocol.mjs`): `session.defaultSession.webRequest.onBeforeRequest` cancels every request outside `mythseal://app/*`, `blob:mythseal://app/*` and `data:*`, backed by CSP `connect-src 'none'`.
 - **Sandboxed preload seam** (`preload.cjs`, `native-shell.mjs`): Exposes only `window.MythsealDesktop` (`isNativePlatform`, `platform`, `saveFile`, jailed `Filesystem`). No `nodeIntegration`, no raw `ipcRenderer`, `contextIsolation: true`, `sandbox: true`, and IPC sender origin verification on every handler.
 - **Steam-safe lifecycle**: Single-instance lock prevents concurrent Steam launches from racing on storage; `window-all-closed` calls `app.quit()` on **all platforms including macOS** so Steam detects game exit and uploads Steam Auto-Cloud saves.
@@ -73,7 +73,7 @@ Configure this once in **Steamworks Partner → Application → Steam Cloud → 
 - **Cross-OS matrix:** `build-win` (`windows-2025`, with `core.autocrlf=false` before checkout so Windows LF bytes match POSIX `assetsManifestSHA256`), `build-mac` (`macos-15-intel`, builds Universal x64+arm64 `Mythseal.app`, runs real `desktop-smoke.mjs`, and supports optional Developer ID signing/notarization without waiting on saturated macOS arm64 pools), and `build-linux` (`ubuntu-24.04`). All three depots are tarred (`tar -czf`) before artifact upload so macOS `.app` framework symlinks and Linux executable permissions stay intact.
 - **Cross-OS parity & VDF staging (`steampipe` job):**
   1. `node tools/steam-release.mjs preflight upload` fails fast before downloading artifacts if IDs, branch name, or upload secrets are missing/invalid.
-  2. `node tools/steam-release.mjs verify-depots` refuses mismatched `clientVersion`, `gitCommit`, or `assetsManifestSHA256`, missing executables, web bundles, or any leaked `account-*` file.
+  2. `node tools/steam-release.mjs verify-depots` refuses mismatched `clientVersion`, `gitCommit`, or `assetsManifestSHA256`, missing executables, web bundles, any leaked `account-*` file, any Stage file, or an `i18n.mjs` outside the store scope (PR #99).
   3. `node tools/steam-release.mjs vdf` writes deterministic `app_build.vdf` + `depot_build_{win,mac,linux}.vdf` (`Preview "1"` on dry runs; `SetLive "<beta-branch>"` on uploads; `default` and `public` are always refused).
   4. On dry runs, the generated VDFs are uploaded as a workflow artifact and `steamcmd` does not run. On uploads, `steamcmd` logs in with the dedicated build account's decoded `config.vdf` (deleted in `if: always()`) and uploads to the beta branch.
 
