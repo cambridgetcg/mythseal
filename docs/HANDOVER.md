@@ -92,8 +92,10 @@ Main is `8bff1bf`; production still runs `250d17d`. The wave built the owner's
   the Stage's guide. [STAGE-ENGINE.md](STAGE-ENGINE.md) owns the detail.
 - **PR #102, trading rules (Decisions 3 (b), 4 (c), 10 (a); C17):** a 24 h
   account age before trading (`TRADE_ACCOUNT_TOO_NEW`); the daily claim
-  (`POST /api/v1/ledger/daily-claim`; provisional 20 coins and one base
-  printing a day, [MARKET-ECONOMY-REPORT.md §0](MARKET-ECONOMY-REPORT.md#0-2026-12-09-rerun-the-daily-claim-as-the-only-supply-decisions-4-and-18));
+  (`POST /api/v1/ledger/daily-claim`; PR #102 shipped a provisional 20 coins
+  and one card a day; on 2026-12-10 the owner decided 100 coins and 3 cards of
+  different characters, set by the `feat/daily-claim-100-3` branch,
+  [MARKET-ECONOMY-REPORT.md §0](MARKET-ECONOMY-REPORT.md#0-2026-12-10-rerun-the-owners-claim-100-coins-and-3-cards-decisions-4-and-18));
   trade writes and the daily claim from the EU/EEA answer 451 `REGION_HOLD`,
   and requests from an unknown country are allowed unless
   `TRADING_REGION_FAIL_CLOSED` is `"true"`; `WALLET_SEAL_ENABLED` default off;
@@ -114,8 +116,10 @@ Main is `8bff1bf`; production still runs `250d17d`. The wave built the owner's
   authenticated-release procedure in [HOSTING.md](HOSTING.md); production
   still runs `250d17d`. Deploys are the owner's; agents do not deploy
   (OD13b (a)).
-- Confirm or change the provisional daily claim, 20 coins and one base
-  printing a day ([MARKET-ECONOMY-REPORT.md §0](MARKET-ECONOMY-REPORT.md#0-2026-12-09-rerun-the-daily-claim-as-the-only-supply-decisions-4-and-18)).
+- The daily claim's values are decided (2026-12-10: 100 coins and 3 cards).
+  The rerun at those values lists concerns for the owner: base-card demand
+  runs out by about day 60, coins pile up, and sybil farming yields 5× the
+  coins ([MARKET-ECONOMY-REPORT.md §0.5](MARKET-ECONOMY-REPORT.md#05-concerns-for-the-owner)).
 - Decide whether to close PR #82, which Decisions 1 (a) and 2 (a) retire.
 
 **Rules for agents now**

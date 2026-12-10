@@ -110,6 +110,16 @@ for the LG9 hosting & PITR record):
   `REVIEW_TRADING_SANDBOX="off"` (loopback dev origins excepted), and
   `503 REVIEW_SANDBOX_MISCONFIGURED` when the counterparty is missing, invalid,
   has no ledger account or is itself flagged.
+- **Daily claim (Decision 4 (c); values decided by the owner on 2026-12-10):**
+  `POST /api/v1/ledger/daily-claim` (`Idempotency-Key` required; a retry
+  returns the same receipt) grants, once per UTC day per account,
+  `DAILY_CLAIM_COINS` = 100 coins and `DAILY_CLAIM_CARD_COUNT` = 3
+  base-printing cards of different characters, listed in the receipt's
+  `cards`; `GET` returns the status. A second claim the same day answers
+  `409 DAILY_CLAIM_ALREADY_TAKEN`, and the claim answers `451 REGION_HOLD`
+  from the EU/EEA like a trade write. Postgres refuses a claim whose coins,
+  card count, characters or printings differ (`docs/PHASE-T-HOSTING-AND-GATES.md`
+  §2a).
 - **LG10 migration promotion:** ledger SQL remains quarantined in
   `supabase/ledger-migrations/`. Build a consolidated, strictly-monotonic
   migration (`> supabase/migrations/`) with
