@@ -2,6 +2,11 @@
 
 **狀態：`proposal · 2026-10-21`。** 這是建議，不是實作紀錄。沒有抽出任何字串、加入任何語言或改動商店資料。它**不在 v0.6.0 範圍內**（[RELEASE-NEXT](RELEASE-NEXT.md) 的範圍是 Q1 與 D1、N1、D2、D3）。程式碼引用以 `main` `3f3d351` 為準；`t1:` 開頭的引用指 `t1/first-visit-hints`（draft PR #18）已推送的 `0675b08`。本分支自己也改了 ROADMAP，所以 ROADMAP 引用用章節錨點與段落名，而不用行號。外部來源全部於 2026-10-21 讀取，並經第二輪覆核；只採用覆核確認或更正後的說法。Owner 於同日回答了 §9 的十項決定，答案以「已答」記在各題之下；§1 的註、§3–§8 已按答案更新，L0 的開始條件（§7）不變。
 
+**2026-12-10 現況（後加；下文按 2026-10-21 原文保留）：** 本計劃的一部分已經實作，上面「沒有抽出任何字串、加入任何語言」一句已不是現況。`i18n.mjs` 的殼層字串目錄 `SHELL_STRINGS` 在 `main` `8bff1bf` 有 100 條（繁中、英文、简中），已隨 v0.6.1 在網頁版上線；遊戲畫面仍是繁中，也不讀裝置語言（[L10N-SHELL-CONTRACT](L10N-SHELL-CONTRACT.md)）。Owner 於 2026-12-09 定了 Decision 27 (b)（[GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner)）：商店版只出繁中，直至 owner 審閱英文與简中；網頁版保留兩者，並標明是預覽。PR #99（2026-12-10 合併，未部署）以 `i18n.mjs` 的一行 `LOCALE_SCOPE` 實作：
+- 網頁版是 `'web'`：語言選單列出「繁體中文」「English (preview)」「简体中文（预览）」。
+- `tools/build.mjs` 在每個商店建置（`native`，Steam 也用它；`ios`；`android`）把這一行改成 `'store'`：只有繁中，聲息與節奏沒有語言欄，已存的語言偏好（`shanhai.locale.v1`）與 `?locale=` 一律不理，偏好留在儲存裡不改寫。建置與發佈檢查會拒絕不是 `'store'` 的商店版 `i18n.mjs`。
+- 商店頁的語言是另一個決定（Decision 28 (a)：繁中與英文（英國））。
+
 Owner 於 2026-10-21 要求把多語言支援放上路線圖，並參照 Habby 與 Supercell。兩家的 onboarding 與局內設計見 [BENCHMARKS-HABBY-SUPERCELL.md](BENCHMARKS-HABBY-SUPERCELL.md)。
 
 **一句話：** 以繁體中文為源語言，先做 L0（把字串抽進目錄，畫面完全不變），首批加英文與簡體中文，之後按語言熱度再加；每種語言各自有版面檢查、翻譯來源紀錄、語言品質測試（LQA）與商店資料。譯文由 Claude 起草，首批的英文與簡中由 owner 審閱（owner 2026-10-21；4.4）。

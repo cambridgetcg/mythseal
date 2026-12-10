@@ -64,6 +64,8 @@ Git 保存 brief、映射、程式及小型批准 runtime 產物。大型原稿�
 | 共用 FX atlas | 單張最大 2048 × 2048；下載 ≤300 KiB | 全場重用一份，離開戰鬥釋放；較弱裝置降低粒子量 |
 | 首次可操作畫面 | app shell、必要文字與首屏圖片合計 ≤1.5 MiB transfer | 地圖、全圖鑑、動畫 runtime 不列入首屏必需資源 |
 
+**2026-12-10 補記：** owner 於 2026-12-09 的 Decision 14 (b)（[GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner)）把首屏預算的關卡限於**首次造訪**：只有首次造訪的首屏超過 1.5 MiB gzip，`npm run assets:budget -- --check` 與 `tests/asset-pipeline.test.mjs` 才失敗。首次造訪的 gzip 餘裕低於 120 KiB，以及回訪玩家（牌組有歡迎卡，多載 `classics` 圖集）的首屏超過上限，都只是警示：`tools/payload-budget.mjs` 會印出並列入 `report.alerts`，不影響結果（PR #100）。`main` `8bff1bf` 於 2026-12-10 以 Node 26、gzip-6 量得：首次造訪餘裕 120,362 B（117.5 KiB），低於警示線，所以會印出警示；回訪玩家超出 484,656 B。其他文件只連到這裡，不抄數字；數字隨每次素材改動而變，以重跑 `npm run assets:budget` 的結果為準。
+
 WebP 作主要 runtime 候選，AVIF 作經品質／解碼時間檢查後的額外版本，PNG 作透明圖／相容 fallback；用 `<picture>` 或經測試的 `image-set()` 選擇，不同格式都能讀到同一人物。壓縮不能改變公開限量原稿；它們只是各有 hash 的 derivatives。格式選擇與品質數字記入 recipe，build 對同一 input hash 產出同一 manifest，差異需明示。
 
 預算同時追蹤解碼記憶體：`width × height × 4` 是 RGBA8 單層約數，還未計 mipmaps、瀏覽器副本和 render targets。512 × 768 × 4 layers 約 6 MiB／卡，24 張同時可動便明顯超出「只動一張」的設計。低動態／低畫質模式停用裝飾粒子與循環，不降低文字對比或關鍵狀態可見性。

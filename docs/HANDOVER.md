@@ -21,8 +21,11 @@ state and permissions can change; dated evidence below is not a permanent health
 ## Current state · 2026-12-09
 
 Updated on 2026-12-09 after the owner ran the production restore runbook
-(`main` `250d17d`). It supersedes older lines in this file that call v0.5.1
-live, the repository private, or `mythseal-dev` the only Supabase project.
+(`main` `250d17d`), and on 2026-12-10 for build wave 1 (PRs #99–#102, `main`
+`8bff1bf`, not deployed); the heading keeps its first date so links to it
+still work. It supersedes older lines in this file that call
+v0.5.1 live, the repository private, or `mythseal-dev` the only Supabase
+project.
 
 **What is live**
 - **Production:** `main` `250d17d` (clientVersion `0.6.1`), deployed by the
@@ -41,8 +44,9 @@ live, the repository private, or `mythseal-dev` the only Supabase project.
   checkout, reset the database password and replaced the Resend SMTP key. The
   old Resend keys are revoked, and the copies agents could read are deleted.
   Agents hold no production credential (OD13b (a)).
-- **Staging** `mythseal-staging` (ref `rhmteqszqzufendlqxtu`) exists, in the
-  same organization (Pro now bills it; OD3b open), with the first 7 account
+- **Staging** `mythseal-staging` (ref `rhmteqszqzufendlqxtu`) exists, on
+  **Free** in its own organization since 2026-12-09 (the owner moved it; OD3b,
+  Decision 7; it pauses after about 7 quiet days), with the first 7 account
   migrations. Its Auth still has a localhost site URL, no SMTP, 8-digit codes
   and the allowlist hook off; the staging Worker and mailers are not deployed.
 
@@ -56,7 +60,8 @@ branches fix the agent-side ones: `fix/account-server-sql` (Worker and six
 (Trading Post ledger, still quarantined), `fix/ops-tools-supabase` (the
 `npm run supabase` wrapper, deploy preflight and probe, `verify:hosting --health`,
 staging smoke, `mythseal-watch`) and this documentation branch. Open PR #82
-(stage unification) is unrelated.
+(Stage unification) is retired by Decisions 1 (a) and 2 (a); closing it is
+the owner's call.
 - Contract changes (routes, fields, error codes, RPCs, migrations, switches,
   `MythsealOps`, the client rules): [ACCOUNTS.md](ACCOUNTS.md#account-changes-in-the-2026-12-07-fix-set).
 - Ops tools, settings record, credentials, purge, watcher:
@@ -66,13 +71,52 @@ staging smoke, `mythseal-watch`) and this documentation branch. Open PR #82
 - `wrangler.jsonc` now states the account flags as `"false"`; the production
   mailer sends from `auth.mythseal.com`.
 
+**What changed on main in build wave 1 (PRs #99–#102, merged 2026-12-10; not deployed)**
+
+Main is `8bff1bf`; production still runs `250d17d`. The wave built the owner's
+2026-12-09 decisions recorded in
+[GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner):
+- **PR #99, store builds (Decisions 1 (a), 27 (b)):** the `native` (also packed
+  for Steam), `ios` and `android` builds leave out `stage.html` and `stage/*`
+  and set `i18n.mjs`'s `LOCALE_SCOPE` to `'store'` (zh-Hant only, no language
+  picker). The release guards and the desktop shell refuse the Stage. The web
+  build keeps the Stage and labels English and 简体中文 as previews.
+- **PR #100, cosmetics and budget (Decisions 31 (a), 14 (b)):** LZ-01 and HL-01
+  playmats and sleeves are hidden (`SHIPPED_COSMETIC_SETS` in
+  `cultural-materials.mjs`); Fire Mountain rewards unlock from v5 saves (C12);
+  the first-screen budget gates first visits only and alerts otherwise.
+- **PR #101, the Stage (Decisions 2 (a), 19 (a), 30 (b)):** `/stage.html` is a
+  web-only sandbox. It reads the journey once and writes only
+  `mythseal-stage-sandbox-v1` (`stage/sandbox.mjs`); classic rules are the
+  default, with 漸丹·五選四 an opt-in lab toggle; 執令者 is the player and 執卷人
+  the Stage's guide. [STAGE-ENGINE.md](STAGE-ENGINE.md) owns the detail.
+- **PR #102, trading rules (Decisions 3 (b), 4 (c), 10 (a); C17):** a 24 h
+  account age before trading (`TRADE_ACCOUNT_TOO_NEW`); the daily claim
+  (`POST /api/v1/ledger/daily-claim`; provisional 20 coins and one base
+  printing a day, [MARKET-ECONOMY-REPORT.md §0](MARKET-ECONOMY-REPORT.md#0-2026-12-09-rerun-the-daily-claim-as-the-only-supply-decisions-4-and-18));
+  trade writes and the daily claim from the EU/EEA answer 451 `REGION_HOLD`,
+  and requests from an unknown country are allowed unless
+  `TRADING_REGION_FAIL_CLOSED` is `"true"`; `WALLET_SEAL_ENABLED` default off;
+  server match routes off unless `SERVER_MATCHES_ENABLED`. Its SQL stays
+  quarantined in `supabase/ledger-migrations/`;
+  [PHASE-T-HOSTING-AND-GATES.md §2a](PHASE-T-HOSTING-AND-GATES.md#2a-v070-trading-rules-owners-decisions-2026-12-09)
+  records it.
+
 **What the owner does next**
 - [PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2026-12.md) Parts A–C are
   done. Part D remains: admin keys and the legacy JWT secret (D1), Auth settings
   (D2), the later migrations after their staging gates, then `PUBLIC_IP` (D3),
   and deploying `mythseal-watch` (D4).
-- [STAGING-RUNBOOK.md](STAGING-RUNBOOK.md): OD3b, the allowlist hook, Auth
-  settings, Resend domain, the new migrations, deploys and the smokes.
+- [STAGING-RUNBOOK.md](STAGING-RUNBOOK.md): the allowlist hook, Auth
+  settings, Resend domain, the new migrations, deploys and the smokes (OD3b is
+  done; check that staging is not paused first).
+- Build wave 1: deploy `main` `8bff1bf` (or later) when ready, by the
+  authenticated-release procedure in [HOSTING.md](HOSTING.md); production
+  still runs `250d17d`. Deploys are the owner's; agents do not deploy
+  (OD13b (a)).
+- Confirm or change the provisional daily claim, 20 coins and one base
+  printing a day ([MARKET-ECONOMY-REPORT.md §0](MARKET-ECONOMY-REPORT.md#0-2026-12-09-rerun-the-daily-claim-as-the-only-supply-decisions-4-and-18)).
+- Decide whether to close PR #82, which Decisions 1 (a) and 2 (a) retire.
 
 **Rules for agents now**
 - No `supabase login`, `wrangler login`, link or deploy (OD13b (a)). Database
@@ -84,9 +128,16 @@ staging smoke, `mythseal-watch`) and this documentation branch. Open PR #82
   binding, flag or secret is missing; never make a route call an RPC whose
   migration production may lack unless a flag or binding production does not
   set guards it.
-- First-screen gzip headroom is about 122.9 KiB, just above the 120 KiB alert
-  line; under it, `tests/asset-pipeline.test.mjs` prints an alert to raise with
-  orchard-ios (STUDIO-GOVERNANCE §4.1 #5), and only the 1.5 MiB cap fails.
+- First-screen budget (Decision 14 (b), PR #100): only the first-visit
+  1.5 MiB gzip cap fails `npm run assets:budget -- --check` and
+  `tests/asset-pipeline.test.mjs`. First-visit headroom under 120 KiB and a
+  returning-player first screen over the cap only alert; when the low-headroom
+  alert prints, raise it with orchard-ios (STUDIO-GOVERNANCE §4.1 #5). Current
+  figures: [CONTENT-RELEASE-PIPELINE.md §3](CONTENT-RELEASE-PIPELINE.md#3-圖片與動畫預算).
+- The Stage (`/stage.html`) is web-only and a sandbox (Decisions 1 (a), 2 (a)):
+  keep it out of store builds, and never let it write a key other than
+  `mythseal-stage-sandbox-v1` or import a save writer or the account client
+  (`tests/stage-sandbox.test.mjs`).
 - `WEB_CLIENT_VERSION` in `account-client.mjs` must be bumped together with
   `package.json`'s version (a test enforces it).
 

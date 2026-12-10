@@ -1,6 +1,6 @@
 # Cross-Platform P2P Trading & Market Design (`萬象集市`)
 
-Status: `current · 2026-12-02, rules updated 2026-12-09` (the owner's decisions of 2026-12-09 on account age, supply and the EU are in §4 and [PHASE-T-HOSTING-AND-GATES.md §2a](PHASE-T-HOSTING-AND-GATES.md); design specification + runnable core [`market-core.mjs`](../market-core.mjs) + Postgres schema [`20261202103000_p2p_market_v2.sql`](../supabase/migrations/20261202103000_p2p_market_v2.sql) + standalone Web preview [`/market-proto.html`](../market-proto.html)).
+Status: `current · 2026-12-02, rules updated 2026-12-09` (the owner's decisions of 2026-12-09 on account age, supply and the EU are in §4 and [PHASE-T-HOSTING-AND-GATES.md §2a](PHASE-T-HOSTING-AND-GATES.md); design specification + runnable core [`market-core.mjs`](../market-core.mjs) + Postgres schema [`20261202103000_p2p_market_v2.sql`](../supabase/ledger-migrations/20261202103000_p2p_market_v2.sql) (quarantined in `supabase/ledger-migrations/`) + standalone Web preview [`/market-proto.html`](../market-proto.html)).
 
 This document specifies how players on **Web, iOS, Android, and Steam** trade individual trained Mythseal cards with each other while honoring every store policy, UK legal boundary, and Mythseal's anti-FOMO collector ethos.
 
