@@ -974,6 +974,8 @@ const REVIEW_PROBLEMS = Object.freeze({
  * Read-only configuration check for the owner (MythsealOps.configCheck). It reads bindings,
  * vars and secrets by presence only and never returns a secret value. `problems` lists what
  * stops a feature or the review path from working; an empty list means nothing was found.
+ * A closed Trading Post is not a problem: it stays closed until the owner opens it, so
+ * `tradingPost` appears in `accountFeatures` and `featureGaps` but never in `problems`.
  * The review window is read only when AuthGuard is bound.
  */
 export async function accountConfigCheck(env = {}, { guard = createAuthGuardClient(env) } = {}) {
@@ -983,6 +985,7 @@ export async function accountConfigCheck(env = {}, { guard = createAuthGuardClie
   const problems = [];
   if (emailGaps.length) problems.push(`email_sign_in_off: missing ${emailGaps.join(', ')}`);
   for (const [feature, gaps] of Object.entries(featureGaps)) {
+    if (feature === 'tradingPost') continue;
     if (gaps.length) problems.push(`${feature}_off: missing ${gaps.join(', ')}`);
   }
   if (REVIEW_PROBLEMS[review.state]) problems.push(REVIEW_PROBLEMS[review.state]);

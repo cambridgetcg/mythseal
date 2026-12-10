@@ -177,6 +177,8 @@ test('W6: configCheck needs no binding, names what is missing, reports a locked 
   assert.deepEqual(production.featureGaps.tradingPost, ['MARKET_BETA_ENABLED', 'HYPERDRIVE']);
   assert.equal(production.review.state, 'off');
   assert.ok(production.problems.some(problem => problem.startsWith('deletion_off: missing ') && problem.includes('AUTH_GUARD')));
+  // Closed on purpose until the owner opens it, so it is not a problem.
+  assert.ok(!production.problems.some(problem => problem.startsWith('tradingPost')));
 
   const h = reviewHarness(await reviewEnv());
   const ready = await new MythsealOps({}, h.env).configCheck();

@@ -54,8 +54,8 @@ newer journey. Revision conflicts return 409. All errors use
 from the Worker's configuration only (`server/capabilities.mjs`, no Supabase or
 database call). Each flag is true only when the flags, bindings and secrets its
 routes need are present; those routes answer 503 otherwise, and the client hides
-their controls. `tradingPost` makes the Trading Post routes' own fail-closed
-checks (`tradingPostGaps`, below): `MARKET_BETA_ENABLED === 'true'`,
+their controls. `tradingPost` makes the trading handler's flag and Hyperdrive
+checks (`tradingPostGaps`, below; `server/trading-worker.mjs`): `MARKET_BETA_ENABLED === 'true'`,
 `LEDGER_ENABLED !== 'false'`, a usable `env.HYPERDRIVE.connectionString`, and
 on the native route (`ios`, `android`, `desktop`) `NATIVE_ENABLED === 'true'`.
 It needs neither Supabase nor a signed-in player, so anonymous replies carry

@@ -39,12 +39,17 @@ says 萬象集市尚未開放 reads as one. The same rule holds on the web.
 
 - **Open** means `GET /api/v1/account` (or `/api/native/v1/account`) reports
   `accountFeatures.tradingPost: true`. The Worker computes it from configuration
-  only, with the same checks the Trading Post routes make before they answer:
-  `MARKET_BETA_ENABLED === 'true'`, `LEDGER_ENABLED !== 'false'`, a usable
-  `env.HYPERDRIVE.connectionString`, and for `ios`, `android` and `desktop` callers
-  `NATIVE_ENABLED === 'true'` (`tradingPostGaps` in `server/capabilities.mjs`;
+  only, with the trading handler's flag and Hyperdrive checks
+  (`server/trading-worker.mjs`): `MARKET_BETA_ENABLED === 'true'`,
+  `LEDGER_ENABLED !== 'false'`, a usable `env.HYPERDRIVE.connectionString`, and for
+  `ios`, `android` and `desktop` callers `NATIVE_ENABLED === 'true'`
+  (`tradingPostGaps` in `server/capabilities.mjs`;
   [server/README.md](../server/README.md)). Production today sets no flag and binds no
-  Hyperdrive, so it reports `false`.
+  Hyperdrive, so it reports `false`. The gateway's later checks (an HTTPS
+  `APP_ORIGIN`, Supabase, and `NATIVE_SESSION_KEYS` on the native route) are not part
+  of the flag; if one of them fails, the screen shows its closed phase.
+  `MythsealOps.configCheck()` lists the flag's gaps in `featureGaps.tradingPost` but
+  not in `problems`, since closed is the intended state until launch.
 - The flag needs no sign-in, so a **signed-out** player sees the entry too when the
   Trading Post is open; the screen then invites them to sign in (the signed-out
   phase below).
@@ -258,7 +263,7 @@ On mount the screen probes `GET …/market/events` once with no cursor:
 - `tests/account-features.test.mjs`: `tradingPost` is false on production's
   configuration (`wrangler.jsonc`), false when any prerequisite is missing, true
   when all are present (web, ios, android, desktop), reported by web and native
-  GET account, and in agreement with the Trading Post routes' fail-closed checks.
+  GET account, and in agreement with the trading handler's fail-closed answers.
 - `tests/trading-post-build.test.mjs`: real web, native, ios and android builds.
 - `tests/asset-pipeline.test.mjs`: the lazy entries and the static-load refusal.
 - `npm run test:trading-post` (`tools/trading-post-smoke.mjs`): a loopback server
