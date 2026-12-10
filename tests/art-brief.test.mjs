@@ -84,4 +84,67 @@ test('committed assets/studies PNGs match docs/ART-STUDIES.md SHA-256 table and 
     assert(!publicAllowlist.has(depthRel), `${depthRel} must stay out of hosting/public-assets.json (C11)`);
     assert(!stageCardEntity.includes(depthRel), `${depthRel} must not be referenced in stage/card-entity.mjs (C11)`);
   }
+  const requiredFields = [
+    'ID / repository path:',
+    'Purpose:',
+    'Generation date',
+    'Tool and route:',
+    'Provider + model:',
+    'Settings:',
+    'Exact prompt',
+    'Prompt SHA-256',
+    'Reference files:',
+    'Output format, size in pixels and byte size:',
+    'Output SHA-256',
+    'C2PA summary:',
+    'Selection notes:',
+    'Rejected candidates',
+    'Owner approval:',
+  ];
+  const blocks = [...doc.matchAll(/```text\n([\s\S]*?)\n```/g)].map(([, body]) => body);
+  assert.equal(blocks.length, 3, 'expected three full provenance blocks in docs/ART-STUDIES.md');
+  for (const [file, hash] of expected) {
+    const block = blocks.find(body => body.includes(`ID / repository path: ${file}`));
+    assert.ok(block, `missing provenance block for ${file}`);
+    for (const field of requiredFields) assert.ok(block.includes(field), `${file} block missing "${field}"`);
+    assert.ok(block.includes(hash), `${file} block missing repo PNG SHA-256`);
+    assert.ok(block.includes('C2PA summary: none'), `${file} block must state C2PA absence`);
+    assert.ok(block.includes('awaiting owner sign-off before store submission'), `${file} block must carry Decision 22 (b) sign-off status`);
+  }
+});
+
+function walkStageArt(dir, relPrefix = 'stage/art') {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = `${relPrefix}/${entry.name}`;
+    const full = new URL(`${entry.name}${entry.isDirectory() ? '/' : ''}`, dir);
+    if (entry.isDirectory()) out.push(...walkStageArt(full, rel));
+    else if (entry.isFile()) out.push(rel);
+  }
+  return out.sort();
+}
+
+test('every active file under stage/art/ matches docs/ART-STAGE.md SHA-256 and byte tables and is indexed', () => {
+  const doc = readFileSync(new URL('docs/ART-STAGE.md', ROOT), 'utf8');
+  const activePart = doc.split('### Removed preview-study card-depth maps (C11)')[0];
+  const removedPart = doc.split('### Removed preview-study card-depth maps (C11)')[1] || '';
+  const rows = [...activePart.matchAll(/\|\s*`(stage\/art\/[\w./-]+\.webp)`\s*\|[^|]+\|[^|]+\|\s*([\d,]+)\s*\|\s*`([0-9a-f]{64})`\s*\|/g)];
+  assert.equal(rows.length, 21, 'expected 21 active Stage art rows in docs/ART-STAGE.md');
+  const expected = new Map(rows.map(([, file, bytes, hash]) => [file, { bytes: Number(bytes.replaceAll(',', '')), hash }]));
+  const actualFiles = walkStageArt(new URL('stage/art/', ROOT));
+  assert.deepEqual(actualFiles, [...expected.keys()].sort(), 'active stage/art/ files must match docs/ART-STAGE.md 1-to-1');
+  for (const [file, meta] of expected) {
+    const buf = readFileSync(new URL(file, ROOT));
+    assert.equal(buf.length, meta.bytes, `${file} byte count mismatch`);
+    assert.equal(sha256Buffer(buf), meta.hash, `${file} SHA-256 mismatch`);
+  }
+  const removedRows = [...removedPart.matchAll(/\|\s*`(stage\/art\/card-depth\/[\w.-]+\.webp)`\s*\|[^|]+\|[^|]+\|\s*([\d,]+)\s*\|\s*`([0-9a-f]{64})`\s*\|/g)];
+  assert.deepEqual(
+    removedRows.map(([, file]) => file).sort(),
+    ['stage/art/card-depth/duying-tr.webp', 'stage/art/card-depth/nezha-ink.webp', 'stage/art/card-depth/qingxiao-aa.webp'],
+    'historical C11 table preserves all three removed study depth maps',
+  );
+  assert.ok(doc.includes('awaiting owner sign-off before store submission'), 'docs/ART-STAGE.md must carry Decision 22 (b) sign-off status');
+  const indexDoc = readFileSync(new URL('docs/README.md', ROOT), 'utf8');
+  assert.ok(indexDoc.includes('(ART-STAGE.md)'), 'docs/README.md must index docs/ART-STAGE.md');
 });

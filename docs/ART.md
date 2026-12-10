@@ -112,28 +112,74 @@ card rules and frames are rendered separately. [ART-HL01.md](ART-HL01.md) record
 the exact prompt components, selected archive outputs, tile mappings and hashes.
 黛玉、湘雲、探春 alternate artworks retain their base character's rules.
 
-## Onboarding, tutorial and key art · planned 2026-10-20
+## Onboarding, tutorial and key art · planned 2026-10-20; 8 live images committed 2026-12-02
 
-Planned key art (K-01), the 守渡弈者 guide figure (T-01), the 霧隱渡口 scene
-(T-02), the four rule-tile vignettes (T-07) and a 洞府 lobby backdrop (G-01)
-have a provenance record, [ART-ONBOARDING.md](ART-ONBOARDING.md), ready before
-any of them is generated. It also records what is known about ArtCraft, the
-planned tool for the illustrated 入門卷, and the written confirmation of
-commercial use that must come before any of its output goes 上架, on the store
-(decided 2026-10-21; committing before then is allowed; whether a TestFlight
-build counts was not asked).
-No image has been generated or committed for it.
+Key art (`K-01`), the 守渡弈者 guide figure (`T-01`), the 霧隱渡口 scene
+(`T-02`), the four rule-tile vignettes (`T-07a–d`) and the 洞府 lobby backdrop
+(`G-01`) are recorded in [ART-ONBOARDING.md](ART-ONBOARDING.md). On 2026-12-02
+all eight were generated via Antigravity's built-in `image-generator` subagent
+(not ArtCraft), losslessly transcoded to PNG, committed in PRs #44 and #48, and
+shipped as WebP derivatives; their provenance blocks were backfilled on
+2026-12-10 and remain awaiting owner sign-off before store submission
+(Decision 22 (b)). The illustrated 入門卷 (`T2`) remains ungenerated and will
+use generators approved under Decision 21 (c) rather than ArtCraft
+(Decision 25 (c), 2026-12-09).
 
 ## Own-art reference card studies · 2026-12-01
 
 Three preview-only special-treatment studies under `assets/studies/`
-(`qingxiao-aa.png`, `nezha-ink.png`, `duying-tr.png`) explore Mythseal's evolved
-Mineral Pigment, Ink & Lacquer Chiaroscuro direction using cropped cells from
-Mythseal's own committed atlases (`portraits.png` and `classics.png`) and the
-structured safe-zone brief generator in `tools/art-brief.mjs`. Shown interactively
-in `atelier.html` and excluded from the public build; see
-[ART-STUDIES.md](ART-STUDIES.md) for crop rectangles, prompt digests and SHA-256
-records.
+(`qingxiao-aa.png`, `nezha-ink.png`, `duying-tr.png`) explore Mythseal's
+Mineral Pigment, Ink & Lacquer Chiaroscuro direction (adopted by the owner on
+2026-12-09 under Decision 11 (a)) using cropped cells from Mythseal's own
+committed atlases (`portraits.png` and `classics.png`) and the structured
+safe-zone brief generator in `tools/art-brief.mjs`. Shown interactively in
+`atelier.html` and excluded from the public build; see
+[ART-STUDIES.md](ART-STUDIES.md) for full provenance blocks, crop rectangles,
+prompt digests and SHA-256 records (awaiting owner sign-off before store
+submission per Decision 22 (b)).
+
+## Cultural materials (procedural) · 2026-12-03
+
+Six procedural craft surfaces, six playmats (`弈席`), five card sleeves (`卡背`)
+and procedural *Yin-Ni* chops are synthesized at runtime in
+[`cultural-materials.mjs`](../cultural-materials.mjs) with zero bitmap assets;
+see [ART-CULTURAL-MATERIALS-CONTRACT.md](ART-CULTURAL-MATERIALS-CONTRACT.md).
+Under Decision 31 (a) (2026-12-09), LZ-01 and HL-01 cosmetics stay hidden until
+those sets ship.
+
+## Stage artwork (`/stage.html`, web-only) · 2026-12-03
+
+The separate web-only Stage page (`/stage.html`, excluded from all store builds
+under Decision 1 (a)) uses assets under `stage/art/`: three Chronicler
+figurines, one foil WX-01 pouch, four realm normal maps and thirteen playable
+special-print card-depth maps (three unreachable preview-study depth maps were
+removed under C11). See [ART-STAGE.md](ART-STAGE.md) for every file's SHA-256
+digest, verifiable history and explicit unknowns.
+
+## Art policy updates · 2026-12-09
+
+On 2026-12-09 the owner recorded binding art-pipeline decisions in
+[GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner)
+(preserving the 2026-09-21 and 2026-10-20 records above as dated history):
+
+- **Art direction (Decision 11 (a)):** Accepted the live 2026-12 art and adopted
+  the 2026-12-01 Mineral Pigment, Ink & Lacquer Chiaroscuro direction once
+  provenance records are backfilled.
+- **Original bytes and lossless transcodes (Decision 12 (b)):** Lossless
+  transcodes from a generator's original format are allowed when both the
+  original file's SHA-256 and the committed repository file's SHA-256 are
+  recorded.
+- **Image generators (Decisions 21 (c) and 25 (c)):** Any image generator whose
+  provenance record meets the [ART-ONBOARDING.md](ART-ONBOARDING.md#provenance-fields-one-block-per-selected-image)
+  template may be used for new art (including the T2 primer, replacing the
+  earlier ArtCraft plan).
+- **Owner sign-off (Decision 22 (b)):** Required before store submission, not
+  before merge.
+- **No style LoRA (Decision 24 (a)):** Agents may not train a style LoRA on
+  committed Mythseal art.
+- **Meaning of 上架 (Decision 26 (b)):** Only store listings count as 上架;
+  serving art on `mythseal.com` does not.
+- **Own-art reference rule (2026-10-20, unchanged):** Below.
 
 ## Reference images · 2026-10-20
 
