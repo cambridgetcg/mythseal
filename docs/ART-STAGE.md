@@ -178,9 +178,9 @@ Consumed by `LanternReliefFilter` in `stage/map-scene.mjs:30-35,1133-1208`, whic
 ID / repository paths: stage/art/normals/{shanhai,westward,investiture,white-snake}-normal.webp (4 files; hashes above)
 Purpose: 2.5D tangent-space surface normal maps for LanternReliefFilter over the four committed realm maps in stage/map-scene.mjs:30-35
 Generation date (YYYY-MM-DD, timezone): unknown (committed 2026-12-03T20:48:19Z in e7771db)
-Tool and route: recorded in commit e7771db, stage/map-scene.mjs:1281 and docs/GAME-DESIGN-V070.md §9 as Depth-Anything-V2 (Depth-Anything-V2-Small) depth-to-normal conversion; no generation script is committed in this repository, so exact pipeline execution is not reproducible from the repo alone
-Provider + model: Depth-Anything-V2-Small as recorded in docs/GAME-DESIGN-V070.md §9 / Depth-Anything-V2 in commit e7771db and stage/map-scene.mjs:1281; exact checkpoint revision and weights hash unknown
-Settings: output 768x512 RGB WebP (half-size 3:2 match for 1536x1024 map masters); depth-to-normal gradient strength, filtering, input variant (1536x1024 PNG vs 1280x853 display WebP) and WebP quality settings unknown
+Tool and route: Depth-Anything-V2 depth-to-normal conversion is named in commit e7771db's message and agent-written code comments (stage/map-scene.mjs:1281,1919); the -Small variant first appears in commit 4771f39's docs/STAGE-ENGINE.md (PR #74) and is also cited in docs/GAME-DESIGN-V070.md §9; no generation script is committed, so exact pipeline execution is not reproducible from the repo alone
+Provider + model: Depth-Anything-V2 (commit e7771db; stage/map-scene.mjs:1281,1919) / Depth-Anything-V2-Small (first named in commit 4771f39's docs/STAGE-ENGINE.md in PR #74, also cited in docs/GAME-DESIGN-V070.md §9); exact checkpoint revision and weights hash unknown
+Settings: output 768x512 RGB WebP (half-size 3:2 match for 1536x1024 map masters); depth-to-normal gradient strength, filtering, input variant (1536x1024 PNG vs 1280x854 display WebP) and WebP quality settings unknown
 Exact prompt (verbatim, as sent): not applicable (image-to-depth/normal map derivation from Mythseal's own committed map art; no text prompt)
 Prompt SHA-256: not applicable
 Reference files (source inputs): Mythseal's four committed 1536x1024 realm maps listed in the table above (exact source PNG SHA-256s verified 2026-12-10; whether the run read those PNGs or their assets/derived/display/*.webp derivatives is unknown)
@@ -224,8 +224,8 @@ Consumed by `CardHoloDepthFilter` in `stage/card-entity.mjs:28-51,81-177`, which
 ID / repository paths: stage/art/card-depth/*.webp (13 active files above; 3 preview-study files removed under C11 below)
 Purpose: packed (normalX, normalY, depth) maps for CardHoloDepthFilter in stage/card-entity.mjs:28-51,81-177
 Generation date (YYYY-MM-DD, timezone): unknown (committed 2026-12-03T21:08:20Z in 1866ce7)
-Tool and route: unknown in repository files/git history; agents' journal claim cited by docs/GAME-DESIGN-V070.md §9 (report_5254c3cd) says Depth-Anything was used (agent claim, not independently verifiable from repo; no generation script is committed)
-Provider + model: unknown in repo (agents' journal report_5254c3cd claims Depth-Anything; exact checkpoint revision and weights hash unknown)
+Tool and route: Depth-Anything-V2 is named only in an agent-written code comment added by commit 1866ce7 (stage/card-entity.mjs:417) and in agents' journal report_5254c3cd (cited by docs/GAME-DESIGN-V070.md §9); no generation script is committed, so exact pipeline execution is not reproducible from the repo alone
+Provider + model: Depth-Anything-V2 is named only in an agent-written code comment added by commit 1866ce7 (stage/card-entity.mjs:417) and in agents' journal report_5254c3cd; exact checkpoint revision, variant and weights hash unknown
 Settings: output 256x384 RGB WebP for 1024x1536 (2:3) special prints (256x382 for the 3 removed 848x1264 studies); depth normalization, Sobel/gradient normal packing parameters, input variant (PNG master vs display WebP) and WebP quality settings unknown
 Exact prompt (verbatim, as sent): not applicable (image-to-depth/normal derivation from Mythseal's own committed card artwork; no text prompt)
 Prompt SHA-256: not applicable
