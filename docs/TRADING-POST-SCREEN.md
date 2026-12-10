@@ -15,8 +15,11 @@ OW6). That document's own §3 row is left to its owner.
 
 - Shows the player's server-side cards and **集市金幣**, kept apart from the
   journey's 金幣. Offline saves never convert.
-- Opens the **集市行囊** (the 8-card starter roster) when the server says the
-  account has none yet. The starter cards are the active deck and cannot be traded.
+- Opens the **集市行囊** when the server says the account has none yet, with the
+  8-card starter roster. The starter cards are the active deck and cannot be traded.
+  The 集市行囊 then holds every card the account owns on the server: claimed,
+  bought, or back from a cancelled stall. The screen never calls it plain 行囊,
+  which is the offline journey's collection.
 - Takes the **daily claim**: 100 集市金幣 and 3 base cards of different
   characters per UTC day (owner, 2026-12-10). The receipt shows the three cards
   and the next claim time in local time, with "（UTC 00:00）".
@@ -55,7 +58,7 @@ ship it.
 | signed-out | 登入後即可使用萬象集市, and a button to 旅程閣 (`data-action="account-open"`) | The account client has no signed-in account. **No ledger request is made.** |
 | closed | 萬象集市尚未開放。你的旅程不受影響。 No error styling, no `role=alert`, no retry, no polling | Any closing answer (below) |
 | invite-only | 萬象集市目前只向受邀旅人開放。 | 403 `BETA_INVITE_REQUIRED` |
-| needs-starter | 開設集市行囊：領取 8 張起始戰卡（出戰牌組，不可交易） | 404 `UNKNOWN_ACCOUNT` from `GET /ledger/account` |
+| needs-starter | 開設集市行囊：領取 8 張起始戰卡（出戰牌組，不可交易）。開設滿 24 小時後才可上架與購入。 | 404 `UNKNOWN_ACCOUNT` from `GET /ledger/account` |
 | account-changed | 登入帳戶已改變 and a retry | 409 `ACCOUNT_MISMATCH` after one automatic re-read |
 | unavailable | 暫時連不上萬象集市 and a retry | Network failure, timeout, 5xx, `AUTH_UNAVAILABLE`, `ORIGIN_REJECTED` |
 | ready | Five tabs: 狀態, 每日, 攤位, 我的, 上架 | The account, overview and daily-claim reads answered |
@@ -68,7 +71,14 @@ the account Worker owns every `/api` path and the gateway is mounted nowhere; an
 any 404, 503 or 2xx that is not JSON.
 
 **Notes inside ready**, learned only from a refused write because no read exposes
-them:
+them. Until one is learned, 狀態 states the rule, 集市行囊開設滿 24 小時後，才可上架與購入。,
+and never says that trading is open: a new 集市行囊 and an EU or EEA player would
+both be refused. The 24 h clock starts when the 集市行囊 is opened (the ledger
+account's `created_at`), so the screen says 集市行囊, not 帳戶. It does not start a
+countdown of its own after the starter, because App Review sandbox accounts are
+exempt and would be held for nothing. A learned `tradableAt` and region hold are
+kept in memory for the page, per account id, so closing and reopening the dialog
+keeps them; a page load forgets them, and a passed `tradableAt` is dropped.
 
 - **Too new** (403 `TRADE_ACCOUNT_TOO_NEW`, `tradableAt`, `retryAfterSeconds`):
   狀態 shows "還需 X 小時 Y 分 · 可於 {local time} 開始交易" as `role=timer
@@ -203,16 +213,20 @@ On mount the screen probes `GET …/market/events` once with no cursor:
   classification, every state through a scripted ledger
   (`tests/support/trading-post-ledger.mjs`), keys reused after a network failure,
   the poll plan, and the native carrier sharing the account controller's queue.
-- `tests/trading-post-ui.test.mjs`: markup for every phase and note, catalog
+- `tests/trading-post-ui.test.mjs`: markup for every phase and note, 狀態's rule
+  in place of a promise, 集市行囊 rather than 行囊 in every string, catalog
   coverage, no wallet vocabulary, LG11, the fallback tile, the 市集 entry, the
-  import list, `prepareDialog`, and the controller on a fake DOM.
+  import list, `prepareDialog`, and the controller on a fake DOM, including the
+  learned holds kept across mounts and per account.
 - `tests/trading-post-build.test.mjs`: real web, native, ios and android builds.
 - `tests/asset-pipeline.test.mjs`: the lazy entries and the static-load refusal.
 - `npm run test:trading-post` (`tools/trading-post-smoke.mjs`): a loopback server
   and the scripted ledger behind `context.route`, reduced motion, 390x844 and
   1280x800; closed, signed-out, starter, claim, list, cancel, buy, too-new and
-  region; lazy loading, focus, Escape and Back, no request after closing, no
-  wallet or seal request, no console errors and no horizontal overflow.
+  region, the countdown kept after closing and reopening, 狀態's rule straight
+  after the starter, and 集市行囊 in the buy and cancel receipts; lazy loading,
+  focus, Escape and Back, no request after closing, no wallet or seal request,
+  no console errors and no horizontal overflow.
   Screenshots are kept in `test-results/` only with `KEEP_SCREENSHOTS=1`;
   `BROWSER=webkit` runs it in WebKit.
 

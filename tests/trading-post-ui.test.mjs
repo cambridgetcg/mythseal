@@ -72,7 +72,7 @@ test('every phase and overlay: buttons and labelled inputs only, no role=alert, 
   const html = markup(tooNew);
   assert.match(html, /<p class="tp-countdown" role="timer" aria-live="off" data-tp-countdown>還需 21 小時 30 分 · 可於 [^<]+ 開始交易<\/p>/);
   assert.match(html, /data-tp-action="buy"[^>]*disabled/);
-  assert.match(html, /帳戶未滿 24 小時/);
+  assert.match(html, /集市行囊未滿 24 小時/);
   assert.doesNotMatch(html, /data-tp-action="claim"[^>]*disabled/, 'the claim is not age-gated');
   assert.doesNotMatch(markup(tooNew, Date.parse('2026-12-11T09:31:00Z')), /role="timer"/, 'the countdown ends at tradableAt');
 
@@ -113,6 +113,38 @@ test('ready: coins, the daily offer from server values, the stalls with fee and 
   const busy = markup(reduce(state, { type: 'pending', intent: { type: 'claim' } }));
   assert.match(busy, /正在領取…/);
   assert.match(busy, /role="status" aria-live="polite" tabindex="-1" data-tp-focus="status">處理中…/);
+});
+
+const catalogText = () => Object.entries(TRADING_POST_CATALOG).map(([key, tuple]) => [key, typeof tuple[0] === 'function' ? tuple[0]('名', 2, 3, 4) : tuple[0]]);
+const statusTab = html => /<section class="tp-module" data-viewport-module="status"[\s\S]*?<\/section>/.exec(html)?.[0] ?? '';
+const RULE = '集市行囊開設滿 24 小時後，才可上架與購入。';
+
+test('狀態 states the 24 h rule and never promises that trading is open; the starter copy says it before the first try', () => {
+  // No read tells the screen whether an account may trade yet (Decision 3 (b), Decision 10 (a)).
+  for (const [key, value] of catalogText()) assert.doesNotMatch(value, /一切就緒|可以交易/, key);
+  const fresh = statusTab(markup(ready()));
+  assert.ok(fresh.includes(`<p class="tp-small">${RULE}</p>`), 'a fresh 集市行囊 reads the rule');
+  assert.doesNotMatch(fresh, /role="timer"/);
+  const tooNew = fail(ready(), 'too-new', 'TRADE_ACCOUNT_TOO_NEW', { tradableAt: '2026-12-11T09:30:00.000Z' });
+  const waiting = statusTab(markup(tooNew));
+  assert.match(waiting, /<h4>集市行囊新開，交易等候中<\/h4>[\s\S]*還需 21 小時 30 分[\s\S]*集市行囊開設滿 24 小時後才可上架或購入；每日領取不受影響。/);
+  assert.ok(!waiting.includes(RULE), 'the countdown carries the rule; it is not said twice');
+  assert.ok(statusTab(markup(tooNew, Date.parse('2026-12-11T09:31:00Z'))).includes(RULE), 'the rule returns once the wait is over');
+  const region = statusTab(markup(fail(ready(), 'region-hold', 'REGION_HOLD')));
+  assert.match(region, /歐盟及歐洲經濟區[\s\S]*集市行囊開設滿 24 小時後，才可上架與購入。/);
+  const starter = markup({ ...initialState(), phase: 'needs-starter' });
+  assert.match(starter, /<p>開設集市行囊：領取 8 張起始戰卡（出戰牌組，不可交易）。開設滿 24 小時後才可上架與購入。<\/p>[\s\S]*data-tp-action="starter"/);
+});
+
+test('行囊 alone is the offline journey\'s collection: every 萬象集市 string says 集市行囊', () => {
+  for (const [key, value] of catalogText()) assert.doesNotMatch(value, /(?<!集市)行囊/, key);
+  const liveLine = html => /data-tp-focus="status">([^<]*)<\/p>/.exec(html)?.[1];
+  const bought = reduce(ready(), { type: 'write-ok', intent: { type: 'buy', listingId: 'ms-trade-000101' }, value: { priceCoins: 60 } });
+  assert.match(liveLine(markup(bought)), /^已購入.+，付出 60 集市金幣。戰卡已放入集市行囊。$/);
+  const cancelled = reduce(ready(), { type: 'write-ok', intent: { type: 'cancel', listingId: 'ms-trade-000101' }, value: {} });
+  assert.match(liveLine(markup(cancelled)), /^已撤回.+的攤位，戰卡回到集市行囊。$/);
+  assert.equal(messageFor({ kind: 'rejected', code: 'ASSET_NOT_OWNED' }), '這張戰卡不在你的集市行囊。');
+  assert.equal(liveLine(markup(fail(ready(), 'rejected', 'ASSET_NOT_OWNED'))), '這張戰卡不在你的集市行囊。');
 });
 
 test('every code classify() names, and every kind, has zh-Hant text; every tp.* entry is non-empty', () => {
@@ -215,8 +247,8 @@ function fakeTimers() {
   const pending = new Map();
   return { setTimeout: (fn, ms) => { id += 1; pending.set(id, { fn, ms }); return id; }, clearTimeout: handle => pending.delete(handle), pending };
 }
-function fakeAccount(fetchImpl, { signedIn = true } = {}) {
-  let session = signedIn ? { id: ACCOUNT_ID, email: 'traveller@example.invalid' } : null;
+function fakeAccount(fetchImpl, { signedIn = true, id = ACCOUNT_ID } = {}) {
+  let session = signedIn ? { id, email: 'traveller@example.invalid' } : null;
   let state = { initialized: false, busy: null, account: null };
   const log = [];
   return {
@@ -230,10 +262,10 @@ function fakeAccount(fetchImpl, { signedIn = true } = {}) {
 }
 const settle = async () => { for (let i = 0; i < 12; i += 1) await new Promise(resolve => setImmediate(resolve)); };
 let keys = 0;
-function mount(ledger, { signedIn = true, fetchImpl = fakeLedgerFetch(ledger) } = {}) {
-  const dom = fakeDom(), timers = fakeTimers(), account = fakeAccount(fetchImpl, { signedIn }), announced = [];
+function mount(ledger, { signedIn = true, fetchImpl = fakeLedgerFetch(ledger), id = ACCOUNT_ID, now = () => FIXED_NOW, learned } = {}) {
+  const dom = fakeDom(), timers = fakeTimers(), account = fakeAccount(fetchImpl, { signedIn, id }), announced = [];
   let relayouts = 0;
-  const handle = mountTradingPost(dom.root, { account, announce: message => announced.push(message), relayout: () => { relayouts += 1; }, now: () => FIXED_NOW, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, random: () => 0.5, document: dom.doc, newKey: () => `tp-ui-${++keys}` });
+  const handle = mountTradingPost(dom.root, { account, announce: message => announced.push(message), relayout: () => { relayouts += 1; }, now, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, random: () => 0.5, document: dom.doc, newKey: () => `tp-ui-${++keys}`, ...(learned ? { learned } : {}) });
   return { ...dom, timers, account, announced, handle, relayouts: () => relayouts };
 }
 
@@ -300,6 +332,83 @@ test('starter, claim, list, cancel and buy through the controller, each with its
   assert.equal(new Set(writes.map(call => call.headers['idempotency-key'])).size, writes.length, 'one key per intent');
   assert.ok(ledger.calls.every(call => !/wallet|\/seal/.test(call.path)));
   view.handle.stop();
+});
+
+test('a learned 24 h wait and EU/EEA hold survive closing and reopening the dialog, for that account only', async () => {
+  const learned = new Map();
+  const tradableAt = new Date(FIXED_NOW + (21 * 60 + 30) * 60_000).toISOString();
+  const ledger = createFakeLedger({ starter: true, coins: 500, tradableAt });
+  const writes = () => ledger.calls.filter(call => call.method !== 'GET').length;
+  const first = mount(ledger, { learned });
+  await settle();
+  assert.equal(first.handle.getState().phase, 'ready');
+  assert.ok(statusTab(first.root.html).includes(RULE), 'before any refusal 狀態 states the rule');
+  first.press('buy', 'ms-trade-000101');
+  first.press('buy-confirm');
+  await settle();
+  assert.equal(first.handle.getState().tradableAt, tradableAt);
+  assert.match(first.root.html, /role="timer"[^>]*>還需 21 小時 30 分/);
+  first.root.isConnected = false;
+  first.handle.stop();
+
+  const reopened = mount(ledger, { learned });
+  const before = writes();
+  await settle();
+  assert.equal(reopened.handle.getState().phase, 'ready');
+  assert.equal(reopened.handle.getState().tradableAt, tradableAt);
+  assert.match(reopened.root.html, /role="timer"[^>]*>還需 21 小時 30 分/, 'the reopened dialog keeps the countdown');
+  assert.match(reopened.root.html, /data-tp-action="buy"[^>]*disabled/);
+  assert.equal(writes(), before, 'without another refused write');
+  reopened.root.isConnected = false;
+  reopened.handle.stop();
+
+  const other = mount(ledger, { learned, id: '99999999-2222-4333-8444-555555555555' });
+  await settle();
+  assert.equal(other.handle.getState().tradableAt, null, 'another account on this page learns nothing from it');
+  assert.doesNotMatch(other.root.html, /role="timer"/);
+  other.root.isConnected = false;
+  other.handle.stop();
+
+  const later = mount(ledger, { learned, now: () => Date.parse(tradableAt) + 1 });
+  await settle();
+  assert.equal(later.handle.getState().tradableAt, null, 'a passed wait is dropped');
+  assert.equal(learned.has(ACCOUNT_ID), false);
+  later.root.isConnected = false;
+  later.handle.stop();
+
+  ledger.config.region = true;
+  const eu = mount(ledger, { learned });
+  await settle();
+  eu.press('claim');
+  await settle();
+  assert.equal(eu.handle.getState().regionHold, true);
+  eu.root.isConnected = false;
+  eu.handle.stop();
+  const euAgain = mount(ledger, { learned });
+  await settle();
+  assert.equal(euAgain.handle.getState().regionHold, true, 'the EU/EEA hold is kept too');
+  assert.match(statusTab(euAgain.root.html), /歐盟及歐洲經濟區/);
+  assert.match(euAgain.root.html, /data-tp-action="claim"[^>]*disabled/);
+  euAgain.root.isConnected = false;
+  euAgain.handle.stop();
+});
+
+test('without a test map, every mount on the page shares what was learned', async () => {
+  const id = '77777777-2222-4333-8444-555555555555';
+  const tradableAt = new Date(FIXED_NOW + 90 * 60_000).toISOString();
+  const ledger = createFakeLedger({ starter: true, coins: 500, tradableAt });
+  const first = mount(ledger, { id });
+  await settle();
+  first.press('buy', 'ms-trade-000101');
+  first.press('buy-confirm');
+  await settle();
+  first.root.isConnected = false;
+  first.handle.stop();
+  const again = mount(ledger, { id });
+  await settle();
+  assert.match(again.root.html, /role="timer"[^>]*>還需 1 小時 30 分/);
+  again.root.isConnected = false;
+  again.handle.stop();
 });
 
 test('a 401 re-reads the session once, as the BroadcastChannel handler does; then shows signed out', async () => {

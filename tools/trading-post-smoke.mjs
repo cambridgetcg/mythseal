@@ -169,13 +169,16 @@ async function scenarioFlow(browser, base, size) {
   const { page, api, modules } = await newPage(browser, base, { ledger, size, name: `flow-${size}` });
   await openTradingPost(page, modules, size);
   await idle(page);
-  assert.match(await surface(page).innerText(), /領取 8 張起始戰卡/);
+  assert.match(await surface(page).innerText(), /領取 8 張起始戰卡（出戰牌組，不可交易）。開設滿 24 小時後才可上架與購入。/);
   await look(page, `starter-${size}`);
   await tp(page, 'starter').click();
   await page.locator('#overlay-root [data-viewport-module="status"]').waitFor({ state: 'attached' });
   await idle(page);
   assert.equal(await page.evaluate(() => document.activeElement?.matches('h2[data-tp-focus="heading"]')), true, 'the heading takes focus on first load');
   assert.match(await surface(page).innerText(), /集市金幣/);
+  const status = await page.locator('#overlay-root [data-viewport-module="status"]').innerText();
+  assert.match(status, /集市行囊開設滿 24 小時後，才可上架與購入。/, 'straight after the starter, 狀態 states the rule');
+  assert.doesNotMatch(status, /一切就緒|可以交易/);
   await look(page, `status-${size}`);
 
   await tab(page, 'daily').click();
@@ -211,6 +214,7 @@ async function scenarioFlow(browser, base, size) {
   await cancel.click();
   await page.locator('#overlay-root .tp-live', { hasText: '已撤回' }).waitFor();
   await idle(page);
+  assert.match(await page.locator('#overlay-root .tp-live').innerText(), /戰卡回到集市行囊。/);
 
   await tab(page, 'stalls').click();
   const listText = await page.locator('#overlay-root [data-viewport-module="stalls"]').innerText();
@@ -222,6 +226,7 @@ async function scenarioFlow(browser, base, size) {
   await tp(page, 'buy-confirm').click();
   await page.locator('#overlay-root .tp-live', { hasText: '已購入' }).waitFor();
   await idle(page);
+  assert.match(await page.locator('#overlay-root .tp-live').innerText(), /戰卡已放入集市行囊。/);
   await look(page, `bought-${size}`);
 
   assert.ok(api.paths.every(path => !WALLET_OR_SEAL.test(path)), 'no wallet or seal request');
@@ -245,11 +250,23 @@ async function scenarioHolds(browser, base, size) {
   await tp(page, 'buy', 'ms-trade-000101').click();
   await tp(page, 'buy-confirm').click();
   await idle(page);
-  assert.match(await page.locator('#overlay-root .tp-live').innerText(), /帳戶建立未滿 24 小時/);
+  assert.match(await page.locator('#overlay-root .tp-live').innerText(), /集市行囊開設未滿 24 小時/);
   await tab(page, 'status').click();
   const timer = page.locator('#overlay-root [role="timer"]');
   assert.match(await timer.innerText(), /還需 21 小時 30 分 · 可於 .+ 開始交易/);
   await look(page, `too-new-${size}`);
+  // Close and reopen: the page remembers the wait, so the countdown is back without another refused write.
+  await page.keyboard.press('Escape');
+  await dialog(page).waitFor({ state: 'detached' });
+  const writes = ledger.calls.filter(call => call.method !== 'GET').length;
+  const entry = page.locator('main [data-action="trading-post-open"]');
+  await revealViewportItem(page, entry);
+  await entry.click();
+  await page.locator('#overlay-root [data-viewport-module="status"]').waitFor({ state: 'attached' });
+  await idle(page);
+  await tab(page, 'status').click();
+  assert.match(await timer.innerText(), /還需 21 小時 30 分 · 可於 .+ 開始交易/, 'the reopened dialog keeps the countdown');
+  assert.equal(ledger.calls.filter(call => call.method !== 'GET').length, writes, 'reopened without another write');
   ledger.config.region = true;
   await tab(page, 'daily').click();
   await tp(page, 'claim').click();
@@ -257,7 +274,7 @@ async function scenarioHolds(browser, base, size) {
   assert.match(await page.locator('#overlay-root .tp-live').innerText(), /歐盟及歐洲經濟區/);
   assert.equal(await tp(page, 'claim').isDisabled(), true);
   await look(page, `region-${size}`);
-  passed(`${size}: too new shows a countdown timer; the region hold is a plain message and holds the claim`);
+  passed(`${size}: too new shows a countdown timer that survives closing and reopening; the region hold is a plain message and holds the claim`);
 }
 
 const server = await startServer();

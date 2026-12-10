@@ -41,7 +41,7 @@ export const TRADING_POST_CATALOG = Object.freeze({
   'tp.unavailable.note': ['你的旅程不受影響，稍後再試即可。'],
   'tp.retry': ['再試一次'],
   'tp.accountChanged': ['登入帳戶已改變。請重新讀取萬象集市。'],
-  'tp.starter.copy': ['開設集市行囊：領取 8 張起始戰卡（出戰牌組，不可交易）'],
+  'tp.starter.copy': ['開設集市行囊：領取 8 張起始戰卡（出戰牌組，不可交易）。開設滿 24 小時後才可上架與購入。'],
   'tp.starter.button': ['開設集市行囊'],
   'tp.starter.busy': ['正在開設…'],
   'tp.starter.done': ['集市行囊已開設。'],
@@ -56,10 +56,10 @@ export const TRADING_POST_CATALOG = Object.freeze({
   'tp.coins.label': ['集市金幣'],
   'tp.coins.note': ['集市金幣與旅程中的金幣分開計算，離線旅程的金幣與戰卡永不轉入。'],
   'tp.status.title': ['帳戶狀態'],
-  'tp.status.clear': ['一切就緒，可以交易。'],
-  'tp.tooNew.title': ['新帳戶交易等候中'],
+  'tp.status.rule': ['集市行囊開設滿 24 小時後，才可上架與購入。'],
+  'tp.tooNew.title': ['集市行囊新開，交易等候中'],
   'tp.tooNew.countdown': [(h, m, at) => `還需 ${h} 小時 ${m} 分 · 可於 ${at} 開始交易`],
-  'tp.tooNew.note': ['帳戶建立 24 小時後才可上架或購入；每日領取不受影響。'],
+  'tp.tooNew.note': ['集市行囊開設滿 24 小時後才可上架或購入；每日領取不受影響。'],
   'tp.region': [REGION_TEXT],
   'tp.review': [REVIEW_TEXT],
   'tp.paused': [PAUSED_TEXT],
@@ -87,11 +87,11 @@ export const TRADING_POST_CATALOG = Object.freeze({
   'tp.buy.label': [(name, price) => `購入${name}，${price} 集市金幣`],
   'tp.buy.confirm': [n => `確認以 ${n} 集市金幣購入？購入後 24 小時內不可再上架。`],
   'tp.buy.blocked.coins': ['集市金幣不足'],
-  'tp.buy.blocked.too-new': ['帳戶未滿 24 小時'],
+  'tp.buy.blocked.too-new': ['集市行囊未滿 24 小時'],
   'tp.buy.blocked.region': ['此地區暫停交易'],
   'tp.buy.blocked.paused': ['交易暫停中'],
   'tp.buy.blocked.busy': ['處理中…'],
-  'tp.buy.receipt': [(name, n) => `已購入${name}，付出 ${n} 集市金幣。戰卡已放入行囊。`],
+  'tp.buy.receipt': [(name, n) => `已購入${name}，付出 ${n} 集市金幣。戰卡已放入集市行囊。`],
   'tp.confirm.yes': ['確認'],
   'tp.confirm.no': ['取消'],
   'tp.mine.deck.title': ['出戰牌組'],
@@ -103,7 +103,7 @@ export const TRADING_POST_CATALOG = Object.freeze({
   'tp.mine.cancel': ['撤回攤位'],
   'tp.mine.cancel.label': [name => `撤回${name}的攤位`],
   'tp.mine.elsewhere': ['攤位中'],
-  'tp.cancel.receipt': [name => `已撤回${name}的攤位，戰卡回到行囊。`],
+  'tp.cancel.receipt': [name => `已撤回${name}的攤位，戰卡回到集市行囊。`],
   'tp.sell.title': ['上架一張戰卡'],
   'tp.sell.pick': ['選一張可上架的戰卡'],
   'tp.sell.price.label': ['售價（集市金幣）'],
@@ -125,7 +125,7 @@ export const TRADING_POST_CATALOG = Object.freeze({
   'tp.kind.signed-out': [SIGNED_OUT_TEXT],
   'tp.kind.account-changed': ['登入帳戶已改變。請重新讀取萬象集市。'],
   'tp.kind.needs-starter': ['請先開設集市行囊。'],
-  'tp.kind.too-new': ['帳戶建立未滿 24 小時，暫時未能交易。每日領取不受影響。'],
+  'tp.kind.too-new': ['集市行囊開設未滿 24 小時，暫時未能上架或購入。每日領取不受影響。'],
   'tp.kind.region-hold': [REGION_TEXT],
   'tp.kind.claim-taken': ['今日已領取。'],
   'tp.kind.review-sandbox': [REVIEW_TEXT],
@@ -145,7 +145,7 @@ export const TRADING_POST_CATALOG = Object.freeze({
   'tp.err.BETA_INVITE_REQUIRED': ['萬象集市目前只向受邀旅人開放。'],
   'tp.err.ACCOUNT_MISMATCH': ['登入帳戶已改變。請重新讀取萬象集市。'],
   'tp.err.UNKNOWN_ACCOUNT': ['請先開設集市行囊。'],
-  'tp.err.TRADE_ACCOUNT_TOO_NEW': ['帳戶建立未滿 24 小時，暫時未能交易。每日領取不受影響。'],
+  'tp.err.TRADE_ACCOUNT_TOO_NEW': ['集市行囊開設未滿 24 小時，暫時未能上架或購入。每日領取不受影響。'],
   'tp.err.REGION_HOLD': [REGION_TEXT],
   'tp.err.DAILY_CLAIM_ALREADY_TAKEN': ['今日已領取。'],
   'tp.err.REVIEW_COUNTERPARTY_REQUIRED': ['審核示範帳戶只可與指定的示範旅人交易。'],
@@ -171,7 +171,7 @@ export const TRADING_POST_CATALOG = Object.freeze({
   'tp.err.ASSET_LOCKED': ['這張戰卡已鎖定，不能上架。'],
   'tp.err.ASSET_IN_ACTIVE_DECK': ['出戰牌組的戰卡不能上架。'],
   'tp.err.ASSET_UNAVAILABLE': ['這張戰卡此刻不能交易。'],
-  'tp.err.ASSET_NOT_OWNED': ['這張戰卡不在你的行囊。'],
+  'tp.err.ASSET_NOT_OWNED': ['這張戰卡不在你的集市行囊。'],
   'tp.err.ASSET_IN_MATCH': ['這張戰卡正在對局中。'],
   'tp.err.UNKNOWN_ASSET': ['找不到這張戰卡。'],
   'tp.err.TRADE_COOLDOWN_ACTIVE': ['這張戰卡剛換手，24 小時內不可再上架。'],
@@ -240,14 +240,18 @@ const live = state => `<p class="tp-live" role="status" aria-live="polite" tabin
 function statusModule(state, now) {
   const block = tradeBlock(state, now);
   const holds = [];
-  if (state.tradableAt && block?.reason === 'too-new') {
+  const waiting = Boolean(state.tradableAt) && block?.reason === 'too-new';
+  if (waiting) {
     const left = countdown(block.remainingMs);
     holds.push(`<div class="tp-hold"><h4>${t('tp.tooNew.title')}</h4><p class="tp-countdown" role="timer" aria-live="off" data-tp-countdown>${safe(t('tp.tooNew.countdown', [left.hours, left.minutes, when(state.tradableAt)]))}</p><p class="tp-small">${t('tp.tooNew.note')}</p></div>`);
   }
   if (state.regionHold) holds.push(`<div class="tp-hold"><p>${t('tp.region')}</p></div>`);
   if (state.reviewNote) holds.push(`<div class="tp-hold"><p>${t('tp.review')}</p></div>`);
   if (state.tradingPaused) holds.push(`<div class="tp-hold"><p>${t('tp.paused')}</p></div>`);
-  return module('status', 'tp.tab.status', `${sectionHead(t('tp.status.title'))}<div class="tp-coins"><span>${t('tp.coins.label')}</span><strong>${num(state.snapshot.coins)}</strong></div><p class="tp-small">${t('tp.coins.note')}</p>${holds.length ? holds.join('') : `<p class="tp-small">${t('tp.status.clear')}</p>`}`);
+  // No read says whether this account may trade yet (the 24 h wait and the EU/EEA hold are learned only from
+  // a refused write), so the tab states the rule and never promises that trading is open.
+  const rule = waiting ? '' : `<p class="tp-small">${t('tp.status.rule')}</p>`;
+  return module('status', 'tp.tab.status', `${sectionHead(t('tp.status.title'))}<div class="tp-coins"><span>${t('tp.coins.label')}</span><strong>${num(state.snapshot.coins)}</strong></div><p class="tp-small">${t('tp.coins.note')}</p>${holds.join('')}${rule}`);
 }
 
 function dailyModule(state, now) {
@@ -362,6 +366,11 @@ const PHASE_ANNOUNCEMENTS = Object.freeze({
 });
 const FAILED_UNAVAILABLE = Object.freeze({ ok: false, status: 0, code: '', details: {}, kind: 'unavailable' });
 
+/** What refused writes taught this page about each account: the 24 h wait's `tradableAt` and the EU/EEA hold.
+ * No read exposes either, so without this a reopened dialog would forget the countdown until the next refusal.
+ * Memory only, keyed by account id: nothing is stored, and a page load starts empty. */
+const LEARNED_HOLDS = new Map();
+
 function ensureStyles(doc) {
   if (!doc?.head || doc.querySelector('link[data-trading-post-css]')) return;
   const link = doc.createElement('link');
@@ -374,7 +383,8 @@ function ensureStyles(doc) {
 /**
  * Mounts the screen into `root` (the dialog's [data-trading-post] element) and returns
  * { stop, getState, reload }. It stops itself, polling included, once `root` leaves the document.
- * deps: { account, announce, relayout, now?, setTimeout?, clearTimeout?, random?, document?, newKey? }.
+ * deps: { account, announce, relayout, now?, setTimeout?, clearTimeout?, random?, document?, newKey?, learned? }.
+ * `learned` is the Map of holds learned per account (LEARNED_HOLDS, shared by every mount, unless a test gives its own).
  */
 export function mountTradingPost(root, deps = {}) {
   const doc = deps.document ?? root.ownerDocument;
@@ -386,6 +396,7 @@ export function mountTradingPost(root, deps = {}) {
   const clearTimer = deps.clearTimeout ?? (id => globalThis.clearTimeout(id));
   const random = deps.random ?? Math.random;
   const keys = createIntentKeys(deps.newKey);
+  const learned = deps.learned instanceof Map ? deps.learned : LEARNED_HOLDS;
   let state = initialState();
   let client = null, poll = null, generation = 0, stopped = false, reauthed = false, clock = null;
   let deferred = false, focusedOnce = false, lastPhase = null, lastGate = '', refreshing = null;
@@ -397,6 +408,21 @@ export function mountTradingPost(root, deps = {}) {
   };
   const wait = ms => new Promise(resolve => setTimer(resolve, ms));
   const accountId = () => { try { return account?.getState?.().account?.id ?? null; } catch { return null; } };
+
+  /** Keep what a refused write taught about this account, so the next mount starts with it. */
+  function remember() {
+    if (!state.accountId || (!state.tradableAt && !state.regionHold)) return;
+    learned.set(state.accountId, { tradableAt: state.tradableAt, regionHold: state.regionHold });
+  }
+  /** The holds an earlier mount learned for `id`, merged into what this mount already knows; a passed wait is dropped. */
+  function recall(id) {
+    const held = learned.get(id);
+    if (!held) return {};
+    const at = held.tradableAt ? Date.parse(held.tradableAt) : NaN;
+    const tradableAt = Number.isFinite(at) && now() < at ? held.tradableAt : null;
+    if (!tradableAt && !held.regionHold) { learned.delete(id); return {}; }
+    return { tradableAt: state.tradableAt ?? tradableAt, regionHold: state.regionHold || held.regionHold === true };
+  }
 
   function stop() {
     if (stopped) return;
@@ -486,6 +512,7 @@ export function mountTradingPost(root, deps = {}) {
 
   function dispatch(event, options) {
     state = reduce(state, event);
+    remember();
     paint(options);
   }
 
@@ -525,7 +552,7 @@ export function mountTradingPost(root, deps = {}) {
     if (!id) return dispatch({ type: 'signed-out' }, firstFocus());
     const transport = typeof account.getTransport === 'function' ? account.getTransport() : null;
     if (!transport || typeof transport.fetchImpl !== 'function') return dispatch({ type: 'failed', result: { ...FAILED_UNAVAILABLE, kind: 'closed' } }, firstFocus());
-    state = { ...state, accountId: id };
+    state = { ...state, accountId: id, ...recall(id) };
     client = createTradingPostClient({
       fetchImpl: transport.fetchImpl,
       withSessionLock: typeof transport.withSessionLock === 'function' ? transport.withSessionLock : undefined,
