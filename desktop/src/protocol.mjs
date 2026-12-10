@@ -38,6 +38,17 @@ const MIME_TYPES = Object.freeze({
   '.ico': 'image/x-icon',
 });
 
+/** The Stage stays on the web by URL only (the owner's Decision 1 (a), 2026-12-09): the store
+ * bundle leaves it out (tools/build.mjs STORE_EXCLUDED and STORE_EXCLUDED_PREFIXES, which this
+ * mirrors because the packed shell cannot import tools/), and the shell refuses it even if a
+ * file were there, in any letter case. */
+export const STAGE_FILES = Object.freeze(['stage.html']);
+export const STAGE_PREFIXES = Object.freeze(['stage/']);
+export function isStagePath(relativePath) {
+  const lower = String(relativePath ?? '').toLowerCase();
+  return STAGE_FILES.includes(lower) || STAGE_PREFIXES.some(prefix => lower.startsWith(prefix));
+}
+
 export function mimeTypeFor(filePath) {
   return MIME_TYPES[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream';
 }
@@ -55,7 +66,8 @@ export function isAllowedRequestUrl(rawUrl, { allowDevtools = false } = {}) {
 }
 
 /** Resolve a `mythseal://app/...` request URL to a regular file inside `bundleDir`.
- * Rejects other hosts, traversal, dotfiles, backslashes and symlinks. Returns null if not found. */
+ * Rejects other hosts, traversal, dotfiles, backslashes, symlinks and the web-only Stage. Returns
+ * null if not found. */
 export async function resolveBundleAsset(bundleDir, requestUrl) {
   let parsed;
   try { parsed = new URL(requestUrl); } catch { return null; }
@@ -65,6 +77,7 @@ export async function resolveBundleAsset(bundleDir, requestUrl) {
   if (/[\u0000-\u001f\\]/.test(pathname)) return null;
   const trimmed = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   if (!trimmed) return null;
+  if (isStagePath(trimmed)) return null;
   const segments = trimmed.split('/');
   for (const segment of segments) {
     if (!segment || segment === '.' || segment === '..' || segment.startsWith('.')) return null;

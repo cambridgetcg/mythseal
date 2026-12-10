@@ -48,7 +48,7 @@ import { BACK, createNavHistory, navLayers, navSignature, backDecision } from '.
 import { attackFormula, costVariants, furyNote, planningHint, revealTip, coachStart, advanceCoach, coachCopy, createCoachMemory } from './battle-teaching.mjs';
 import { createGuideMemory, guideHints, guideScreenKey, hintMarkup, rulesStartRoute, questGoRoute, GUIDE_DIALOG_KINDS } from './first-visit.mjs';
 import { glossaryMarkup, GLOSSARY_IDS } from './glossary.mjs';
-import { initLocale, setActiveLocale, getActiveLocale, LOCALE_OPTIONS, localeLabel, t } from './i18n.mjs';
+import { initLocale, setActiveLocale, getActiveLocale, localePickerMarkup, localeLabel, t } from './i18n.mjs';
 import { PLAYMAT_ORDER, CARD_SLEEVE_ORDER, resolvePlaymat, resolveCardSleeve, resolveUnlockedCosmetics, loadCosmeticLoadout, saveCosmeticLoadout, applyPlaymatCssVars, renderMaterialCanvas } from './cultural-materials.mjs';
 
 const app = document.querySelector('#app');
@@ -1022,7 +1022,7 @@ function experienceSettingsModal(preserveReturn=false) {
     <label class="experience-field"><span>${safe(t('settings.effects'))} <output id="experience-effects-value">${Math.round(p.effects*100)}%</output></span><input id="experience-effects" aria-label="${safe(t('settings.effectsAria'))}" type="range" min="0" max="1" step="0.05" value="${p.effects}"></label>
     <label class="experience-field"><span>${safe(t('settings.motion'))}</span><select id="experience-motion"><option value="system" ${p.motion==='system'?'selected':''}>${safe(t('settings.motionSystem'))}</option><option value="reduce" ${p.motion==='reduce'?'selected':''}>${safe(t('settings.motionReduce'))}</option></select></label>
     <label class="experience-field"><span>${safe(t('settings.pace'))}</span><select id="experience-pace"><option value="normal" ${p.pace==='normal'?'selected':''}>${safe(t('settings.paceNormal'))}</option><option value="fast" ${p.pace==='fast'?'selected':''}>${safe(t('settings.paceFast'))}</option></select></label>
-    <label class="experience-field"><span>${safe(t('settings.locale'))}</span><select id="experience-locale">${LOCALE_OPTIONS.map(o=>`<option value="${o.id}" ${curLocale===o.id?'selected':''}>${safe(o.label)}</option>`).join('')}</select></label>
+    ${localePickerMarkup(curLocale)}
     <label class="experience-field"><span>${safe(t('settings.playmat'))}</span><select id="experience-playmat">${playmatOptions}</select></label>
     <label class="experience-field"><span>${safe(t('settings.sleeve'))}</span><select id="experience-sleeve">${sleeveOptions}</select></label>
     ${screen==='battle'?'':`<label class="experience-field"><span>${safe(t('settings.hints'))}<small>${safe(t('settings.hintsHint'))}</small></span><input id="guide-hints" type="checkbox" ${guide.enabled()?'checked':''}></label>`}

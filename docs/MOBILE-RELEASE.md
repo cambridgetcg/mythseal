@@ -5,6 +5,34 @@ launches are confirmed roadmap goals. Policy research below remains dated
 **2026-09-21**; it was not refreshed for this roadmap update. Recheck the linked
 policies when selecting launch regions, designing purchases and submitting each release.
 
+## What a store build carries (owner's decisions, 2026-12-09)
+
+These hold for every store build, iOS and Android alike (and Steam, which packs
+the same `--target native` bundle). The decisions are recorded in
+[GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner).
+
+- **The Stage stays on the web, by URL only** (Decision 1 (a); C1). No store
+  build ships `stage.html` or anything under `stage/`, and nothing it ships
+  links to or loads them. `tools/build.mjs` leaves them out by name and by the
+  `stage/` prefix (`STORE_EXCLUDED`, `STORE_EXCLUDED_PREFIXES`) for the
+  `native`, `ios` and `android` targets, and stops the build if any shipped page,
+  module or stylesheet still refers to the Stage. The release checks refuse an
+  artifact that carries it: `tools/android-release-doctor.mjs` (a store
+  `dist/`), `tools/android-aab-guard.mjs` (the AAB) and
+  `tools/mobile-release.mjs info` (the job summary, from `release.json`). The
+  web build keeps the Stage exactly as before.
+- **繁體中文 only** (Decision 27 (b); C21). The build rewrites the one
+  `LOCALE_SCOPE` line in `i18n.mjs` to `'store'`: 聲息與節奏 has no language
+  field, and a saved preference or `?locale=` is ignored (and left in storage
+  untouched). The website keeps English and 简体中文, labelled
+  "English (preview)" and "简体中文（预览）", until the owner reviews them. The
+  doctor and the AAB guard also check that the shipped `i18n.mjs` carries the
+  store scope. Store *listing* languages are a separate choice (Decision 28:
+  zh-Hant and English (U.K.)).
+- **Screenshots show only what the build exposes** (C20): the zh-Hant
+  interface, no Stage, and no Trading Post or other screen the build does not
+  ship; iPhone only (Decision 29).
+
 ## Current build and proposed route
 
 The live v0.5.1 browser game has 24 characters, four-round AI battles, individual

@@ -25,6 +25,11 @@ import {
   initLocale,
   localeLabel,
   catalogKeys,
+  LOCALE_SCOPE,
+  LOCALE_SCOPES,
+  localesFor,
+  localeOptions,
+  localePickerMarkup,
 } from '../i18n.mjs';
 import { gameHeaderMarkup, gameDockMarkup, lobbyMarkup } from '../navigation-ui.mjs';
 import { createProfile } from '../progression.mjs';
@@ -134,7 +139,7 @@ test('setActiveLocale persists only to device storage (shanhai.locale.v1), updat
     setActiveLocale('en', { storage, document: doc });
     assert.equal(doc.documentElement.lang, 'en');
     assert.equal(doc.title, 'Mythseal · 萬象契');
-    assert.equal(localeLabel('en'), 'English');
+    assert.equal(localeLabel('en'), 'English (preview)');
     assert.match(gameDockMarkup('home', profile), /<span>Home<\/span>.*<span>Journey<\/span>.*<span>Arena<\/span>.*<span>Cards<\/span>.*<span>Market<\/span>/);
     assert.match(gameHeaderMarkup({ profile, screen: 'home', sound: false, accountButton: '' }), /Bearer · Lv\.1/);
     assert.match(lobbyMarkup(profile, cardStub), /Begin Journey/);
@@ -168,4 +173,76 @@ test('i18n.mjs is allowlisted for Web and Native store builds and excluded from 
   assert.match(styles, /:root:lang\(en\)/);
   const viewport = readFileSync(new URL('../viewport.css', import.meta.url), 'utf8');
   assert.match(viewport, /\.scene-world \.story-dispatch/);
+});
+
+test('the web offers 繁體中文 with English and 简体中文 labelled as a preview (Decision 27 (b))', () => {
+  assert.equal(LOCALE_SCOPE, 'web', 'the source is the web build; tools/build.mjs rewrites it for store builds');
+  assert.deepEqual([...localesFor('web')], ['zh-Hant', 'en', 'zh-Hans']);
+  assert.deepEqual(LOCALE_OPTIONS.map(option => [option.id, option.label]), [
+    ['zh-Hant', '繁體中文'],
+    ['en', 'English (preview)'],
+    ['zh-Hans', '简体中文（预览）'],
+  ]);
+  assert.deepEqual(LOCALE_OPTIONS.filter(option => option.preview).map(option => option.id), ['en', 'zh-Hans'], 'only English and 简体 are previews');
+  try {
+    setActiveLocale('zh-Hant');
+    const picker = localePickerMarkup('en');
+    assert.match(picker, /^<label class="experience-field"><span>語言<\/span><select id="experience-locale">/);
+    assert.equal(picker.match(/<option /g).length, 3);
+    assert.match(picker, /<option value="zh-Hant" >繁體中文<\/option>/);
+    assert.match(picker, /<option value="en" selected>English \(preview\)<\/option>/);
+    assert.match(picker, /<option value="zh-Hans" >简体中文（预览）<\/option>/);
+    assert.equal(localeLabel('zh-Hans'), '简体中文（预览）');
+  } finally {
+    setActiveLocale(DEFAULT_LOCALE);
+  }
+});
+
+test('store scope offers 繁體中文 only: no picker, and no query, saved choice or setter changes it (Decision 27 (b))', () => {
+  assert.deepEqual(LOCALE_SCOPES.store, ['zh-Hant']);
+  assert.deepEqual(localeOptions('store').map(option => option.id), ['zh-Hant']);
+  assert.deepEqual([...localesFor('unknown-scope')], ['zh-Hant'], 'an unknown scope falls back to the narrowest');
+  assert.equal(localePickerMarkup('zh-Hant', 'store'), '', 'no language switch at all');
+  assert.equal(localePickerMarkup('en', 'store'), '');
+
+  const memory = new Map([[LOCALE_KEY, 'en']]);
+  const storage = { getItem: k => memory.get(k) ?? null, setItem: (k, v) => memory.set(k, v) };
+  const doc = { documentElement: { lang: 'en', dataset: {} }, title: '' };
+  try {
+    assert.equal(resolveLocale({ storage, scope: 'store' }), 'zh-Hant', 'a saved English preference is ignored');
+    assert.equal(resolveLocale({ search: '?locale=zh-Hans', storage, scope: 'store' }), 'zh-Hant', 'so is ?locale=');
+    assert.equal(resolveLocale({ search: '?locale=pseudo', storage, scope: 'store' }), 'zh-Hant', 'and the QA pseudo-locale');
+    assert.equal(resolveLocale({ storage, defaultLocale: 'en', scope: 'store' }), 'zh-Hant');
+    assert.equal(initLocale({ window: { location: { search: '?locale=en' } }, document: doc, storage, scope: 'store' }), 'zh-Hant');
+    assert.equal(getActiveLocale(), 'zh-Hant');
+    assert.equal(doc.documentElement.lang, 'zh-Hant');
+    assert.equal(doc.title, '萬象契 · Mythseal');
+    assert.equal(setActiveLocale('en', { storage, document: doc, scope: 'store' }), 'zh-Hant');
+    assert.equal(setActiveLocale('pseudo', { storage, document: doc, scope: 'store' }), 'zh-Hant');
+    assert.equal(doc.documentElement.lang, 'zh-Hant');
+    assert.equal(memory.get(LOCALE_KEY), 'en', 'the saved preference is left as it was, for a later build that offers it again');
+    assert.equal(t('dock.home'), '洞府');
+  } finally {
+    setActiveLocale(DEFAULT_LOCALE);
+  }
+});
+
+test('the web scope still honours a saved or queried choice among its three languages, and refuses anything else', () => {
+  const memory = new Map();
+  const storage = { getItem: k => memory.get(k) ?? null, setItem: (k, v) => memory.set(k, v) };
+  try {
+    assert.equal(setActiveLocale('ja', { storage, scope: 'web' }), DEFAULT_LOCALE);
+    assert.equal(setActiveLocale('zh-CN', { storage, scope: 'web' }), 'zh-Hans');
+    assert.equal(memory.get(LOCALE_KEY), 'zh-Hans');
+    assert.equal(resolveLocale({ storage, scope: 'web' }), 'zh-Hans');
+  } finally {
+    setActiveLocale(DEFAULT_LOCALE);
+  }
+});
+
+test('app.mjs renders 聲息與節奏\'s language field only through localePickerMarkup', () => {
+  const app = readFileSync(new URL('../app.mjs', import.meta.url), 'utf8');
+  assert.equal(app.split('localePickerMarkup(curLocale)').length - 1, 1, 'the settings dialog asks i18n.mjs for the field');
+  assert.doesNotMatch(app, /LOCALE_OPTIONS/, 'and builds no picker of its own');
+  assert.equal(app.split('experience-locale').length - 1, 2, 'its change and focus handlers only (the select comes from i18n.mjs)');
 });

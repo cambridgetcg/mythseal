@@ -21,7 +21,8 @@ import { savePanelMarkup, saveStatusMarkup, SAVE_PANEL_NAME } from '../save-ui.m
 import { createProfile } from '../progression.mjs';
 import { resolveJailedPath, resolveSaveRoot, sanitizeExportFilename, STEAM_AUTOCLOUD_ROOTS } from '../desktop/src/save-paths.mjs';
 import { createDesktopSaveStore } from '../desktop/src/save-store.mjs';
-import { DESKTOP_CSP, isAllowedRequestUrl, mimeTypeFor, resolveBundleAsset } from '../desktop/src/protocol.mjs';
+import { DESKTOP_CSP, isAllowedRequestUrl, isStagePath, mimeTypeFor, resolveBundleAsset, STAGE_FILES, STAGE_PREFIXES } from '../desktop/src/protocol.mjs';
+import { STORE_EXCLUDED, STORE_EXCLUDED_PREFIXES, isStoreExcluded } from '../tools/build.mjs';
 
 function makeDesktopScope({ saveMode = 'ok', store } = {}) {
   const calls = [];
@@ -199,16 +200,16 @@ test('mythseal://app protocol policy enforces zero outbound network and symlink-
   assert.equal(mod?.filePath, path.join(bundle, 'app.mjs'));
   assert.equal(mod?.mimeType, 'text/javascript; charset=utf-8');
 
-  // Sibling /stage.html route and vendored Pixi module resolve inside the same mythseal://app origin.
+  // The Stage is web-only (Decision 1 (a), 2026-12-09): even if its files were in the bundle, the
+  // shell serves none of them, in any letter case. Look-alike names still resolve.
   await mkdir(path.join(bundle, 'stage', 'vendor'), { recursive: true });
   await writeFile(path.join(bundle, 'stage.html'), '<!doctype html>');
   await writeFile(path.join(bundle, 'stage', 'vendor', 'pixi.min.mjs'), 'export {};');
-  const stageHtml = await resolveBundleAsset(bundle, 'mythseal://app/stage.html');
-  assert.equal(stageHtml?.filePath, path.join(bundle, 'stage.html'));
-  assert.equal(stageHtml?.mimeType, 'text/html; charset=utf-8');
-  const stagePixi = await resolveBundleAsset(bundle, 'mythseal://app/stage/vendor/pixi.min.mjs');
-  assert.equal(stagePixi?.filePath, path.join(bundle, 'stage', 'vendor', 'pixi.min.mjs'));
-  assert.equal(stagePixi?.mimeType, 'text/javascript; charset=utf-8');
+  await writeFile(path.join(bundle, 'sanctuary-stage.mjs'), 'export {};');
+  for (const stageUrl of ['mythseal://app/stage.html', 'mythseal://app/stage/vendor/pixi.min.mjs', 'mythseal://app/Stage.html', 'mythseal://app//stage.html', 'mythseal://app/%73tage.html']) {
+    assert.equal(await resolveBundleAsset(bundle, stageUrl), null, stageUrl);
+  }
+  assert.equal((await resolveBundleAsset(bundle, 'mythseal://app/sanctuary-stage.mjs'))?.filePath, path.join(bundle, 'sanctuary-stage.mjs'));
 
   for (const denied of [
     'mythseal://other/index.html',
@@ -221,4 +222,16 @@ test('mythseal://app protocol policy enforces zero outbound network and symlink-
   ]) {
     assert.equal(await resolveBundleAsset(bundle, denied), null, denied);
   }
+});
+
+test('the desktop shell mirrors the build\'s Stage rule, and packing skips the Stage even from a web dist/ (Decision 1 (a))', async () => {
+  assert.deepEqual([...STAGE_FILES], [...STORE_EXCLUDED], 'protocol.mjs refuses exactly the files the store build leaves out');
+  assert.deepEqual([...STAGE_PREFIXES], [...STORE_EXCLUDED_PREFIXES]);
+  for (const sample of ['stage.html', 'stage/x.mjs', 'STAGE/y.webp', 'sanctuary-stage.mjs', 'stages.html', 'assets/stage/z.png']) {
+    assert.equal(isStagePath(sample), isStoreExcluded(sample), sample);
+  }
+  const builder = JSON.parse(await readFile(new URL('../desktop/electron-builder.json', import.meta.url), 'utf8'));
+  const web = builder.extraResources.find(resource => resource.to === 'app-web');
+  assert.equal(web.from, '../dist');
+  assert.deepEqual(web.filter, ['**/*', '!stage.html', '!stage/**']);
 });
