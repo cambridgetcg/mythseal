@@ -106,10 +106,14 @@ export function effectiveCapabilities(target, env = {}) {
 // The account routes fail closed (503) when a migration, binding, flag or secret they need is
 // missing. GET account reports the same checks as `accountFeatures` so the client shows a
 // control only when its routes can work. These checks read configuration only; they never
-// call Supabase, so a Supabase outage is reported by the routes themselves
-// (auth_service_unavailable / account_service_unavailable), not here.
+// call Supabase or the database, so an outage is reported by the routes themselves
+// (auth_service_unavailable / account_service_unavailable / TRADING_DB_UNAVAILABLE), not here.
+//
+// The fifth flag, tradingPost, is the Trading Post (萬象集市): the client shows its entry only
+// when it is true, signed in or not (the owner's choice of 2026-12-10; App Review guideline 2.1
+// asks that a submitted build has no feature that does not work). See tradingPostGaps below.
 
-export const ACCOUNT_FEATURES = Object.freeze(['deletion', 'sessions', 'export', 'shelf']);
+export const ACCOUNT_FEATURES = Object.freeze(['deletion', 'sessions', 'export', 'shelf', 'tradingPost']);
 
 export const hasRateLimiter = binding => typeof binding?.limit === 'function';
 
@@ -122,6 +126,40 @@ export function emailSignInGaps(env = {}) {
   if (!hasRateLimiter(env.AUTH_OTP_IP ?? env.AUTH_RATE_LIMIT)) gaps.push('AUTH_OTP_IP|AUTH_RATE_LIMIT');
   if (!hasRateLimiter(env.AUTH_VERIFY_IP ?? env.AUTH_RATE_LIMIT)) gaps.push('AUTH_VERIFY_IP|AUTH_RATE_LIMIT');
   if (!supabaseConfigured(env)) gaps.push('SUPABASE_URL+SUPABASE_PUBLISHABLE_KEY');
+  return gaps;
+}
+
+/**
+ * Validates and extracts the Hyperdrive connection string from Worker `env`; null if absent or
+ * invalid. server/trading-worker.mjs uses it to fail closed and re-exports it; it lives here so
+ * GET account can make the same test without loading pg.
+ */
+export function resolveHyperdriveConnectionString(env) {
+  const raw = env?.HYPERDRIVE?.connectionString;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !/^postgres(?:ql)?:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (!['postgres:', 'postgresql:'].includes(parsed.protocol) || !parsed.hostname) return null;
+  } catch {
+    return null;
+  }
+  return trimmed;
+}
+
+/**
+ * What stops the Trading Post routes (/api/v1/ledger/*, /api/native/v1/ledger/*) from answering,
+ * in the order createWorkersTradingHandler checks it before it opens a database socket: the
+ * market flag, the ledger kill switch, the native channel for a caller on 'ios', 'android' or
+ * 'desktop', and a usable Hyperdrive connection string. Empty when the routes would answer.
+ */
+export function tradingPostGaps(env = {}, platform = 'web') {
+  const gaps = [];
+  if (env?.MARKET_BETA_ENABLED !== 'true') gaps.push('MARKET_BETA_ENABLED');
+  if (env?.LEDGER_ENABLED === 'false') gaps.push('LEDGER_ENABLED');
+  if (platform !== 'web' && env?.NATIVE_ENABLED !== 'true') gaps.push('NATIVE_ENABLED');
+  if (!resolveHyperdriveConnectionString(env)) gaps.push('HYPERDRIVE');
   return gaps;
 }
 
@@ -175,7 +213,8 @@ export function accountFeatureGaps(env = {}, platform = 'web') {
   const capabilities = new Set(effectiveCapabilities(platform, env));
   const gaps = Object.fromEntries(ACCOUNT_FEATURES.map(feature => [feature, []]));
   const need = (feature, ok, name) => { if (!ok) gaps[feature].push(name); };
-  for (const feature of ACCOUNT_FEATURES) {
+  // The four account controls; the Trading Post's routes make their own checks (below).
+  for (const feature of Object.keys(FEATURE_CAPABILITY)) {
     need(feature, capabilities.has(FEATURE_CAPABILITY[feature]), `capability:${FEATURE_CAPABILITY[feature]}`);
     need(feature, supabaseConfigured(env), 'SUPABASE_URL+SUPABASE_PUBLISHABLE_KEY');
   }
@@ -202,10 +241,13 @@ export function accountFeatureGaps(env = {}, platform = 'web') {
   // treats the put's 503 as a refusal and the restore goes on.
   need('shelf', accountControlsMigrated(env), 'ACCOUNT_CONTROLS_ENABLED');
   need('shelf', hasRateLimiter(env.BACKUP_RATE_LIMIT), 'BACKUP_RATE_LIMIT');
+  // Trading Post: exactly the checks its routes make before they answer. Production today sets
+  // no MARKET_BETA_ENABLED and binds no HYPERDRIVE, so it is false there.
+  gaps.tradingPost.push(...tradingPostGaps(env, platform));
   return gaps;
 }
 
-/** `{ deletion, sessions, export, shelf }`, each true only when every prerequisite is present. */
+/** `{ deletion, sessions, export, shelf, tradingPost }`, each true only when every prerequisite is present. */
 export function accountFeatures(env = {}, platform = 'web') {
   const gaps = accountFeatureGaps(env, platform);
   return Object.fromEntries(ACCOUNT_FEATURES.map(feature => [feature, gaps[feature].length === 0]));

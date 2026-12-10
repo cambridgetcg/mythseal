@@ -586,7 +586,7 @@ test('S2/U2/D8/M7/W5: the full smoke fails on the specific gaps the config check
     [{ revokePending: true }, 'session_revoke_not_pending'],
     [{ deleteError: { code: '42501', message: 'Step-up proof required' } }, 'deletion_refused_check_rpc_proof_key_and_vault'],
     // A Worker that reports deletion off refuses on purpose; the smoke names that, not the proof keys.
-    [{ accountFeatures: { deletion: false, sessions: true, export: true, shelf: true } }, 'deletion_feature_off_on_worker'],
+    [{ accountFeatures: { deletion: false, sessions: true, export: true, shelf: true, tradingPost: false } }, 'deletion_feature_off_on_worker'],
     // W5: a masked secret key with no legacy fallback.
     [{ apiKeys: [{ type: 'publishable', api_key: 'sb_publishable_staging_test' }, { type: 'secret', api_key: null }] }, 'project_secret_key_masked'],
   ];
@@ -629,9 +629,9 @@ test('review D2/D4: the smoke reads the Worker error code and tells a proof-key 
   assert.ok(!JSON.stringify(odd).includes('script'));
 
   // A Worker that reports deletion off is named before the delete is sent.
-  const off = await stagingHarness({ accountFeatures: { deletion: false, sessions: true, export: true, shelf: true } }).run();
+  const off = await stagingHarness({ accountFeatures: { deletion: false, sessions: true, export: true, shelf: true, tradingPost: false } }).run();
   assert.equal(off.failure.check, 'deletion_feature_off_on_worker');
-  assert.deepEqual(off.failure.accountFeatures, { deletion: false, sessions: true, export: true, shelf: true });
+  assert.deepEqual(off.failure.accountFeatures, { deletion: false, sessions: true, export: true, shelf: true, tradingPost: false });
 
   // Review D2 with no injection: a Worker without ERASURE_LIST. One that reports accountFeatures
   // (fix/account-server-sql) turns deletion off and the smoke names it; one that reports none

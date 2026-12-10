@@ -13,6 +13,7 @@
  *  - Fails closed with 503 whenever `MARKET_BETA_ENABLED !== 'true'`, `LEDGER_ENABLED === 'false'`,
  *    native requests arrive with `NATIVE_ENABLED !== 'true'`, or `env.HYPERDRIVE.connectionString` is missing. */
 import pg from 'pg';
+import { resolveHyperdriveConnectionString } from './capabilities.mjs';
 import {
   assertContentLengthWithinLimit,
   BodyTooLargeError,
@@ -45,20 +46,9 @@ export function isNativeLedgerPath(pathname) {
   return pathname === '/api/native/v1/ledger' || pathname.startsWith('/api/native/v1/ledger/');
 }
 
-/** Validates and extracts the Hyperdrive connection string from Worker `env`. Returns null if absent/invalid. */
-export function resolveHyperdriveConnectionString(env) {
-  const raw = env?.HYPERDRIVE?.connectionString;
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed || !/^postgres(?:ql)?:\/\//i.test(trimmed)) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (!['postgres:', 'postgresql:'].includes(parsed.protocol) || !parsed.hostname) return null;
-  } catch {
-    return null;
-  }
-  return trimmed;
-}
+// Validates and extracts the Hyperdrive connection string (null if absent or invalid). It lives in
+// capabilities.mjs, so GET account's accountFeatures.tradingPost makes the same test without pg.
+export { resolveHyperdriveConnectionString };
 
 /** Creates a request-scoped single-connection `pg.Pool` suitable for Cloudflare Workers + Hyperdrive. */
 export function createRequestScopedPool(connectionString, { PoolClass = Pool } = {}) {

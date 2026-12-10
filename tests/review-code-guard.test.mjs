@@ -173,7 +173,8 @@ test('W6: configCheck needs no binding, names what is missing, reports a locked 
     BACKUP_RATE_LIMIT: { limit: async () => ({ success: true }) },
   }).configCheck();
   assert.equal(production.emailSignIn.enabled, true);
-  assert.deepEqual(production.accountFeatures, { deletion: false, sessions: false, export: false, shelf: false });
+  assert.deepEqual(production.accountFeatures, { deletion: false, sessions: false, export: false, shelf: false, tradingPost: false });
+  assert.deepEqual(production.featureGaps.tradingPost, ['MARKET_BETA_ENABLED', 'HYPERDRIVE']);
   assert.equal(production.review.state, 'off');
   assert.ok(production.problems.some(problem => problem.startsWith('deletion_off: missing ') && problem.includes('AUTH_GUARD')));
 
