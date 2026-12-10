@@ -54,11 +54,11 @@ const plistArray = (plist, key) => {
   return match ? [...match[1].matchAll(/<string>([^<]*)<\/string>/g)].map(item => item[1]) : null;
 };
 
-test('iOS conforms for a first TestFlight build: iOS 16, iPhone only, portrait, zh-Hant, no encryption, arm64', () => {
+test('iOS conforms for a first TestFlight build: iOS 16.2, iPhone only, portrait, zh-Hant, no encryption, arm64', () => {
   const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
   assert.ok(pbx.startsWith('// !$*UTF8*$!'), 'the classic project.pbxproj format, never converted (cap sync cannot read the JSON .xcproj)');
   const targets = [...pbx.matchAll(/IPHONEOS_DEPLOYMENT_TARGET = ([^;]+);/g)].map(match => match[1]);
-  assert.deepEqual(targets, ['16.0', '16.0', '16.0', '16.0'], 'Web Locks need 15.4; Capacitor 9 needs 16; the first occurrence also sets CapApp-SPM');
+  assert.deepEqual(targets, ['16.2', '16.2', '16.2', '16.2'], 'color-mix() needs iOS 16.2 (GAME-DESIGN-V070 §3 item 12, C24); Web Locks need 15.4; Capacitor 9 needs 16; the first occurrence also sets CapApp-SPM (.v16)');
   assert.deepEqual([...pbx.matchAll(/TARGETED_DEVICE_FAMILY = ([^;]+);/g)].map(match => match[1]), ['1', '1'], 'iPhone only until iPad layouts are checked');
   assert.match(pbx, /developmentRegion = "zh-Hant";/);
   assert.match(read('ios/App/CapApp-SPM/Package.swift'), /platforms: \[\.iOS\(\.v16\)\]/);
