@@ -18,6 +18,8 @@ import {
   computeCardStateDigest,
   computeEffectiveExpeditionLevel,
   COSMETIC_ID_RE,
+  DAILY_CLAIM_CARD_COUNT,
+  DAILY_CLAIM_CARD_POOL,
   DAILY_CLAIM_COINS,
   DAILY_CLAIM_ORIGIN,
   dailyClaimTakenError,
@@ -35,7 +37,7 @@ import {
   MAX_WISHLIST_ITEMS,
   MIN_LISTING_PRICE,
   nextUtcMidnightIso,
-  pickDailyClaimTemplate,
+  pickDailyClaimTemplates,
   PLATFORMS,
   TRADE_ACCOUNT_MIN_AGE_MS,
   tradeAccountTooNewError,
@@ -2798,6 +2800,7 @@ export class PostgresMarketEngine {
                   WHERE player_id = $1 AND claim_day = (pg_catalog.now() AT TIME ZONE 'UTC')::date
                 ) AS claimed,
                 game_ledger.daily_claim_coins() AS coins,
+                game_ledger.daily_claim_card_count() AS card_count,
                 game_ledger.daily_claim_pool() AS pool`,
         [actor],
       );
@@ -2807,16 +2810,20 @@ export class PostgresMarketEngine {
         claimedToday: row.claimed,
         nextClaimAt: row.claimed ? nextUtcMidnightIso(row.db_now) : new Date(row.db_now).toISOString(),
         coins: Number(row.coins),
+        cardsPerClaim: Number(row.card_count),
         cardPool: [...row.pool],
       };
     });
   }
 
   /**
-   * Decision 4 (c): once per UTC day (database clock), DAILY_CLAIM_COINS coins and one base-printing card from
-   * DAILY_CLAIM_CARD_POOL, minted outside the active deck so it trades under the normal rules. The
-   * game_ledger.daily_claims triggers fix the day, check the amount, pool and card, and credit the coins with
-   * a matching currency entry; the (player_id, claim_day) key refuses a second claim. Mirrors
+   * Decision 4 (c): once per UTC day (database clock), DAILY_CLAIM_COINS coins and DAILY_CLAIM_CARD_COUNT
+   * base-printing cards of distinct characters from DAILY_CLAIM_CARD_POOL, picked by pickDailyClaimTemplates from
+   * the claim key (player_id and UTC day) and minted outside the active deck so they trade under the normal
+   * rules. The game_ledger.daily_claims triggers fix the day, check the amount and credit the coins with a
+   * matching currency entry; the game_ledger.daily_claim_cards triggers check each card's pool membership,
+   * printing, character and copy; a deferred check refuses to commit a claim without exactly
+   * game_ledger.daily_claim_card_count() cards; the (player_id, claim_day) key refuses a second claim. Mirrors
    * CrossPlatformMarket.claimDaily.
    */
   async claimDaily({ actorId, idempotencyKey }) {
@@ -2836,35 +2843,44 @@ export class PostgresMarketEngine {
       );
       if (taken.rows.length) throw dailyClaimTakenError(acct.db_now);
 
-      const templateId = pickDailyClaimTemplate(actor, claimDay);
-      const printingId = defaultPrintId(templateId);
-      const print = getPrintForCard(templateId, printingId);
-      const assetId = await this._nextId(client, 'asset_serial_seq', 'ms-asset');
-      // LG2: provenance is public; it names no account.
-      const provenance = [{ type: 'mint', origin: DAILY_CLAIM_ORIGIN, claimDay, at: new Date(acct.db_now).toISOString() }];
-      await client.query(
-        `INSERT INTO game_ledger.card_assets (asset_id, template_id, printing_id, owner_id, custody, origin, provenance)
-         VALUES ($1, $2, $3, $4, 'owned', $5, $6::jsonb)`,
-        [assetId, templateId, printingId, actor, DAILY_CLAIM_ORIGIN, JSON.stringify(provenance)],
-      );
       let inserted;
       try {
         inserted = await client.query(
-          `INSERT INTO game_ledger.daily_claims (player_id, claim_day, coins, template_id, printing_id, asset_id)
-           VALUES ($1, $2::date, $3, $4, $5, $6)
+          `INSERT INTO game_ledger.daily_claims (player_id, claim_day, coins)
+           VALUES ($1, $2::date, $3)
            RETURNING claim_day::text AS claim_day, coins`,
-          [actor, claimDay, DAILY_CLAIM_COINS, templateId, printingId, assetId],
+          [actor, claimDay, DAILY_CLAIM_COINS],
         );
       } catch (err) {
         if (err?.code === '23505') throw dailyClaimTakenError(acct.db_now);
         throw err;
+      }
+      const at = new Date(acct.db_now).toISOString();
+      const cards = [];
+      for (const [index, templateId] of pickDailyClaimTemplates(actor, claimDay, DAILY_CLAIM_CARD_POOL, DAILY_CLAIM_CARD_COUNT).entries()) {
+        const printingId = defaultPrintId(templateId);
+        const print = getPrintForCard(templateId, printingId);
+        const assetId = await this._nextId(client, 'asset_serial_seq', 'ms-asset');
+        // LG2: provenance is public; it names no account.
+        const provenance = [{ type: 'mint', origin: DAILY_CLAIM_ORIGIN, claimDay, at }];
+        await client.query(
+          `INSERT INTO game_ledger.card_assets (asset_id, template_id, printing_id, owner_id, custody, origin, provenance)
+           VALUES ($1, $2, $3, $4, 'owned', $5, $6::jsonb)`,
+          [assetId, templateId, printingId, actor, DAILY_CLAIM_ORIGIN, JSON.stringify(provenance)],
+        );
+        await client.query(
+          `INSERT INTO game_ledger.daily_claim_cards (player_id, claim_day, slot, template_id, printing_id, asset_id)
+           VALUES ($1, $2::date, $3, $4, $5, $6)`,
+          [actor, inserted.rows[0].claim_day, index + 1, templateId, printingId, assetId],
+        );
+        cards.push({ assetId, templateId, printingId, treatment: print.treatment });
       }
       const coinsRes = await client.query('SELECT coins FROM game_ledger.accounts WHERE player_id = $1', [actor]);
       return {
         claimDay: inserted.rows[0].claim_day,
         coins: Number(inserted.rows[0].coins),
         accountCoins: Number(coinsRes.rows[0].coins),
-        card: { assetId, templateId, printingId, treatment: print.treatment },
+        cards,
         nextClaimAt: nextUtcMidnightIso(acct.db_now),
       };
     });

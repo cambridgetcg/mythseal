@@ -13,10 +13,11 @@
 --    owner-run counterparty, and the flag stays listed. game_api also moves coins and cards in every
 --    settlement (UPDATE on accounts and card_assets), so these triggers stop a code path from trading a young
 --    account; they are not a defence against a compromised API role.
---  - Decision 4 (c): a small capped daily claim, once per UTC day per account, of
---    game_ledger.daily_claim_coins() coins and one card from game_ledger.daily_claim_pool(). The amount and
---    pool are PROVISIONAL (chosen by an agent from the economy rerun in docs/MARKET-ECONOMY-REPORT.md); the
---    same values live in market-core.mjs, and a claim row that differs is refused.
+--  - Decision 4 (c): a capped daily claim, once per UTC day per account, of game_ledger.daily_claim_coins()
+--    coins (100) and game_ledger.daily_claim_card_count() cards (3), distinct characters from
+--    game_ledger.daily_claim_pool(), each the base printing. The owner decided the values on 2026-12-10 (the
+--    economy rerun for them is in docs/MARKET-ECONOMY-REPORT.md §0); the same values live in market-core.mjs,
+--    and a claim that differs is refused.
 
 -- ---------------------------------------------------------------------------
 -- 1. Decision 3 (b): account age before trading
@@ -125,17 +126,26 @@ create trigger accounts_pin_created_at_trg
   for each row execute function game_ledger.pin_account_created_at();
 
 -- ---------------------------------------------------------------------------
--- 2. Decision 4 (c): daily claim (PROVISIONAL amount and pool)
+-- 2. Decision 4 (c): daily claim (values decided by the owner on 2026-12-10)
 -- ---------------------------------------------------------------------------
 create or replace function game_ledger.daily_claim_coins()
 returns bigint
 language sql
 immutable
 set search_path = ''
-as $$ select 20::bigint $$;
+as $$ select 100::bigint $$;
 
--- Template ids (all 39 characters, each equally likely); the claimed copy is the template's base printing
--- (game_ledger.daily_claim_printing below). Order and contents match DAILY_CLAIM_CARD_POOL in market-core.mjs.
+-- Cards per claim, each a different character. Matches DAILY_CLAIM_CARD_COUNT in market-core.mjs.
+create or replace function game_ledger.daily_claim_card_count()
+returns integer
+language sql
+immutable
+set search_path = ''
+as $$ select 3 $$;
+
+-- Template ids (all 39 characters, each equally likely to be among a claim's cards); each claimed copy is the
+-- template's base printing (game_ledger.daily_claim_printing below). Order and contents match
+-- DAILY_CLAIM_CARD_POOL in market-core.mjs.
 create or replace function game_ledger.daily_claim_pool()
 returns text[]
 language sql
@@ -178,19 +188,32 @@ as $$
   where m.template_id = p_template
 $$;
 
+-- One row per claim: the day and the coins. Its cards are rows of game_ledger.daily_claim_cards.
 create table if not exists game_ledger.daily_claims (
   player_id uuid not null references game_ledger.accounts(player_id) on delete cascade,
   claim_day date not null,
   coins bigint not null check (coins > 0 and coins <= 1000),
-  template_id text not null check (length(template_id) between 1 and 64),
-  printing_id text not null check (length(printing_id) between 1 and 96),
-  asset_id text unique references game_ledger.card_assets(asset_id) on delete set null,
   created_at timestamptz not null default pg_catalog.now(),
   primary key (player_id, claim_day)
 );
-comment on table game_ledger.daily_claims is 'Decision 4 (c): one row per account per UTC day; the claim credits coins and records the one card minted for it. Keyed by pseudonymous player_id (LG1).';
+comment on table game_ledger.daily_claims is 'Decision 4 (c): one row per account per UTC day; the claim credits coins, and its cards are in daily_claim_cards. Keyed by pseudonymous player_id (LG1).';
 
--- The database decides the day and checks the amount, pool, base printing and card; the insert then credits the coins.
+-- One row per card of a claim: game_ledger.daily_claim_card_count() rows, each a different character.
+create table if not exists game_ledger.daily_claim_cards (
+  player_id uuid not null,
+  claim_day date not null,
+  slot smallint not null check (slot >= 1),
+  template_id text not null check (length(template_id) between 1 and 64),
+  printing_id text not null check (length(printing_id) between 1 and 96),
+  asset_id text unique references game_ledger.card_assets(asset_id) on delete set null,
+  primary key (player_id, claim_day, slot),
+  constraint daily_claim_cards_distinct_character unique (player_id, claim_day, template_id),
+  constraint daily_claim_cards_claim_fkey foreign key (player_id, claim_day)
+    references game_ledger.daily_claims(player_id, claim_day) on update cascade on delete cascade
+);
+comment on table game_ledger.daily_claim_cards is 'Decision 4 (c): the cards minted for one daily claim, one row per card, distinct characters. Keyed by pseudonymous player_id (LG1).';
+
+-- The database decides the day and checks the amount; the insert then credits the coins.
 create or replace function game_ledger.check_daily_claim()
 returns trigger
 language plpgsql
@@ -203,6 +226,39 @@ begin
     raise exception 'DAILY_CLAIM_AMOUNT_MISMATCH: a daily claim is % coins.', game_ledger.daily_claim_coins()
       using errcode = 'P0001';
   end if;
+  if not exists (select 1 from game_ledger.accounts where player_id = new.player_id and status = 'active') then
+    raise exception 'DAILY_CLAIM_ACCOUNT_INACTIVE: only an active account may claim.' using errcode = 'P0001';
+  end if;
+  return new;
+end;
+$$;
+
+-- Each card joins today's claim in the transaction that created it, and must be the claimer's own new
+-- daily-claim copy of the base printing of a pool character the claim does not hold yet.
+create or replace function game_ledger.check_daily_claim_card()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_created timestamptz;
+  v_count integer;
+begin
+  new.claim_day := (pg_catalog.now() at time zone 'UTC')::date;
+  select c.created_at into v_created
+  from game_ledger.daily_claims c
+  where c.player_id = new.player_id and c.claim_day = new.claim_day;
+  if v_created is null or v_created <> pg_catalog.now() then
+    raise exception 'DAILY_CLAIM_CLOSED: cards join a daily claim only in the transaction that creates it.'
+      using errcode = 'P0001';
+  end if;
+  select count(*) into v_count
+  from game_ledger.daily_claim_cards d
+  where d.player_id = new.player_id and d.claim_day = new.claim_day;
+  if v_count >= game_ledger.daily_claim_card_count() or new.slot > game_ledger.daily_claim_card_count() then
+    raise exception 'DAILY_CLAIM_CARD_COUNT_MISMATCH: a daily claim grants exactly % cards.', game_ledger.daily_claim_card_count()
+      using errcode = 'P0001';
+  end if;
   if not (new.template_id = any(game_ledger.daily_claim_pool())) then
     raise exception 'DAILY_CLAIM_POOL_MISMATCH: % is not in the daily claim pool.', new.template_id
       using errcode = 'P0001';
@@ -211,18 +267,45 @@ begin
     raise exception 'DAILY_CLAIM_PRINTING_MISMATCH: a daily claim mints the base printing of %, not %.', new.template_id, new.printing_id
       using errcode = 'P0001';
   end if;
-  if not exists (select 1 from game_ledger.accounts where player_id = new.player_id and status = 'active') then
-    raise exception 'DAILY_CLAIM_ACCOUNT_INACTIVE: only an active account may claim.' using errcode = 'P0001';
-  end if;
-  if new.asset_id is null or not exists (
-    select 1 from game_ledger.card_assets c
-    where c.asset_id = new.asset_id and c.owner_id = new.player_id and c.template_id = new.template_id
-      and c.printing_id = new.printing_id and c.origin = 'daily-claim'
+  if exists (
+    select 1 from game_ledger.daily_claim_cards d
+    where d.player_id = new.player_id and d.claim_day = new.claim_day and d.template_id = new.template_id
   ) then
-    raise exception 'DAILY_CLAIM_CARD_MISMATCH: the claim must name the claimer''s own daily-claim copy.'
+    raise exception 'DAILY_CLAIM_DUPLICATE_CARD: a daily claim already holds %; its cards are different characters.', new.template_id
+      using errcode = 'P0001';
+  end if;
+  if new.asset_id is null
+     or not exists (
+       select 1 from game_ledger.card_assets c
+       where c.asset_id = new.asset_id and c.owner_id = new.player_id and c.template_id = new.template_id
+         and c.printing_id = new.printing_id and c.origin = 'daily-claim'
+     )
+     or exists (select 1 from game_ledger.daily_claim_cards d where d.asset_id = new.asset_id) then
+    raise exception 'DAILY_CLAIM_CARD_MISMATCH: each card must be the claimer''s own new daily-claim copy.'
       using errcode = 'P0001';
   end if;
   return new;
+end;
+$$;
+
+-- At commit, a claim must hold exactly game_ledger.daily_claim_card_count() cards (fewer is refused here, more
+-- by check_daily_claim_card), so a claim of 2 or 4 cards never commits.
+create or replace function game_ledger.check_daily_claim_card_count()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_count integer;
+begin
+  select count(*) into v_count
+  from game_ledger.daily_claim_cards d
+  where d.player_id = new.player_id and d.claim_day = new.claim_day;
+  if v_count is distinct from game_ledger.daily_claim_card_count() then
+    raise exception 'DAILY_CLAIM_CARD_COUNT_MISMATCH: a daily claim grants exactly % cards, not %.', game_ledger.daily_claim_card_count(), v_count
+      using errcode = 'P0001';
+  end if;
+  return null;
 end;
 $$;
 
@@ -251,6 +334,17 @@ create trigger daily_claims_credit_trg
   after insert on game_ledger.daily_claims
   for each row execute function game_ledger.credit_daily_claim();
 
+drop trigger if exists daily_claims_card_count_trg on game_ledger.daily_claims;
+create constraint trigger daily_claims_card_count_trg
+  after insert on game_ledger.daily_claims
+  deferrable initially deferred
+  for each row execute function game_ledger.check_daily_claim_card_count();
+
+drop trigger if exists daily_claim_cards_check_trg on game_ledger.daily_claim_cards;
+create trigger daily_claim_cards_check_trg
+  before insert on game_ledger.daily_claim_cards
+  for each row execute function game_ledger.check_daily_claim_card();
+
 alter table game_ledger.daily_claims enable row level security;
 revoke all on table game_ledger.daily_claims from public, anon, authenticated;
 drop policy if exists game_api_access on game_ledger.daily_claims;
@@ -258,6 +352,14 @@ create policy game_api_access on game_ledger.daily_claims
   for all to game_api using (true) with check (true);
 -- Append-only for the API role: no UPDATE, no DELETE.
 grant select, insert on game_ledger.daily_claims to game_api;
+
+alter table game_ledger.daily_claim_cards enable row level security;
+revoke all on table game_ledger.daily_claim_cards from public, anon, authenticated;
+drop policy if exists game_api_access on game_ledger.daily_claim_cards;
+create policy game_api_access on game_ledger.daily_claim_cards
+  for all to game_api using (true) with check (true);
+-- Append-only for the API role: no UPDATE, no DELETE.
+grant select, insert on game_ledger.daily_claim_cards to game_api;
 
 -- The engines read the settings and the wait; nothing else may call them.
 do $$
@@ -269,6 +371,7 @@ begin
     'game_ledger.trade_account_min_age()',
     'game_ledger.trade_account_wait(uuid)',
     'game_ledger.daily_claim_coins()',
+    'game_ledger.daily_claim_card_count()',
     'game_ledger.daily_claim_pool()',
     'game_ledger.daily_claim_printing(text)'
   ] loop
