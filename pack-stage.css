@@ -119,17 +119,12 @@
 }
 
 .pack-stage-enhanced[data-playmat] .pack-opening-orbit {
-  border-color: rgba(226, 198, 134, 0.34);
   border-color: color-mix(in srgb, var(--pack-mat-gold, #e2c686) 34%, transparent);
 }
 
 /* Equipped Cultural Card Sleeve weave & lacquered border on unflipped WX-01 card backs */
 .pack-stage-enhanced[data-sleeve] .pack-card-back {
   border-color: var(--sleeve-border, #c9b074);
-  background-image:
-    radial-gradient(ellipse at 50% 40%, rgba(242, 214, 148, 0.18), transparent 66%),
-    var(--sleeve-tex, none),
-    var(--sleeve-bg, linear-gradient(160deg, #1a3629, #0e2018));
   background-image:
     radial-gradient(ellipse at 50% 40%, color-mix(in srgb, var(--sleeve-accent, #f2d694) 18%, transparent), transparent 66%),
     var(--sleeve-tex, none),
@@ -140,15 +135,12 @@
 }
 
 .pack-stage-enhanced[data-sleeve] .pack-card-back::before {
-  border-color: rgba(201, 176, 116, 0.48);
   border-color: color-mix(in srgb, var(--sleeve-border, #c9b074) 48%, transparent);
 }
 
 .pack-stage-enhanced[data-sleeve] .pack-card-back > span {
-  border-color: rgba(242, 214, 148, 0.72);
   border-color: color-mix(in srgb, var(--sleeve-accent, #f2d694) 72%, transparent);
   background: var(--sleeve-bg, radial-gradient(circle, #264434cc, #10231be6));
-  box-shadow: 0 0 0 5px rgba(201, 176, 116, 0.16), inset 0 0 0 4px rgba(10, 18, 15, 0.72), inset 0 0 0 5px rgba(242, 214, 148, 0.36);
   box-shadow: 0 0 0 5px color-mix(in srgb, var(--sleeve-border, #c9b074) 16%, transparent), inset 0 0 0 4px rgba(10, 18, 15, 0.72), inset 0 0 0 5px color-mix(in srgb, var(--sleeve-accent, #f2d694) 36%, transparent);
 }
 

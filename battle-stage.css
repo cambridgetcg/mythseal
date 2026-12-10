@@ -162,7 +162,6 @@
 }
 
 .battle-table[data-sleeve] .battle-slot[data-state="awaiting"] {
-  border-color: rgba(226, 198, 134, 0.44);
   border-color: color-mix(in srgb, var(--battle-sleeve-border, #e2c686) 44%, transparent);
 }
 
