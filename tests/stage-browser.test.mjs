@@ -362,14 +362,18 @@ test('the Stage page, run in a browser, writes only its sandbox key and plays on
     record = await sandbox();
     assert.ok(record.prints.length > 0);
 
-    // Clean WebGL teardown: destroy() stops the ticker, removes listeners and leaves zero errors
-    // or stray writes after pending async round timers settle.
+    // Clean WebGL teardown: destroy() stops the ticker, removes window/canvas/DOM listeners
+    // (via AbortController) and leaves zero errors or stray writes after post-destroy clicks
+    // and roundSeq-guarded timers settle.
     const destroyed = await stage(() => {
       window.__mythsealStage.destroy();
       window.__mythsealStage.destroy(); // idempotent
       return window.__mythsealStage._destroyed;
     });
     assert.equal(destroyed, true, 'Stage destroy() tears down cleanly');
+    await page.locator('#stage-rematch').click();
+    await page.locator('#stage-locale').click();
+    await page.locator('#stage-mat-trigger').click();
     await page.waitForTimeout(450);
     await collect();
 

@@ -1690,12 +1690,13 @@ export class WorldMapScene {
         + `</button>`;
     }).join('');
 
+    const listenerOpts = this.stage?._domAbort ? { signal: this.stage._domAbort.signal } : undefined;
     bar.querySelectorAll('[data-realm-idx]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.stage.audio.unlock();
         const idx = Number(btn.dataset.realmIdx);
         this.selectRealm(idx);
-      });
+      }, listenerOpts);
     });
   }
 

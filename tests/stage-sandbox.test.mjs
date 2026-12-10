@@ -581,6 +581,8 @@ test('the Stage wires WebGL context-loss, pagehide/pageshow lifecycle and clean 
     'pageshow',
     'destroy() {',
     'this._destroyed = true;',
+    'this._domAbort?.abort?.();',
+    'this._binderAbort?.abort?.();',
     'this.app?.destroy?.(true, { children: true })',
     'if (this._destroyed || !this.world || this.world.destroyed) return;',
     'if (this._destroyed || !this.app?.renderer) return;',
