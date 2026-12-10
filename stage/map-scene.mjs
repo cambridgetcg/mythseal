@@ -13,6 +13,7 @@ import { getPrintForCard } from '../printing-catalogue.mjs';
 import { CAMPAIGN_NODES } from '../campaign-content.mjs';
 import { FIRE_MOUNTAIN } from '../activity-content.mjs';
 import { STAGE_PALETTES, CARD_SLEEVES } from './palettes.mjs';
+import { encounterUnlocks } from './sandbox.mjs';
 import { preloadPrintTextures, getPrintTexture } from './card-entity.mjs';
 import { t } from '../i18n.mjs';
 
@@ -2293,10 +2294,17 @@ export class WorldMapScene {
     const en = this._isEn();
     const cleared = this.stage.clearedNodes.has(enc.id);
     const mat = STAGE_PALETTES[enc.matKey];
-    const sleeve = CARD_SLEEVES[enc.sleeveKey];
-    const ownsMat = this.stage.ownedMats.has(enc.matKey);
-    const matLabel = en ? (EN_MAT_NAMES[enc.matKey] || mat.shortTitle) : mat.shortTitle;
-    const sleeveLabel = en ? (EN_SLEEVE_NAMES[enc.sleeveKey] || sleeve.name) : sleeve.name;
+    // Only what a first clear would grant: shipped sets, not yet owned (Decision 31 (a)).
+    const unlocks = encounterUnlocks(this.stage.sandbox, enc);
+    const rewardParts = [];
+    if (unlocks.mat) {
+      const title = STAGE_PALETTES[unlocks.mat].shortTitle;
+      rewardParts.push(en ? `"${EN_MAT_NAMES[unlocks.mat] || title}" Mat` : `「${title}」弈席`);
+    }
+    if (unlocks.sleeve) {
+      const name = CARD_SLEEVES[unlocks.sleeve].name;
+      rewardParts.push(en ? `"${EN_SLEEVE_NAMES[unlocks.sleeve] || name}" Sleeve` : `「${name}」卡背`);
+    }
 
     this.encSetTag.text = `${enc.sourceRef} · ${enc.branchTag}${cleared ? (en ? '  ★ Chronicle Recorded' : '  ★ 已收錄手記') : ''}`;
     this.encTitle.scale.set(1);
@@ -2305,13 +2313,13 @@ export class WorldMapScene {
       this.encTitle.scale.set(346 / this.encTitle.width);
     }
     this.encLore.text = cleared && enc.epilogue ? enc.epilogue : enc.lore;
-    this.encReward.text = ownsMat
+    this.encReward.text = rewardParts.length
       ? (en
-          ? `Tactic: ${enc.tactic} (+${enc.rewardCoins} Stage coins)`
-          : `戰術提示：${enc.tactic}（弈境勝賞 ${enc.rewardCoins} 靈錢）`)
+          ? `★ Stage first clear: ${rewardParts.join(' + ')} + ${enc.rewardCoins} Stage coins (kept on the Stage)`
+          : `★ 弈境首破：${rewardParts.join(' ＋')} ＋ ${enc.rewardCoins} 弈境靈錢（只留在弈境）`)
       : (en
-          ? `★ Stage first clear: "${matLabel}" Mat + "${sleeveLabel}" Sleeve + ${enc.rewardCoins} Stage coins (kept on the Stage)`
-          : `★ 弈境首破：「${matLabel}」弈席 ＋「${sleeveLabel}」卡背 ＋ ${enc.rewardCoins} 弈境靈錢（只留在弈境）`);
+          ? `Tactic: ${enc.tactic} (+${enc.rewardCoins} Stage coins)`
+          : `戰術提示：${enc.tactic}（弈境勝賞 ${enc.rewardCoins} 靈錢）`);
 
     const print = getPrintForCard(enc.bossId, enc.bossPrintId);
     const tex = getPrintTexture(print);

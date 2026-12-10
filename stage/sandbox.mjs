@@ -16,7 +16,7 @@ import { RULES, CARDS, getCard, validateDeck } from '../engine.mjs';
 import { PROFILE_KEY, createProfile, hydrateProfile } from '../progression.mjs';
 import { getActiveDeck } from '../collection.mjs';
 import { getPrintForCard } from '../printing-catalogue.mjs';
-import { STAGE_PALETTES, CARD_SLEEVES } from './palettes.mjs';
+import { STAGE_PALETTES, CARD_SLEEVES, PALETTE_ORDER, SLEEVE_ORDER } from './palettes.mjs';
 
 /** The one storage key the Stage writes. Deliberately outside the Sanctuary's shanhai.* keys. */
 export const SANDBOX_KEY = 'mythseal-stage-sandbox-v1';
@@ -234,6 +234,34 @@ export function openSandboxStore(storage) {
   });
 }
 
+/**
+ * The Stage cosmetics an atlas encounter would still award: a playmat or sleeve from a shipped set
+ * (Decision 31 (a)), not owned by default and not yet in the sandbox. LZ-01 and HL-01 are offered
+ * and granted only once their sets ship.
+ */
+export function encounterUnlocks(state, encounter) {
+  const { mats, sleeves } = ownedStageCosmetics(state);
+  const matKey = encounter?.matKey;
+  const sleeveKey = encounter?.sleeveKey;
+  return {
+    mat: PALETTE_ORDER.includes(matKey) && !mats.has(matKey) ? matKey : null,
+    sleeve: SLEEVE_ORDER.includes(sleeveKey) && !sleeves.has(sleeveKey) ? sleeveKey : null,
+  };
+}
+
+/**
+ * The playmats and sleeves the Stage shows as owned: those owned by default plus those the sandbox
+ * won, from shipped sets only. A hidden key the sandbox already holds stays stored but is not shown,
+ * counted or equipped; the Stage shows the default instead.
+ */
+export function ownedStageCosmetics(state) {
+  const sandbox = normalizeSandbox(state);
+  return {
+    mats: new Set(PALETTE_ORDER.filter((key) => STAGE_PALETTES[key].ownedByDefault || sandbox.mats.includes(key))),
+    sleeves: new Set(SLEEVE_ORDER.filter((key) => CARD_SLEEVES[key].ownedByDefault || sandbox.sleeves.includes(key))),
+  };
+}
+
 /** Records a finished practice match. Returns the next sandbox and what it earned on the Stage. */
 export function recordPractice(state, { winner, encounter = null } = {}) {
   const next = normalizeSandbox(state);
@@ -251,16 +279,10 @@ export function recordPractice(state, { winner, encounter = null } = {}) {
       next.cleared.push(encounter.id);
       firstClear = true;
     }
-    const matDefault = STAGE_PALETTES[encounter.matKey]?.ownedByDefault;
-    if (Object.hasOwn(STAGE_PALETTES, encounter.matKey) && !matDefault && !next.mats.includes(encounter.matKey)) {
-      next.mats.push(encounter.matKey);
-      unlocked.mat = encounter.matKey;
-    }
-    const sleeveDefault = CARD_SLEEVES[encounter.sleeveKey]?.ownedByDefault;
-    if (Object.hasOwn(CARD_SLEEVES, encounter.sleeveKey) && !sleeveDefault && !next.sleeves.includes(encounter.sleeveKey)) {
-      next.sleeves.push(encounter.sleeveKey);
-      unlocked.sleeve = encounter.sleeveKey;
-    }
+    const grant = encounterUnlocks(next, encounter);
+    if (grant.mat) next.mats.push(grant.mat);
+    if (grant.sleeve) next.sleeves.push(grant.sleeve);
+    Object.assign(unlocked, grant);
   }
   return { state: next, coins: reward, unlocked, firstClear };
 }

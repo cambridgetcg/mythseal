@@ -20,8 +20,12 @@ import {
   readOnlyStorage, readJourney, openSandboxStore, createSandbox, normalizeSandbox,
   recordPractice, recordPull, setSandboxDeck, setSandboxRuleset, setSandboxChronicler, setSandboxLocale,
   ownedCount, sandboxCopies, stageDeckIds, stagePrintMap, resolveRuleset, applyRuleset, rulesetDrip,
-  stageDevMode, browserStorage,
+  stageDevMode, browserStorage, encounterUnlocks, ownedStageCosmetics,
 } from '../stage/sandbox.mjs';
+import {
+  PALETTE_ORDER, PALETTE_CATALOG_ORDER, SLEEVE_ORDER, SLEEVE_CATALOG_ORDER, STAGE_PALETTES, CARD_SLEEVES,
+  DEFAULT_PALETTE, DEFAULT_SLEEVE, isCosmeticSetShipped,
+} from '../stage/palettes.mjs';
 
 const repository = new URL('../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, repository), 'utf8');
@@ -460,4 +464,84 @@ test('Decision 30 (b): the Blank Scroll and its record belong to 執卷人 in bo
   assert.match(map, /執卷人在無字卷記下「和而不同」，執令者舉步前往牧野/);
   // The default rules deal four cards, so no line promises a five-card hand.
   assert.doesNotMatch(map, /5-card|five-card|五張手牌/i);
+});
+
+test('Decision 31 (a): the atlas neither offers nor grants LZ-01 or HL-01 playmats and sleeves', () => {
+  const hiddenMats = PALETTE_CATALOG_ORDER.filter((key) => !PALETTE_ORDER.includes(key));
+  const hiddenSleeves = SLEEVE_CATALOG_ORDER.filter((key) => !SLEEVE_ORDER.includes(key));
+  assert.deepEqual(hiddenMats, ['indigo', 'brocade']);
+  assert.deepEqual(hiddenSleeves, ['liaozhai-moon', 'honglou-petal']);
+
+  // A shipped reward is offered until it is won, then never again.
+  assert.deepEqual(encounterUnlocks(createSandbox(), ENCOUNTER), { mat: 'vermilion', sleeve: 'fire-phoenix' });
+  const won = recordPractice(createSandbox(), { winner: 'player', encounter: ENCOUNTER }).state;
+  assert.deepEqual(encounterUnlocks(won, ENCOUNTER), { mat: null, sleeve: null });
+
+  // An LZ-01 encounter (霧隱 moon-lake) is still cleared and paid, but grants no hidden cosmetic.
+  const moonLake = { id: 'moon-lake', rewardCoins: 160, matKey: 'indigo', sleeveKey: 'liaozhai-moon' };
+  assert.deepEqual(encounterUnlocks(createSandbox(), moonLake), { mat: null, sleeve: null });
+  const lz = recordPractice(createSandbox(), { winner: 'player', encounter: moonLake });
+  assert.deepEqual(lz.unlocked, { mat: null, sleeve: null });
+  assert.deepEqual(lz.state.mats, []);
+  assert.deepEqual(lz.state.sleeves, []);
+  assert.deepEqual(lz.state.cleared, ['moon-lake']);
+  assert.equal(lz.coins, 160);
+
+  // A shipped playmat paired with a hidden sleeve grants the playmat only.
+  const mixed = recordPractice(createSandbox(), { winner: 'player', encounter: { id: 'mixed', rewardCoins: 10, matKey: 'vermilion', sleeveKey: 'honglou-petal' } });
+  assert.deepEqual(mixed.unlocked, { mat: 'vermilion', sleeve: null });
+
+  // Every atlas encounter's pair: whatever it offers on a fresh sandbox comes from a shipped set.
+  const pairs = [...read('stage/map-scene.mjs').matchAll(/matKey: '([\w-]+)',\s*sleeveKey: '([\w-]+)'/g)].map((m) => ({ matKey: m[1], sleeveKey: m[2] }));
+  assert.ok(pairs.length >= 29, `found ${pairs.length} atlas pairs`);
+  assert.ok(pairs.some((pair) => hiddenMats.includes(pair.matKey)), 'the atlas still has LZ-01 and HL-01 encounters');
+  for (const pair of pairs) {
+    assert.ok(Object.hasOwn(STAGE_PALETTES, pair.matKey) && Object.hasOwn(CARD_SLEEVES, pair.sleeveKey), JSON.stringify(pair));
+    const offer = encounterUnlocks(createSandbox(), pair);
+    for (const key of [offer.mat, offer.sleeve].filter(Boolean)) {
+      assert.ok(isCosmeticSetShipped((STAGE_PALETTES[key] || CARD_SLEEVES[key]).setCode), `${key} offered by ${JSON.stringify(pair)}`);
+    }
+  }
+});
+
+test('Decision 31 (a): a sandbox already holding a hidden cosmetic keeps it stored but shows the defaults', () => {
+  const held = { ...createSandbox(), mats: ['indigo', 'vermilion', 'brocade'], sleeves: ['liaozhai-moon', 'honglou-petal', 'fire-phoenix'] };
+  const storage = guardedStorage({ [SANDBOX_KEY]: JSON.stringify(held) });
+  const store = openSandboxStore(storage);
+  const loaded = store.load();
+  assert.deepEqual(loaded.mats, held.mats, 'loading keeps the stored record');
+  assert.deepEqual(loaded.sleeves, held.sleeves);
+  assert.equal(storage.writes.length, 0, 'loading never rewrites it');
+
+  const owned = ownedStageCosmetics(loaded);
+  assert.deepEqual([...owned.mats], ['obsidian', 'scroll', 'vermilion', 'jade']);
+  assert.deepEqual([...owned.sleeves], ['ming-gold', 'westward-scroll', 'fire-phoenix']);
+  const fresh = ownedStageCosmetics(createSandbox());
+  assert.deepEqual([...fresh.mats], PALETTE_ORDER.filter((key) => STAGE_PALETTES[key].ownedByDefault));
+  assert.deepEqual([...fresh.sleeves], SLEEVE_ORDER.filter((key) => CARD_SLEEVES[key].ownedByDefault));
+
+  // The page takes its owned sets, binder grids, C-key cycle and equip paths from the shipped lists.
+  const arena = read('stage/arena-stage.mjs');
+  assert.match(arena, /const owned = ownedStageCosmetics\(sb\);/);
+  assert.doesNotMatch(arena, /\.\.\.sb\.(?:mats|sleeves)/, 'the raw sandbox lists never reach the owned sets');
+  assert.match(arena, /grid\.innerHTML = PALETTE_ORDER\.map\(/);
+  assert.match(arena, /grid\.innerHTML = SLEEVE_ORDER\.map\(/);
+  assert.match(arena, /const nextIdx = \(PALETTE_ORDER\.indexOf\(this\.paletteKey\) \+ 1\) % PALETTE_ORDER\.length;/);
+  assert.match(arena, /const p = resolveStagePalette\(key\);/);
+  assert.match(arena, /const sl = resolveStageSleeve\(key\);/);
+  assert.match(arena, /if \(!PALETTE_ORDER\.includes\(key\)\) return;/);
+  assert.match(arena, /if \(!SLEEVE_ORDER\.includes\(key\)\) return;/);
+  for (const name of ['stage/arena-stage.mjs', 'stage/map-scene.mjs', 'stage/pack-scene.mjs', 'stage/card-entity.mjs']) {
+    assert.doesNotMatch(read(name), /PALETTE_CATALOG_ORDER|SLEEVE_CATALOG_ORDER/, `${name} lists shipped sets only`);
+  }
+  for (const preset of [...arena.matchAll(/defaultMat: '([\w-]+)'/g)].map((m) => m[1])) {
+    assert.ok(PALETTE_ORDER.includes(preset), `deck preset playmat ${preset} is shown`);
+  }
+  assert.ok(PALETTE_ORDER.includes(DEFAULT_PALETTE) && SLEEVE_ORDER.includes(DEFAULT_SLEEVE));
+
+  // The atlas card names only what a first clear would grant.
+  const map = read('stage/map-scene.mjs');
+  assert.match(map, /const unlocks = encounterUnlocks\(this\.stage\.sandbox, enc\);/);
+  assert.doesNotMatch(map, /ownsMat|ownedMats/);
+  assert.match(read('stage.html'), /id="mat-owned-count" class="mat-count">3 \/ 4</);
 });

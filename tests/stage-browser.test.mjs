@@ -189,10 +189,13 @@ test('the Stage page, run in a browser, writes only its sandbox key and plays on
       return;
     }
     const seed = seededRealKeys();
-    await page.evaluate((entries) => {
+    // The sandbox already holds an LZ-01 playmat and sleeve, won before Decision 31 (a) hid them.
+    const heldSandbox = JSON.stringify({ version: 1, mats: ['indigo'], sleeves: ['liaozhai-moon'] });
+    await page.evaluate(({ entries, key, held }) => {
       localStorage.clear();
-      for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value);
-    }, seed);
+      for (const [name, value] of Object.entries(entries)) localStorage.setItem(name, value);
+      localStorage.setItem(key, held);
+    }, { entries: seed, key: SANDBOX_KEY, held: heldSandbox });
 
     const writes = [];
     const collect = async () => writes.push(...await page.evaluate(() => window.__stageTestWrites.slice()));
@@ -260,6 +263,32 @@ test('the Stage page, run in a browser, writes only its sandbox key and plays on
     await page.locator('#stage-locale').click();
     await page.locator('#stage-locale').click();
     assert.equal(await stage(() => window.__mythsealStage.locale), 'zh-Hant');
+
+    // Decision 31 (a): the binder and the C key offer shipped sets only. The held LZ-01 keys stay
+    // stored but are not shown, counted or equipped; asking for one shows the default.
+    await page.keyboard.press('m');
+    await page.locator('[data-binder-tab="mats"]').click();
+    assert.deepEqual(await stage(() => [...document.querySelectorAll('[data-mat-select]')].map((el) => el.dataset.matSelect)), ['obsidian', 'scroll', 'vermilion', 'jade']);
+    assert.equal(await page.locator('#mat-owned-count').textContent(), '弈席 3 / 4');
+    await page.locator('[data-binder-tab="sleeves"]').click();
+    assert.deepEqual(await stage(() => [...document.querySelectorAll('[data-sleeve-select]')].map((el) => el.dataset.sleeveSelect)), ['ming-gold', 'westward-scroll', 'fire-phoenix']);
+    assert.equal(await page.locator('#mat-owned-count').textContent(), '卡背 2 / 3');
+    await page.keyboard.press('Escape');
+    const startMat = await stage(() => window.__mythsealStage.paletteKey);
+    const cycled = [];
+    for (let i = 0; i < 4; i += 1) {
+      await page.keyboard.press('c');
+      cycled.push(await stage(() => window.__mythsealStage.paletteKey));
+    }
+    assert.deepEqual([...cycled].sort(), ['jade', 'obsidian', 'scroll', 'vermilion']);
+    assert.equal(cycled[3], startMat, 'the C key comes back round after the four shown playmats');
+    assert.deepEqual(await stage(() => {
+      const s = window.__mythsealStage;
+      s.applyPalette('indigo');
+      s.applySleeve('liaozhai-moon');
+      return [s.paletteKey, s.sleeveKey, s.ownedMats.has('indigo'), s.ownedSleeves.has('liaozhai-moon')];
+    }), ['obsidian', 'ming-gold', false, false]);
+    assert.deepEqual([(await sandbox()).mats, (await sandbox()).sleeves], [['indigo'], ['liaozhai-moon']], 'the held keys stay stored');
 
     // A Stage deck, saved from the deckbuilder.
     await page.keyboard.press('d');

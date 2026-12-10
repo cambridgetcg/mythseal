@@ -30,14 +30,15 @@ import { initLocale, setActiveLocale, registerCatalog, t } from '../i18n.mjs';
 import {
   browserStorage, readOnlyStorage, readJourney, openSandboxStore,
   recordPractice, recordPull, setSandboxDeck, setSandboxRuleset, setSandboxChronicler, setSandboxLocale,
+  ownedStageCosmetics,
   ownedCount, stageDeckIds, stagePrintMap, sandboxCopies, resolveRuleset, applyRuleset, stageDevMode,
 } from './sandbox.mjs';
 import { StageAudio } from './audio.mjs';
 import { StageVfx } from './vfx.mjs';
 import { CardEntity, CARD_W, CARD_H, preloadPrintTextures } from './card-entity.mjs';
 import {
-  STAGE_PALETTES, PALETTE_ORDER, DEFAULT_PALETTE,
-  CARD_SLEEVES, SLEEVE_ORDER, DEFAULT_SLEEVE,
+  STAGE_PALETTES, PALETTE_ORDER, DEFAULT_PALETTE, resolveStagePalette,
+  CARD_SLEEVES, SLEEVE_ORDER, DEFAULT_SLEEVE, resolveStageSleeve,
 } from './palettes.mjs';
 import { PackOpeningScene } from './pack-scene.mjs';
 import { WorldMapScene } from './map-scene.mjs';
@@ -274,8 +275,10 @@ class MythsealStage {
   /** Derives the Stage's working state from the sandbox record. */
   _syncFromSandbox() {
     const sb = this.sandbox;
-    this.ownedMats = new Set([...PALETTE_ORDER.filter((k) => STAGE_PALETTES[k].ownedByDefault), ...sb.mats]);
-    this.ownedSleeves = new Set([...SLEEVE_ORDER.filter((k) => CARD_SLEEVES[k].ownedByDefault), ...sb.sleeves]);
+    // Shipped sets only (Decision 31 (a)): a hidden playmat or sleeve the sandbox holds is not shown.
+    const owned = ownedStageCosmetics(sb);
+    this.ownedMats = owned.mats;
+    this.ownedSleeves = owned.sleeves;
     this.collectedPrints = new Map(sb.prints.map((entry) => [entry.printId, { ...entry }]));
     this.clearedNodes = new Set(sb.cleared);
     this.coins = sb.coins;
@@ -541,7 +544,7 @@ class MythsealStage {
   }
 
   applySleeve(key, { announce = false } = {}) {
-    const sl = CARD_SLEEVES[key] || CARD_SLEEVES[DEFAULT_SLEEVE];
+    const sl = resolveStageSleeve(key);
     this.sleeveKey = sl.key;
     this.sleeve = sl;
     for (const c of [...this.playerCards, ...this.opponentCards]) {
@@ -604,6 +607,7 @@ class MythsealStage {
     if (!enc) return;
     this.activeEncounter = enc;
     if (enc.matKey && STAGE_PALETTES[enc.matKey]) {
+      // An LZ-01 or HL-01 encounter plays on the default playmat until its set ships (Decision 31 (a)).
       this.applyPalette(enc.matKey, { announce: false, sweep: true });
     }
     this.setMode('battle');
@@ -794,7 +798,7 @@ class MythsealStage {
         const equip = () => {
           this.audio.unlock();
           const key = cardEl.dataset.matSelect;
-          if (!STAGE_PALETTES[key]) return;
+          if (!PALETTE_ORDER.includes(key)) return;
           this.audio.cardPickup();
           this.audio.pillPour(4);
           this.applyPalette(key, { announce: true, sweep: true });
@@ -835,7 +839,7 @@ class MythsealStage {
         const equip = () => {
           this.audio.unlock();
           const key = cardEl.dataset.sleeveSelect;
-          if (!CARD_SLEEVES[key]) return;
+          if (!SLEEVE_ORDER.includes(key)) return;
           this.audio.cardSnap();
           this.applySleeve(key, { announce: true });
           this._renderMatBinder();
@@ -894,7 +898,7 @@ class MythsealStage {
   }
 
   applyPalette(key, { announce = false, sweep = false } = {}) {
-    const p = STAGE_PALETTES[key] || STAGE_PALETTES[DEFAULT_PALETTE];
+    const p = resolveStagePalette(key);
     this.paletteKey = p.key;
     this.palette = p;
 
