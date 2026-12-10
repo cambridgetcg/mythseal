@@ -39,9 +39,6 @@ const CARD_DEPTH_URLS = {
   'tang-leader': new URL('./art/card-depth/tang-leader.webp', import.meta.url).href,
   'tieshan-aa': new URL('./art/card-depth/tieshan-aa.webp', import.meta.url).href,
   'wukong-leader': new URL('./art/card-depth/wukong-leader.webp', import.meta.url).href,
-  'duying-tr': new URL('./art/card-depth/duying-tr.webp', import.meta.url).href,
-  'nezha-ink': new URL('./art/card-depth/nezha-ink.webp', import.meta.url).href,
-  'qingxiao-aa': new URL('./art/card-depth/qingxiao-aa.webp', import.meta.url).href,
 };
 
 function getCardDepthUrl(artSrc) {

@@ -23,6 +23,8 @@
 
 **2026-10-20 補充（參考圖）：** 專案擁有者決定新圖可以用參考圖，但只限 Mythseal 自己已提交、並有出處紀錄的畫作，紀錄寫明檔案路徑及 SHA-256；不用第三方圖片、真人照片或其他 IP。原因（同一角色跨系列、跨版本保持一致）見 [ART.md](ART.md#reference-images--2026-10-20)。入門卷（T2）計劃用 ArtCraft 製圖；計劃中的入門、教學及主視覺新圖，連同 ArtCraft 條款未確認之處，記錄於 [ART-ONBOARDING.md](ART-ONBOARDING.md)。本節保存選中輸出原始 bytes、不在 CI 重新生成的做法不變。
 
+**2026-12-10 補記（2026-12-09 owner 決議）：** 依 [GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner) 的 owner 決議，美術與出處規則更新如下：接受 2026-12 線上新圖並採用 2026-12-01「Mineral Pigment, Ink & Lacquer Chiaroscuro」方向（Decision 11 (a)）；允許無損轉檔入庫，條件是同時記錄原始輸出檔與入庫檔的 SHA-256（Decision 12 (b)）；任何能符合 [ART-ONBOARDING.md](ART-ONBOARDING.md#provenance-fields-one-block-per-selected-image) 範本紀錄的生圖工具皆可用於新圖與 T2 入門卷，不再以 ArtCraft 為預設（Decisions 21 (c)、25 (c)）；owner 簽核改為商店提交前完成（Decision 22 (b)）；禁止以已提交畫作訓練風格 LoRA（Decision 24 (a)）；僅商店上架（store listing）算「上架」，`mythseal.com` 網頁提供不算（Decision 26 (b)）。2026-12 畫作補齊紀錄見 [ART-ONBOARDING.md](ART-ONBOARDING.md) 與 [ART-STUDIES.md](ART-STUDIES.md)，網頁限定 Stage 素材出處見 [ART-STAGE.md](ART-STAGE.md)。
+
 | 階段 | 人／AI 的工作 | 確定性工具的工作與產物 |
 | --- | --- | --- |
 | 角色 brief | 確認古典來源、人物輪廓、色板、道具、服裝與安全構圖；畫風參考不使用現代改編角色的專屬造型 | `art-brief`、來源及使用範圍記錄 |

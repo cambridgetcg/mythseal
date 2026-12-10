@@ -53,6 +53,26 @@ test('PNG library audit validates CRC32, dimensions, alpha, and C2PA metadata ac
   assert.equal(qingxiao.height, 1264);
   assert.equal(qingxiao.c2pa.present, false);
   const onboardingDoc = readFileSync(new URL('docs/ART-ONBOARDING.md', ROOT), 'utf8');
+  const selectedSection = onboardingDoc.split('## Selected images')[1] || '';
+  const selectedBlocks = [...selectedSection.matchAll(/```text\n([\s\S]*?)\n```/g)].map(([, body]) => body);
+  const onboardingFields = [
+    'ID / repository path:',
+    'Purpose:',
+    'Generation date',
+    'Tool and route:',
+    'Provider + model:',
+    'Settings:',
+    'Exact prompt',
+    'Prompt SHA-256:',
+    'Reference files:',
+    'Output format, size in pixels and byte size:',
+    'Output SHA-256',
+    'C2PA summary: none',
+    'Selection notes:',
+    'Rejected candidates:',
+    'Owner approval:',
+    'awaiting owner sign-off before store submission',
+  ];
   for (const rel of [
     'assets/scenes/sanctuary.png',
     'assets/scenes/mist-gate.png',
@@ -65,6 +85,11 @@ test('PNG library audit validates CRC32, dimensions, alpha, and C2PA metadata ac
   ]) {
     const hash = createHash('sha256').update(readFileSync(new URL(rel, ROOT))).digest('hex');
     assert.ok(onboardingDoc.includes(rel) && onboardingDoc.includes(hash), `${rel} SHA-256 recorded in docs/ART-ONBOARDING.md`);
+    const block = selectedBlocks.find(body => body.includes(`/ ${rel}\n`));
+    assert.ok(block, `${rel} must have a full provenance block in docs/ART-ONBOARDING.md`);
+    for (const field of onboardingFields) assert.ok(block.includes(field), `${rel} provenance block missing "${field}"`);
+    assert.ok(block.includes(hash), `${rel} provenance block missing repository PNG SHA-256`);
+    assert.match(block, /original JPEG [0-9a-f]{64}/, `${rel} provenance block must record original JPEG SHA-256 (Decision 12 (b))`);
   }
   assert.throws(() => inspectPngBuffer(Buffer.from('not a png')));
   assert.throws(() => inspectWebpBuffer(Buffer.from('not a webp')));

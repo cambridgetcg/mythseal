@@ -72,10 +72,15 @@ function startServer() {
   });
 }
 
-/** Installed before any page script: records every storage-like write the page makes. */
+/** Installed before any page script: records every storage-like write and CSP violation the page makes. */
 function recordWrites() {
   const log = [];
+  const cspLog = [];
   Object.defineProperty(window, '__stageTestWrites', { value: log });
+  Object.defineProperty(window, '__stageTestCspViolations', { value: cspLog });
+  document.addEventListener('securitypolicyviolation', (event) => {
+    cspLog.push(`${event.violatedDirective || event.effectiveDirective}: ${event.blockedURI || '(inline)'}`);
+  });
   const note = (entry) => log.push({ ...entry, page: location.pathname });
   for (const method of ['setItem', 'removeItem', 'clear']) {
     const original = Storage.prototype[method];
@@ -198,7 +203,11 @@ test('the Stage page, run in a browser, writes only its sandbox key and plays on
     }, { entries: seed, key: SANDBOX_KEY, held: heldSandbox });
 
     const writes = [];
-    const collect = async () => writes.push(...await page.evaluate(() => window.__stageTestWrites.slice()));
+    const cspViolations = [];
+    const collect = async () => {
+      writes.push(...await page.evaluate(() => window.__stageTestWrites.slice()));
+      cspViolations.push(...await page.evaluate(() => window.__stageTestCspViolations.slice()));
+    };
     const stage = (fn, arg) => page.evaluate(fn, arg);
     const waitFor = (fn, arg, timeout = 20_000) => page.waitForFunction(fn, arg, { timeout });
     const sandbox = () => stage((key) => JSON.parse(localStorage.getItem(key) || 'null'), SANDBOX_KEY);
@@ -352,6 +361,20 @@ test('the Stage page, run in a browser, writes only its sandbox key and plays on
     await waitFor(() => window.__mythsealStage.packScene.phase === 'complete');
     record = await sandbox();
     assert.ok(record.prints.length > 0);
+
+    // Clean WebGL teardown: destroy() stops the ticker, removes window/canvas/DOM listeners
+    // (via AbortController) and leaves zero errors or stray writes after post-destroy clicks
+    // and roundSeq-guarded timers settle.
+    const destroyed = await stage(() => {
+      window.__mythsealStage.destroy();
+      window.__mythsealStage.destroy(); // idempotent
+      return window.__mythsealStage._destroyed;
+    });
+    assert.equal(destroyed, true, 'Stage destroy() tears down cleanly');
+    await page.locator('#stage-rematch').click();
+    await page.locator('#stage-locale').click();
+    await page.locator('#stage-mat-trigger').click();
+    await page.waitForTimeout(450);
     await collect();
 
     // Every write went to the sandbox key; every real key is byte-identical; nothing else appeared.
@@ -364,6 +387,7 @@ test('the Stage page, run in a browser, writes only its sandbox key and plays on
     assert.deepEqual(Object.keys(after).filter((key) => !(key in seed) && key !== SANDBOX_KEY), [], 'no new keys');
     assert.equal(await stage(() => sessionStorage.length), 0);
 
+    assert.deepEqual(cspViolations, [], 'zero strict-CSP violations under production hosting/_headers');
     assert.deepEqual(pageErrors, [], 'no uncaught errors');
     assert.deepEqual(badResponses, [], 'every request succeeded');
     assert.deepEqual(misses, [], 'every file the Stage loads is in hosting/public-assets.json');

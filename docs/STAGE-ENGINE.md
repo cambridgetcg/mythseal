@@ -58,7 +58,7 @@ The Stage is a practice sandbox. It writes nothing to the player's journey, stat
 - It boots on the classic rules, plays a round from the keyboard, finishes a match, toggles the lab rules both ways, cycles the language (checking the preview labels in the button's title), saves a Stage deck, opens a pack, clears an atlas encounter, changes the guide's form and resets the sandbox. It then reloads with `?dev=1` and opens the rarest pack; without `?dev`, the G key does nothing.
 - It seeds a sandbox that already holds an LZ-01 playmat and sleeve, and checks that the binder lists and the C key offer shipped sets only, that asking for a hidden key shows the default, and that the held keys stay stored.
 - It passes only if every write was to `mythseal-stage-sandbox-v1`, every seeded key is byte-identical and no other key appeared. Page errors, failed requests, files missing from `hosting/public-assets.json` and requests to other origins also fail it.
-- It runs in `npm test` wherever Chrome or Playwright's Chromium starts with WebGL (`CHROME_PATH` picks the browser), and takes about 10–15 s. Where no browser starts, as in CI, it is skipped with the reason. It covers one desktop viewport in Chromium. Mobile viewports, safe areas, WebKit and WebGL teardown are not covered.
+- It runs in `npm test` wherever Chrome or Playwright's Chromium starts with WebGL (`CHROME_PATH` picks the browser), and takes about 10–15 s. Where no browser starts, as in CI, it is skipped with the reason. It covers one desktop viewport in Chromium, including `securitypolicyviolation` tracking under the production strict CSP and WebGL teardown (`destroy()`). Mobile viewports, safe areas and WebKit are not covered.
 
 ## Rules (Decision 19 (a))
 
@@ -95,8 +95,8 @@ PixiJS 8.23 runs under this policy unchanged because of two measures:
 - **Figurines.** Three painted forms of 執卷人 (`stage/art/chronicler-lantern.webp`, `chronicler-piying.webp`, `chronicler-crane.webp`), shared by the atlas and the pack scene.
 - **Pack.** A foil WX-01 pouch (`stage/art/wx01-foil-pack.webp`) torn along its ribbon.
 - **Map lighting (`LanternReliefFilter`).** Four normal maps (`stage/art/normals/*.webp`), lit by the figurine's lantern.
-- **Card depth (`CardHoloDepthFilter`).** 16 packed depth maps (`stage/art/card-depth/*.webp`) for the special printings.
-- **Provenance is not recorded.** None of this art has an ART-* record. C8 and C11 track this; it is the art pod's work, not this page's.
+- **Card depth (`CardHoloDepthFilter`).** 13 packed depth maps (`stage/art/card-depth/*.webp`) for the playable special printings (three unreachable preview-study depth maps were removed on 2026-12-10 under C11).
+- **Provenance.** Every file under `stage/art/` is hashed and documented in [ART-STAGE.md](ART-STAGE.md), which records verifiable commit dates and sources, states honestly what is unknown, and marks all Stage art awaiting owner sign-off before store submission (Decision 22 (b); the Stage stays web-only under Decision 1 (a)).
 
 ## iOS and mobile safe areas
 

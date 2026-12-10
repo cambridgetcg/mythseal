@@ -214,6 +214,10 @@ class MythsealStage {
     this.journey = readJourney(storage);
     this.profile = this.journey.profile; // read only: the Stage never saves it
     this.devMode = stageDevMode(window.location.search);
+    this._destroyed = false;
+    this._orientationTimer = null;
+    this._domAbort = new AbortController();
+    this._binderAbort = null;
     this._syncFromSandbox();
 
     this.deckFilter = 'all';
@@ -334,7 +338,8 @@ class MythsealStage {
     mount.appendChild(this.app.canvas);
 
     // Prevent default context menu so right-click inspects cards cleanly
-    this.app.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    this._onContextMenu = (e) => e.preventDefault();
+    this.app.canvas.addEventListener('contextmenu', this._onContextMenu);
 
     // World root (receives screenshake!)
     this.world = new PIXI.Container();
@@ -371,9 +376,41 @@ class MythsealStage {
     this.applyLocale(this.locale, { persist: false });
     this._updateCoinHud();
 
-    this.app.renderer.on('resize', () => this._relayout());
-    window.addEventListener('orientationchange', () => setTimeout(() => this._relayout(), 80));
-    window.visualViewport?.addEventListener('resize', () => this._relayout());
+    this._onOrientationChange = () => {
+      clearTimeout(this._orientationTimer);
+      this._orientationTimer = setTimeout(() => { if (!this._destroyed) this._relayout(); }, 80);
+    };
+    this._onVisualResize = () => { if (!this._destroyed) this._relayout(); };
+    this._onContextLost = (e) => {
+      e.preventDefault();
+      this.app?.ticker?.stop();
+    };
+    this._onContextRestored = () => {
+      if (this._destroyed) return;
+      this.app?.ticker?.start();
+      this._relayout();
+    };
+    this._onPageHide = (e) => {
+      if (e?.persisted) {
+        this.app?.ticker?.stop();
+        return;
+      }
+      this.destroy();
+    };
+    this._onPageShow = (e) => {
+      if (e?.persisted && !this._destroyed) {
+        this.app?.ticker?.start();
+        this._relayout();
+      }
+    };
+
+    this.app.renderer.on('resize', () => { if (!this._destroyed) this._relayout(); });
+    this.app.canvas.addEventListener('webglcontextlost', this._onContextLost, false);
+    this.app.canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
+    window.addEventListener('orientationchange', this._onOrientationChange);
+    window.visualViewport?.addEventListener('resize', this._onVisualResize);
+    window.addEventListener('pagehide', this._onPageHide);
+    window.addEventListener('pageshow', this._onPageShow);
     this.applyPalette(this.paletteKey);
     this._relayout();
 
@@ -382,13 +419,39 @@ class MythsealStage {
     const urlMode = new URLSearchParams(window.location.search).get('mode');
     if (urlMode === 'map' || urlMode === 'pack') {
       await this.startMatch(this.presetKey);
+      if (this._destroyed) return;
       this.vfx.clearStamps();
       this.setMode(urlMode);
     } else {
       await this.startMatch(this.presetKey);
+      if (this._destroyed) return;
     }
 
     window.__mythsealStage = this;
+  }
+
+  destroy() {
+    if (this._destroyed) return;
+    this._destroyed = true;
+    this.roundSeq += 1;
+    clearTimeout(this._orientationTimer);
+    this._orientationTimer = null;
+    try { this._domAbort?.abort?.(); } catch {}
+    try { this._binderAbort?.abort?.(); } catch {}
+    this._binderAbort = null;
+    if (this.packScene) this.packScene.active = false;
+    try { this.app?.ticker?.stop?.(); } catch {}
+    try { window.removeEventListener('orientationchange', this._onOrientationChange); } catch {}
+    try { window.removeEventListener('keydown', this._onKeyDown); } catch {}
+    try { window.visualViewport?.removeEventListener('resize', this._onVisualResize); } catch {}
+    try { window.removeEventListener('pagehide', this._onPageHide); } catch {}
+    try { window.removeEventListener('pageshow', this._onPageShow); } catch {}
+    try { this.app?.canvas?.removeEventListener('contextmenu', this._onContextMenu); } catch {}
+    try { this.app?.canvas?.removeEventListener('wheel', this._onWheel); } catch {}
+    try { this.app?.canvas?.removeEventListener('webglcontextlost', this._onContextLost); } catch {}
+    try { this.app?.canvas?.removeEventListener('webglcontextrestored', this._onContextRestored); } catch {}
+    try { this.audio?.setEnabled?.(false); } catch {}
+    try { this.app?.destroy?.(true, { children: true }); } catch {}
   }
 
   _getCustomDeckIds() {
@@ -643,7 +706,11 @@ class MythsealStage {
     const grid = document.getElementById('mat-grid');
     const countEl = document.getElementById('mat-owned-count');
     const leadEl = document.getElementById('mat-binder-lead');
-    if (!grid) return;
+    if (this._destroyed || !grid) return;
+
+    this._binderAbort?.abort();
+    this._binderAbort = new AbortController();
+    const signal = this._binderAbort.signal;
 
     grid.classList.toggle('is-deck-view', this.binderTab === 'deck');
 
@@ -726,7 +793,7 @@ class MythsealStage {
         btn.addEventListener('click', () => {
           this.deckFilter = btn.dataset.deckFilter;
           this._renderMatBinder();
-        });
+        }, { signal });
       });
 
       const toggleId = (id) => {
@@ -743,13 +810,13 @@ class MythsealStage {
       };
 
       grid.querySelectorAll('[data-deck-remove]').forEach((btn) => {
-        btn.addEventListener('click', () => toggleId(btn.dataset.deckRemove));
+        btn.addEventListener('click', () => toggleId(btn.dataset.deckRemove), { signal });
       });
       grid.querySelectorAll('[data-deck-toggle]').forEach((el) => {
-        el.addEventListener('click', () => toggleId(el.dataset.deckToggle));
+        el.addEventListener('click', () => toggleId(el.dataset.deckToggle), { signal });
         el.addEventListener('keydown', (e) => {
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleId(el.dataset.deckToggle); }
-        });
+        }, { signal });
       });
 
       grid.querySelector('#deck-save-apply')?.addEventListener('click', () => {
@@ -768,7 +835,7 @@ class MythsealStage {
         } catch (err) {
           this._announce(err?.message || '牌組未能存入弈境。');
         }
-      });
+      }, { signal });
       return;
     }
 
@@ -808,10 +875,10 @@ class MythsealStage {
           this.applyPalette(key, { announce: true, sweep: true });
           this._renderMatBinder();
         };
-        cardEl.addEventListener('click', equip);
+        cardEl.addEventListener('click', equip, { signal });
         cardEl.addEventListener('keydown', (e) => {
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); equip(); }
-        });
+        }, { signal });
       });
 
       return;
@@ -848,10 +915,10 @@ class MythsealStage {
           this.applySleeve(key, { announce: true });
           this._renderMatBinder();
         };
-        cardEl.addEventListener('click', equip);
+        cardEl.addEventListener('click', equip, { signal });
         cardEl.addEventListener('keydown', (e) => {
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); equip(); }
-        });
+        }, { signal });
       });
 
       return;
@@ -870,7 +937,7 @@ class MythsealStage {
         this.audio.unlock();
         this._toggleBinder(false);
         this.setMode('pack');
-      });
+      }, { signal });
       return;
     }
 
@@ -1729,11 +1796,12 @@ class MythsealStage {
   }
 
   _bindDomControls() {
+    const signal = this._domAbort.signal;
     document.querySelectorAll('.stage-mode-switch button').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.audio.unlock();
         this.setMode(btn.dataset.mode);
-      });
+      }, { signal });
     });
 
     document.querySelectorAll('.stage-deck-switch button').forEach((btn) => {
@@ -1746,7 +1814,7 @@ class MythsealStage {
           this.applyPalette(PRESETS[key].defaultMat, { announce: true, sweep: true });
         }
         this.startMatch(key);
-      });
+      }, { signal });
     });
 
     document.querySelectorAll('[data-binder-tab]').forEach((tab) => {
@@ -1754,17 +1822,17 @@ class MythsealStage {
         this.audio.unlock();
         this.binderTab = tab.dataset.binderTab;
         this._renderMatBinder();
-      });
+      }, { signal });
     });
 
     document.getElementById('stage-mat-trigger')?.addEventListener('click', () => {
       this.audio.unlock();
       this._toggleBinder();
-    });
+    }, { signal });
 
     document.getElementById('mat-binder-close')?.addEventListener('click', () => {
       this._toggleBinder(false);
-    });
+    }, { signal });
 
     const syncCheck = document.getElementById('mat-deck-sync');
     syncCheck?.addEventListener('change', () => {
@@ -1773,19 +1841,19 @@ class MythsealStage {
         this.audio.unlock();
         this.applyPalette(PRESETS[this.presetKey].defaultMat, { announce: true, sweep: true });
       }
-    });
+    }, { signal });
 
     document.getElementById('stage-rules')?.addEventListener('click', () => {
       this.audio.unlock();
       this.audio.cardSnap();
       this.setRulesMode(this.rulesMode === 'lab' ? 'classic' : 'lab');
-    });
+    }, { signal });
 
     document.getElementById('stage-locale')?.addEventListener('click', () => {
       this.audio.unlock();
       this.audio.cardSnap();
       this.applyLocale(nextStageLocale(this.locale), { persist: true, announce: true });
-    });
+    }, { signal });
 
     document.getElementById('stage-sandbox-reset')?.addEventListener('click', () => {
       this.audio.unlock();
@@ -1793,7 +1861,7 @@ class MythsealStage {
       this.resetSandbox();
       this.audio.cardSnap();
       if (this.mode === 'battle') this.startMatch(this.presetKey);
-    });
+    }, { signal });
 
     const soundBtn = document.getElementById('stage-sound');
     soundBtn?.addEventListener('click', () => {
@@ -1802,13 +1870,13 @@ class MythsealStage {
       if (next) this.audio.unlock();
       soundBtn.setAttribute('aria-pressed', String(next));
       soundBtn.textContent = t(next ? 'stage.sound.on' : 'stage.sound.off', [], this.locale);
-    });
+    }, { signal });
 
     document.getElementById('stage-rematch')?.addEventListener('click', () => {
       this.audio.unlock();
       if (this.mode === 'pack') this.packScene.prepareFreshPack();
       else this.startMatch(this.presetKey);
-    });
+    }, { signal });
   }
 
   _bindGlobalEvents() {
@@ -1868,16 +1936,18 @@ class MythsealStage {
     stage.on('pointerupoutside', endDrag);
 
     // Wheel adjusts pills smoothly when a card is on the altar
-    this.app.canvas.addEventListener('wheel', (e) => {
-      if (this.phase !== 'planning' || !this.selectedCardId) return;
+    this._onWheel = (e) => {
+      if (this._destroyed || this.phase !== 'planning' || !this.selectedCardId) return;
       e.preventDefault();
       this.audio.unlock();
       const delta = e.deltaY < 0 ? 1 : -1;
       this._setDraftPills(this.draftPills + delta);
-    }, { passive: false });
+    };
+    this.app.canvas.addEventListener('wheel', this._onWheel, { passive: false });
 
     // Full desktop/Steam keyboard support
-    window.addEventListener('keydown', (e) => {
+    this._onKeyDown = (e) => {
+      if (this._destroyed) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') {
         if (this.binderOpen) this._toggleBinder(false);
@@ -1968,7 +2038,8 @@ class MythsealStage {
         this.audio.unlock();
         this._commitPlayerMove();
       }
-    });
+    };
+    window.addEventListener('keydown', this._onKeyDown);
   }
 
   _drawTableGeometry() {
@@ -2170,6 +2241,7 @@ class MythsealStage {
   }
 
   _relayout() {
+    if (this._destroyed || !this.app?.renderer) return;
     const w = this.app.screen.width;
     const h = this.app.screen.height;
     const safe = this._readSafeAreaInsets();
@@ -2315,7 +2387,7 @@ class MythsealStage {
       ...this.state.opponent.hand.map((id) => getPrintForCard(id, oppPrints[id])),
     ];
     await preloadPrintTextures(printsToLoad);
-    if (seq !== this.roundSeq) return;
+    if (this._destroyed || seq !== this.roundSeq) return;
 
     // Spawn player hand
     this.state.player.hand.forEach((id, slot) => {
@@ -2364,7 +2436,7 @@ class MythsealStage {
 
     this._syncCardTargets();
     await sleep(340);
-    if (seq !== this.roundSeq) return;
+    if (this._destroyed || seq !== this.roundSeq) return;
 
     this._beginRound(seq);
   }
@@ -2427,7 +2499,7 @@ class MythsealStage {
   }
 
   async _beginRound(seq) {
-    if (seq !== this.roundSeq || !this.state || this.state.status !== 'playing') return;
+    if (this._destroyed || seq !== this.roundSeq || !this.state || this.state.status !== 'playing') return;
     this.phase = 'planning';
     this.selectedCardId = null;
     this.draftPills = 0;
@@ -2475,7 +2547,7 @@ class MythsealStage {
     // If opponent leads, AI commits fairly upfront and sweeps its card onto the right altar
     if (!playerLeads) {
       await sleep(360);
-      if (seq !== this.roundSeq) return;
+      if (this._destroyed || seq !== this.roundSeq) return;
       this.aiCommittedMove = chooseAIMove(this.state, Math.random, null);
       const enemyEntity = this.cardByKey.get(`opponent:${this.aiCommittedMove.cardId}`);
       if (enemyEntity) {
@@ -3256,6 +3328,7 @@ class MythsealStage {
   }
 
   _tick(dt) {
+    if (this._destroyed || !this.world || this.world.destroyed) return;
     this.time += dt;
 
     // 1. Hitstop freeze frame for crunchy combat impact!
