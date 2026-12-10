@@ -15,7 +15,15 @@
  *  - Enforces exact Origin CSRF / NATIVE_ORIGINS CORS, X-Mythseal-Account stale-tab guard (409),
  *    closed-beta invite allowlist, per-account rate limits (429), and constant-time health probes. */
 import { createClient as defaultCreateSupabaseClient } from '@supabase/supabase-js';
-import { createLedgerHandler, resolveRequestCountry, stripInternalIds } from './ledger-api.mjs';
+import {
+  BodyTooLargeError,
+  createLedgerHandler,
+  isDatabaseUnavailableError,
+  MAX_LEDGER_BODY_BYTES,
+  readBoundedBodyBytes,
+  resolveRequestCountry,
+  stripInternalIds,
+} from './ledger-api.mjs';
 import {
   applyNativeCorsHeaders,
   checkNativeOrigin,
@@ -472,6 +480,7 @@ export function createMarketBetaGateway({
   sseEnabled = true,
   readLimiter: sharedReadLimiter = null,
   writeLimiter: sharedWriteLimiter = null,
+  resolveCountry = resolveRequestCountry,
 } = {}) {
   if (!ledger) throw new TypeError('createMarketBetaGateway requires a ledger instance.');
   if (!market) throw new TypeError('createMarketBetaGateway requires a market instance.');
@@ -658,12 +667,12 @@ export function createMarketBetaGateway({
 
       if (!isNative) configForErrors = parseGatewayOrigin(request, env);
 
-      // Buffer body once on native requests so X-Mythseal-Binding & ledger-api both see exact bytes.
+      // Buffer body once on native requests with a strict byte cap so X-Mythseal-Binding & ledger-api both see exact bytes.
       let rawBodyBytes = new Uint8Array(0);
       let forwardedRequest = request;
       if (isNative) {
         const hasBody = !['GET', 'HEAD'].includes(method);
-        const rawBuf = hasBody ? new Uint8Array(await request.arrayBuffer()) : new Uint8Array(0);
+        const rawBuf = hasBody ? await readBoundedBodyBytes(request, MAX_LEDGER_BODY_BYTES) : new Uint8Array(0);
         rawBodyBytes = rawBuf;
         const rewrittenUrl = `${url.origin}${normalizedPath}${url.search}`;
         const fwdHeaders = new Headers(request.headers);
@@ -752,9 +761,9 @@ export function createMarketBetaGateway({
         market,
         authenticate: async () => user,
         allowNativeOrigin: isNative,
-        // Decision 10 (a): the region comes from the request the host received. Native requests are rebuilt
-        // above, and a rebuilt Request has no Cloudflare request.cf.
-        resolveCountry: (_forwarded, ledgerEnv) => resolveRequestCountry(request, ledgerEnv),
+        // Decision 10 (a): the region comes from the request the host received. Native or pre-bounded
+        // requests are rebuilt, and a rebuilt Request has no Cloudflare request.cf.
+        resolveCountry: (_forwarded, ledgerEnv) => resolveCountry(request, ledgerEnv),
       });
       const res = await ledgerHandler(forwardedRequest, { ...env, LEDGER_ENABLED: 'true' });
       return withSecurityHeaders(res, rotatedCookies, sessionHeaders, nativeOrigin);
@@ -766,6 +775,19 @@ export function createMarketBetaGateway({
           ...(isNative && err.clearNativeSession ? { 'X-Mythseal-Session': 'cleared' } : {}),
         };
         return jsonError(err.status, err.code, err.message, clearCookies, extraHeaders, nativeOriginForErrors);
+      }
+      if (err instanceof BodyTooLargeError) {
+        return jsonError(413, 'REQUEST_TOO_LARGE', err.message, [], {}, nativeOriginForErrors);
+      }
+      if (isDatabaseUnavailableError(err)) {
+        return jsonError(
+          503,
+          'TRADING_DB_UNAVAILABLE',
+          'Trading Post database is temporarily unavailable.',
+          [],
+          {},
+          nativeOriginForErrors,
+        );
       }
       return jsonError(500, 'GATEWAY_ERROR', 'Market beta request could not be completed.', [], {}, nativeOriginForErrors);
     }

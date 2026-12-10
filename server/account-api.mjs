@@ -53,7 +53,6 @@ import {
   unsealNativeEnvelope,
   verifyDeviceSignature,
 } from './native-carrier.mjs';
-import { createWorkersTradingHandler, isLedgerPath } from './trading-worker.mjs';
 
 export { AuthGuard, createMythsealOps };
 
@@ -1682,9 +1681,59 @@ export function createAccountHandler({
   };
 }
 
+function isLedgerPath(pathname) {
+  return (
+    pathname === '/api/v1/ledger' ||
+    pathname.startsWith('/api/v1/ledger/') ||
+    pathname === '/api/native/v1/ledger' ||
+    pathname.startsWith('/api/native/v1/ledger/')
+  );
+}
+
+function isNativeLedgerPath(pathname) {
+  return pathname === '/api/native/v1/ledger' || pathname.startsWith('/api/native/v1/ledger/');
+}
+
+function createLazyTradingHandler() {
+  let handlerPromise = null;
+  return async function handleLazyTrading(request, env = {}, ctx = null) {
+    // Fast-path fail closed while Trading Post is off so live apex cold starts never evaluate pg/viem/engines.
+    if (env?.MARKET_BETA_ENABLED !== 'true') {
+      const pathname = new URL(request.url).pathname;
+      const isNative = isNativeLedgerPath(pathname);
+      const originCheck = isNative ? checkNativeOrigin(request, env) : { present: false, allowed: true, origin: null };
+      const nativeOrigin = originCheck.allowed ? originCheck.origin : null;
+      const headers = new Headers({
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store, private',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+        'Cross-Origin-Resource-Policy': nativeOrigin ? 'cross-origin' : 'same-origin',
+      });
+      if (nativeOrigin) applyNativeCorsHeaders(headers, nativeOrigin);
+      return new Response(
+        JSON.stringify({
+          error: { code: 'MARKET_BETA_DISABLED', message: 'Trading Post is disabled in this environment.' },
+        }),
+        { status: 503, headers },
+      );
+    }
+    if (!handlerPromise) {
+      handlerPromise = import('./trading-worker.mjs')
+        .then(({ createWorkersTradingHandler }) => createWorkersTradingHandler())
+        .catch(err => {
+          handlerPromise = null;
+          throw err;
+        });
+    }
+    const handler = await handlerPromise;
+    return handler(request, env, ctx);
+  };
+}
+
 export function createWorkerFetch({
   accountHandler = createAccountHandler(),
-  tradingHandler = createWorkersTradingHandler(),
+  tradingHandler = createLazyTradingHandler(),
 } = {}) {
   return async function fetch(request, env, ctx) {
     const pathname = new URL(request.url).pathname;
@@ -1695,7 +1744,7 @@ export function createWorkerFetch({
 }
 
 const handleAccount = createAccountHandler();
-const handleTrading = createWorkersTradingHandler();
+const handleTrading = createLazyTradingHandler();
 export default {
   async fetch(request, env, ctx) {
     const pathname = new URL(request.url).pathname;

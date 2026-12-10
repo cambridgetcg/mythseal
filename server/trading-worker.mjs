@@ -13,6 +13,13 @@
  *  - Fails closed with 503 whenever `MARKET_BETA_ENABLED !== 'true'`, `LEDGER_ENABLED === 'false'`,
  *    native requests arrive with `NATIVE_ENABLED !== 'true'`, or `env.HYPERDRIVE.connectionString` is missing. */
 import pg from 'pg';
+import {
+  assertContentLengthWithinLimit,
+  BodyTooLargeError,
+  MAX_LEDGER_BODY_BYTES,
+  readBoundedBodyBytes,
+  resolveRequestCountry,
+} from './ledger-api.mjs';
 import { PostgresAuthoritativeLedger } from './ledger-postgres.mjs';
 import { createMarketBetaGateway, SlidingWindowLimiter } from './market-beta-gateway.mjs';
 import { PostgresMarketEngine } from './market-postgres.mjs';
@@ -149,6 +156,30 @@ export function createWorkersTradingHandler({
       return errorResponse(403, 'ORIGIN_REJECTED', 'Native request origin is not allowlisted.');
     }
 
+    // Bound request bodies before opening any pool or running auth so oversized payloads cannot exhaust the
+    // shared apex Worker isolate (which also serves live sign-in and cloud backups).
+    let boundedRequest = request;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+      try {
+        assertContentLengthWithinLimit(request, MAX_LEDGER_BODY_BYTES);
+        if (request.body) {
+          const rawBytes = await readBoundedBodyBytes(request, MAX_LEDGER_BODY_BYTES);
+          const fwdHeaders = new Headers(request.headers);
+          fwdHeaders.set('content-length', String(rawBytes.byteLength));
+          boundedRequest = new Request(request.url, {
+            method,
+            headers: fwdHeaders,
+            body: rawBytes,
+          });
+        }
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          return errorResponse(413, 'REQUEST_TOO_LARGE', err.message, nativeOrigin);
+        }
+        return errorResponse(400, 'INVALID_REQUEST', 'Request body could not be read.', nativeOrigin);
+      }
+    }
+
     let pool = null;
     let gateway = null;
     try {
@@ -175,8 +206,9 @@ export function createWorkersTradingHandler({
         sseEnabled: false,
         readLimiter,
         writeLimiter,
+        resolveCountry: (_forwarded, ledgerEnv) => resolveRequestCountry(request, ledgerEnv),
       });
-      return await gateway.handleRequest(request, env);
+      return await gateway.handleRequest(boundedRequest, env);
     } catch {
       return errorResponse(
         503,

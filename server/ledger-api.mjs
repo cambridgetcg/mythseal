@@ -11,7 +11,93 @@ import {
 } from '../market-core.mjs';
 
 const MAX_BODY_BYTES = 16 * 1024;
+export const MAX_LEDGER_BODY_BYTES = MAX_BODY_BYTES;
 const DEFAULT_REVIEW_COIN_CAP = 500;
+const DB_UNAVAILABLE_CODES = new Set([
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'ECONNRESET',
+  'EPIPE',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ERR_SOCKET_CLOSED',
+  'UND_ERR_CONNECT_TIMEOUT',
+  '57P01',
+  '57P02',
+  '57P03',
+  'TRADING_DB_UNAVAILABLE',
+]);
+const PG_CONNECTION_CLASS_RE = /^08[0-9A-Z]{3}$/i;
+const DB_UNAVAILABLE_MESSAGE_RE =
+  /connection terminated|connection refused|timeout exceeded when trying to connect|connection timeout|connect etimedout|connect econnrefused|client has encountered a connection error|terminating connection due to administrator command|the database system is (?:starting|shutting) (?:up|down)|socket hang up|socket closed unexpectedly/i;
+
+/** Returns true for pg/Hyperdrive/socket connection, shutdown, and timeout errors (mapped to 503 TRADING_DB_UNAVAILABLE). */
+export function isDatabaseUnavailableError(err, visited = new Set()) {
+  if (!err || typeof err !== 'object' || visited.has(err)) return false;
+  visited.add(err);
+  const code = typeof err.code === 'string' ? err.code.trim() : '';
+  if (code && (DB_UNAVAILABLE_CODES.has(code) || PG_CONNECTION_CLASS_RE.test(code))) return true;
+  const errno = typeof err.errno === 'string' ? err.errno.trim() : '';
+  if (errno && DB_UNAVAILABLE_CODES.has(errno)) return true;
+  const message = typeof err.message === 'string' ? err.message : '';
+  if (message && DB_UNAVAILABLE_MESSAGE_RE.test(message)) return true;
+  if (err.cause && isDatabaseUnavailableError(err.cause, visited)) return true;
+  if (Array.isArray(err.errors)) {
+    for (const nested of err.errors) {
+      if (isDatabaseUnavailableError(nested, visited)) return true;
+    }
+  }
+  return false;
+}
+
+export class BodyTooLargeError extends LedgerError {
+  constructor(maxBytes = MAX_BODY_BYTES) {
+    super('REQUEST_TOO_LARGE', `Request exceeds ${Math.round(maxBytes / 1024)} KiB ledger limit.`, 413);
+    this.name = 'BodyTooLargeError';
+  }
+}
+
+export function assertContentLengthWithinLimit(request, maxBytes = MAX_BODY_BYTES) {
+  const rawLength = request.headers.get('content-length');
+  if (rawLength !== null) {
+    const trimmed = rawLength.trim();
+    if (!/^\d+$/.test(trimmed) || Number(trimmed) > maxBytes) {
+      throw new BodyTooLargeError(maxBytes);
+    }
+  }
+}
+
+/** Reads a request body as a bounded Uint8Array, stopping and cancelling the stream once maxBytes is exceeded. */
+export async function readBoundedBodyBytes(request, maxBytes = MAX_BODY_BYTES) {
+  assertContentLengthWithinLimit(request, maxBytes);
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new BodyTooLargeError(maxBytes);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const rawBytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    rawBytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return rawBytes;
+}
 export const DEFAULT_MARKET_EVENTS_RETRY_SECONDS = 15;
 const MIN_EVENTS_RETRY_SECONDS = 5;
 const MAX_EVENTS_RETRY_SECONDS = 300;
@@ -409,12 +495,10 @@ async function readJsonObject(request) {
   if (ct !== 'application/json') {
     throw new LedgerError('JSON_REQUIRED', 'Send Content-Type: application/json.', 415);
   }
-  const raw = await request.text();
-  if (TEXT_ENCODER.encode(raw).byteLength > MAX_BODY_BYTES) {
-    throw new LedgerError('REQUEST_TOO_LARGE', 'Request exceeds 16 KiB ledger limit.', 413);
-  }
+  const rawBytes = await readBoundedBodyBytes(request, MAX_BODY_BYTES);
   let parsed;
   try {
+    const raw = new TextDecoder('utf-8', { fatal: true }).decode(rawBytes);
     parsed = raw.trim() ? JSON.parse(raw) : {};
   } catch {
     throw new LedgerError('INVALID_JSON', 'Request body must be valid JSON.', 400);
@@ -935,7 +1019,8 @@ export function createLedgerHandler({
         }
 
         // Decision 5 (a) / LG9: cursor-based polling over market_events for Workers + Hyperdrive
-        // (same auth and read-open region rules as /market/notifications; ascending order so pages never skip).
+        // (same auth and read-open region rules as /market/notifications; PostgresMarketEngine._emitEvent
+        // serializes per-recipient inserts with a transaction advisory lock so event_id order matches commit order).
         if (method === 'GET' && path === '/api/v1/ledger/market/events') {
           const afterEventId = parseEventCursor(url.searchParams.get('after'));
           const rawLimit = Number(url.searchParams.get('limit') ?? 50);
@@ -1134,6 +1219,12 @@ export function createLedgerHandler({
           res.headers.set('Retry-After', String(details.retryAfterSeconds));
         }
         return res;
+      }
+      if (isDatabaseUnavailableError(err)) {
+        return jsonReply(
+          { error: { code: 'TRADING_DB_UNAVAILABLE', message: 'Trading Post database is temporarily unavailable.' } },
+          503,
+        );
       }
       return jsonReply({ error: { code: 'LEDGER_ERROR', message: 'Ledger request could not be completed.' } }, 500);
     }
