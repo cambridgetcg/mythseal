@@ -12,6 +12,11 @@ import {
 
 const MAX_BODY_BYTES = 16 * 1024;
 const DEFAULT_REVIEW_COIN_CAP = 500;
+export const DEFAULT_MARKET_EVENTS_RETRY_SECONDS = 15;
+const MIN_EVENTS_RETRY_SECONDS = 5;
+const MAX_EVENTS_RETRY_SECONDS = 300;
+const CURSOR_RE = /^(?:0|[1-9][0-9]{0,15})$/;
+const TEXT_ENCODER = new TextEncoder();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UUID_ANYWHERE_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const UUID_GLOBAL_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
@@ -405,7 +410,7 @@ async function readJsonObject(request) {
     throw new LedgerError('JSON_REQUIRED', 'Send Content-Type: application/json.', 415);
   }
   const raw = await request.text();
-  if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) {
+  if (TEXT_ENCODER.encode(raw).byteLength > MAX_BODY_BYTES) {
     throw new LedgerError('REQUEST_TOO_LARGE', 'Request exceeds 16 KiB ledger limit.', 413);
   }
   let parsed;
@@ -434,6 +439,28 @@ function requireIdempotencyKey(request) {
     throw new LedgerError('MISSING_IDEMPOTENCY_KEY', 'Provide an Idempotency-Key header (1..128 chars).', 400);
   }
   return key;
+}
+
+function parseEventCursor(raw) {
+  if (raw === null || raw === undefined || raw === '') return 0;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return 0;
+  if (!CURSOR_RE.test(trimmed)) {
+    throw new LedgerError('INVALID_CURSOR', 'Query parameter "after" must be a non-negative integer cursor.', 400);
+  }
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new LedgerError('INVALID_CURSOR', 'Query parameter "after" must be a non-negative integer cursor.', 400);
+  }
+  return value;
+}
+
+function resolveEventsRetryAfterSeconds(env = {}) {
+  const raw = env?.MARKET_EVENTS_POLL_SECONDS;
+  if (raw === undefined || raw === null || raw === '') return DEFAULT_MARKET_EVENTS_RETRY_SECONDS;
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n)) return DEFAULT_MARKET_EVENTS_RETRY_SECONDS;
+  return Math.max(MIN_EVENTS_RETRY_SECONDS, Math.min(MAX_EVENTS_RETRY_SECONDS, n));
 }
 
 /**
@@ -905,6 +932,64 @@ export function createLedgerHandler({
           const limit = Number(url.searchParams.get('limit') ?? 50);
           const inbox = await market.getNotifications(actorId, { sinceEventId, unreadOnly, limit });
           return publicReply(inbox, 200);
+        }
+
+        // Decision 5 (a) / LG9: cursor-based polling over market_events for Workers + Hyperdrive
+        // (same auth and read-open region rules as /market/notifications; ascending order so pages never skip).
+        if (method === 'GET' && path === '/api/v1/ledger/market/events') {
+          const afterEventId = parseEventCursor(url.searchParams.get('after'));
+          const rawLimit = Number(url.searchParams.get('limit') ?? 50);
+          const limit = Math.max(1, Math.min(100, Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : 50));
+          const retryAfterSeconds = resolveEventsRetryAfterSeconds(env);
+          let result;
+          if (typeof market.getEventsAfter === 'function') {
+            result = await market.getEventsAfter(actorId, { afterEventId, limit });
+          } else if (Array.isArray(market.events)) {
+            const hasAccount = !market.accounts || market.accounts.has(actorId);
+            const matched = hasAccount
+              ? market.events
+                  .filter(ev => ev.recipientId === actorId && ev.eventId > afterEventId)
+                  .sort((a, b) => a.eventId - b.eventId)
+                  .slice(0, limit)
+                  .map(ev => ({
+                    eventId: ev.eventId,
+                    actorPublicId:
+                      ev.actorId && typeof market.getPublicId === 'function' ? market.getPublicId(ev.actorId) : null,
+                    eventType: ev.eventType,
+                    listingId: ev.listingId ?? null,
+                    barterId: ev.barterId ?? null,
+                    wantOrderId: ev.wantOrderId ?? null,
+                    friendCode: ev.friendCode ?? null,
+                    alertId: ev.alertId ?? null,
+                    assetId: ev.assetId ?? null,
+                    title: ev.title,
+                    payload: ev.payload ?? {},
+                    readAt: ev.readAt ?? null,
+                    createdAt: ev.createdAt,
+                  }))
+              : [];
+            result = {
+              events: matched,
+              cursor: matched.length ? String(matched[matched.length - 1].eventId) : String(afterEventId),
+            };
+          } else if (typeof market.getNotifications === 'function') {
+            const inbox = await market.getNotifications(actorId, { sinceEventId: afterEventId, limit });
+            const items = Array.isArray(inbox?.items) ? [...inbox.items].sort((a, b) => a.eventId - b.eventId) : [];
+            result = {
+              events: items,
+              cursor: items.length ? String(items[items.length - 1].eventId) : String(afterEventId),
+            };
+          } else {
+            result = { events: [], cursor: String(afterEventId) };
+          }
+          return publicReply(
+            {
+              events: result.events,
+              cursor: String(result.cursor ?? afterEventId),
+              retryAfterSeconds,
+            },
+            200,
+          );
         }
 
         if (method === 'POST' && path === '/api/v1/ledger/market/notifications/read') {

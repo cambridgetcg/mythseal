@@ -1827,6 +1827,47 @@ export class PostgresMarketEngine {
     });
   }
 
+  /** Cursor-based polling read of game_ledger.market_events (Decision 5 (a) / LG9: Workers + Hyperdrive).
+   *  Returns events strictly after afterEventId in ascending event_id order so sequential polls never skip rows. */
+  async getEventsAfter(actorId, { afterEventId = 0, limit = 50 } = {}) {
+    const authUserId = assertUuid(actorId, 'actorId');
+    const floor = Math.max(0, Number.isSafeInteger(afterEventId) ? afterEventId : Number(afterEventId) || 0);
+    const cap = Math.max(1, Math.min(100, Number(limit) || 50));
+    return this._withTx(async client => {
+      const recipientId = await this._resolvePlayer(client, authUserId);
+      if (!recipientId) return { events: [], cursor: String(floor) };
+      // LG2: the counterparty is named by public id only, never by an internal or auth id.
+      const itemsRes = await client.query(
+        `SELECT e.event_id, actor.public_id AS actor_public_id, e.event_type, e.listing_id, e.barter_id, e.want_order_id,
+                e.friend_code, e.alert_id, e.asset_id, e.title, e.payload, e.read_at, e.created_at
+         FROM game_ledger.market_events e
+         LEFT JOIN game_ledger.accounts actor ON actor.player_id = e.actor_id
+         WHERE e.recipient_id = $1
+           AND e.event_id > $2
+         ORDER BY e.event_id ASC
+         LIMIT $3`,
+        [recipientId, floor, cap],
+      );
+      const events = itemsRes.rows.map(r => ({
+        eventId: Number(r.event_id),
+        actorPublicId: r.actor_public_id ?? null,
+        eventType: r.event_type,
+        listingId: r.listing_id,
+        barterId: r.barter_id,
+        wantOrderId: r.want_order_id,
+        friendCode: r.friend_code,
+        alertId: r.alert_id,
+        assetId: r.asset_id,
+        title: r.title,
+        payload: r.payload,
+        readAt: r.read_at,
+        createdAt: r.created_at,
+      }));
+      const cursor = events.length ? String(events[events.length - 1].eventId) : String(floor);
+      return { events, cursor };
+    });
+  }
+
   async markNotificationsRead({ actorId, upToEventId = null }) {
     const authUserId = assertUuid(actorId, 'actorId');
     const nowIso = this.nowFn().toISOString();

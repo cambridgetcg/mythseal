@@ -469,12 +469,15 @@ export function createMarketBetaGateway({
   readLimitPerMin = DEFAULT_READ_LIMIT_PER_MIN,
   writeLimitPerMin = DEFAULT_WRITE_LIMIT_PER_MIN,
   maxSsePerAccount = DEFAULT_MAX_SSE_PER_ACCOUNT,
+  sseEnabled = true,
+  readLimiter: sharedReadLimiter = null,
+  writeLimiter: sharedWriteLimiter = null,
 } = {}) {
   if (!ledger) throw new TypeError('createMarketBetaGateway requires a ledger instance.');
   if (!market) throw new TypeError('createMarketBetaGateway requires a market instance.');
 
-  const readLimiter = new SlidingWindowLimiter({ maxRequests: readLimitPerMin, nowFn });
-  const writeLimiter = new SlidingWindowLimiter({ maxRequests: writeLimitPerMin, nowFn });
+  const readLimiter = sharedReadLimiter ?? new SlidingWindowLimiter({ maxRequests: readLimitPerMin, nowFn });
+  const writeLimiter = sharedWriteLimiter ?? new SlidingWindowLimiter({ maxRequests: writeLimitPerMin, nowFn });
   const sseCountsByAccount = new Map();
   const sseStreams = new Set();
   let totalSseClients = 0;
@@ -493,7 +496,7 @@ export function createMarketBetaGateway({
       }
     }
   };
-  const unsubscribeMarket = typeof market.subscribe === 'function' ? market.subscribe(pushMarketEvent) : () => {};
+  const unsubscribeMarket = sseEnabled && typeof market.subscribe === 'function' ? market.subscribe(pushMarketEvent) : () => {};
 
   async function resolveSession(request, env, config, { isNative = false, rawBodyBytes = new Uint8Array(0) } = {}) {
     if (typeof authenticate === 'function') {
@@ -634,6 +637,9 @@ export function createMarketBetaGateway({
       if (env.MARKET_BETA_ENABLED !== 'true') {
         throw new GatewayError(503, 'MARKET_BETA_DISABLED', 'Web T0 Market Beta is disabled in this environment.');
       }
+      if (env.LEDGER_ENABLED === 'false') {
+        throw new GatewayError(503, 'LEDGER_DISABLED', 'Authoritative online ledger is disabled in this environment.');
+      }
 
       const normalizedPath = isNative ? path.replace(/^\/api\/native\/v1\/ledger/, '/api/v1/ledger') : path;
 
@@ -675,8 +681,18 @@ export function createMarketBetaGateway({
       });
       const sessionHeaders = nativeSessionHeader ? { 'X-Mythseal-Session': nativeSessionHeader } : {};
 
-      // Authenticated per-account Server-Sent Events stream (works in Workers, Node HTTP, and zero-socket tests).
+      // Authenticated per-account Server-Sent Events stream (Node host & local dev; Workers + Hyperdrive uses polling).
       if (method === 'GET' && normalizedPath === '/api/v1/ledger/market/stream') {
+        if (!sseEnabled) {
+          return jsonError(
+            501,
+            'SSE_NOT_SUPPORTED',
+            'Live SSE streaming is unavailable on Workers + Hyperdrive; poll GET /api/v1/ledger/market/events instead.',
+            rotatedCookies,
+            sessionHeaders,
+            nativeOrigin,
+          );
+        }
         // Resolve ids before taking a slot, so a failed lookup cannot leak one.
         const publicId = typeof market.getPublicId === 'function' ? await market.getPublicId(user.id) : null;
         const streamKey = await resolveEventRecipientKey(market, user.id);
