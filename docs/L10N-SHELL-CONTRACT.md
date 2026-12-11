@@ -10,7 +10,7 @@
 
 - **Zero dependencies:** Pure ES module using built-in `Intl.DateTimeFormat`, `Number.prototype.toLocaleString`, and `String.prototype.localeCompare`.
 - **Device-local storage only (`shanhai.locale.v1`):** Per Owner decision (`docs/I18N-PLAN.md` §9 #6), language preference is strictly local to the device and never written into `profile`, `command-ledger`, or cloud snapshots.
-- **Default stability:** Launches default to `'zh-Hant'` until the player selects a locale in `聲息與節奏` (`#experience-locale`) or passes `?locale=en|zh-Hans|zh-Hant|pseudo` for testing/LQA. That holds on the web only; a store build is always `'zh-Hant'` (§4).
+- **Default stability & device-language handling:** Launches default to `'zh-Hant'` without auto-switching on `navigator.language`: `resolveLocale()` / `initLocale()` apply `?locale=` query → saved `shanhai.locale.v1` → `'zh-Hant'` on the web, and always `'zh-Hant'` on store builds (§4, Decision 27 (b)). `suggestDeviceLocale({ languages, nativePreferred })` is implemented and tested in `i18n.mjs` as a ready helper, but stays opt-in/unwired until the owner completes LQA review of non-`zh-Hant` locales.
 - **Frozen save-identity protection (§3.6):** `localizeTitle(rawTitle, locale)` translates frozen save constants (`聽見萬聲`, `heard-all-voices`, `借得東風`) strictly at render time without mutating stored profile strings.
 - **Typography (0 B font downloads, §9 #10):** `applyDocumentLocale(document, locale)` updates `<html lang>` (`zh-Hant`, `en`, `zh-Hans`, `en-XA`) and `<title>`. `:root:lang(zh-Hans)` and `:root:lang(en)` in `styles.css` switch system serif/sans stacks and disable excessive CJK `letter-spacing` / `vertical-rl` on Latin text.
 
@@ -47,3 +47,33 @@ The owner decided on 2026-12-09 that store builds show 繁體中文 only until t
 - **The web.** The picker lists 繁體中文, "English (preview)" and "简体中文（预览）" (`localeOptions('web')`). `localeLabel()` returns the same labels, and the Stage takes its languages and labels from the same functions.
 - **Release checks.** The Android release doctor, the AAB guard, `tools/steam-release.mjs verify-depots` and the Steam doctor check the shipped `i18n.mjs`. `tests/i18n.test.mjs` and `tests/store-builds.test.mjs` cover both scopes.
 - **Store listings are separate.** Listing languages are Decision 28 (a): zh-Hant and English (U.K.).
+
+## 5. Canonical English Terminology Glossary (C21)
+
+Single English term list reconciling `i18n.mjs`, `docs/I18N-PLAN.md`, `stage/arena-stage.mjs`, and `docs/IOS-APP-STORE-V070.md` for owner LQA review under Decision 27 (b). Where a narrow 302 px UI slot enforces `displayUnits(label) <= 4.0` (at most 8 ASCII characters in `tests/i18n.test.mjs`), both the canonical full term and its approved short-slot label are listed explicitly so they do not drift silently.
+
+| `zh-Hant` | `zh-Hans` | Canonical EN (full) | Short-slot EN | Runtime keys / usage & notes |
+| --- | --- | --- | --- | --- |
+| 萬象契 | 万象契 | **Mythseal** | — | Brand (`doc.title`, `brand.name`, `brand.sub`) |
+| 執令者 | 执令者 | **Sealbearer** | — | `header.level`, `header.levelAria`, `lobby.kicker`, `lobby.greetingReturn` (canonical protagonist per Decision 30 (b); retired earlier `Bearer` shorthand) |
+| 洞府 | 洞府 | **Sanctuary** | **Home** | Full: `header.homeAria`, `lobby.kicker`, Stage return (`Return to Sanctuary`). Short dock slot: `dock.home` (`Sanctuary` is 4.5 display units > 4.0 cap) |
+| 遊歷 | 游历 | **Journey** | **Journey** | `dock.world`, `lobby.ctaStart`, `lobby.ctaContinue`, `settings.closeJourney` |
+| 對弈 | 对弈 | **Arena** / **Match** | **Arena** | Tab: `dock.arena`. Action labels: `Match` (`lobby.ctaResume`, `settings.closeBattle`, `header.battleMenu`) or `Duel` (`lobby.footDefault`, `lobby.rulesFirst`) |
+| 藏卡 | 藏卡 | **Collection** | **Cards** | Full: `lobby.ledgerCollection`, store copy. Short dock slot: `dock.bag` (`Collection` is 5.0 display units > 4.0 cap) |
+| 市集 / 萬象集市 | 市集 / 万象集市 | **Market** / **Trading Post** | **Market** | Tab: `dock.market`. T0 server trading screen: `Trading Post` ([TRADING-POST-SCREEN.md](TRADING-POST-SCREEN.md)) |
+| 金幣 | 金币 | **Coins** | **Coins** | `header.coins` (earned-only progression currency) |
+| 靈砂 | 灵砂 | **Spirit Dust** | **Dust** | Full term in prose/glossary; compact header chip `header.dust` uses `Dust` |
+| 仙丹 | 仙丹 | **Pills** | **Pills** | `settings.shortcuts` (`−/+ pills`), Stage rules, store copy (`12 Life. 12 Pills`); retired earlier `elixir` drift |
+| 生命 | 生命 | **Life** | **Life** | Battle rules & store copy (`12 Life`) |
+| 怒擊 | 怒击 | **Fury** | **Fury** | `settings.shortcuts` (`F fury`), battle/Stage toggle |
+| 弈道 | 弈道 | **Rules** | **Rules** | `header.rules`, `lobby.rulesReview` |
+| 聲息與節奏 | 声息与节奏 | **Sound & Pace** | — | `header.settings`, `settings.title` |
+| 任務手札 | 任务手札 | **Quests** | **Quests** | `lobby.quests` |
+| 霧隱渡口 | 雾隐渡口 | **Mist Gate** | — | `lobby.ctaMistFirst`, `lobby.footBlocked` |
+| 弈席 | 弈席 | **Playmat** | — | `settings.playmat` (`Playmat Craft`), `settings.playmatAnnounce` |
+| 卡背 | 卡背 | **Card Sleeve** | — | `settings.sleeve`, `settings.sleeveAnnounce` |
+| 靈韻 | 灵韵 | **Temperament** | — | `passport.temperament` (`Fierce`, `Serene`, `Nimble`, `Arcane`, `Benevolent`, `Aloof`) |
+| 圓滿 | 圆满 | **Mastery** | — | `passport.mastery` (`Mastery Tier N`) |
+| 同行戰印 | 同行战印 | **Battle Ribbons** | — | `passport.ribbons` |
+
+English and 简体中文 remain **web-only labelled previews** until the owner completes LQA review (Decision 27 (b)); store builds ship `zh-Hant` only. Character name formatting continues to follow the pinyin + epithet policy in [I18N-PLAN.md §4.5](I18N-PLAN.md#45-文學名稱與文化審閱).

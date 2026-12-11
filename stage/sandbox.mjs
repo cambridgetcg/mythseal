@@ -29,10 +29,10 @@ export const JOURNEY_READ_KEYS = Object.freeze([PROFILE_KEY, 'shanhai.profile.v4
 /** Sanctuary comfort key read through the read-only storage view (never written by Stage). */
 export const SANCTUARY_EXPERIENCE_KEY = 'shanhai.experience.v1';
 
-/** Valid Stage comfort preference values (matching docs/IMMERSION.md and experience.mjs). */
-export const STAGE_MOTION_MODES = Object.freeze(['system', 'reduce']);
+/** Valid Stage comfort preference values (C7 calm-by-default with opt-in full motion). */
+export const STAGE_MOTION_MODES = Object.freeze(['calm', 'full', 'reduce']);
 export const STAGE_PACE_MODES = Object.freeze(['normal', 'fast']);
-export const DEFAULT_STAGE_COMFORT = Object.freeze({ sound: false, motion: 'system', pace: 'normal' });
+export const DEFAULT_STAGE_COMFORT = Object.freeze({ sound: false, motion: 'calm', pace: 'normal' });
 
 /** Practice rewards, paid in Stage coins that exist only in the sandbox. */
 export const STAGE_PRACTICE_COINS = Object.freeze({ win: 60, loss: 20 });
@@ -158,7 +158,8 @@ export function readJourney(storage, { now = new Date() } = {}) {
 
 /**
  * Reads Sanctuary comfort preferences (motion and pace) through the read-only storage view.
- * First-run Stage audio is always off until explicitly enabled on the Stage (docs/IMMERSION.md, C7).
+ * First-run Stage audio is always off and motion defaults to calm (no default shake/flash/idle holo)
+ * until the player explicitly opts into full motion (docs/IMMERSION.md, docs/STAGE-ENGINE.md, C7).
  */
 export function readSanctuaryComfort(storage) {
   const view = readOnlyStorage(storage);
@@ -169,7 +170,7 @@ export function readSanctuaryComfort(storage) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULT_STAGE_COMFORT };
     return {
       sound: false,
-      motion: raw.motion === 'reduce' ? 'reduce' : 'system',
+      motion: raw.motion === 'reduce' ? 'reduce' : 'calm',
       pace: raw.pace === 'fast' ? 'fast' : 'normal',
     };
   } catch {
@@ -184,7 +185,7 @@ export function resolveStageComfort(sandbox, sanctuary = DEFAULT_STAGE_COMFORT) 
     sound: sandbox?.sound === true,
     motion: STAGE_MOTION_MODES.includes(sandbox?.motion)
       ? sandbox.motion
-      : (base.motion === 'reduce' ? 'reduce' : 'system'),
+      : (base.motion === 'reduce' ? 'reduce' : 'calm'),
     pace: STAGE_PACE_MODES.includes(sandbox?.pace)
       ? sandbox.pace
       : (base.pace === 'fast' ? 'fast' : 'normal'),
@@ -193,14 +194,7 @@ export function resolveStageComfort(sandbox, sanctuary = DEFAULT_STAGE_COMFORT) 
 
 const REDUCED_MOTION_MQL_CACHE = new WeakMap();
 
-/**
- * Returns true whenever reduced motion is active via Stage preference, body[data-motion="reduce"],
- * or system prefers-reduced-motion: reduce. Caches the MediaQueryList per window to avoid calling
- * matchMedia every animation frame.
- */
-export function isStageReducedMotion({ motion = 'system', window: win = globalThis.window, document: doc = globalThis.document } = {}) {
-  if (motion === 'reduce') return true;
-  if (doc?.body?.dataset?.motion === 'reduce' || doc?.body?.getAttribute?.('data-motion') === 'reduce') return true;
+function systemPrefersReducedMotion(win) {
   try {
     if (win && typeof win.matchMedia === 'function') {
       let entry = REDUCED_MOTION_MQL_CACHE.get(win);
@@ -208,10 +202,30 @@ export function isStageReducedMotion({ motion = 'system', window: win = globalTh
         entry = { fn: win.matchMedia, mql: win.matchMedia('(prefers-reduced-motion: reduce)') };
         REDUCED_MOTION_MQL_CACHE.set(win, entry);
       }
-      if (entry.mql?.matches === true) return true;
+      return entry.mql?.matches === true;
     }
   } catch {}
   return false;
+}
+
+/**
+ * Returns true whenever strict reduced motion is active via explicit 'reduce' preference,
+ * body[data-motion="reduce"], or system prefers-reduced-motion: reduce (fast-settles sequences).
+ */
+export function isStageStrictReducedMotion({ motion = 'calm', window: win = globalThis.window, document: doc = globalThis.document } = {}) {
+  if (motion === 'reduce') return true;
+  if (doc?.body?.dataset?.motion === 'reduce' || doc?.body?.getAttribute?.('data-motion') === 'reduce') return true;
+  return systemPrefersReducedMotion(win);
+}
+
+/**
+ * Returns true whenever calm/reduced kinetic presentation is active: by default ('calm'),
+ * under explicit 'reduce', via body[data-motion="reduce"], or via prefers-reduced-motion: reduce.
+ * Returns false only when the player explicitly opts into 'full' motion without reduced-motion active.
+ */
+export function isStageReducedMotion({ motion = 'calm', window: win = globalThis.window, document: doc = globalThis.document } = {}) {
+  if (motion !== 'full') return true;
+  return isStageStrictReducedMotion({ motion, window: win, document: doc });
 }
 
 const count = (value, fallback = 0) => (Number.isInteger(value) && value >= 0 ? Math.min(LIMIT, value) : fallback);
