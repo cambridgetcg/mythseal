@@ -141,7 +141,7 @@ test('setActiveLocale persists only to device storage (shanhai.locale.v1), updat
     assert.equal(doc.title, 'Mythseal · 萬象契');
     assert.equal(localeLabel('en'), 'English (preview)');
     assert.match(gameDockMarkup('home', profile), /<span>Home<\/span>.*<span>Journey<\/span>.*<span>Arena<\/span>.*<span>Cards<\/span>.*<span>Market<\/span>/);
-    assert.match(gameHeaderMarkup({ profile, screen: 'home', sound: false, accountButton: '' }), /Bearer · Lv\.1/);
+    assert.match(gameHeaderMarkup({ profile, screen: 'home', sound: false, accountButton: '' }), /Sealbearer · Lv\.1/);
     assert.match(lobbyMarkup(profile, cardStub), /Begin Journey/);
 
     setActiveLocale('zh-Hans', { storage, document: doc });
@@ -258,4 +258,25 @@ test('C13: app.mjs is the sole localized cosmetic picker and settings.sleeve car
   assert.match(app, /id="experience-playmat"/, 'app.mjs renders the localized playmat picker');
   assert.match(app, /id="experience-sleeve"/, 'app.mjs renders the localized sleeve picker');
   assert.doesNotMatch(stage, /craft-picker-panel|craft-settings-tabs|mountCraftPickerInSettings/, 'sanctuary-stage.mjs mounts no duplicate cosmetic picker');
+});
+
+test('C21: English shell strings follow the canonical glossary (Sealbearer, Sanctuary, Pills, short-slot dock labels)', () => {
+  assert.equal(t('header.level', [3], 'en'), 'Sealbearer · Lv.3');
+  assert.equal(t('header.levelAria', [3], 'en'), 'Sealbearer · Lv.3, view details');
+  assert.match(t('lobby.kicker', [3], 'en'), /Sanctuary .* Sealbearer Lv\.3/);
+  assert.equal(t('lobby.greetingReturn', [], 'en'), 'Welcome back, Sealbearer.');
+  assert.equal(t('header.homeAria', [], 'en'), 'Mythseal · Return to Sanctuary');
+  assert.match(t('settings.shortcuts', [], 'en'), /pills/i);
+  assert.doesNotMatch(t('settings.shortcuts', [], 'en'), /elixir/i);
+  assert.equal(t('header.dust', [], 'en'), 'Dust');
+  assert.equal(t('lobby.ledgerCollection', [], 'en'), 'Collection');
+  assert.deepEqual(
+    ['home', 'world', 'arena', 'bag', 'market'].map(id => t(`dock.${id}`, [], 'en')),
+    ['Home', 'Journey', 'Arena', 'Cards', 'Market'],
+  );
+  // Ensure no bare "Bearer ·" shorthand remains anywhere in SHELL_STRINGS en entries.
+  for (const key of catalogKeys()) {
+    const rendered = t(key, [1, 'Coins', 10], 'en');
+    assert.doesNotMatch(rendered, /\bBearer\s*·/, `${key} must use Sealbearer, not bare Bearer`);
+  }
 });
