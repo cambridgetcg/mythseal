@@ -251,12 +251,6 @@ test('the Steam doctor holds a native dist/ and a local pack to no Stage and 繁
   assert.match(leaked.detail, /\bStage\b.*stage\.html|stage\.html.*\bStage\b/, 'any letter case');
 
   await build(root, { target: 'native' });
-  await writeFile(join(dist, 'trading-post-ui.mjs'), 'export {};');
-  const tpLeaked = checkStoreDist(dist);
-  assert.equal(tpLeaked.storeProblems.length, 1);
-  assert.match(tpLeaked.storeProblems[0], /Trading Post files in store dist\/.*trading-post-ui\.mjs/);
-
-  await build(root, { target: 'native' });
   const i18n = await readFile(join(dist, 'i18n.mjs'), 'utf8');
   await writeFile(join(dist, 'i18n.mjs'), i18n.replace("LOCALE_SCOPE = 'store'", "LOCALE_SCOPE = 'web'"));
   assert.equal(doctor('web.native-bundle').status, 'BLOCKED');

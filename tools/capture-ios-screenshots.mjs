@@ -184,7 +184,7 @@ export function validateStoreReleaseManifest(release, { includeTradingPost = fal
     if (release.target !== 'ios' || !shipsTradingPost) {
       throw new Error(
         '--include-trading-post requires a `--target ios` build that actually ships trading-post-ui.mjs ' +
-        '(v0.7.0 iOS builds omit 萬象集市 per Apple 2.5.19; capture the default 6 shots instead).',
+        '(v0.7.0 iOS builds omit 萬象集市 per Decision 36 / Apple 2.5.19; capture the default 6 shots instead).',
       );
     }
   }

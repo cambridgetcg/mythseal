@@ -50,7 +50,7 @@ export function checkBundleEntries({ entries, releaseJson, expectSigned, mode = 
     .filter(e => e.name.startsWith(PUBLIC_PREFIX) && isTradingPostExcluded(e.name.slice(PUBLIC_PREFIX.length)))
     .map(e => e.name);
   if (tpEntries.length) {
-    problems.push(`Trading Post files present in store AAB (web only in v0.7.0, Apple 2.5.19 / I8): ${tpEntries.join(', ')}`);
+    problems.push(`Trading Post files present in store AAB (web only in v0.7.0, Invariant I8): ${tpEntries.join(', ')}`);
   }
   if (i18nText !== undefined) {
     const scope = i18nText === null ? null : localeScopeOf(i18nText);

@@ -173,10 +173,12 @@ function assertStoreFirewall(target, files) {
   }
 }
 
-/** 萬象集市 (T0 Trading Post screen): left out of every store build (native, ios, android) for
- * v0.7.0 because Apple 2.5.19 and Invariant I8 forbid dormant/unreachable features while the
- * Trading Post is closed (owner decision 2026-12-11: "Ship accounts first"; returns to mobile in
- * 0.7.1 with its own review once open). The web target keeps hide-until-open. */
+/** 萬象集市 (T0 Trading Post screen): left out of every store build for v0.7.0.
+ * - ios: omitted by the owner's Decision 36 (2026-12-11, "Ship accounts first", Apple 2.5.19);
+ *   Trading Post comes to iPhone in 0.7.1 with its own review once open.
+ * - android and native: omitted by the group's application of Invariant I8 ("nothing dormant in
+ *   a store binary"), not by an owner decision.
+ * The web target keeps hide-until-open. */
 export const TRADING_POST_FILES = Object.freeze([
   'trading-post-core.mjs', 'trading-post-ui.mjs', 'trading-post.css',
 ]);
@@ -232,8 +234,8 @@ const STORE_TEXT_RE = /\.(?:mjs|js|html|css|json|webmanifest|txt|xml|svg)$/;
 
 /** Edits every store build (native, ios, android) makes:
  * - i18n.mjs: switch to single-language zh-Hant store scope (Decision 27 (b), C21).
- * - app.mjs: null out loadTradingPost so 萬象集市 is omitted for v0.7.0 (Apple 2.5.19 / I8;
- *   owner decision 2026-12-11: "Ship accounts first").
+ * - app.mjs: null out loadTradingPost so 萬象集市 is omitted for v0.7.0 (ios per the owner's
+ *   Decision 36 / Apple 2.5.19; android and native per the group's application of Invariant I8).
  * Each edit must match exactly once, or the build stops rather than shipping a silent miss. */
 export const STORE_EDITS = Object.freeze({
   'i18n.mjs': Object.freeze([["export const LOCALE_SCOPE = 'web';", "export const LOCALE_SCOPE = 'store';"]]),
@@ -279,18 +281,26 @@ export function assertStoreLeavesOutStage(target, files) {
   }
 }
 
-/** Verify no store build (native, ios, android) ships 萬象集市 or keeps any local reference to it
- * (Apple 2.5.19 / Invariant I8; owner decision 2026-12-11: "Ship accounts first"). */
+function tradingPostExclusionReason(target) {
+  return target === 'ios'
+    ? 'Decision 36, Apple 2.5.19'
+    : 'Invariant I8, nothing dormant in a store binary';
+}
+
+/** Verify no store build (native, ios, android) ships 萬象集市 or keeps any local reference to it:
+ * ios per the owner's Decision 36 (Apple 2.5.19); android and native per the group's application
+ * of Invariant I8 ("nothing dormant in a store binary"). */
 export function assertStoreLeavesOutTradingPost(target, files) {
+  const reason = tradingPostExclusionReason(target);
   for (const { path, bytes } of files) {
     if (isTradingPostExcluded(path)) {
-      throw new Error(`${target} build: ${path} is part of 萬象集市, which store builds leave out for v0.7.0 (Apple 2.5.19)`);
+      throw new Error(`${target} build: ${path} is part of 萬象集市, which ${target} leaves out for v0.7.0 (${reason})`);
     }
     if (!STORE_TEXT_RE.test(path)) continue;
     const text = bytes.toString('utf8');
     const reference = localReferences(path, text).find(isTradingPostExcluded);
     if (reference) {
-      throw new Error(`${target} build: ${path} still refers to ${reference}, which store builds leave out for v0.7.0 (Apple 2.5.19)`);
+      throw new Error(`${target} build: ${path} still refers to ${reference}, which ${target} leaves out for v0.7.0 (${reason})`);
     }
   }
 }
@@ -381,7 +391,7 @@ export async function build(
     : isOnlineNative
       ? [...PUBLIC_FILES, ...ONLINE_NATIVE_EXTRA_FILES.filter(path => !PUBLIC_FILES.includes(path))]
       : [...PUBLIC_FILES, ...webSeoFiles.filter(path => !PUBLIC_FILES.includes(path))])
-    // Store builds leave out the Stage (Decision 1 (a)) and 萬象集市 (2026-12-11, Apple 2.5.19 / I8); web keeps both.
+    // Store builds leave out the Stage (Decision 1 (a)) and 萬象集市 (ios: Decision 36 / Apple 2.5.19; android & native: I8); web keeps both.
     .filter(path => !isStore || (!isStoreExcluded(path) && !isTradingPostExcluded(path)));
   const files = await Promise.all(shipped.map(async path => {
     let bytes = await readRegular(root, path);
@@ -438,7 +448,7 @@ export async function build(
     hostingHeadersSHA256: headers ? sha256(headers) : null,
     contractRefs: [],
     // Offline native builds strip 旅程閣 (journey-archive-ui); web, ios, and android ship it.
-    // 萬象集市 (trading-post-ui) ships on web only in v0.7.0 (Apple 2.5.19 / I8; owner decision 2026-12-11).
+    // 萬象集市 (trading-post-ui) ships on web only in v0.7.0 (ios: Decision 36 / Apple 2.5.19; android & native: I8).
     enabledFeatures: [
       'offline-game',
       'local-backpack',

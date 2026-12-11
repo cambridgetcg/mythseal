@@ -1,8 +1,9 @@
 // The Trading Post screen in real builds of the repository: web ships its three files and declares
-// them in release.json (hide-until-open); every store build (native, ios, android) leaves them out
-// for v0.7.0 (Apple 2.5.19 / Invariant I8, owner decision 2026-12-11: "Ship accounts first"), sets
-// loadTradingPost to null, and refuses any shipped file that still references them; no store bundle
-// names a wallet or seal route (C17, OW6), and market-core.mjs / market-tab-adapter.mjs ship nowhere.
+// them in release.json (hide-until-open); every store build leaves them out for v0.7.0 (ios per
+// the owner's Decision 36 / Apple 2.5.19; android and native per the group's application of
+// Invariant I8), sets loadTradingPost to null, and refuses any shipped file that still references
+// them; no store bundle names a wallet or seal route (C17, OW6), and market-core.mjs /
+// market-tab-adapter.mjs ship nowhere.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, mkdir, readFile, readdir, lstat, rm, writeFile } from 'node:fs/promises';
@@ -10,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   build, PUBLIC_FILES, NATIVE_EXCLUDED, TRADING_POST_FILES, STORE_WALLET_ROUTE_RE,
-  isTradingPostExcluded, localReferences,
+  assertStoreLeavesOutTradingPost, isTradingPostExcluded, localReferences,
 } from '../tools/build.mjs';
 
 const repository = new URL('../', import.meta.url);
@@ -87,14 +88,32 @@ test('store builds (native, ios, android) stop and write nothing if any shipped 
   ]) {
     const root = await realRoot(t, { [path]: extra });
     for (const options of TARGETS.filter(item => item.target !== 'web')) {
+      const expectedReason = options.target === 'ios'
+        ? 'Decision 36, Apple 2\\.5\\.19'
+        : options.target === 'android'
+          ? 'Invariant I8'
+          : 'which the store build leaves out';
       await assert.rejects(
         build(root, options),
-        new RegExp(`${path.replace('.', '\\.')} still refers to ${ref.replace('.', '\\.')}`),
+        new RegExp(`${path.replace('.', '\\.')} still refers to ${ref.replace('.', '\\.')}.*${expectedReason}`),
         `${options.target}: ${path}`,
       );
       await assert.rejects(lstat(join(root, 'dist')), { code: 'ENOENT' }, `${options.target}: nothing written`);
     }
     await build(root, { target: 'web' });
+  }
+  for (const target of ['ios', 'android', 'native']) {
+    const expectedReason = target === 'ios' ? /Decision 36, Apple 2\.5\.19/ : /Invariant I8/;
+    assert.throws(
+      () => assertStoreLeavesOutTradingPost(target, [{ path: 'trading-post-ui.mjs', bytes: Buffer.from('export {};') }]),
+      expectedReason,
+      `${target}: direct file leak cites target-specific reason`,
+    );
+    assert.throws(
+      () => assertStoreLeavesOutTradingPost(target, [{ path: 'app.mjs', bytes: Buffer.from("import './trading-post-core.mjs';") }]),
+      expectedReason,
+      `${target}: reference leak cites target-specific reason`,
+    );
   }
 });
 

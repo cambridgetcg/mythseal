@@ -79,7 +79,8 @@ export function checkStoreDist(distDir) {
   }
   const tpLeaks = distFiles.filter(isTradingPostExcluded);
   if (tpLeaks.length) {
-    storeProblems.push(`Trading Post files in store dist/ (web only in v0.7.0, Apple 2.5.19 / I8): ${tpLeaks.join(', ')}`);
+    const reason = release?.target === 'ios' ? 'Decision 36, Apple 2.5.19' : 'Invariant I8';
+    storeProblems.push(`Trading Post files in store dist/ (web only in v0.7.0, ${reason}): ${tpLeaks.join(', ')}`);
   }
   const i18nPath = path.join(distDir, 'i18n.mjs');
   const scope = existsSync(i18nPath) ? localeScopeOf(readFileSync(i18nPath, 'utf8')) : null;
