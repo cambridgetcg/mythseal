@@ -531,6 +531,11 @@ Limits:
     360×780 flag; 412×800 and 393×800 do not); with top and bottom insets it
     reaches taller phones (412×839 with 48/34px insets, 757px usable; an
     iPhone 15 Home Screen app, 393×852 with 59/34px, 759px usable).
+    *Updated 2026-12-11 (C24 portrait fit):* narrow frames now switch compact
+    bag/codex rows via `@container bag-list (max-height:460px) and (max-width:600px)`
+    on `.viewport-list-frame` (`scene-content.css`), clearing the 741–797px and
+    inset portrait bands while wider screens and engines without container
+    queries retain the `max-height: 740px` rule.
   - Shorter screens flag other pages: 320×568 (the collection's cards and
     decks, the arena), the 三套牌組 tab at 302×640, a phone with 48/44/34/44px
     insets (the collection; on the iPhone 15 also the decks tab and the

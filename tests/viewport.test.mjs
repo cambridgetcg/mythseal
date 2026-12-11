@@ -250,17 +250,37 @@ test('D3 forget(key) lets the next refresh of that key open as new, and leaves o
   env.controller.destroy();
 });
 
-test('C24: scene-content.css keys compact bag/codex rows to list-frame container height between mobile and short-landscape rules', () => {
+function cssBlockBody(css, header) {
+  const start = css.indexOf(header);
+  if (start < 0) return null;
+  let depth = 0, bodyStart = -1;
+  for (let i = start; i < css.length; i++) {
+    if (css[i] === '{') { if (depth === 0) bodyStart = i + 1; depth++; }
+    else if (css[i] === '}') { depth--; if (depth === 0) return css.slice(bodyStart, i); }
+  }
+  return null;
+}
+
+test('C24 portrait fit: scene-content.css scopes list-frame compact rows to narrow frames while keeping the 740px rule for wide screens and fallback engines', () => {
   const css = readFileSync(new URL('../scene-content.css', import.meta.url), 'utf8');
-  const mobileIdx = css.indexOf('@media(max-width:600px){');
-  const containerDeclIdx = css.indexOf('.scene-surface .viewport-list-frame:has(>.bag-grid,>.collection-grid){container:bag-list/size}');
-  const containerQueryIdx = css.indexOf('@container bag-list (max-height:460px){');
-  const shortLandscapeIdx = css.indexOf('@media(max-height:500px){');
-  assert.ok(mobileIdx >= 0, 'mobile breakpoint present');
-  assert.ok(containerDeclIdx > mobileIdx, 'bag-list size container declared after mobile rules');
-  assert.ok(containerQueryIdx > containerDeclIdx, 'bag-list container query follows its container declaration');
+  const media740Header = '@media(max-height:740px){';
+  const containerDecl = '.scene-surface .viewport-list-frame:has(>.bag-grid,>.collection-grid){container:bag-list/size}';
+  const containerHeader = '@container bag-list (max-height:460px) and (max-width:600px){';
+  const shortLandscapeHeader = '@media(max-height:500px){';
+  const media740Idx = css.indexOf(media740Header);
+  const containerDeclIdx = css.indexOf(containerDecl);
+  const containerQueryIdx = css.indexOf(containerHeader);
+  const shortLandscapeIdx = css.indexOf(shortLandscapeHeader);
+  assert.ok(media740Idx >= 0, '740px viewport fallback/wide-screen rule stays present');
+  assert.ok(containerDeclIdx > media740Idx, 'bag-list size container declared after 740px rules');
+  assert.ok(containerQueryIdx > containerDeclIdx, 'narrow container query follows container declaration');
   assert.ok(shortLandscapeIdx > containerQueryIdx, 'short-landscape @media(max-height:500px) stays after @container so landscape card sizing still wins');
-  const containerBlock = css.slice(containerQueryIdx, shortLandscapeIdx);
-  assert.match(containerBlock, /\.scene-surface \.bag-character-group\{display:grid;grid-template-columns:100px 1fr;gap:12px\}/, 'multi-copy tiles switch to compact horizontal row inside short frames');
-  assert.match(containerBlock, /\.scene-surface \.bag-grid \.card,\.scene-surface \.collection-grid \.card\{height:150px;/, 'compact row cards use 150px height inside short frames');
+  const media740Body = cssBlockBody(css, media740Header);
+  const containerBody = cssBlockBody(css, containerHeader);
+  for (const [label, body] of [['@media(max-height:740px)', media740Body], ['@container bag-list (max-height:460px) and (max-width:600px)', containerBody]]) {
+    assert.ok(body, `${label} block extracted`);
+    assert.match(body, /\.scene-surface \.bag-grid,\.scene-surface \.collection-grid\{grid-template-columns:repeat\(auto-fit,minmax\(min\(285px,100%\),1fr\)\)/, `${label}: narrow-safe track`);
+    assert.match(body, /\.scene-surface \.bag-character-group\{display:grid;grid-template-columns:100px 1fr;gap:12px\}/, `${label}: multi-copy tiles switch to compact horizontal row`);
+    assert.match(body, /\.scene-surface \.bag-grid \.card,\.scene-surface \.collection-grid \.card\{height:150px;/, `${label}: compact row cards use 150px height`);
+  }
 });

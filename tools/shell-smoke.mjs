@@ -445,11 +445,35 @@ try {
       });
       const tag = `${width}x${height}` + (insets ? `+${insets.top}/${insets.bottom}` : '');
       results.push({ size: tag, ...measured });
-      expect(!measured.overflow && measured.maxPastBox <= 0.5 && measured.maxUnderPager <= 0.5,
-        `${tag}/bag: multi-copy 我的戰卡 tile must fit inside list and above pager ${JSON.stringify(measured)}`);
+      expect(measured.visible > 0 && !measured.overflow && measured.maxPastBox <= 0.5 && measured.maxUnderPager <= 0.5,
+        `${tag}/bag: multi-copy 我的戰卡 tile must be visible, fit inside list and stay above pager ${JSON.stringify(measured)}`);
     }
-    records.push({ check: 'portrait-bag-fit', results });
-    passed(`C24 portrait bag fit: ${results.length} portrait/inset sizes keep multi-copy 我的戰卡 tiles clear of the pager (max underPager ${Math.max(...results.map(r => r.maxUnderPager))}px)`);
+    // Wider laptop/tablet viewports taller than 740px must stay in full-card layout (titles/skills visible, card >= 200px),
+    // while 1280x720 retains the existing 740px compact row layout.
+    await page.evaluate(() => {
+      for (const side of ['top', 'right', 'bottom', 'left']) document.documentElement.style.removeProperty(`--safe-area-inset-${side}`);
+    });
+    const wideChecks = [];
+    for (const [width, height, expectFull] of [[1280, 800, true], [1366, 768, true], [1024, 768, true], [1280, 720, false]]) {
+      await page.setViewportSize({ width, height });
+      await viewportFrames(page);
+      const wide = await page.evaluate(() => {
+        const list = document.querySelector('[data-viewport-list="cards"]');
+        const visible = [...list.children].filter(el => !el.hidden);
+        const card = visible[0]?.querySelector('.card');
+        const title = card?.querySelector('.card-title');
+        return {
+          visible: visible.length,
+          cardH: card ? +card.getBoundingClientRect().height.toFixed(1) : 0,
+          titleShown: title ? getComputedStyle(title).display !== 'none' : false,
+        };
+      });
+      wideChecks.push({ size: `${width}x${height}`, expectFull, ...wide });
+      expect(wide.visible > 0 && wide.titleShown === expectFull && (expectFull ? wide.cardH >= 200 : wide.cardH <= 160),
+        `${width}x${height}/bag: expected ${expectFull ? 'full' : 'compact'} card mode ${JSON.stringify(wide)}`);
+    }
+    records.push({ check: 'portrait-bag-fit', results, wideChecks });
+    passed(`C24 portrait bag fit: ${results.length} portrait/inset sizes keep multi-copy 我的戰卡 tiles clear of the pager (max underPager ${Math.max(...results.map(r => r.maxUnderPager))}px), and laptop/tablet sizes keep full cards above 740px`);
     await page.context().close(); contexts.delete(page.context());
   }
   assert.deepEqual(errors, []);
