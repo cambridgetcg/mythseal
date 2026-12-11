@@ -982,6 +982,29 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
       }
     }
 
+    // 6b. Map mode at 390x844: #stage-comfort-popover must stack above #stage-realm-bar so
+    // real pointer clicks on #stage-motion and #stage-pace are never intercepted.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.stage-mode-switch button[data-mode="map"]').click();
+    await page.waitForFunction(() => document.body.dataset.mode === 'map');
+    await nextFrames();
+    assert.equal(await page.locator('#stage-realm-bar').isVisible(), true, 'realm bar is visible in map mode at 390x844');
+    await page.locator('#stage-comfort-trigger').click();
+    await page.locator('#stage-comfort-popover').waitFor({ state: 'visible', timeout: 5_000 });
+    // Toggle motion full -> calm -> full and pace fast -> normal -> fast via real clicks (no force).
+    await page.locator('#stage-motion').click({ timeout: 5_000 });
+    await page.waitForFunction(() => document.body.dataset.motion === 'calm');
+    await page.locator('#stage-motion').click({ timeout: 5_000 });
+    await page.waitForFunction(() => document.body.dataset.motion === 'full');
+    await page.locator('#stage-pace').click({ timeout: 5_000 });
+    await page.waitForFunction(() => document.body.dataset.pace === 'normal');
+    await page.locator('#stage-pace').click({ timeout: 5_000 });
+    await page.waitForFunction(() => document.body.dataset.pace === 'fast');
+    await page.locator('#stage-comfort-trigger').click();
+    await page.locator('.stage-mode-switch button[data-mode="battle"]').click();
+    await waitPlanning();
+    await nextFrames();
+
     // 7. Reload persistence of opt-in full motion and clean reset back to calm default.
     const writes = [];
     const cspViolations = [];
