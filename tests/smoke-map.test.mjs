@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   LANE_PORT_BLOCKS,
   NON_LOCAL_SMOKES,
+  SECRET_CREDENTIAL_TOOLS,
   SMOKES,
   formatSmokeCommand,
   isCorePath,
@@ -136,8 +137,24 @@ test('core path detection matches DEV-GROUP §Review and merge #3', () => {
     'ios/App/App/Info.plist',
     'android/app/build.gradle',
     'desktop/src/save-store.mjs',
+    'tools/review-code-hmac.mjs',
+    'tools/deploy.mjs',
+    'tools/erasure-reapply.mjs',
+    'tools/android-key.swift',
+    'tools/connect.py',
+    'tools/supabase-safe.mjs',
+    'tools/future-secret-rotator.mjs',
   ]) {
     assert.equal(isCorePath(core), true, `Expected core path: ${core}`);
+  }
+
+  for (const tool of SECRET_CREDENTIAL_TOOLS) {
+    assert.ok(fs.existsSync(path.join(ROOT, tool)), `Registered secret/credential tool missing on disk: ${tool}`);
+    assert.equal(isCorePath(tool), true, `Expected secret/credential tool to be core path: ${tool}`);
+    const resolved = resolveSmokes([tool]);
+    assert.equal(resolved.requiresCrossRuntimeAccept, true, `Expected cross-runtime accept for ${tool}`);
+    assert.equal(resolved.reviewTier, 'tier-2-cross-runtime');
+    assert.deepEqual(resolved.corePaths, [tool]);
   }
 
   for (const nonCore of [
@@ -145,6 +162,9 @@ test('core path detection matches DEV-GROUP §Review and merge #3', () => {
     'stage.html',
     'docs/README.md',
     'tools/smoke-map.mjs',
+    'tools/portrait-fit-audit.mjs',
+    'tools/stage-frame-measure.mjs',
+    'tools/capture-ios-screenshots.mjs',
     'tests/smoke-map.test.mjs',
     'backpack.css',
     'trading-post-ui.mjs',
