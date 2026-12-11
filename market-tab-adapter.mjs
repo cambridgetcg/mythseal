@@ -86,6 +86,9 @@ export function resolvePlatformSurfacePolicy(
   const knownPlatform = Object.prototype.hasOwnProperty.call(PLATFORM_LABELS, platform);
   const info = knownPlatform ? PLATFORM_LABELS[platform] : PLATFORM_LABELS.ios;
   const isWeb = platform === 'web';
+  // Note: explicit boolean `tradingPostEnabled` overrides `accountFeatures.tradingPost` in both
+  // directions (intended for standalone preview overrides in market-proto.mjs). A production shell
+  // wiring GET /api/v1/account should pass `accountFeatures` and omit `tradingPostEnabled`.
   const tradingFlag =
     typeof tradingPostEnabled === 'boolean'
       ? tradingPostEnabled
