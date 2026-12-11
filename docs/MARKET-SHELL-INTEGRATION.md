@@ -30,6 +30,7 @@ import {
 Both T0 trading and retired collectible/wallet hooks default **off** (`false`) on every platform (C17, C19, OW6):
 - `t0TradingEnabled` turns `true` only on a supported platform (`web`, `ios`, `android`, `steam`) when `accountFeatures.tradingPost === true` (or explicit `tradingPostEnabled: true`), which production keeps `false` until Phase T gates (`LG1–LG11`, `G-T`) pass and the owner flips the flag.
 - `canLinkWebWallet` and `canSealOnChain` stay `false` on every platform by default (collectible issuance is retired per OW6 / PR #102) and require **both** `platform === 'web'` **and** explicit `walletSealEnabled: true` (`WALLET_SEAL_ENABLED="true"`). Native store builds (`ios`, `android`, `steam`) always return `false`.
+- The standalone preview workbench (`/market-proto.html`, `market-proto.mjs`) passes `tradingPostEnabled: true` for T0 preview and keeps `walletSealEnabled` off by default unless explicitly launched with `?seal=1` (matching `WALLET_SEAL_ENABLED="true"`).
 
 | Platform | `t0TradingEnabled` (default → gated) | `canLinkWebWallet` | `canSealOnChain` |
 | --- | :---: | :---: | :---: |
