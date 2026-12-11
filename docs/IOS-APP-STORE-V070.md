@@ -218,6 +218,46 @@ Leading names (`洞府`, `對弈`, `遊歷`, `藏卡`, `市集`) are the actual 
 
 *(If Shot 7 is omitted because the submitted build does not ship the Trading Post screen, keep the focused 6-shot set above — or optionally add a clean **旅程閣** cloud backup/restore shot showing the unauthenticated welcome screen with zero personal email visible.)*
 
+### 4.3 Reproducible capture script (C20)
+
+Use [`tools/capture-ios-screenshots.mjs`](../tools/capture-ios-screenshots.mjs) to generate deterministic, opaque RGB (`colorType = 2`, no alpha channel) portrait `zh-Hant` PNGs directly from a local `npm run build:ios` output on an explicit loopback port (never committed to Git — defaults to ignored `test-results/ios-screenshots/<preset>` and refuses tracked repo paths):
+
+```sh
+# 1. Build the store target (LOCALE_SCOPE='store', no Stage)
+npm run build:ios
+
+# 2. Serve dist/ on an explicit loopback port from your seat block (e.g. 4342; stop server when done)
+python3 -m http.server 4342 --bind 127.0.0.1 --directory dist &
+SRV_PID=$!
+
+# 3. Capture the 6 always-included portrait zh-Hant shots at iPhone 6.9" (1320x2868)
+GAME_URL=http://127.0.0.1:4342 node tools/capture-ios-screenshots.mjs \
+  --size 6.9-1320 \
+  --out test-results/ios-screenshots/6.9-1320
+
+# Optional: include conditional Shot 7 (integrated 市集 Trading Post via scripted ledger, never market-proto.html)
+# ONLY when the submitted binary actually ships Trading Post:
+GAME_URL=http://127.0.0.1:4342 node tools/capture-ios-screenshots.mjs \
+  --size 6.3-1179 \
+  --out test-results/ios-screenshots/6.3-1179-tp \
+  --include-trading-post
+
+kill "$SRV_PID"
+```
+
+| Preset ID | Display Slot | CSS Viewport (`@3x`) | Output PNG Dimensions | Safe-Area Insets (`top / bottom`) |
+| --- | --- | :---: | :---: | :---: |
+| `6.9-1320` *(default)* | iPhone 6.9" portrait | `440 × 956` | `1320 × 2868` (opaque RGB) | `59 px / 34 px` |
+| `6.9-1290` | iPhone 6.9" portrait | `430 × 932` | `1290 × 2796` (opaque RGB) | `59 px / 34 px` |
+| `6.9-1260` | iPhone 6.9" portrait | `420 × 912` | `1260 × 2736` (opaque RGB) | `59 px / 34 px` |
+| `6.3-1206` | iPhone 6.3" portrait | `402 × 874` | `1206 × 2622` (opaque RGB) | `59 px / 34 px` |
+| `6.3-1179` | iPhone 6.3" portrait | `393 × 852` | `1179 × 2556` (opaque RGB) | `59 px / 34 px` |
+
+**Built-in guards & verification record (2026-12-11):**
+- Refuses missing or non-loopback `GAME_URL`, refuses non-store builds (`release.json` must be `ios` or `native` with `/stage.html` returning `404`), refuses landscape/iPad presets, refuses tracked repo output paths, strips Playwright's PNG alpha channel (`colorType = 2`), and fails on any horizontal overflow, non-`zh-Hant` `lang`, `#experience-locale` picker, Stage/wallet/NFT copy, personal email, or local path text.
+- Verified on 2026-12-11 in headless Chromium against `npm run build:ios` (`dist/` on `127.0.0.1:4342`): generated 6 opaque RGB `1320×2868` PNGs (`01-home-sanctuary.png` through `06-market-wx01-packs.png`) and 7 opaque RGB `1179×2556` PNGs (`--include-trading-post`, adding `07-market-trading-post.png`), 0 console/page errors, 0 external network requests.
+- **Limit:** Headless Chromium captures against `dist/` are reproducible draft/review artifacts, not physical-iPhone WKWebView captures; live App Store Connect size confirmation, physical-device check (G6), and owner visual sign-off (Decision 22 b) remain required before submission.
+
 ---
 
 ## 5. Pre-Submission Verification Checklist (Before Pressing Submit)
