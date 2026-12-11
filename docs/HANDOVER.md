@@ -23,16 +23,24 @@ state and permissions can change; dated evidence below is not a permanent health
 ## Current state · 2026-12-09
 
 Updated on 2026-12-09 after the owner ran the production restore runbook
-(`main` `250d17d`), and on 2026-12-10 for build wave 1 (PRs #99–#102, `main`
-`8bff1bf`, not deployed); the heading keeps its first date so links to it
-still work. It supersedes older lines in this file that call
+(`main` `250d17d`), on 2026-12-10 for build wave 1 (PRs #99–#102, `main`
+`8bff1bf`, not deployed), and on 2026-12-11 for the commit production serves
+and the owner's decisions of that day; the heading keeps its first date so
+links to it still work. It supersedes older lines in this file that call
 v0.5.1 live, the repository private, or `mythseal-dev` the only Supabase
 project.
 
 **What is live**
-- **Production:** `main` `250d17d` (clientVersion `0.6.1`), deployed by the
-  owner on 2026-12-09 with `JOURNEY_V3_ENABLED` on and every other account flag
-  off. Receipts: [HOSTING.md](HOSTING.md#deployment-records--2026-12-09).
+- **Production:** `main` `8c42064` (PR #98; clientVersion `0.6.1`), deployed by
+  the owner. **Decided by the owner, 2026-12-11** ([GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#decided-by-the-owner-2026-12-11),
+  Decision 35): to "Production serves 8c42064 (PR #98), not 250d17d; did you
+  deploy it?" the owner answered "Yes, I deployed it". The Worker version id
+  and time will be recorded in [HOSTING.md](HOSTING.md) after the owner's next
+  deploy sitting; until then HOSTING.md still names `250d17d`. `8c42064` is
+  `250d17d`'s game plus docs and the SEO pages of PRs #95 and #98, with the
+  same `wrangler.jsonc`: `JOURNEY_V3_ENABLED` on and every other account flag
+  off, as the owner set them on 2026-12-09 (the live values were not re-read).
+  `250d17d`'s receipts: [HOSTING.md](HOSTING.md#deployment-records--2026-12-09).
 - **L1 is fixed:** production holds migrations v1, v2 and v3 only
   (`20260921210000` to `20260923000000`), reports `journeyVersions: [1,3]`, and
   the game uploads v3 while keeping the v1 copy restorable.
@@ -75,8 +83,8 @@ the owner's call.
 
 **What changed on main in build wave 1 (PRs #99–#102, merged 2026-12-10; not deployed)**
 
-Main is `8bff1bf`; production still runs `250d17d`. The wave built the owner's
-2026-12-09 decisions recorded in
+Main is `8bff1bf`; production serves `8c42064`, which predates the wave. The
+wave built the owner's 2026-12-09 decisions recorded in
 [GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner):
 - **PR #99, store builds (Decisions 1 (a), 27 (b)):** the `native` (also packed
   for Steam), `ios` and `android` builds leave out `stage.html` and `stage/*`
@@ -116,13 +124,20 @@ Main is `8bff1bf`; production still runs `250d17d`. The wave built the owner's
   done; check that staging is not paused first).
 - Build wave 1: deploy `main` `8bff1bf` (or later) when ready, by the
   authenticated-release procedure in [HOSTING.md](HOSTING.md); production
-  still runs `250d17d`. Deploys are the owner's; agents do not deploy
+  serves `8c42064`. That deploy stays clientVersion 0.6.1 (Decision 39), and it
+  stops the old Stage's writes to the real save, leaving what the old Stage
+  already wrote (Decision 38). Deploys are the owner's; agents do not deploy
   (OD13b (a)).
 - The daily claim's values are decided (2026-12-10: 100 coins and 3 cards).
   The rerun at those values lists concerns for the owner: base-card demand
   runs out by about day 60, coins pile up, and sybil farming yields 5× the
   coins ([MARKET-ECONOMY-REPORT.md §0.5](MARKET-ECONOMY-REPORT.md#05-concerns-for-the-owner)).
+  The owner answered on 2026-12-11: open as built and watch (Decision 37), and
+  a server-side 同名傳承 with a coin fee as the sink (Decision 40)
+  ([§0.6](MARKET-ECONOMY-REPORT.md#06-decided-by-the-owner-2026-12-11)).
 - Decide whether to close PR #82, which Decisions 1 (a) and 2 (a) retire.
+- Make the short written assignment by which Mindicraft Limited owns Mythseal's
+  code, art and name (Decision 41, decided 2026-12-11; App Review guideline 5.2).
 
 **Rules for agents now**
 - No `supabase login`, `wrangler login`, link or deploy (OD13b (a)). Database

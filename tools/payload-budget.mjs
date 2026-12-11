@@ -188,7 +188,7 @@ export function measurePayloadBudget({ root = ROOT } = {}) {
   const reachedImages = reached.filter(p => /\.(?:png|webp|avif|jpe?g)$/.test(p));
 
   const liveFirstVisit = scenarioSummary(
-    'Live Scenario B WebP first visit (portraits + 1280w world-map)',
+    'Live Scenario B WebP first visit (reached first-screen images)',
     text,
     measureImages(root, reachedImages.length ? reachedImages : [
       'assets/derived/native/portraits.webp',

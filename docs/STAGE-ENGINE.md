@@ -1,6 +1,6 @@
 # Mythseal Stage (`/stage.html`)
 
-> **Status:** web-only practice sandbox, reachable by URL. Updated 2026-12-09 for the owner's Decisions 1, 2, 15, 19, 27, 30 and 31 in [GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner). The design summary and open conflicts are in [§9](GAME-DESIGN-V070.md#9-the-stage-page).
+> **Status:** web-only practice sandbox, reachable by URL. Updated 2026-12-11 for the owner's Decisions 1, 2, 15, 19, 27, 30 and 31 in [GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner) and merged `main` updates (`PRs #113, #123, #129, #130`, plus mobile/safe-area browser coverage; none of the `main` changes after `250d17d` are deployed yet). The design summary and conflict log are in [§9](GAME-DESIGN-V070.md#9-the-stage-page) and [§11](GAME-DESIGN-V070.md#11-conflicts).
 
 ## Overview
 
@@ -23,14 +23,22 @@ The owner decided on 2026-12-09 that the Stage stays web only, by URL, and is ke
 
 [MOBILE-RELEASE.md](MOBILE-RELEASE.md) and [STEAM-RELEASE.md](STEAM-RELEASE.md) describe the same rules for each store.
 
-Before the Stage could enter any app, it needs the comfort settings: reduced motion, no default screen shake or hitstop, sound off at first run, a skip or fast path, and pinch zoom. This is Decision 15 (a), conflict C7. Today it has none of them: sound is on by default, the duel and the pack shake the screen, holo effects animate while idle and the viewport locks zoom. Entering an app would also need a new owner decision, because Decision 1 (a) keeps it out.
+Before the Stage could enter any app, it needs the comfort settings: reduced motion, no default screen shake or hitstop, sound off at first run, a skip or fast path, and pinch zoom. This is Decision 15 (a), conflict C7. Those comfort settings are now implemented on `main` (`PR #113`, `PR #123`, `PR #130`; not yet deployed): see [Comfort and frame-time measurement](#comfort-and-frame-time-measurement-decision-15-a-c7-c23) below. Entering an app would still require a new owner decision, because Decision 1 (a) keeps the Stage web-only.
+
+## Comfort and frame-time measurement (Decision 15 (a), C7, C23)
+
+- **Audio off at first run and hidden pause (`PR #113`).** `stage/audio.mjs` starts muted (`enabled = false`), creates no `AudioContext` until the player clicks `#stage-sound`, persists the toggle inside `mythseal-stage-sandbox-v1` only, and suspends/refuses unlock while the page is hidden.
+- **Calm comfort profile by default + opt-in full motion (`PR #123`).** Fresh Stage loads boot in `body[data-motion="calm"]` (`動 · 靜`): zero default screen shake, hitstop, life-orb flashes, burst/shockwave/sunburst particles, ambient motes, or idle holo/sheen animation. Players can explicitly opt in to full motion (`動 · 全`) from `#stage-comfort-popover` (stored in `mythseal-stage-sandbox-v1` only). OS `prefers-reduced-motion: reduce` and the Sanctuary contract `body[data-motion="reduce"]` override even opted-in full motion.
+- **Skip and fast pace (`PR #113`, `PR #130`).** `#stage-skip` (`Space` / `Esc`, ignoring focused toolbar buttons and held `e.repeat`) cuts short battle resolve, pack reveal, and map-dive animations while keeping final attack totals visible and preserving screen-reader round outcomes in `#stage-announcer`. `#stage-pace` inside `#stage-comfort-popover` toggles fast pace (`body[data-pace="fast"]`). `.stage-corner` stacks at `z-index: 15` (`PR #130`) so `#stage-comfort-popover` stays clickable above `.stage-realm-bar` (`z-index: 10`) and `#stage-skip` (`z-index: 12`).
+- **Pinch zoom unlocked (`PR #113`).** `stage.html` keeps `viewport-fit=cover` with no `user-scalable=no` or `maximum-scale=1`, while `#stage-root` and its canvas keep `touch-action: none` so drag/scrub gestures continue to work.
+- **Tests and C23 frame-time harness (`PR #129`).** [`tests/stage-comfort.test.mjs`](../tests/stage-comfort.test.mjs) checks the comfort contract in Node; [`tools/stage-frame-measure.mjs`](../tools/stage-frame-measure.mjs) (covered by [`tests/stage-frame-measure.test.mjs`](../tests/stage-frame-measure.test.mjs)) runs a reproducible loopback-only Chromium `requestAnimationFrame` sweep (`p50`/`p95`/`p99`, `droppedFrames > 20ms`) across `battle`, `pack`, and `map` in both `calm` and `full` motion profiles. Headless Chromium gives a reproducible regression floor, not a substitute for physical-iPhone G6 measurements.
 
 ## The sandbox (Decision 2 (a))
 
 The Stage is a practice sandbox. It writes nothing to the player's journey, stats, clears or cosmetics.
 
 - **It reads the journey once on load.** `readJourney` in [`stage/sandbox.mjs`](../stage/sandbox.mjs) parses `shanhai.profile.v5` (or an older journey key) into a detached copy, using the pure `hydrateProfile`. The journey is read through `readOnlyStorage`, a view with `getItem` only. The Stage uses the copy to offer the player's cards and their active deck. It never migrates, repairs or saves the journey.
-- **Everything it records goes to one key, `mythseal-stage-sandbox-v1`.** This covers cards from Stage packs, Stage coins (弈境靈錢), practice matches, atlas clears, Stage cosmetics won on the atlas, the Stage's own deck, the ruleset, the language and the guide's form. Rewards stay on the Stage. The record is rebuilt through a whitelist on every load and save.
+- **Everything it records goes to one key, `mythseal-stage-sandbox-v1`.** This covers cards from Stage packs, Stage coins (弈境靈錢), practice matches, atlas clears, Stage cosmetics won on the atlas, the Stage's own deck, the ruleset, the language, the guide's form, and the Stage comfort preferences (`sound`, `motion`, `pace`). Rewards stay on the Stage. The record is rebuilt through a whitelist on every load and save.
 - **What changed from the earlier Stage:**
   - The Stage used to save the v5 journey on load and after every match, without the save lock.
   - It minted every revealed pack card into the journey.
@@ -58,7 +66,7 @@ The Stage is a practice sandbox. It writes nothing to the player's journey, stat
 - It boots on the classic rules, plays a round from the keyboard, finishes a match, toggles the lab rules both ways, cycles the language (checking the preview labels in the button's title), saves a Stage deck, opens a pack, clears an atlas encounter, changes the guide's form and resets the sandbox. It then reloads with `?dev=1` and opens the rarest pack; without `?dev`, the G key does nothing.
 - It seeds a sandbox that already holds an LZ-01 playmat and sleeve, and checks that the binder lists and the C key offer shipped sets only, that asking for a hidden key shows the default, and that the held keys stay stored.
 - It passes only if every write was to `mythseal-stage-sandbox-v1`, every seeded key is byte-identical and no other key appeared. Page errors, failed requests, files missing from `hosting/public-assets.json` and requests to other origins also fail it.
-- It runs in `npm test` wherever Chrome or Playwright's Chromium starts with WebGL (`CHROME_PATH` picks the browser), and takes about 10–15 s. Where no browser starts, as in CI, it is skipped with the reason. It covers one desktop viewport in Chromium, including `securitypolicyviolation` tracking under the production strict CSP and WebGL teardown (`destroy()`). Mobile viewports, safe areas and WebKit are not covered.
+- It runs in `npm test` wherever Chrome or Playwright's Chromium starts with WebGL (`CHROME_PATH` picks the browser), and takes about 20–30 s across three test suites: desktop sandbox + rules + WebGL teardown (`1280×800`), C7 comfort + calm default + skip/fast pace + geometry non-overlap (`375×667`, `390×844`, `768×1024`, `1280×800`), and mobile portrait/landscape + safe-area insets + real-click popovers + mobile WebGL teardown (`360×800`, `390×844`, `844×390` across `battle`, `map`, and `pack` in `zh-Hant` and `en`). Where no browser starts, as in CI, it is skipped with the reason. All three suites enforce `securitypolicyviolation` tracking under the production strict CSP. WebKit / Safari and physical-iPhone G6 verification are not covered by headless Chromium.
 
 ## Rules (Decision 19 (a))
 
@@ -101,6 +109,6 @@ PixiJS 8.23 runs under this policy unchanged because of two measures:
 ## iOS and mobile safe areas
 
 - `stage.html` declares `viewport-fit=cover`, a single `<head>` line (required by `tools/build.mjs` `injectIosCspMeta`), and `--safe-area-inset-{top,right,bottom,left}` custom properties matching `styles.css`.
-- `stage/stage.css` uses `var(--safe-area-inset-*, 0px)` for the corner bars, the realm switcher, the duel bar and the binder.
+- `stage/stage.css` uses `var(--safe-area-inset-*, 0px)` for the corner bars, the sandbox badge on narrow phones (`<= 440px`), the realm switcher, the duel bar, `#stage-skip`, and the binder, and hides the desktop keyboard whisper on narrow portrait (`<= 680px`) and short landscape (`<= 480px` height) viewports so it never crosses the hand.
 - `stage/arena-stage.mjs`, `stage/map-scene.mjs` and `stage/pack-scene.mjs` read the same properties when they lay out.
-- These matter only if an app ever ships the Stage. Under Decision 1 (a) none does.
+- `tests/stage-browser.test.mjs` verifies safe-area inset compliance in Chromium across `360×800`, `390×844`, and `844×390`; WebKit / physical-iPhone testing stays outside headless Chromium, and under Decision 1 (a) no store build ships the Stage.
