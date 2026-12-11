@@ -306,12 +306,14 @@ export class PackOpeningScene {
     packChop.alpha = 0.92;
     this.packBody.addChild(packChop);
 
+    this.packSheenBaseAlpha = 0.24;
+    this._packSheenReduced = null;
     this.packSheen = new PIXI.Sprite(getPackSheenTexture());
     this.packSheen.anchor.set(0.5);
     this.packSheen.width = PACK_W * 1.8;
     this.packSheen.height = PACK_H * 1.4;
     this.packSheen.blendMode = 'add';
-    this.packSheen.alpha = 0.24;
+    this.packSheen.alpha = this.packSheenBaseAlpha;
     this.packSheen.mask = sheenMask;
     this.packBody.addChild(this.packSheen);
 
@@ -952,6 +954,9 @@ export class PackOpeningScene {
     entity.flipToFace({
       duration: fast ? 0 : (isMythic ? 0.58 : (isSpecial ? 0.48 : 0.38)),
       instant: fast,
+      onComplete: () => {
+        this.stage._syncSkipButton?.();
+      },
       onReveal: () => {
         this.stage.audio.cardFlip(treatment, entry.rarity);
         const cx = entity.x;
@@ -1079,6 +1084,7 @@ export class PackOpeningScene {
       return true;
     }
     if (e.key === ' ' || e.key === 'Enter') {
+      if (e.repeat) return true;
       e.preventDefault();
       this.stage.audio.unlock();
       if (this.phase === 'sealed') this.triggerAutoTear();
@@ -1098,6 +1104,10 @@ export class PackOpeningScene {
   update(dt, time) {
     if (!this.active) return;
     const reduced = Boolean(this.stage.isReducedMotion?.());
+    if (this._packSheenReduced !== reduced) {
+      this._packSheenReduced = reduced;
+      if (this.packSheen) this.packSheen.alpha = reduced ? 0 : this.packSheenBaseAlpha;
+    }
 
     // Automated clean tear animation when triggered by tap/Space/God Showcase
     if (this.autoTearing && this.phase === 'tearing') {
@@ -1120,7 +1130,6 @@ export class PackOpeningScene {
         this.packContainer.scale.set(this.basePackScale);
         this.packContainer.rotation = 0;
         this.packBody.skew.x = 0;
-        this.packSheen.alpha = 0;
         if (this.packAura) {
           this.packAura.tint = this.forceGodNext ? 0xff6b3d : 0xf2c86b;
           this.packAura.alpha = 0.24;
@@ -1157,7 +1166,6 @@ export class PackOpeningScene {
           this.packContainer.visible = false;
         }
       } else {
-        this.packSheen.alpha = 1;
         const floatY = (this.phase === 'sealed' || this.phase === 'tearing') ? Math.sin(time * 2.1) * 5.5 : 0;
         const jitterAmp = strain * strain * 5.5;
         const jitterX = jitterAmp > 0 ? Math.sin(time * 74) * jitterAmp : 0;
@@ -1247,9 +1255,13 @@ export class PackOpeningScene {
     }
 
     // Update all 3 pack cards + pre-flip aura hint on special hits (steady under reduced motion)
+    let hadFlipping = false;
+    let stillFlipping = false;
     for (const item of this.packCards) {
       const e = item.entity;
+      if (e.flipState) hadFlipping = true;
       e.update(dt, time, { reducedMotion: reduced });
+      if (e.flipState) stillFlipping = true;
       if (e.faceDown && e.treatment !== 'base') {
         const mythic = e.treatment === 'ink' || e.treatment === 'treasure';
         e.aura.tint = mythic ? 0xff623b : 0xffd266;
@@ -1257,6 +1269,9 @@ export class PackOpeningScene {
           ? (e.hovered ? 0.65 : 0.36)
           : (e.hovered ? 0.72 : 0.36) + Math.sin(time * (mythic ? 6.5 : 4.2)) * 0.16;
       }
+    }
+    if (hadFlipping && !stillFlipping) {
+      this.stage._syncSkipButton?.();
     }
   }
 }

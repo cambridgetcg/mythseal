@@ -490,18 +490,124 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
     await page.locator('#stage-sound').click();
     assert.equal(await stage(() => window.__mythsealStage.audio.enabled), false);
 
-    // 2. Skip in normal motion: commit a round, click #stage-skip while resolving -> settles immediately.
+    // 2. Skip in normal motion:
+    //    - focused toolbar button + Space does NOT hijack to skip;
+    //    - held Enter (e.repeat) does NOT skip;
+    //    - clicking #stage-skip cuts short the ~2.4s round (<700ms);
+    //    - final attack totals stay visible & static for at least one rendered frame;
+    //    - screen-reader round outcome is preserved in #stage-announcer.
+    const blurFocus = () => stage(() => { document.activeElement?.blur?.(); });
+    const nextFrames = () => stage(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await blurFocus();
     const roundBeforeSkip = await stage(() => window.__mythsealStage.state.round);
     await page.keyboard.press('1');
     await waitFor(() => window.__mythsealStage._canCommit());
     await page.keyboard.press('Enter');
-    await waitFor(() => !document.getElementById('stage-skip').hidden);
+    await waitFor(() => window.__mythsealStage.phase === 'resolving' && !document.getElementById('stage-skip').hidden);
+
+    // Focused toolbar button: Space toggles sound without triggering skipSequence().
+    const focusedBtnCheck = await stage(() => {
+      const s = window.__mythsealStage;
+      const btn = document.getElementById('stage-sound');
+      btn.focus();
+      btn.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+      const skippedByButtonKey = s._skipRequested;
+      // Repeated Enter while resolving must be ignored too.
+      btn.blur();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+      const skippedByRepeat = s._skipRequested;
+      return { skippedByButtonKey, skippedByRepeat };
+    });
+    assert.equal(focusedBtnCheck.skippedByButtonKey, false, 'Space on focused toolbar button does not trigger skip');
+    assert.equal(focusedBtnCheck.skippedByRepeat, false, 'held Enter (e.repeat) does not trigger skip');
+
+    const skipClickAt = Date.now();
     await page.locator('#stage-skip').click();
     await waitFor((r) => {
       const s = window.__mythsealStage;
       return s.state.status !== 'playing' || (s.phase === 'planning' && s.state.round > r);
-    }, roundBeforeSkip, 10_000);
+    }, roundBeforeSkip, 3_000);
+    const skipElapsedMs = Date.now() - skipClickAt;
+    assert.ok(skipElapsedMs < 700, `battle skip settled immediately (${skipElapsedMs}ms, far faster than an unskipped ~2.4s round)`);
     assert.equal(await page.locator('#stage-skip').isHidden(), true, 'skip button hides once round settles');
+    await nextFrames();
+    const afterSkipFrame = await stage(() => {
+      const s = window.__mythsealStage;
+      const lr = s.state.lastResult;
+      return {
+        holding: s._holdingFinalBadges,
+        pVisible: s.playerAtkBadge.group.visible,
+        oVisible: s.opponentAtkBadge.group.visible,
+        pVal: s.playerAtkBadge.value.text,
+        oVal: s.opponentAtkBadge.value.text,
+        pPop: s.playerAtkBadge.popScale,
+        oPop: s.opponentAtkBadge.popScale,
+        expP: String(lr.attacks.player),
+        expO: String(lr.attacks.opponent),
+        announcer: document.getElementById('stage-announcer').textContent,
+      };
+    });
+    assert.equal(afterSkipFrame.holding, true);
+    assert.equal(afterSkipFrame.pVisible, true, 'player final attack badge stays visible after skip');
+    assert.equal(afterSkipFrame.oVisible, true, 'opponent final attack badge stays visible after skip');
+    assert.equal(afterSkipFrame.pVal, afterSkipFrame.expP);
+    assert.equal(afterSkipFrame.oVal, afterSkipFrame.expO);
+    assert.equal(afterSkipFrame.pPop, 1);
+    assert.equal(afterSkipFrame.oPop, 1);
+    assert.match(afterSkipFrame.announcer, /第 \d+ 回合：.*攻擊 \d+ 對 .*攻擊 \d+.*造成 \d+ 點傷害/, 'round outcome preserved in screen-reader announcer after skip');
+
+    // 2b. Opponent-led round race guard: _canCommit() stays false during AI's 360ms lead-in wait,
+    //     and committing + skipping once AI commits never leaks a stale AI commit into the next round.
+    await blurFocus();
+    const oppLeadRace = await stage(async () => {
+      const s = window.__mythsealStage;
+      const seq = ++s.roundSeq;
+      s.state = { ...s.state, initiative: 'opponent' };
+      const firstReady = s.playerCards.find((c) => !c.used);
+      s._beginRound(seq); // kicks off 360ms opponent lead-in wait
+      s._selectCard(firstReady.card.id);
+      const canCommitBeforeAi = s._canCommit();
+      const roundBeforeCommit = s.state.round;
+      // Wait for AI lead commit to land.
+      await new Promise((resolve) => {
+        const check = () => (s.aiCommittedMove ? resolve() : setTimeout(check, 20));
+        check();
+      });
+      const canCommitAfterAi = s._canCommit();
+      const committedCardId = s.aiCommittedMove.cardId;
+      s._commitPlayerMove();
+      s.skipSequence();
+      await new Promise((resolve) => {
+        const check = () => (s.state.status !== 'playing' || (s.phase === 'planning' && s.state.round > roundBeforeCommit) ? resolve() : setTimeout(check, 20));
+        check();
+      });
+      const nextRound = s.state.round;
+      const nextInit = s.state.initiative;
+      await new Promise((resolve) => setTimeout(resolve, 420));
+      return {
+        canCommitBeforeAi,
+        canCommitAfterAi,
+        nextRound,
+        nextInit,
+        leakedSameCard: Boolean(s.aiCommittedMove && s.aiCommittedMove.cardId === committedCardId),
+        aiMoveInPlayerLead: nextInit === 'player' ? s.aiCommittedMove : null,
+      };
+    });
+    assert.equal(oppLeadRace.canCommitBeforeAi, false, '_canCommit() is false while opponent lead has not committed');
+    assert.equal(oppLeadRace.canCommitAfterAi, true, '_canCommit() turns true once opponent lead commits');
+    assert.equal(oppLeadRace.leakedSameCard, false, 'no stale AI commit leaked from previous round');
+    assert.equal(oppLeadRace.aiMoveInPlayerLead, null, 'player-led next round receives no stale AI commit');
+
+    // 2c. Held Enter (e.repeat) on finished screen must NOT start a new match.
+    const repeatFinishCheck = await stage(() => {
+      const s = window.__mythsealStage;
+      const beforeSeq = s.roundSeq;
+      s._showFinish({ ...s.state, status: 'finished', winner: 'player', opponent: { ...s.state.opponent, hp: 0 } });
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+      return { phase: s.phase, sameSeq: s.roundSeq === beforeSeq };
+    });
+    assert.equal(repeatFinishCheck.phase, 'finished');
+    assert.equal(repeatFinishCheck.sameSeq, true, 'repeated Enter on finished overlay does not deal a new match');
 
     // 3. Reduced motion via body[data-motion="reduce"] (same contract as Sanctuary app.mjs).
     await stage(() => { document.body.dataset.motion = 'reduce'; });
@@ -547,9 +653,11 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await waitFor(() => window.__mythsealStage.isReducedMotion() === true);
 
-    // Play a round (with Fury if affordable) under prefers-reduced-motion: fast & calm, zero shake/flash/burst.
+    // Play a round (with Fury if affordable) under prefers-reduced-motion: fast & calm, zero shake/flash/burst,
+    // final attack totals stay drawn across frames, and screen-reader round outcome is preserved.
     await page.locator('#stage-rematch').click();
     await waitPlanning();
+    await blurFocus();
     const t0 = Date.now();
     await page.keyboard.press('1');
     await page.keyboard.press('f');
@@ -560,8 +668,10 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
       return s.state.status !== 'playing' || (s.phase === 'planning' && s.state.round > 1);
     }, null, 5_000);
     const reducedRoundMs = Date.now() - t0;
+    await nextFrames();
     const afterReducedRound = await stage(() => {
       const s = window.__mythsealStage;
+      const lr = s.state.lastResult;
       return {
         shakeMag: s.shakeMag,
         hitstop: s.hitstop,
@@ -571,9 +681,16 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
         rings: s.vfx.rings.length,
         sunbursts: s.vfx.sunbursts.length,
         round: s.state.round,
+        pVisible: s.playerAtkBadge.group.visible,
+        oVisible: s.opponentAtkBadge.group.visible,
+        pVal: s.playerAtkBadge.value.text,
+        oVal: s.opponentAtkBadge.value.text,
+        expP: String(lr.attacks.player),
+        expO: String(lr.attacks.opponent),
+        announcer: document.getElementById('stage-announcer').textContent,
       };
     });
-    assert.ok(reducedRoundMs < 4000, `reduced-motion round settled quickly (${reducedRoundMs}ms)`);
+    assert.ok(reducedRoundMs < 1500, `reduced-motion round settled quickly (${reducedRoundMs}ms)`);
     assert.equal(afterReducedRound.shakeMag, 0);
     assert.equal(afterReducedRound.hitstop, 0);
     assert.equal(afterReducedRound.playerFlash, 0);
@@ -581,10 +698,18 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
     assert.equal(afterReducedRound.particles, 0);
     assert.equal(afterReducedRound.rings, 0);
     assert.equal(afterReducedRound.sunbursts, 0);
+    assert.equal(afterReducedRound.pVisible, true, 'player final attack badge drawn under reduced motion');
+    assert.equal(afterReducedRound.oVisible, true, 'opponent final attack badge drawn under reduced motion');
+    assert.equal(afterReducedRound.pVal, afterReducedRound.expP);
+    assert.equal(afterReducedRound.oVal, afterReducedRound.expO);
+    assert.match(afterReducedRound.announcer, /第 1 回合：.*攻擊 \d+ 對 .*攻擊 \d+.*造成 \d+ 點傷害/, 'round 1 outcome preserved in announcer under reduced motion');
+    assert.match(afterReducedRound.announcer, /(第 2 回合|對局結束)/, 'next turn / finish announcement coalesced alongside round 1 outcome');
 
-    // Pack open + flip under reduced motion: instant tear & flip, zero shake/sunburst, 3 pulls saved.
+    // Pack open + flip under reduced motion: sheen alpha is 0, instant tear & flip, zero shake/sunburst, 3 pulls saved.
     await page.keyboard.press('p');
     await waitFor(() => window.__mythsealStage.mode === 'pack' && window.__mythsealStage.packScene.phase === 'sealed');
+    await nextFrames();
+    assert.equal(await stage(() => window.__mythsealStage.packScene.packSheen.alpha), 0, 'pack sheen alpha is 0 under reduced motion');
     await page.keyboard.press(' ');
     await waitFor(() => window.__mythsealStage.packScene.phase === 'revealing', null, 5_000);
     await page.keyboard.press(' ');
@@ -597,6 +722,7 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
         sunbursts: s.vfx.sunbursts.length,
         particles: s.vfx.particles.length,
         allRevealed: s.packScene.packCards.every((item) => item.revealed && !item.entity.faceDown),
+        skipHidden: document.getElementById('stage-skip').hidden,
       };
     });
     assert.equal(packCheck.shakeMag, 0);
@@ -604,36 +730,81 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
     assert.equal(packCheck.sunbursts, 0);
     assert.equal(packCheck.particles, 0);
     assert.equal(packCheck.allRevealed, true);
+    assert.equal(packCheck.skipHidden, true, 'skip button hides after instant pack completion');
     assert.equal((await sandbox()).prints.reduce((sum, entry) => sum + entry.count, 0), 3);
 
-    // 4. Fast pace works independently of reduced motion (battle + pack) and persists in SANDBOX_KEY.
+    // 4. Normal motion pack sheen alpha = 0.24 (not 1), natural pack flip completion hides #stage-skip,
+    //    and pack skip via #stage-skip settles remaining flips.
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await waitFor(() => window.__mythsealStage.isReducedMotion() === false);
 
-    // Pack skip under normal pace: start a fresh pack, enter revealing, and skip remaining flips via #stage-skip.
     await page.locator('#stage-rematch').click();
     await waitFor(() => window.__mythsealStage.packScene.phase === 'sealed');
+    await blurFocus();
+    await nextFrames();
+    const normalSheenAlpha = await stage(() => window.__mythsealStage.packScene.packSheen.alpha);
+    assert.ok(Math.abs(normalSheenAlpha - 0.24) < 1e-6, `pack sheen alpha restored to 0.24 in normal motion (got ${normalSheenAlpha})`);
+
+    // Flip all 3 cards naturally without clicking skip -> #stage-skip must auto-hide once flipState clears.
+    await page.keyboard.press(' ');
+    await waitFor(() => window.__mythsealStage.packScene.phase === 'revealing', null, 10_000);
+    await waitFor(() => !document.getElementById('stage-skip').hidden);
+    await page.keyboard.press('1');
+    await page.keyboard.press('2');
+    await page.keyboard.press('3');
+    await waitFor(() => (
+      window.__mythsealStage.packScene.phase === 'complete'
+      && window.__mythsealStage.packScene.packCards.every((item) => !item.entity.flipState)
+    ), null, 5_000);
+    await nextFrames();
+    assert.equal(await page.locator('#stage-skip').isHidden(), true, '#stage-skip automatically hides once natural pack flips finish');
+
+    // Pack skip via #stage-skip during revealing.
+    await page.locator('#stage-rematch').click();
+    await waitFor(() => window.__mythsealStage.packScene.phase === 'sealed');
+    await blurFocus();
     await page.keyboard.press(' ');
     await waitFor(() => window.__mythsealStage.packScene.phase === 'revealing', null, 10_000);
     await waitFor(() => !document.getElementById('stage-skip').hidden);
     await page.locator('#stage-skip').click();
     await waitFor(() => window.__mythsealStage.packScene.phase === 'complete', null, 5_000);
     assert.equal(await stage(() => window.__mythsealStage.packScene.packCards.every((item) => item.revealed && !item.entity.faceDown)), true);
+    assert.equal(await page.locator('#stage-skip').isHidden(), true, '#stage-skip hides after skipping pack reveal');
 
-    // Toggle fast pace: persists in SANDBOX_KEY, sets body[data-pace="fast"], and settles pack & battle rapidly.
+    // 4b. Map dive under normal motion: #stage-skip becomes visible during dive and clicking it enters battle.
+    await blurFocus();
+    await page.keyboard.press('w');
+    await waitFor(() => window.__mythsealStage.mode === 'map');
+    await page.keyboard.press('Enter');
+    await waitFor(() => window.__mythsealStage.mode === 'map' && window.__mythsealStage.mapScene.diving === true && !document.getElementById('stage-skip').hidden, null, 3_000);
+    await page.locator('#stage-skip').click();
+    await waitFor(() => window.__mythsealStage.mode === 'battle' && window.__mythsealStage.activeEncounter && window.__mythsealStage.phase === 'planning', null, 5_000);
+    assert.equal(await page.locator('#stage-skip').isHidden(), true, '#stage-skip hides after map dive completes');
+
+    // 5. Fast pace via the comfort popover: persists in SANDBOX_KEY, sets body[data-pace="fast"],
+    //    settles pack & battle rapidly, keeps final attack totals visible & preserves SR outcome.
+    assert.equal(await page.locator('#stage-comfort-popover').isHidden(), true, 'comfort popover starts closed');
+    await page.locator('#stage-comfort-trigger').click();
+    assert.equal(await page.locator('#stage-comfort-popover').isVisible(), true, 'comfort popover opens on click');
     await page.locator('#stage-pace').click();
     assert.equal(await page.locator('#stage-pace').getAttribute('aria-pressed'), 'true');
     assert.equal(await stage(() => document.body.dataset.pace), 'fast');
     assert.equal((await sandbox()).pace, 'fast');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#stage-comfort-popover').isHidden(), true, 'Escape closes comfort popover');
 
+    await blurFocus();
+    await page.keyboard.press('p');
+    await waitFor(() => window.__mythsealStage.mode === 'pack');
     const fastPackStart = Date.now();
     await page.locator('#stage-rematch').click();
     await waitFor(() => window.__mythsealStage.packScene.phase === 'sealed');
+    await blurFocus();
     await page.keyboard.press(' ');
     await waitFor(() => window.__mythsealStage.packScene.phase === 'revealing', null, 5_000);
     await page.keyboard.press(' ');
     await waitFor(() => window.__mythsealStage.packScene.phase === 'complete', null, 5_000);
-    assert.ok(Date.now() - fastPackStart < 4000, 'fast-pace pack tear and flip completed quickly');
+    assert.ok(Date.now() - fastPackStart < 2500, 'fast-pace pack tear and flip completed quickly');
 
     await page.keyboard.press('p');
     await waitPlanning();
@@ -647,26 +818,94 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
       const s = window.__mythsealStage;
       return s.state.status !== 'playing' || (s.phase === 'planning' && s.state.round > r);
     }, fastRoundBefore, 5_000);
-    assert.ok(Date.now() - fastBattleStart < 4000, 'fast-pace battle round settled quickly');
-
-    // Phone viewport check: comfort bar stays inside viewport and never overlaps top toolbars.
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.waitForTimeout(100);
-    const phoneRects = await stage(() => {
-      const box = (sel) => {
-        const r = document.querySelector(sel).getBoundingClientRect();
-        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
-      };
+    assert.ok(Date.now() - fastBattleStart < 1500, 'fast-pace battle round settled quickly');
+    await nextFrames();
+    const afterFastFrame = await stage(() => {
+      const s = window.__mythsealStage;
+      const lr = s.state.lastResult;
       return {
-        vw: window.innerWidth,
-        vh: window.innerHeight,
-        tl: box('.stage-corner-tl'),
-        tr: box('.stage-corner-tr'),
-        comfort: box('.stage-comfort-bar'),
+        pVisible: s.playerAtkBadge.group.visible,
+        oVisible: s.opponentAtkBadge.group.visible,
+        pVal: s.playerAtkBadge.value.text,
+        oVal: s.opponentAtkBadge.value.text,
+        expP: String(lr.attacks.player),
+        expO: String(lr.attacks.opponent),
+        announcer: document.getElementById('stage-announcer').textContent,
       };
     });
-    assert.ok(phoneRects.comfort.left >= 0 && phoneRects.comfort.right <= phoneRects.vw + 1, 'comfort bar fits phone width');
-    assert.ok(phoneRects.comfort.top > phoneRects.tl.bottom && phoneRects.comfort.top > phoneRects.tr.bottom, 'comfort bar does not overlap top bars on phone');
+    assert.equal(afterFastFrame.pVisible, true, 'player final attack badge drawn under fast pace');
+    assert.equal(afterFastFrame.oVisible, true, 'opponent final attack badge drawn under fast pace');
+    assert.equal(afterFastFrame.pVal, afterFastFrame.expP);
+    assert.equal(afterFastFrame.oVal, afterFastFrame.expO);
+    assert.match(afterFastFrame.announcer, /第 \d+ 回合：.*攻擊 \d+ 對 .*攻擊 \d+.*造成 \d+ 點傷害/, 'round outcome preserved in announcer under fast pace');
+
+    // Selecting the next card releases the held final badges cleanly.
+    const nextUnusedKey = await stage(() => String(window.__mythsealStage.playerCards.findIndex((c) => !c.used) + 1));
+    if (Number(nextUnusedKey) >= 1) {
+      await page.keyboard.press(nextUnusedKey);
+      assert.equal(await stage(() => window.__mythsealStage._holdingFinalBadges), false, 'next card selection clears held final badges');
+    }
+
+    // 6. Geometry & non-overlap across portrait phones (375x667, 390x844), tablet (768x1024), and desktop (1280x800):
+    //    - top corners never overlap each other;
+    //    - comfort trigger & skip button never overlap playerCards at 375x667 or 390x844;
+    //    - comfort controls never overlap matStamp/matChop on tablet or desktop.
+    const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    for (const vp of [
+      { width: 375, height: 667 },
+      { width: 390, height: 844 },
+      { width: 768, height: 1024 },
+      { width: 1280, height: 800 },
+    ]) {
+      await page.setViewportSize(vp);
+      await nextFrames();
+      await nextFrames();
+      const geom = await stage(() => {
+        const s = window.__mythsealStage;
+        const box = (el) => {
+          const r = el.getBoundingClientRect();
+          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+        };
+        const skipEl = document.getElementById('stage-skip');
+        const wasHidden = skipEl.hidden;
+        skipEl.hidden = false;
+        const skipBox = box(skipEl);
+        skipEl.hidden = wasHidden;
+        const cards = s.playerCards.map((c) => {
+          const hw = 164 * c.targetScale * 0.5;
+          const hh = 230 * c.targetScale * 0.5;
+          return { id: c.card.id, left: c.targetX - hw, right: c.targetX + hw, top: c.targetY - hh, bottom: c.targetY + hh };
+        });
+        const matBounds = s.matStamp?.visible ? s.matStamp.getBounds() : null;
+        const chopBounds = s.matChop?.visible ? s.matChop.getBounds() : null;
+        return {
+          vw: window.innerWidth,
+          vh: window.innerHeight,
+          tl: box(document.querySelector('.stage-corner-tl')),
+          tr: box(document.querySelector('.stage-corner-tr')),
+          trigger: box(document.getElementById('stage-comfort-trigger')),
+          skip: skipBox,
+          cards,
+          mat: matBounds ? { left: matBounds.minX, right: matBounds.maxX, top: matBounds.minY, bottom: matBounds.maxY } : null,
+          chop: chopBounds ? { left: chopBounds.minX, right: chopBounds.maxX, top: chopBounds.minY, bottom: chopBounds.maxY } : null,
+        };
+      });
+      const label = `${vp.width}x${vp.height}`;
+      assert.ok(geom.tr.left >= geom.tl.right - 1, `top toolbars do not overlap at ${label} (tl.right=${geom.tl.right.toFixed(1)}, tr.left=${geom.tr.left.toFixed(1)})`);
+      assert.ok(geom.trigger.left >= 0 && geom.trigger.right <= geom.vw + 1, `comfort trigger fits inside ${label}`);
+      for (const card of geom.cards) {
+        assert.equal(overlaps(geom.trigger, card), false, `comfort trigger does not overlap card ${card.id} at ${label}`);
+        assert.equal(overlaps(geom.skip, card), false, `skip button does not overlap card ${card.id} at ${label}`);
+      }
+      if (geom.mat) {
+        assert.equal(overlaps(geom.trigger, geom.mat), false, `comfort trigger does not overlap mat caption at ${label}`);
+        assert.equal(overlaps(geom.skip, geom.mat), false, `skip button does not overlap mat caption at ${label}`);
+      }
+      if (geom.chop) {
+        assert.equal(overlaps(geom.trigger, geom.chop), false, `comfort trigger does not overlap mat chop at ${label}`);
+        assert.equal(overlaps(geom.skip, geom.chop), false, `skip button does not overlap mat chop at ${label}`);
+      }
+    }
 
     // Verify sandbox write isolation & zero errors/CSP violations across the whole comfort pass.
     const writes = await page.evaluate(() => window.__stageTestWrites.slice());

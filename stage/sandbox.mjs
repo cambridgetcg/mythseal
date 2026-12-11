@@ -191,15 +191,25 @@ export function resolveStageComfort(sandbox, sanctuary = DEFAULT_STAGE_COMFORT) 
   };
 }
 
+const REDUCED_MOTION_MQL_CACHE = new WeakMap();
+
 /**
  * Returns true whenever reduced motion is active via Stage preference, body[data-motion="reduce"],
- * or system prefers-reduced-motion: reduce.
+ * or system prefers-reduced-motion: reduce. Caches the MediaQueryList per window to avoid calling
+ * matchMedia every animation frame.
  */
 export function isStageReducedMotion({ motion = 'system', window: win = globalThis.window, document: doc = globalThis.document } = {}) {
   if (motion === 'reduce') return true;
   if (doc?.body?.dataset?.motion === 'reduce' || doc?.body?.getAttribute?.('data-motion') === 'reduce') return true;
   try {
-    if (win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true) return true;
+    if (win && typeof win.matchMedia === 'function') {
+      let entry = REDUCED_MOTION_MQL_CACHE.get(win);
+      if (!entry || entry.fn !== win.matchMedia) {
+        entry = { fn: win.matchMedia, mql: win.matchMedia('(prefers-reduced-motion: reduce)') };
+        REDUCED_MOTION_MQL_CACHE.set(win, entry);
+      }
+      if (entry.mql?.matches === true) return true;
+    }
   } catch {}
   return false;
 }

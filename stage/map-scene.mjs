@@ -2396,6 +2396,7 @@ export class WorldMapScene {
     this.diving = true;
     this.diveAge = 0;
     this.diveTarget = this.nodeDisplays[this.selectedIndex];
+    this.stage._syncSkipButton?.();
     if (this.diveTarget) {
       this.stage.vfx.shockwave(this.diveTarget.px, this.diveTarget.py, {
         color: 0xffe494,
@@ -2407,7 +2408,15 @@ export class WorldMapScene {
   }
 
   handleKey(e) {
-    if (!this.active || this.diving) return false;
+    if (!this.active) return false;
+    if (this.diving) {
+      if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+        e.preventDefault();
+        this.stage.skipSequence?.();
+        return true;
+      }
+      return false;
+    }
     const len = this.currentEncounters.length;
     if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
       this.stage.audio.unlock();
@@ -2438,6 +2447,7 @@ export class WorldMapScene {
       }
     }
     if (e.key === 'Enter' || e.key === ' ') {
+      if (e.repeat) return true;
       e.preventDefault();
       this.stage.audio.unlock();
       this.launchSelectedEncounter();
@@ -2528,6 +2538,7 @@ export class WorldMapScene {
         this.diving = false;
         this.camContainer.scale.set(1);
         this.camContainer.alpha = 1;
+        this.stage._syncSkipButton?.();
         if (enc) this.stage.startMapEncounter(enc);
       } else if (this.stage.layout.w) {
         this.camContainer.scale.set(1);
@@ -2789,6 +2800,7 @@ export class WorldMapScene {
       if (t >= 1) {
         const enc = this.currentEncounters[this.selectedIndex];
         this.diving = false;
+        this.stage._syncSkipButton?.();
         this.stage.startMapEncounter(enc);
       }
     } else if (this.stage.layout.w) {

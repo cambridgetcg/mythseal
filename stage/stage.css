@@ -1067,17 +1067,61 @@ body[data-light="true"] .deck-filter-row button.is-active {
   opacity: 0;
 }
 
-.stage-comfort-bar {
-  position: fixed;
-  right: max(14px, var(--safe-area-inset-right, 0px));
-  bottom: max(14px, var(--safe-area-inset-bottom, 0px));
-  z-index: 10;
-  display: flex;
+.stage-comfort-wrap {
+  position: relative;
+  display: inline-flex;
   align-items: center;
+}
+
+.stage-comfort-trigger.is-active {
+  background: linear-gradient(180deg, rgba(240, 206, 132, 0.24), rgba(186, 146, 74, 0.14)), var(--stage-ink);
+  border-color: var(--stage-gold);
+}
+
+body[data-light="true"] .stage-comfort-trigger.is-active {
+  background: rgba(122, 86, 46, 0.16);
+  color: #2c1d0f;
+  border-color: rgba(108, 74, 38, 0.55);
+}
+
+.stage-comfort-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 22;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   gap: 6px;
+  min-width: 112px;
+  padding: 8px;
+  border-radius: 14px;
+  background: rgba(14, 11, 9, 0.94);
+  border: 1px solid var(--stage-gold-border);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 240, 200, 0.12);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+body[data-light="true"] .stage-comfort-popover {
+  background: rgba(246, 239, 224, 0.96);
+  box-shadow: 0 14px 36px rgba(48, 34, 18, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.stage-comfort-popover[hidden] {
+  display: none;
+}
+
+.stage-comfort-popover .stage-pill-btn {
+  width: 100%;
+  text-align: center;
 }
 
 .stage-skip-btn {
+  position: fixed;
+  top: max(56px, calc(var(--safe-area-inset-top, 0px) + 44px));
+  right: max(14px, var(--safe-area-inset-right, 0px));
+  z-index: 12;
   border-color: var(--stage-gold);
   color: var(--stage-gold);
 }
@@ -1125,31 +1169,42 @@ body[data-motion="reduce"] *::after {
   }
 }
 
+@media (max-width: 960px) {
+  .stage-corner { gap: 5px; }
+  .stage-pill-btn,
+  .stage-mat-btn { padding: 0 9px; font-size: 11px; letter-spacing: 0.6px; }
+  .stage-sandbox-badge { padding: 0 8px; font-size: 10.5px; }
+  .stage-coin-pill { display: none; }
+  #stage-mat-label { max-width: 2.4em; overflow: hidden; white-space: nowrap; }
+  .stage-mat-btn { gap: 6px; }
+}
+
 @media (max-width: 680px) {
-  .stage-corner { top: max(8px, var(--safe-area-inset-top, 0px)); gap: 4px; }
-  .stage-corner-tl { left: max(8px, var(--safe-area-inset-left, 0px)); }
-  .stage-corner-tr { right: max(8px, var(--safe-area-inset-right, 0px)); }
-  .stage-comfort-bar {
+  .stage-corner { top: max(8px, var(--safe-area-inset-top, 0px)); gap: 3px; }
+  .stage-corner-tl { left: max(6px, var(--safe-area-inset-left, 0px)); }
+  .stage-corner-tr { right: max(6px, var(--safe-area-inset-right, 0px)); }
+  .stage-skip-btn {
+    top: max(72px, calc(var(--safe-area-inset-top, 0px) + 64px));
     right: max(8px, var(--safe-area-inset-right, 0px));
-    bottom: max(8px, var(--safe-area-inset-bottom, 0px));
-    gap: 4px;
   }
-  .stage-sigil { height: 28px; padding: 0 5px; }
-  .stage-sigil img { width: 17px; height: 17px; }
+  .stage-sigil { height: 26px; padding: 0 4px; }
+  .stage-sigil img { width: 16px; height: 16px; }
   .stage-sigil span { display: none; }
   .stage-deck-switch,
   .stage-mode-switch { padding: 2px; gap: 1px; }
   .stage-deck-switch button,
-  .stage-mode-switch button { height: 22px; padding: 0 5px; font-size: 9px; letter-spacing: 0.1px; }
+  .stage-mode-switch button { height: 22px; padding: 0 4.5px; font-size: 8.5px; letter-spacing: 0.1px; }
   .stage-battle-bar {
     top: max(40px, calc(var(--safe-area-inset-top, 0px) + 32px));
     gap: 5px;
     max-width: calc(100vw - 12px);
   }
   .stage-pill-btn,
-  .stage-mat-btn { height: 26px; padding: 0 7px; font-size: 9px; letter-spacing: 0.2px; }
-  .stage-locale-btn { min-width: 24px; padding: 0 5px; }
-  .stage-rules-btn { white-space: nowrap; padding: 0 8px; }
+  .stage-mat-btn { height: 26px; padding: 0 5px; font-size: 8.5px; letter-spacing: 0.15px; }
+  .stage-locale-btn { min-width: 20px; padding: 0 4px; }
+  .stage-rules-btn { white-space: nowrap; padding: 0 7px; }
+  .stage-comfort-popover { padding: 6px; gap: 5px; min-width: 96px; }
+  .stage-comfort-popover .stage-pill-btn { height: 30px; padding: 0 8px; font-size: 10px; }
   .stage-realm-bar {
     top: max(40px, calc(var(--safe-area-inset-top, 0px) + 32px));
     gap: 2px;
@@ -1169,7 +1224,7 @@ body[data-motion="reduce"] *::after {
   .stage-realm-bar .realm-seal { width: 15px; height: 15px; font-size: 8.5px; }
   .stage-realm-bar .realm-prog { display: none; }
   .stage-coin-pill { display: none; }
-  .stage-sandbox-badge { height: 26px; padding: 0 7px; font-size: 9px; letter-spacing: 0.2px; }
+  .stage-sandbox-badge { height: 26px; padding: 0 5px; font-size: 8.5px; letter-spacing: 0.15px; }
   /* Room for the sandbox badge on phones: the binder button keeps its swatch and 典藏 only. */
   #stage-mat-label { max-width: 2.4em; overflow: hidden; white-space: nowrap; }
   .stage-mat-btn { gap: 5px; }

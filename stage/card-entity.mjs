@@ -729,7 +729,7 @@ export class CardEntity {
     this.backCaption.style.fill = sl.light ? '#5e4226' : '#d6c294';
   }
 
-  flipToFace({ duration = 0.44, onReveal = null, instant = false } = {}) {
+  flipToFace({ duration = 0.44, onReveal = null, onComplete = null, instant = false } = {}) {
     if (!this.faceDown || this.flipState) return;
     if (instant || duration <= 0) {
       this.faceDown = false;
@@ -738,9 +738,10 @@ export class CardEntity {
       this.body.scale.x = 1;
       this.flipState = null;
       if (onReveal) onReveal();
+      if (onComplete) onComplete();
       return;
     }
-    this.flipState = { age: 0, duration, swapped: false, onReveal };
+    this.flipState = { age: 0, duration, swapped: false, onReveal, onComplete };
   }
 
   completeFlip() {
@@ -755,6 +756,7 @@ export class CardEntity {
       this.backGroup.visible = false;
       if (f.onReveal) f.onReveal();
     }
+    if (f.onComplete) f.onComplete();
   }
 
   _drawFrame(g, border, inner) {
@@ -986,6 +988,7 @@ export class CardEntity {
       if (t >= 1) {
         this.body.scale.x = 1;
         this.flipState = null;
+        if (f.onComplete) f.onComplete();
       }
     } else if (this.body.scale.x !== 1) {
       this.body.scale.x = 1;

@@ -1,8 +1,8 @@
-// C7 Stage comfort and accessibility checks (docs/IMMERSION.md, docs/GAME-DESIGN-V070.md §11 C7,
-// Decision 15 (a)): first-run audio off, audio paused while hidden, reduced motion (via
-// prefers-reduced-motion, body[data-motion="reduce"], or Stage toggle) suppressing shake/holo/
-// burst/flash, fast/skip pace for battle and pack sequences, and zoom unlocked while keeping
-// touch-action:none on the play surface.
+// C7 Stage comfort and accessibility checks (partial C7 — docs/IMMERSION.md,
+// docs/GAME-DESIGN-V070.md §11 C7, Decision 15 (a)): first-run audio off, audio paused while
+// hidden, opt-in/system reduced motion suppressing shake/holo/burst/flash, fast/skip pace for
+// battle/pack/map sequences with preserved final totals & announcements, and viewport zoom meta
+// unlocked while keeping touch-action:none on the play surface.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -160,9 +160,12 @@ test('viewport removes zoom lock while keeping viewport-fit=cover and touch-acti
 test('StageAudio starts muted at first run, creates no AudioContext until enabled, and pauses cleanly when hidden', () => {
   const html = read('stage.html');
   assert.match(html, /id="stage-sound"[^>]*aria-pressed="false"[^>]*>聲 · 靜</, 'stage.html sound control starts off');
+  assert.match(html, /id="stage-comfort-trigger"[^>]*aria-expanded="false"[^>]*aria-controls="stage-comfort-popover"/, 'stage.html includes comfort popover trigger');
+  assert.match(html, /id="stage-comfort-popover"[^>]*hidden/, 'stage.html comfort popover starts hidden');
   assert.match(html, /id="stage-motion"[^>]*aria-pressed="false"/, 'stage.html includes motion control');
   assert.match(html, /id="stage-pace"[^>]*aria-pressed="false"/, 'stage.html includes pace control');
   assert.match(html, /id="stage-skip"[^>]*hidden/, 'stage.html includes hidden skip control');
+  assert.doesNotMatch(html, /class="stage-comfort-bar"/, 'stage.html no longer uses a bottom-right bar that covers hand cards and mat caption');
 
   const { win, doc, contexts } = createFakeAudioEnv({ hidden: false });
   const audio = new StageAudio({ window: win, document: doc });
@@ -285,6 +288,23 @@ test('comfort preferences read Sanctuary read-only, default audio off, persist o
   assert.equal(isStageReducedMotion({ motion: 'reduce', window: noMatchWin, document: normalDoc }), true);
   assert.equal(isStageReducedMotion({ motion: 'system', window: noMatchWin, document: reduceDoc }), true);
   assert.equal(isStageReducedMotion({ motion: 'system', window: yesMatchWin, document: normalDoc }), true);
+
+  // Caching: repeated per-frame checks against the same window call matchMedia once.
+  let mqlCalls = 0;
+  const cachedMql = { matches: false };
+  const countedWin = {
+    matchMedia: () => {
+      mqlCalls += 1;
+      return cachedMql;
+    },
+  };
+  for (let i = 0; i < 10; i += 1) {
+    assert.equal(isStageReducedMotion({ motion: 'system', window: countedWin, document: normalDoc }), false);
+  }
+  assert.equal(mqlCalls, 1, 'isStageReducedMotion caches matchMedia per window');
+  cachedMql.matches = true;
+  assert.equal(isStageReducedMotion({ motion: 'system', window: countedWin, document: normalDoc }), true);
+  assert.equal(mqlCalls, 1, 'cached MediaQueryList reflects live matches changes without re-querying');
 });
 
 test('Stage modules route shake, hitstop, orb flash, idle holo, bursts and sequences through reduced-motion and fast/skip guards', () => {
@@ -301,10 +321,13 @@ test('Stage modules route shake, hitstop, orb flash, idle holo, bursts and seque
   assert.match(arena, /triggerHitstop\(seconds\) \{\s*if \(this\.isReducedMotion\(\)\) return;/);
   assert.match(arena, /hurtOrb\.flash\.alpha = this\.isReducedMotion\(\) \? 0 : 0\.92;/);
   assert.match(arena, /this\._beatWait\(/, 'battle reveal beats use interruptible _beatWait');
-  assert.match(arena, /skipSequence\(\)/, 'Stage exposes skipSequence for battle and pack');
+  assert.match(arena, /skipSequence\(\)/, 'Stage exposes skipSequence for battle, pack, and map');
+  assert.match(arena, /this\.state\.initiative === 'opponent' && !this\.aiCommittedMove/, '_canCommit blocks player commit while opponent lead has not committed');
+  assert.match(arena, /if \(e\.repeat\) return;/, 'keyboard handlers ignore key repeat on Enter/Space/Escape');
+  assert.match(arena, /if \(\(e\.key === 'Enter' \|\| e\.key === ' '\) && interactiveTarget\) return;/, 'Enter/Space on focused controls do not trigger canvas skip/commit');
 
-  // CardEntity disables holoFilter and zeroes uniforms/sheen under reduced motion, and supports instant flips.
-  assert.match(card, /flipToFace\(\{ duration = 0\.44, onReveal = null, instant = false \} = \{\}\)/);
+  // CardEntity disables holoFilter and zeroes uniforms/sheen under reduced motion, and supports instant flips + onComplete.
+  assert.match(card, /flipToFace\(\{ duration = 0\.44, onReveal = null, onComplete = null, instant = false \} = \{\}\)/);
   assert.match(card, /completeFlip\(\)/);
   assert.match(card, /this\.holoFilter\.enabled = false;/);
   assert.match(card, /u\.uTiltAndParams\[3\] = 0;/);
@@ -316,7 +339,12 @@ test('Stage modules route shake, hitstop, orb flash, idle holo, bursts and seque
   }
   assert.match(vfx, /flyOrb\([^)]*\)\s*\{\s*if \(this\.reducedMotion\)\s*\{\s*if \(onArrive\) onArrive\(\);\s*return;\s*\}/);
 
-  // Pack scene supports instant tear/flip under fast/reduced pace and skipReveal().
+  // Pack scene preserves 0.24 sheen alpha under normal motion, syncs skip on flip completion, and supports fast/skip reveal.
+  assert.match(pack, /this\.packSheenBaseAlpha = 0\.24;/);
+  assert.doesNotMatch(pack, /this\.packSheen\.alpha = 1\b/, 'packSheen.alpha is never boosted to 1');
   assert.match(pack, /triggerAutoTear\(\) \{[\s\S]*?if \(this\.stage\.isFastOrReduced\?\.\(\)\) \{\s*this\._finishTear\(\);\s*return;\s*\}/);
   assert.match(pack, /skipReveal\(\)/);
+
+  // Map scene syncs skip button when diving starts and ends.
+  assert.match(map, /this\.diving = true;[\s\S]{0,160}this\.stage\._syncSkipButton\?\.\(\);/);
 });

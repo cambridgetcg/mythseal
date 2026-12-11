@@ -67,6 +67,7 @@ registerCatalog({
   'stage.rules.classicHint': ['與靜室相同的對決規則；按 V 可試實驗規則', 'The same rules as the Sanctuary; press V to try the lab rules', '与静室相同的对决规则；按 V 可试实验规则'],
   'stage.sound.on': ['聲 · 開', 'SFX On', '声 · 开'],
   'stage.sound.off': ['聲 · 靜', 'Muted', '声 · 静'],
+  'stage.comfort': ['舒適', 'Comfort', '舒适'],
   'stage.motion.system': ['動 · 隨', 'Motion: Auto', '动 · 随'],
   'stage.motion.reduce': ['動 · 減', 'Reduced Motion', '动 · 减'],
   'stage.pace.normal': ['速 · 常', 'Pace: Normal', '速 · 常'],
@@ -243,6 +244,10 @@ class MythsealStage {
     this.binderTab = 'deck'; // 'deck' | 'mats' | 'sleeves' | 'pulls'
     this.deckSync = false;
     this.binderOpen = false;
+    this.comfortPopoverOpen = false;
+    this._holdingFinalBadges = false;
+    this._announceFrameMsgs = [];
+    this._announceRaf = null;
     this.spotCache = new Map();
     this.grainCache = new Map();
     this.state = null;
@@ -359,6 +364,12 @@ class MythsealStage {
       soundBtn.setAttribute('aria-pressed', String(this.audio.enabled));
       soundBtn.textContent = t(this.audio.enabled ? 'stage.sound.on' : 'stage.sound.off', [], this.locale);
     }
+    const comfortTrigger = document.getElementById('stage-comfort-trigger');
+    if (comfortTrigger) {
+      comfortTrigger.textContent = t('stage.comfort', [], this.locale);
+      comfortTrigger.classList.toggle('is-active', reduced || fast);
+      comfortTrigger.setAttribute('aria-expanded', String(this.comfortPopoverOpen));
+    }
     const motionBtn = document.getElementById('stage-motion');
     if (motionBtn) {
       motionBtn.setAttribute('aria-pressed', String(reduced));
@@ -372,6 +383,18 @@ class MythsealStage {
     const skipBtn = document.getElementById('stage-skip');
     if (skipBtn) skipBtn.textContent = t('stage.skip', [], this.locale);
     this._syncSkipButton();
+  }
+
+  _toggleComfortPopover(force) {
+    const popover = document.getElementById('stage-comfort-popover');
+    const trigger = document.getElementById('stage-comfort-trigger');
+    if (!popover) return;
+    this.comfortPopoverOpen = typeof force === 'boolean' ? force : !this.comfortPopoverOpen;
+    popover.hidden = !this.comfortPopoverOpen;
+    trigger?.setAttribute('aria-expanded', String(this.comfortPopoverOpen));
+    if (!this.comfortPopoverOpen && popover.contains(document.activeElement)) {
+      document.activeElement.blur?.();
+    }
   }
 
   _syncSkipButton() {
@@ -529,7 +552,6 @@ class MythsealStage {
     this._bindDomControls();
     this._syncRulesUi();
     this.applyLocale(this.locale, { persist: false });
-    this._syncComfortUi();
     this._updateCoinHud();
 
     this._onMotionMediaChange = () => {
@@ -618,6 +640,11 @@ class MythsealStage {
     }
     clearTimeout(this._orientationTimer);
     this._orientationTimer = null;
+    if (this._announceRaf !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this._announceRaf);
+      this._announceRaf = null;
+    }
+    this._announceFrameMsgs = [];
     try { this._motionObserver?.disconnect?.(); } catch {}
     this._motionObserver = null;
     try {
@@ -690,25 +717,7 @@ class MythsealStage {
     const binderTitle = document.getElementById('mat-binder-title');
     if (binderTitle) binderTitle.textContent = t('stage.binder.title', [], this.locale);
 
-    const soundBtn = document.getElementById('stage-sound');
-    if (soundBtn) {
-      soundBtn.setAttribute('aria-pressed', String(this.audio.enabled));
-      soundBtn.textContent = t(this.audio.enabled ? 'stage.sound.on' : 'stage.sound.off', [], this.locale);
-    }
-    const motionBtn = document.getElementById('stage-motion');
-    if (motionBtn) {
-      const reduced = this.isReducedMotion();
-      motionBtn.setAttribute('aria-pressed', String(reduced));
-      motionBtn.textContent = t(reduced ? 'stage.motion.reduce' : 'stage.motion.system', [], this.locale);
-    }
-    const paceBtn = document.getElementById('stage-pace');
-    if (paceBtn) {
-      const fast = this.isFastPace();
-      paceBtn.setAttribute('aria-pressed', String(fast));
-      paceBtn.textContent = t(fast ? 'stage.pace.fast' : 'stage.pace.normal', [], this.locale);
-    }
-    const skipBtn = document.getElementById('stage-skip');
-    if (skipBtn) skipBtn.textContent = t('stage.skip', [], this.locale);
+    this._syncComfortUi();
 
     const rematchBtn = document.getElementById('stage-rematch');
     if (rematchBtn) rematchBtn.textContent = t(this.mode === 'pack' ? 'stage.newPack' : 'stage.rematch', [], this.locale);
@@ -846,6 +855,7 @@ class MythsealStage {
     if (target === this.mode) return;
     this.mode = target;
     this._closeInspect();
+    this._toggleComfortPopover(false);
     this.vfx.clearStamps();
     document.body.dataset.mode = target;
     document.querySelectorAll('.stage-mode-switch button').forEach((b) => {
@@ -909,6 +919,8 @@ class MythsealStage {
     if (this.binderOpen) {
       this._updateSaveMeta();
       this._renderMatBinder();
+    } else if (binder.contains(document.activeElement)) {
+      document.activeElement.blur?.();
     }
   }
 
@@ -1316,7 +1328,19 @@ class MythsealStage {
   }
 
   _announce(text) {
-    if (this.announcer) this.announcer.textContent = text;
+    if (!this.announcer || !text) return;
+    const trimmed = String(text).trim();
+    if (!trimmed) return;
+    if (this._announceFrameMsgs[this._announceFrameMsgs.length - 1] !== trimmed) {
+      this._announceFrameMsgs.push(trimmed);
+    }
+    this.announcer.textContent = this._announceFrameMsgs.join(' ');
+    if (this._announceRaf === null && typeof requestAnimationFrame === 'function') {
+      this._announceRaf = requestAnimationFrame(() => {
+        this._announceRaf = null;
+        this._announceFrameMsgs = [];
+      });
+    }
   }
 
   _dimWhisper() {
@@ -2082,6 +2106,17 @@ class MythsealStage {
       this._syncComfortUi();
     }, { signal });
 
+    document.getElementById('stage-comfort-trigger')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._toggleComfortPopover();
+    }, { signal });
+
+    document.addEventListener('pointerdown', (e) => {
+      if (!this.comfortPopoverOpen) return;
+      if (e.target?.closest?.('.stage-comfort-wrap')) return;
+      this._toggleComfortPopover(false);
+    }, { signal });
+
     document.getElementById('stage-motion')?.addEventListener('click', () => {
       const next = this.isReducedMotion() ? 'system' : 'reduce';
       this.setMotionPreference(next);
@@ -2174,11 +2209,20 @@ class MythsealStage {
       if (this._destroyed) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') {
-        if (this.binderOpen) this._toggleBinder(false);
+        if (e.repeat) return;
+        if (this.comfortPopoverOpen) this._toggleComfortPopover(false);
+        else if (this.binderOpen) this._toggleBinder(false);
         else if (this.inspectedCard) this._closeInspect();
         else this.skipSequence();
         return;
       }
+      const interactiveEl = e.target && typeof e.target.closest === 'function'
+        ? e.target.closest('button, a[href], input, select, textarea, [role="button"], [role="tab"]')
+        : null;
+      const interactiveTarget = Boolean(
+        interactiveEl && !interactiveEl.closest('[aria-hidden="true"], [hidden]')
+      );
+      if ((e.key === 'Enter' || e.key === ' ') && interactiveTarget) return;
       if (e.key === 'm' || e.key === 'M') {
         this.audio.unlock();
         this._toggleBinder();
@@ -2236,11 +2280,13 @@ class MythsealStage {
         return;
       }
       if (this.phase === 'resolving' && (e.key === 'Enter' || e.key === ' ')) {
+        if (e.repeat) return;
         e.preventDefault();
         this.skipSequence();
         return;
       }
       if (this.phase === 'finished' && (e.key === 'Enter' || e.key === ' ')) {
+        if (e.repeat) return;
         e.preventDefault();
         this.startMatch(this.presetKey);
         return;
@@ -2264,6 +2310,7 @@ class MythsealStage {
         this.audio.unlock();
         this._toggleFury();
       } else if ((e.key === 'Enter' || e.key === ' ') && this._canCommit()) {
+        if (e.repeat) return;
         e.preventDefault();
         this.audio.unlock();
         this._commitPlayerMove();
@@ -2577,6 +2624,7 @@ class MythsealStage {
     this._closeInspect();
     this.finishOverlay.group.visible = false;
     this.mysteryGroup.visible = false;
+    this._holdingFinalBadges = false;
     this.playerAtkBadge.group.visible = false;
     this.opponentAtkBadge.group.visible = false;
 
@@ -2740,8 +2788,10 @@ class MythsealStage {
     this.draftPills = 0;
     this.draftFury = false;
     this.aiCommittedMove = null;
-    this.playerAtkBadge.group.visible = false;
-    this.opponentAtkBadge.group.visible = false;
+    if (!this._holdingFinalBadges) {
+      this.playerAtkBadge.group.visible = false;
+      this.opponentAtkBadge.group.visible = false;
+    }
     this.mysteryGroup.visible = false;
 
     for (const c of [...this.playerCards, ...this.opponentCards]) {
@@ -2781,9 +2831,20 @@ class MythsealStage {
 
     // If opponent leads, AI commits fairly upfront and sweeps its card onto the right altar
     if (!playerLeads) {
+      const expectedRound = this.state.round;
       await this._beatWait(360, seq);
-      if (this._destroyed || seq !== this.roundSeq) return;
+      if (
+        this._destroyed
+        || seq !== this.roundSeq
+        || this.phase !== 'planning'
+        || !this.state
+        || this.state.status !== 'playing'
+        || this.state.round !== expectedRound
+        || this.state.initiative !== 'opponent'
+        || this.aiCommittedMove
+      ) return;
       this.aiCommittedMove = chooseAIMove(this.state, Math.random, null);
+      this._updateGongState();
       const enemyEntity = this.cardByKey.get(`opponent:${this.aiCommittedMove.cardId}`);
       if (enemyEntity) {
         enemyEntity.announced = true;
@@ -2796,9 +2857,11 @@ class MythsealStage {
           duration: 0.44,
         });
         this.mysteryGroup.visible = true;
-        this.opponentAtkBadge.group.visible = true;
-        this.opponentAtkBadge.value.text = '?';
-        this.opponentAtkBadge.tag.text = '仙丹暗置';
+        if (!this._holdingFinalBadges) {
+          this.opponentAtkBadge.group.visible = true;
+          this.opponentAtkBadge.value.text = '?';
+          this.opponentAtkBadge.tag.text = '仙丹暗置';
+        }
         this.opponentAltar.sub.text = '';
         this._announce(`第 ${r} 回合，對手先手亮出 ${enemyEntity.card.name}。`);
       }
@@ -2812,6 +2875,17 @@ class MythsealStage {
     const entity = this.cardByKey.get(`player:${cardId}`);
     if (!entity || entity.used) return;
     this._dimWhisper();
+    if (this._holdingFinalBadges) {
+      this._holdingFinalBadges = false;
+      if (this.aiCommittedMove) {
+        this.opponentAtkBadge.group.visible = true;
+        this.opponentAtkBadge.value.text = '?';
+        this.opponentAtkBadge.tag.text = '仙丹暗置';
+        this.opponentAtkBadge.popScale = 1;
+      } else {
+        this.opponentAtkBadge.group.visible = false;
+      }
+    }
 
     for (const c of this.playerCards) {
       c.selected = c.card.id === cardId;
@@ -2997,7 +3071,9 @@ class MythsealStage {
   }
 
   _canCommit() {
-    return this.phase === 'planning' && Boolean(this.selectedCardId);
+    if (this.phase !== 'planning' || !this.selectedCardId || !this.state) return false;
+    if (this.state.initiative === 'opponent' && !this.aiCommittedMove) return false;
+    return true;
   }
 
   _updateGongState() {
@@ -3027,6 +3103,7 @@ class MythsealStage {
     const seq = this.roundSeq;
     this.phase = 'resolving';
     this._skipRequested = false;
+    this._holdingFinalBadges = false;
     this._syncSkipButton();
     this._dimWhisper();
     this._updateGongState();
@@ -3129,7 +3206,8 @@ class MythsealStage {
     this.opponentAtkBadge.group.visible = true;
     this.targetPlayerAtk = result.attacks.player;
     this.targetOpponentAtk = result.attacks.opponent;
-    if (this._skipRequested || this.isFastOrReduced()) {
+    const immediateTotals = this._skipRequested || this.isFastOrReduced();
+    if (immediateTotals) {
       this.displayedPlayerAtk = result.attacks.player;
       this.displayedOpponentAtk = result.attacks.opponent;
       this.playerAtkBadge.value.text = String(result.attacks.player);
@@ -3137,8 +3215,8 @@ class MythsealStage {
     }
     this.playerAtkBadge.tag.text = result.player.bonusActive ? '✧ 同族共鳴' : `${result.player.pills} 丹`;
     this.opponentAtkBadge.tag.text = result.opponent.bonusActive ? '✧ 同族共鳴' : `${result.opponent.pills} 丹`;
-    this.playerAtkBadge.popScale = this.isReducedMotion() ? 1 : 1.26;
-    this.opponentAtkBadge.popScale = this.isReducedMotion() ? 1 : 1.26;
+    this.playerAtkBadge.popScale = (immediateTotals || this.isReducedMotion()) ? 1 : 1.26;
+    this.opponentAtkBadge.popScale = (immediateTotals || this.isReducedMotion()) ? 1 : 1.26;
 
     this.vfx.clashArc(pAltar.x + 56, pAltar.y, oAltar.x - 56, oAltar.y, { color: this.palette.clashArcColor, duration: 0.52 });
 
@@ -3316,8 +3394,23 @@ class MythsealStage {
     this.draftPills = 0;
     this.draftFury = false;
     this.aiCommittedMove = null;
-    this.playerAtkBadge.group.visible = false;
-    this.opponentAtkBadge.group.visible = false;
+    if (this._skipRequested || this.isFastOrReduced()) {
+      this._holdingFinalBadges = true;
+      this.targetPlayerAtk = result.attacks.player;
+      this.targetOpponentAtk = result.attacks.opponent;
+      this.displayedPlayerAtk = result.attacks.player;
+      this.displayedOpponentAtk = result.attacks.opponent;
+      this.playerAtkBadge.group.visible = true;
+      this.opponentAtkBadge.group.visible = true;
+      this.playerAtkBadge.value.text = String(result.attacks.player);
+      this.opponentAtkBadge.value.text = String(result.attacks.opponent);
+      this.playerAtkBadge.popScale = 1;
+      this.opponentAtkBadge.popScale = 1;
+    } else {
+      this._holdingFinalBadges = false;
+      this.playerAtkBadge.group.visible = false;
+      this.opponentAtkBadge.group.visible = false;
+    }
     this._syncCardTargets();
 
     await this._beatWait(420, seq);
@@ -3677,14 +3770,15 @@ class MythsealStage {
       if (this.opponentLifeOrb.flash.alpha > 0.01) this.opponentLifeOrb.flash.alpha *= Math.exp(-7 * dt);
     }
 
-    // 8. Live Attack number roll & spring pop (snapped under reduced motion)
-    const atkRate = reduced ? 1 : 1 - Math.exp(-14 * dt);
+    // 8. Live Attack number roll & spring pop (snapped & static under reduced motion or held final totals)
+    const staticBadge = reduced || this._holdingFinalBadges;
+    const atkRate = staticBadge ? 1 : 1 - Math.exp(-14 * dt);
     if (this.playerAtkBadge.group.visible) {
       if (Math.abs(this.displayedPlayerAtk - this.targetPlayerAtk) > 0.2) {
         this.displayedPlayerAtk += (this.targetPlayerAtk - this.displayedPlayerAtk) * atkRate;
         this.playerAtkBadge.value.text = String(Math.round(this.displayedPlayerAtk));
       }
-      this.playerAtkBadge.popScale = reduced ? 1 : this.playerAtkBadge.popScale + (1 - this.playerAtkBadge.popScale) * atkRate;
+      this.playerAtkBadge.popScale = staticBadge ? 1 : this.playerAtkBadge.popScale + (1 - this.playerAtkBadge.popScale) * atkRate;
       const bs = (this.layout.narrow ? 0.74 : this.layout.s) * this.playerAtkBadge.popScale;
       this.playerAtkBadge.group.scale.set(bs);
     }
@@ -3693,7 +3787,7 @@ class MythsealStage {
         this.displayedOpponentAtk += (this.targetOpponentAtk - this.displayedOpponentAtk) * atkRate;
         this.opponentAtkBadge.value.text = String(Math.round(this.displayedOpponentAtk));
       }
-      this.opponentAtkBadge.popScale = reduced ? 1 : this.opponentAtkBadge.popScale + (1 - this.opponentAtkBadge.popScale) * atkRate;
+      this.opponentAtkBadge.popScale = staticBadge ? 1 : this.opponentAtkBadge.popScale + (1 - this.opponentAtkBadge.popScale) * atkRate;
       const bs = (this.layout.narrow ? 0.74 : this.layout.s) * this.opponentAtkBadge.popScale;
       this.opponentAtkBadge.group.scale.set(bs);
     }
