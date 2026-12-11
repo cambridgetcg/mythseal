@@ -11,8 +11,7 @@ belong to `server/ledger-api.mjs` and [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOS
 and the rules to [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) §12.
 
 It is §3 item 5 of GAME-DESIGN-V070: a Trading Post screen inside 市集 in the web
-and online store builds, except the iOS build of 0.7.0 (Decision 36), with no wallet
-or seal UI anywhere (Decision 1 context, C17,
+and store builds, with no wallet or seal UI anywhere (Decision 1 context, C17,
 OW6). That document's §3 row records it as built (PR #109).
 
 ## What T0 does
@@ -262,7 +261,7 @@ On mount the screen probes `GET …/market/events` once with no cursor:
 - `tools/build.mjs`: `NATIVE_EXCLUDED` adds the three files, `NATIVE_EDITS` turns
   the loader into `null`, `release.json` lists `trading-post-ui` in
   `enabledFeatures` and `trading-post` in `runtimeGatedFeatures` for web, ios and
-  android (ios until the pending exclusion in "Which builds ship it"), and every store build refuses a shipped file that names a wallet-link
+  android, and every store build refuses a shipped file that names a wallet-link
   or seal route or the snapshot's linked addresses (`STORE_WALLET_ROUTE_RE`).
 - The screen imports only `i18n.mjs`, `engine.mjs`, `card-presentation.mjs` and its
   own core; never `market-core.mjs`, `market-tab-adapter.mjs` (which stays
