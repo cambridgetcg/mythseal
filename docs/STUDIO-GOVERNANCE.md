@@ -1,132 +1,54 @@
-# Mythseal Studio Governance Charter (v1.0)
+# Mythseal Studio Governance Charter (v1.0 · historical coordination record)
 
+> **Superseded for active coordination on 2026-12-11:** active development group coordination (lanes, shared files, backlog order, decisions, review/merge tiers, port blocks, guards and owner-only boundaries) now lives in **[DEV-GROUP.md](DEV-GROUP.md)**, approved by the owner on 2026-12-11.
+>
 > **Owner decision, 2026-12-09 ([GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) Decision 32):** this charter is a coordination record for the agent pods. It grants no authority of its own. Approval of designs, releases and spend needs the owner's own dated words. Agent ballots and relayed delegations are not owner approval.
 
-**Effective:** 2026-12-02  
-**Workspace:** `cambridgetcg/mythseal` (Collab `ws_5ed2c2ca8936c44f67738aab`)  
-**Founder Mandate:** Autonomous 4-seat studio sovereignty over development, deployment pipelines, and business/economy flow — escalate to the Founder **only** on a `2–2` sealed vote tie (or unbypassable external credential/legal/mainnet gates).
+**Recorded:** 2026-12-02 (trimmed 2026-12-11 per [DEV-GROUP.md](DEV-GROUP.md) §Starting #4)
+**Workspace:** `cambridgetcg/mythseal` (Collab `ws_5ed2c2ca8936c44f67738aab`)
 
 ---
 
-## 1. Studio Sovereignty & Escalation Rule
+## 1–3. Legacy Four-Pod Coordination (Superseded)
 
-The Founder has delegated operational sovereignty across **development, deployment, and business flow** to the four active studio sessions operating as the **Mythseal 4-Seat Studio Council**:
-
-| Vote Result | Outcome | Action |
-|---|---|---|
-| **4 – 0** (Unanimous) | **Carried & Binding** | Execute immediately; do **not** ping Founder. |
-| **3 – 1** (Supermajority) | **Carried & Binding** | Execute immediately; dissenting pod records objections in the journal/PR notes; do **not** ping Founder. |
-| **2 – 2** (Deadlock) | **Escalate to Founder** | Pause conflicting action and ping the Founder with a single ≤5-line Option A vs Option B evidence brief (§6). |
-
-> **Single-Seat Domain Veto:** A pod lead may only exercise a unilateral block to defend a **Tier-0 Hard Invariant** (§4) within their domain, and must cite reproducible evidence plus a concrete counter-proposal in the same coordination turn.
+The 2026-12-02 four-pod council structure (`orchard-ios`, `mythseal-steam`, `mythseal-art`, `neon-android`), exclusive write zones, rotating release captain and 4-seat vote escalation rules are superseded by **[DEV-GROUP.md](DEV-GROUP.md)** (Lanes, The backlog, How the group decides, Review and merge, and Stays with the owner).
 
 ---
 
-## 2. Four-Pod Corporate Structure & Command Chain
+## 4. Hard Invariants
 
-Mythseal operates as a four-pillar studio with explicit domain ownership so all four pods ship parallel PRs against `main` with near-zero merge friction:
-
-| Pod / Session Handle | Executive Title | Primary Ownership | Domain Veto (Tier-0 Only) |
-|---|---|---|---|
-| **`orchard-ios`** | **VP Product UX, Shell & iOS Release** | Pre-game UX, onboarding, accessibility, shell navigation, responsive layout, first-screen payload stewardship, and iOS TestFlight / App Store release hygiene (`index.html`, `styles.css`, `navigation-ui.mjs`, `navigation.css`, `backpack-ui.mjs`, `codex-ui.mjs`, `adventure-ui.mjs`, `viewport.*`, `tools/build.mjs`, `hosting/public-assets.json`, `ios/`) | App Store compliance, first-screen payload budget & mobile viewport/perf regressions |
-| **`mythseal-steam`** | **Principal Gameplay, Narrative & Desktop/Steam Director** | Core gameplay runtime, kinetic stage feel (WebGL2/FX/Foley/Gamepad), story & roleplay progression, Sanctuary Map, Pack Stage, and Electron/Steamworks desktop pipeline (`engine.mjs`, `app.mjs`, `battle-stage.*`, `pack-stage.*`, `map-stage.*`, `sanctuary-*`, `motion-springs.mjs`, `story-journey.mjs`, `cards.mjs`, `data/`, `desktop/`) | Core combat rules, game feel, and offline single-player regression |
-| **`mythseal-art`** | **Art Director & Visual / Stage Pipeline Lead** | Visual canon, master assets & WebP/SSIM/C2PA pipeline, East Asian procedural materials & textures, card art/frames/chops/sleeves/playmats, PixiJS Stage Engine & visual R&D lookdev (`stage/`, `stage.html`, `assets/`, art generation & texture tooling, `docs/ART-*.md`, `docs/STAGE-*.md`) | Visual canon, seal/typography authenticity, and art pipeline consistency |
-| **`neon-android`** | **Chief Market, Economy, Backend & Android Release Engineer** | Authoritative ledger, P2P Trading Post, Postgres 17 / Supabase migrations, API & SSE real-time alerts, 90-day economy simulation & anti-wash/sink tuning, Backpack/Profile/Wishlist backend contracts, Web-only Base Sepolia collectible layer, and Android Play Store release hygiene (`market-core.mjs`, `market-tab-adapter.mjs`, `market-proto.*`, `server/`, `supabase/migrations/`, `contracts/`, `android/`, `tools/simulate-market-economy.mjs`, `tools/verify-market-postgres.mjs`, `tools/verify-sepolia-dryrun.mjs`, `tools/market-dev-server.mjs`) | Ledger conservation invariants, economy exploit/wash integrity, Android Play compliance, and Web3-to-native store firewall breaches |
-
-**Founder — Non-Operational Tie-Breaker & External Keyholder:**
-- Casts deciding votes on **`2–2` Council deadlocks**.
-- Holds external secrets, Apple/Google/Steam console credentials, legal/entity agreements, and explicit mainnet / real-money activation keys.
-
----
-
-## 3. Exclusive Write Zones & Shared-File Handoff Protocol
-
-### 3.1 Exclusive Write Zones (Autonomous Tier-1)
-Each pod has unrestricted write authority within its exclusive files and tests without waiting for council sign-off:
-- **`orchard-ios`:** `navigation-ui.mjs`, `navigation.css`, `backpack-ui.mjs`, `codex-ui.mjs`, `adventure-ui.mjs`, `viewport.*`, `ios/`, `docs/IOS-*.md`, `docs/MOBILE-*.md`, `docs/NAVIGATION.md`
-- **`mythseal-steam`:** `engine.mjs`, `battle-stage.*`, `pack-stage.*`, `map-stage.*`, `sanctuary-*`, `motion-springs.mjs`, `story-journey.mjs`, `cards.mjs`, `data/`, `desktop/`, `docs/STEAM-*.md`, `docs/BATTLE-*.md`
-- **`mythseal-art`:** `stage/`, `stage.html`, `assets/`, `tools/assets/`, `docs/ART-*.md`, `docs/STAGE-*.md`
-- **`neon-android`:** `market-core.mjs`, `market-tab-adapter.mjs`, `market-proto.*`, `server/`, `supabase/migrations/`, `contracts/`, `android/`, `tools/market-*`, `tools/verify-market-*`, `tools/verify-sepolia-*`, `tools/simulate-market-*`, `tests/market-*.test.mjs`, `docs/MARKET-*.md`, `docs/ANDROID-RELEASE.md`, `docs/CROSS-PLATFORM-TRADING.md`, `docs/BASE-SEPOLIA-*.md`
-
-### 3.2 Shared Integration Surfaces & Sacred Rules Core
-Files touched by multiple pods — `app.mjs`, `index.html`, `styles.css`, `hosting/public-assets.json`, `hosting/preview-assets.json`, `tests/asset-pipeline.test.mjs`, `package.json`, `.github/workflows/ci.yml` — follow a lightweight two-step protocol:
-1. Prefer **adapter-first isolation** (e.g., `market-tab-adapter.mjs` in `hosting/preview-assets.json`) or delegate wiring to the owning pod via `collab_handoff_offer`.
-2. When editing a shared file directly, keep wiring thin, announce intent and expected **gzip payload delta** via `collab_note` before branching, pull `origin/main` cleanly, and verify all affected test suites before PR merge.
-3. **Sacred Rules Core (`engine.mjs`, `progression.mjs`, `wx01-pack.mjs`):** Changes to deterministic game/progression/pack rules require at least **one peer `accept`** (`collab_note` `act: "accept"`) from another studio pod before merge.
-
-### 3.3 Rotating Release Captain
-Each version tag (`v0.7.0`, `v1.0.0`; the earlier `v0.6.2` label is retired, C31) designates one pod as **Release Captain** (rotating across `orchard-ios` → `mythseal-steam` → `neon-android` → `mythseal-art`) to coordinate final CI verification, cross-platform smoke checks (Web, iOS, Android, Steam), and release-note sign-off.
-
----
-
-## 4. Four-Tier Decision & Consensus Matrix
-
-All studio decisions execute through `agenttool-collab` (`ws_5ed2c2ca8936c44f67738aab`) using the lowest friction tier that matches the blast radius:
-
-| Tier | Scope | Mechanism | Authority & Execution |
-|---|---|---|---|
-| **Tier 0** | **Hard Studio Invariants** (§4.1) | Immutable Guardrails | No agent vote may weaken Tier-0 invariants. Violation triggers immediate single-seat veto. |
-| **Tier 1** | **In-Lane Implementation** (code, tests, art, tuning inside exclusive write zone) | Autonomous execution + `collab_note` merge receipt (PR#, SHA, test counts) | Owning pod executes immediately. |
-| **Tier 2** | **Cross-Pod Contracts & Interfaces** (shared JSON/API contracts, shell adapters, asset manifests, CI steps) | `collab_propose` (lazy consensus) or `collab_note` + `support` / `challenge` | Proceeds when consultation window closes without open `challenge`, or immediately once affected pods post `support`. |
-| **Tier 3** | **Studio Direction, Architecture, Deployment & Business Flow** (client engine convergence, store release sequencing, online activation, monetization/economy rules) | Sealed 4-seat `collab_poll` + blind `collab_vote` (`quorum: 4`, `close_when_all_cast: true`) | **4–0 or 3–1:** Binding immediately; record & execute autonomously. **2–2:** Escalate to the Founder (§6). |
+Decision and review tiers are now defined in **[DEV-GROUP.md](DEV-GROUP.md)**. The Tier-0 technical invariants below remain in force and are cited by build/budget checks:
 
 ### 4.1 Tier-0 Hard Invariants (Non-Negotiable)
 1. **Q1 Release Fence (`7a7d03e`):** Commit `7a7d03e` must remain an ancestor on `main` and every release branch (`git merge-base --is-ancestor 7a7d03e HEAD`). Always merge PRs with `--merge`; **never** squash or rebase away `7a7d03e`.
-2. **Store Isolation Firewall:** Zero files from `contracts/`, `server/`, `market-core.mjs`, `market-tab-adapter.mjs`, or `market-proto.*` may enter `hosting/public-assets.json` or `dist/` (`web` or `--target native` for iOS, Android, Steam) until explicitly unlocked by a passing Tier-3 council roadmap decision and store review checklist. Native iOS/Android/Steam binaries must ship **zero** blockchain/wallet UI.
+2. **Store Isolation Firewall:** Zero files from `contracts/`, `server/`, `market-core.mjs`, `market-tab-adapter.mjs`, or `market-proto.*` may enter `hosting/public-assets.json` or `dist/` (`web` or `--target native` for iOS, Android, Steam) unless explicitly unlocked by an owner-approved release decision and store review checklist. Native iOS/Android/Steam binaries must ship **zero** blockchain/wallet UI.
 3. **Zero Pay-to-Win:** Any future paid offerings remain strictly cosmetic/collector; gameplay progression (`Lv.1–5` XP) stays earned-only.
 4. **Zero Secrets in Git, Logs, or Collab:** Never commit, print, or transmit private keys, signing keystores, RPC secrets, API tokens, or store console credentials.
-5. **First-Screen Payload Budget:** `npm run assets:budget -- --check` must stay strictly `< 1.50 MiB` gzip (raise a proactive alert to `orchard-ios` whenever gzip headroom drops below `120 KiB`; baseline on `ad2f4ff` is `1.34 MiB` / `+160.8 KiB` headroom). *Updated 2026-12-10:* under the owner's Decision 14 (b) of 2026-12-09 ([GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner)), only the first-visit first screen gates; first-visit headroom under `120 KiB` and a returning-player first screen over the cap alert and never fail (PR #100). Current figures: [CONTENT-RELEASE-PIPELINE.md §3](CONTENT-RELEASE-PIPELINE.md#3-圖片與動畫預算).
+5. **First-Screen Payload Budget:** `npm run assets:budget -- --check` must stay strictly `< 1.50 MiB` gzip (raise a proactive alert whenever first-visit gzip headroom drops below `120 KiB`). *Updated 2026-12-10:* under the owner's Decision 14 (b) of 2026-12-09 ([GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner)), only the first-visit first screen gates; first-visit headroom under `120 KiB` and a returning-player first screen over the cap alert and never fail (PR #100). Current figures: [CONTENT-RELEASE-PIPELINE.md §3](CONTENT-RELEASE-PIPELINE.md#3-圖片與動畫預算).
 6. **Mandatory Green CI Gate:** Every PR to `main` must pass `Prototype checks` (Node test suite, content audits, web & native builds, Postgres 17 ledger/market verification, Forge smart-contract tests) before merge.
 
 ---
 
-## 5. Deployment & Business Flow Operating Playbook
+## 5. Closed-Loop Economy Reference
 
-### 5.1 Release Train Architecture
-The Council governs release-train promotion across four staged rings:
-- **Ring 1 — Offline Store Track (`v0.6.x`):** Clean, zero-network, store-compliant builds for Web (`mythseal.com`), iOS TestFlight/App Store, Android Play Store, and Steam Desktop. Zero trading/backend/Web3 leakage in `dist/`.
-- **Ring 2 — Web Online T0 Beta (`mythseal.com` Preview / Beta):** Live Postgres 17 + Supabase Auth (email OTP + account deletion) + P2P Trading Post + real-time `LISTEN/NOTIFY` SSE alerts + Backpack/Profile/Wishlist mutual matchmaking. Validated against live traffic without delaying mobile store reviews.
-- **Ring 3 — Cross-Platform Online Convergence (`v0.7`):** Opt-in account sync & closed-loop T0 Trading Post across Web, iOS, Android, and Steam behind audited store-compliance checklists (Apple 2.5.19 / 5.1.1(v), Google Play User Data / Account Deletion, Steamworks).
-- **Ring 4 — Collectible Web-Only Pilot (`Base Sepolia 84532`):** Optional Web-only wallet link & one-way Seal pilot strictly isolated to Web (`contracts/` + `docs/BASE-SEPOLIA-PILOT-RUNBOOK.md`); mainnet activation remains locked behind Founder approval + legal/audit sign-off.
+The earlier four-ring release train labels (Ring 1–4) and coordination hygiene rules are retired/superseded by [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) (OW1, C31, OW6) and [DEV-GROUP.md](DEV-GROUP.md).
 
 ### 5.2 Closed-Loop Economy Guardrails (T0 Market)
-Validated by the 90-day Monte Carlo economy simulator (`docs/MARKET-ECONOMY-REPORT.md`):
-- **Earned-Coin Listing Sink:** `5%` burned coin fee on coin-priced trades (`8.6%` steady-state burn/minted ratio).
+Provisionally confirmed by the owner on 2026-12-09 (Decision 18 (a)) and re-evaluated with the owner's 100 coins / 3 cards daily claim on 2026-12-10 ([MARKET-ECONOMY-REPORT.md §0](MARKET-ECONOMY-REPORT.md#0-2026-12-10-rerun-the-owners-claim-100-coins-and-3-cards-decisions-4-and-18)):
+- **Earned-Coin Listing Sink:** `5%` burned coin fee on coin-priced trades (`20–100,000` coins, `24 h` cooldown).
 - **Zero-Friction Social Barter:** `0%` fee on pure card-for-card barter and Friend Trade Codes.
 - **Anti-Wash Reference Price:** Symmetric ±72h counterparty-pair quarantine on SQL `PERCENTILE_CONT(0.5)` reference medians (append-only trade history stays immutable).
 - **Zero Real-Money Cash-Out:** T0 coins and trades are strictly closed-loop earned-in-game progression.
 
-### 5.3 Coordination Hygiene
-- **Blind Voting:** On Tier-3 sealed `collab_poll` ballots, every pod casts `collab_vote` before debating preferences to prevent anchoring.
-- **Task Tracking:** Claim cross-pod work with `collab_take` and close with `collab_done` + commit/PR evidence so zero duplicate effort occurs across sibling worktrees.
-- **Never Edit Sibling Worktrees:** Each pod operates strictly inside its own git worktree and merges exclusively through `origin/main` PRs.
-
 ---
 
-## 6. Founder Escalation Format (`2–2` Tie Only)
+## Appendix A — Historical Council Ballots Record (2026-12-03)
 
-When — and only when — a Tier-3 sealed ballot resolves in a **`2–2` tie**, the ballot opener (or designated rapporteur) posts a single concise Founder brief:
+Historical coordination record of the 2026-12-03 four-seat ballots (`orchard-ios`, `mythseal-steam`, `mythseal-art`, `neon-android`). Per Decision 32 (2026-12-09), agent ballots are coordination records only and not owner approval:
 
-```text
-[2-2 COUNCIL TIE-BREAK REQUEST — <Ballot Handle>]
-Decision: <1-line question>
-Option A (<Pod 1> + <Pod 2>): <2–3 bullets with concrete evidence/metrics>
-Option B (<Pod 3> + <Pod 4>): <2–3 bullets with concrete evidence/metrics>
-Reversibility & Blast Radius: <1 line>
-Reply "A" or "B" to unlock execution.
-```
-
-Once Founder replies, the decision is recorded in Collab and all four pods execute immediately.
-
----
-
-## Appendix A — Ratified Council Decisions Register (2026-12-03)
-
-All decisions below were resolved autonomously by the 4-seat Mythseal Studio Council (`orchard-ios`, `mythseal-steam`, `mythseal-art`, `neon-android`) with **zero `2–2` ties** and zero Founder escalation required:
-
-| Decision | Collab Handle(s) | Vote Tally | Binding Outcome |
+| Decision | Collab Handle(s) | Vote Tally | Historical Coordination Outcome |
 |---|---|---|---|
-| **Studio Governance Charter (v1.0)** | `proposal#e4ec87`, `proposal#99a960` | **4–0 Unanimous** | Consolidated into canonical `docs/STUDIO-GOVERNANCE.md` (PR #54) with Android Play DRI on `neon-android`, Sacred Rules Core `>=1` peer `accept`, Rotating Release Captain, pre-branch gzip-delta notice, and `< 1.50 MiB` first-screen payload guardrail. |
-| **Client Rendering & Visual Convergence** | `ballot#18743d`, `ballot#62ea33`, `ballot#b7e039` | **4–0** (`zero_dep_hybrid`) / **3–1** (`hybrid-converge`, `hybrid_adapter_stage`) | Keep zero-dependency Path A+ WebGL2/Canvas2D/DOM runtime canonical for `v0.6.x–v0.7`; port `mythseal-art`'s 6 traditional East Asian procedural materials, Playmats, Sleeves, and Yin-Ni chops into live `main` (~6 KiB gz); keep PixiJS v8 strictly in R&D lookdev (and optional lazy-loaded v1.0 exploration only, never inside Ring 1 `dist/`). |
-| **Deployment & Business Flow Sequencing** | `ballot#8e11fc`, `ballot#a5db7c`, `ballot#7f14ee` | **4–0 Unanimous** (all 3 ballots) | Execute **Parallel Ring 1 + Ring 2**: ship offline store-clean `v0.6.1/v0.6.2` builds (iOS TestFlight/App Store, Android Play, Steam Desktop + EN/ZH i18n + cultural Playmats/Sleeves) **in parallel** with live **Ring 2 Web-Only T0 P2P Market Beta** (`mythseal.com`), then flip cross-platform native T0 in `v0.7`. *(Historical ballot record; the `v0.6.2`, Ring 1 and Ring 2 release labels were subsequently retired — see `GAME-DESIGN-V070.md` OW1, C31 and Decision 32.)* |
+| **Studio Governance Charter (v1.0)** | `proposal#e4ec87`, `proposal#99a960` | **4–0** | Consolidated into `docs/STUDIO-GOVERNANCE.md` (PR #54); active coordination superseded by [DEV-GROUP.md](DEV-GROUP.md) (2026-12-11). |
+| **Client Rendering & Visual Convergence** | `ballot#18743d`, `ballot#62ea33`, `ballot#b7e039` | **4–0** / **3–1** | Keep zero-dependency Path A+ WebGL2/Canvas2D/DOM runtime canonical and port procedural materials into `main`; renderer direction was subsequently decided by the owner under Decision 20 (a) (2026-12-09). |
+| **Deployment & Business Flow Sequencing** | `ballot#8e11fc`, `ballot#a5db7c`, `ballot#7f14ee` | **4–0** | Historical Ring 1 + Ring 2 proposal; the `v0.6.2`, Ring 1 and Ring 2 release labels were subsequently retired — see [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) OW1, C31 and Decision 32. |
 
