@@ -738,6 +738,7 @@ try {
       const reply = value => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(value) });
       calls.push(`${request.method()} ${url.pathname}`);
       if (url.pathname === '/api/v1/account' && request.method() === 'GET') return reply({ authenticated: true, user: { id: 'back-smoke-fixture', email: '' }, emailEnabled: true, journeyVersions: [1, 3] });
+      if (url.pathname === '/api/v1/journey' && request.method() === 'GET') return reply({ backup: null, revision: 0 });
       if (url.pathname === '/api/v3/journey' && request.method() === 'GET') {
         // 旅程閣's lookup answers at once; the second read is the restore's own.
         if (calls.filter(call => call === 'GET /api/v3/journey').length > 1) await read;
@@ -767,7 +768,7 @@ try {
     assert.equal(await profileWrites(page), writes + 1, 'one profile write: the cloud restore, once');
     assert.equal(fingerprintProfile(JSON.parse(await profileRaw(page))), fingerprintProfile(backup), 'the cloud journey was restored');
     assert.deepEqual(JSON.parse(await page.evaluate(key => localStorage.getItem(key), RECOVERY_KEY)).snapshot, createSnapshot(started), 'the replaced journey is the recovery copy');
-    assert.deepEqual(calls, ['GET /api/v1/account', 'GET /api/v3/journey', 'GET /api/v3/journey']);
+    assert.deepEqual(calls, ['GET /api/v1/account', 'GET /api/v3/journey', 'GET /api/v1/journey', 'GET /api/v3/journey', 'GET /api/v1/journey']);
     await leaveFromRoot(page, 'after a cloud restore that landed on 洞府');
     passed(`${deviceName}: D2 恢復雲端旅程 from the offer's 雲端旅程: Back leaves 旅程閣 while it reads the cloud; when it lands 洞府 shows the restored journey (◈ ${backup.coins}) without the offer, after one write, and Back at 洞府 leaves`);
     await release(page);

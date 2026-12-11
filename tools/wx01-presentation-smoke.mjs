@@ -117,7 +117,11 @@ try {
     const accepted = await read(page);
     assert.equal(accepted.coins, before.coins - 300); assert.equal(accepted.instances.length, before.instances.length + 3);
     assert.equal(accepted.wx01.seals, before.wx01.seals + 1); assert.equal(accepted.wx01.receipt.mode, 'god');
+    await phase(page, 'sealed');
+    const seal = action(page, 'pack-open');
+    await seal.focus(); await page.keyboard.press('Space');
     await phase(page, 'ready');
+    assert.deepEqual(await read(page), accepted, 'Unsealing must not write the journey');
     for (const index of [0, 1, 2]) {
       const button = page.locator(`[data-action="pack-card-reveal"][data-index="${index}"]`);
       await button.focus(); await page.keyboard.press('Space');

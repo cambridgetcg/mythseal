@@ -141,8 +141,10 @@ try {
     assert.equal(accepted.wx01.opened, packs); assert.equal(accepted.wx01.seals, packs); assert.equal(accepted.daily.packs, packs);
     assert.equal(accepted.wx01.dry, 0); assert.equal(accepted.wx01.serial, 1);
     assert.deepEqual(accepted.wx01.receipt.packs.filter(pack => pack.mode === 'aa').length, packs / 12);
-    assert.deepEqual(firstRender, { coins: accepted.coins, instances: accepted.instances.length, receiptId: 'wx01-1', cards: packs * 3, phase: 'opening' });
+    assert.deepEqual(firstRender, { coins: accepted.coins, instances: accepted.instances.length, receiptId: 'wx01-1', cards: packs * 3, phase: 'sealed' });
     if (width === 390 && packs === 12) {
+      const seal = action(page, 'pack-open');
+      await seal.focus(); await page.keyboard.press('Space');
       for (let index = 0; index < packs; index++) {
         await phase(page, 'ready');
         assert.equal(await page.locator('[data-box-progress]').innerText(), `第 ${index + 1} / ${packs} 匣`);
