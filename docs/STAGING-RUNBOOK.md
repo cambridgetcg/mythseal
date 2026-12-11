@@ -312,9 +312,12 @@ path now refuses to run without `AUTH_GUARD` (bound on staging). To rehearse it:
 - Set `REVIEW_EMAIL` and `REVIEW_PASSWORD` with `printf '%s' … | npx wrangler secret put …`.
 - Set `REVIEW_CODE_HMAC` in the `<64-hex hmac>.<16-hex key check>` form that
   `formatReviewCodeSecret` in `server/auth-guard.mjs` builds from
-  `EMAIL_HMAC_KEY`, the review address and the 6-digit code. The owner tool
-  that prints it from hidden input (`tools/review-code-hmac.mjs`) is **not
-  built yet**; until it is, skip this optional rehearsal. Re-derive the value
+  `EMAIL_HMAC_KEY`, the review address and the 6-digit code, in one step:
+  `node tools/review-code-hmac.mjs --put --config wrangler.staging.jsonc`.
+  It asks for the address, the code and the key with hidden input, refuses
+  easily guessed codes, and runs `npx wrangler secret put REVIEW_CODE_HMAC`
+  only after the value passes its self-check. Never pipe the bare tool into
+  wrangler: a failed or cancelled run would store an empty value. Re-derive the value
   whenever `EMAIL_HMAC_KEY` rotates: a stale value now fails closed with
   `503 email_unavailable` and shows as `review_code_stale` in
   `MythsealOps.configCheck()`.

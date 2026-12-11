@@ -273,7 +273,6 @@ How the owner applies them: [PRODUCTION-RESTORE-2026-12.md](PRODUCTION-RESTORE-2
 ### Still open from the code branches
 
 - `server/market-beta-gateway.mjs`: the scaled refresh margin and the native binding rule (config U4, review N1 analogue).
-- `tools/review-code-hmac.mjs`, the owner tool that prints `REVIEW_CODE_HMAC` (config W6).
 - `mythseal-watch` reading `MythsealOps` (`configCheck`, counters, stale intents) and emailing on alerts (review S2, design §6.6).
 - `ACCEPTED_STAGING_ADVISOR_LINTS` entries for the new definer functions and deny-all tables, without which the full staging smoke fails after the `20261213*` push.
 - An `ERASURE_LIST` binding in `wrangler.staging.jsonc` (owner-created namespace id).

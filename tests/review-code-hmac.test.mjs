@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +17,9 @@ import { computeReviewCodeHmac, matchesReviewCredentials } from '../server/auth-
 import {
   ReviewCodeHmacError,
   deriveReviewCodeSecret,
+  isWeakReviewCode,
   parseArgs,
+  putReviewCodeSecret,
   runReviewCodeHmac,
 } from '../tools/review-code-hmac.mjs';
 
@@ -112,10 +118,17 @@ test('deriveReviewCodeSecret flags short keys and rejects malformed inputs witho
 });
 
 test('parseArgs accepts safe flags and rejects argv secrets without echoing them', () => {
-  assert.deepEqual(parseArgs([]), { help: false, stdin: false, noNewline: false });
-  assert.deepEqual(parseArgs(['--help']), { help: true, stdin: false, noNewline: false });
-  assert.deepEqual(parseArgs(['-h']), { help: true, stdin: false, noNewline: false });
-  assert.deepEqual(parseArgs(['--stdin', '--no-newline']), { help: false, stdin: true, noNewline: true });
+  const base = { help: false, stdin: false, noNewline: false, put: false, config: null };
+  assert.deepEqual(parseArgs([]), base);
+  assert.deepEqual(parseArgs(['--help']), { ...base, help: true });
+  assert.deepEqual(parseArgs(['-h']), { ...base, help: true });
+  assert.deepEqual(parseArgs(['--stdin', '--no-newline']), { ...base, stdin: true, noNewline: true });
+  assert.deepEqual(parseArgs(['--put']), { ...base, put: true });
+  assert.deepEqual(parseArgs(['--put', '--config', 'wrangler.staging.jsonc']), { ...base, put: true, config: 'wrangler.staging.jsonc' });
+  for (const bad of [['--put', '--config'], ['--put', '--config', 'LEAKED;rm'], ['--put', '--config', '../x.jsonc'], ['--put', '--config', 'secret-value-123']]) {
+    assert.throws(() => parseArgs(bad), err => err instanceof ReviewCodeHmacError && !err.message.includes(bad[2] ?? '\u0000'));
+  }
+  assert.throws(() => parseArgs(['--config', 'wrangler.jsonc']), /only used with --put/);
 
   for (const bad of ['--key=LEAKED_SECRET_KEY', 'LEAKED_POSITIONAL', '--code', '482913']) {
     assert.throws(
@@ -180,7 +193,7 @@ test('runReviewCodeHmac reads hidden TTY prompts with zero echo, backspace/paste
 
 test('runReviewCodeHmac aborts cleanly on Ctrl+C and restores TTY raw mode', async () => {
   const stdin = createMockTtyInput();
-  const stdout = createBufferStream({ isTTY: true });
+  const stdout = createBufferStream({ isTTY: false });
   const stderr = {
     isTTY: true,
     write(chunk) {
@@ -250,4 +263,116 @@ test('CLI subprocess: --stdin derives exact secret with no trailing newline and 
   assert.equal(help.status, 0);
   assert.equal(help.stdout, '');
   assert.match(help.stderr, /REVIEW_CODE_HMAC/);
+});
+
+function promptDriver(stdin, answers) {
+  const seen = [];
+  return {
+    seen,
+    stderr: {
+      isTTY: true,
+      write(chunk) {
+        const text = String(chunk);
+        for (const [label, input] of answers) {
+          if (text.includes(label)) {
+            seen.push(label);
+            if (input !== null) queueMicrotask(() => stdin.write(input));
+          }
+        }
+        return true;
+      },
+    },
+  };
+}
+
+test('review-code tool refuses a terminal stdout, and --stdin from a terminal, before any prompt', async () => {
+  const stdin = createMockTtyInput();
+  const driver = promptDriver(stdin, [['REVIEW_EMAIL', `${TEST_EMAIL}\r`]]);
+  await assert.rejects(
+    runReviewCodeHmac({ args: [], stdin, stdout: createBufferStream({ isTTY: true }), stderr: driver.stderr }),
+    err => err instanceof ReviewCodeHmacError && /Refusing to print/.test(err.message),
+  );
+  assert.deepEqual(driver.seen, [], 'no prompt was shown');
+  await assert.rejects(
+    runReviewCodeHmac({ args: ['--stdin'], stdin, stdout: createBufferStream(), stderr: driver.stderr }),
+    err => err instanceof ReviewCodeHmacError && /--stdin needs piped input/.test(err.message),
+  );
+});
+
+test('review-code tool refuses easily guessed codes, and checks the code before asking for the key', async () => {
+  for (const weak of ['000000', '111111', '123456', '234567', '012345', '987654', '890123', '121212', '123123', '654321']) {
+    assert.equal(isWeakReviewCode(weak), true, weak);
+  }
+  for (const ok of [TEST_CODE, '503817', '271828', '914206']) assert.equal(isWeakReviewCode(ok), false, ok);
+  await assert.rejects(deriveReviewCodeSecret({ email: TEST_EMAIL, code: '123456', emailHmacKey: TEST_KEY }), /too easy to guess/);
+
+  const stdin = createMockTtyInput();
+  const stdout = createBufferStream();
+  const driver = promptDriver(stdin, [['REVIEW_EMAIL', `${TEST_EMAIL}\r`], ['6-digit review code', '111111\r'], ['EMAIL_HMAC_KEY', `${TEST_KEY}\r`]]);
+  await assert.rejects(runReviewCodeHmac({ args: [], stdin, stdout, stderr: driver.stderr }), /too easy to guess/);
+  assert.deepEqual(driver.seen, ['REVIEW_EMAIL', '6-digit review code'], 'the key is never asked for after a bad code');
+  assert.equal(stdout.text(), '');
+  assert.equal(stdin.isRaw, false);
+});
+
+test('review-code tool keeps lines pasted together at the first prompt for the next prompts', async () => {
+  const stdin = createMockTtyInput();
+  const stdout = createBufferStream();
+  const driver = promptDriver(stdin, [['REVIEW_EMAIL', `${TEST_EMAIL}\r\n${TEST_CODE}\r\n${TEST_KEY}\r`], ['6-digit review code', null], ['EMAIL_HMAC_KEY', null]]);
+  const result = await runReviewCodeHmac({ args: [], stdin, stdout, stderr: driver.stderr });
+  assert.equal(result.secret, await formatReviewCodeSecret(TEST_KEY, TEST_EMAIL, TEST_CODE));
+  assert.deepEqual(driver.seen, ['REVIEW_EMAIL', '6-digit review code', 'EMAIL_HMAC_KEY']);
+  assert.equal(stdin.isRaw, false);
+});
+
+function fakeSpawn(exitCode = 0) {
+  const calls = [];
+  const impl = (command, args, options) => {
+    const child = new EventEmitter();
+    const chunks = [];
+    child.stdin = new PassThrough();
+    child.stdin.on('data', c => chunks.push(String(c)));
+    child.stdin.on('end', () => queueMicrotask(() => child.emit('close', exitCode)));
+    calls.push({ command, args, options, input: () => chunks.join('') });
+    return child;
+  };
+  return { impl, calls };
+}
+
+test('--put runs wrangler secret put only after a successful derive, with the value on stdin only', async () => {
+  const expected = await formatReviewCodeSecret(TEST_KEY, TEST_EMAIL, TEST_CODE);
+  const ok = fakeSpawn(0);
+  const stdin = createMockTtyInput();
+  const stdout = createBufferStream({ isTTY: true });
+  const driver = promptDriver(stdin, [['REVIEW_EMAIL', `${TEST_EMAIL}\r`], ['6-digit review code', `${TEST_CODE}\r`], ['EMAIL_HMAC_KEY', `${TEST_KEY}\r`]]);
+  const result = await runReviewCodeHmac({ args: ['--put', '--config', 'wrangler.staging.jsonc'], stdin, stdout, stderr: driver.stderr, spawnImpl: ok.impl });
+  assert.equal(result.put, true);
+  assert.equal(ok.calls.length, 1);
+  assert.equal(ok.calls[0].command, 'npx');
+  assert.deepEqual(ok.calls[0].args, ['wrangler', 'secret', 'put', 'REVIEW_CODE_HMAC', '--config', 'wrangler.staging.jsonc']);
+  assert.equal(ok.calls[0].args.some(a => a.includes(TEST_KEY) || a.includes(TEST_CODE) || a.includes(expected)), false, 'no secret in argv');
+  assert.equal(ok.calls[0].input(), expected, 'the value goes to wrangler on stdin');
+  assert.equal(stdout.text(), '', 'nothing printed to the terminal');
+
+  const never = fakeSpawn(0);
+  const stdin2 = createMockTtyInput();
+  const driver2 = promptDriver(stdin2, [['REVIEW_EMAIL', 'partial\x03']]);
+  await assert.rejects(runReviewCodeHmac({ args: ['--put'], stdin: stdin2, stdout, stderr: driver2.stderr, spawnImpl: never.impl }), /Aborted/);
+  assert.equal(never.calls.length, 0, 'wrangler never runs after a cancel');
+
+  const failing = fakeSpawn(1);
+  await assert.rejects(putReviewCodeSecret(expected, { spawnImpl: failing.impl }), /exited with 1/);
+});
+
+test('CLI subprocess: runs when invoked through a symlinked path', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'review-code-hmac-'));
+  try {
+    const link = join(dir, 'review-code-hmac.mjs');
+    symlinkSync(TOOL_PATH, link);
+    const run = spawnSync(process.execPath, [link, '--stdin'], { input: `${TEST_EMAIL}\n${TEST_CODE}\n${TEST_KEY}\n`, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, await formatReviewCodeSecret(TEST_KEY, TEST_EMAIL, TEST_CODE));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
