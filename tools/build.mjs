@@ -175,9 +175,10 @@ function assertStoreFirewall(target, files) {
 
 /** 萬象集市 (T0 Trading Post screen): left out of every store build for v0.7.0.
  * - ios: omitted by the owner's Decision 36 (2026-12-11, "Ship accounts first", Apple 2.5.19);
- *   Trading Post comes to iPhone in 0.7.1 with its own review once open.
- * - android and native: omitted by the group's application of Invariant I8 ("nothing dormant in
- *   a store binary"), not by an owner decision.
+ *   returns to iPhone in 0.7.1 with its own review once open.
+ * - android: omitted by the owner's 2026-12-11 follow-up ("Yes, Android too (Recommended)");
+ *   returns to each store app with its own review once open.
+ * - native (offline guest / Steam): stays under Invariant I8 (never shipped the screen).
  * The web target keeps hide-until-open. */
 export const TRADING_POST_FILES = Object.freeze([
   'trading-post-core.mjs', 'trading-post-ui.mjs', 'trading-post.css',
@@ -234,8 +235,8 @@ const STORE_TEXT_RE = /\.(?:mjs|js|html|css|json|webmanifest|txt|xml|svg)$/;
 
 /** Edits every store build (native, ios, android) makes:
  * - i18n.mjs: switch to single-language zh-Hant store scope (Decision 27 (b), C21).
- * - app.mjs: null out loadTradingPost so 萬象集市 is omitted for v0.7.0 (ios per the owner's
- *   Decision 36 / Apple 2.5.19; android and native per the group's application of Invariant I8).
+ * - app.mjs: null out loadTradingPost so 萬象集市 is omitted for v0.7.0 (ios and android per the
+ *   owner's 2026-12-11 Decision 36 answers; offline native per Invariant I8).
  * Each edit must match exactly once, or the build stops rather than shipping a silent miss. */
 export const STORE_EDITS = Object.freeze({
   'i18n.mjs': Object.freeze([["export const LOCALE_SCOPE = 'web';", "export const LOCALE_SCOPE = 'store';"]]),
@@ -282,14 +283,14 @@ export function assertStoreLeavesOutStage(target, files) {
 }
 
 function tradingPostExclusionReason(target) {
-  return target === 'ios'
-    ? 'Decision 36, Apple 2.5.19'
-    : 'Invariant I8, nothing dormant in a store binary';
+  if (target === 'ios') return 'Decision 36, Apple 2.5.19';
+  if (target === 'android') return 'Decision 36, owner 2026-12-11';
+  return 'Invariant I8, nothing dormant in a store binary';
 }
 
 /** Verify no store build (native, ios, android) ships 萬象集市 or keeps any local reference to it:
- * ios per the owner's Decision 36 (Apple 2.5.19); android and native per the group's application
- * of Invariant I8 ("nothing dormant in a store binary"). */
+ * ios per Decision 36 (Apple 2.5.19), android per the owner's 2026-12-11 follow-up ("Yes, Android
+ * too (Recommended)"), and offline native per Invariant I8. */
 export function assertStoreLeavesOutTradingPost(target, files) {
   const reason = tradingPostExclusionReason(target);
   for (const { path, bytes } of files) {
@@ -391,7 +392,7 @@ export async function build(
     : isOnlineNative
       ? [...PUBLIC_FILES, ...ONLINE_NATIVE_EXTRA_FILES.filter(path => !PUBLIC_FILES.includes(path))]
       : [...PUBLIC_FILES, ...webSeoFiles.filter(path => !PUBLIC_FILES.includes(path))])
-    // Store builds leave out the Stage (Decision 1 (a)) and 萬象集市 (ios: Decision 36 / Apple 2.5.19; android & native: I8); web keeps both.
+    // Store builds leave out the Stage (Decision 1 (a)) and 萬象集市 (ios & android: Decision 36, owner 2026-12-11; offline native: I8); web keeps both.
     .filter(path => !isStore || (!isStoreExcluded(path) && !isTradingPostExcluded(path)));
   const files = await Promise.all(shipped.map(async path => {
     let bytes = await readRegular(root, path);
@@ -448,7 +449,7 @@ export async function build(
     hostingHeadersSHA256: headers ? sha256(headers) : null,
     contractRefs: [],
     // Offline native builds strip 旅程閣 (journey-archive-ui); web, ios, and android ship it.
-    // 萬象集市 (trading-post-ui) ships on web only in v0.7.0 (ios: Decision 36 / Apple 2.5.19; android & native: I8).
+    // 萬象集市 (trading-post-ui) ships on web only in v0.7.0 (ios & android: Decision 36, owner 2026-12-11; offline native: I8).
     enabledFeatures: [
       'offline-game',
       'local-backpack',

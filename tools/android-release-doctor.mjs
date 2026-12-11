@@ -79,7 +79,11 @@ export function checkStoreDist(distDir) {
   }
   const tpLeaks = distFiles.filter(isTradingPostExcluded);
   if (tpLeaks.length) {
-    const reason = release?.target === 'ios' ? 'Decision 36, Apple 2.5.19' : 'Invariant I8';
+    const reason = release?.target === 'ios'
+      ? 'Decision 36, Apple 2.5.19'
+      : release?.target === 'android'
+        ? 'Decision 36, owner 2026-12-11'
+        : 'Invariant I8';
     storeProblems.push(`Trading Post files in store dist/ (web only in v0.7.0, ${reason}): ${tpLeaks.join(', ')}`);
   }
   const i18nPath = path.join(distDir, 'i18n.mjs');

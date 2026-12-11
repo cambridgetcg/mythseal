@@ -1,9 +1,9 @@
 // The Trading Post screen in real builds of the repository: web ships its three files and declares
 // them in release.json (hide-until-open); every store build leaves them out for v0.7.0 (ios per
-// the owner's Decision 36 / Apple 2.5.19; android and native per the group's application of
-// Invariant I8), sets loadTradingPost to null, and refuses any shipped file that still references
-// them; no store bundle names a wallet or seal route (C17, OW6), and market-core.mjs /
-// market-tab-adapter.mjs ship nowhere.
+// Decision 36 / Apple 2.5.19; android per the owner's 2026-12-11 "Yes, Android too (Recommended)";
+// offline native per Invariant I8), sets loadTradingPost to null, and refuses any shipped file that
+// still references them; no store bundle names a wallet or seal route (C17, OW6), and
+// market-core.mjs / market-tab-adapter.mjs ship nowhere.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, mkdir, readFile, readdir, lstat, rm, writeFile } from 'node:fs/promises';
@@ -91,7 +91,7 @@ test('store builds (native, ios, android) stop and write nothing if any shipped 
       const expectedReason = options.target === 'ios'
         ? 'Decision 36, Apple 2\\.5\\.19'
         : options.target === 'android'
-          ? 'Invariant I8'
+          ? 'Decision 36, owner 2026-12-11'
           : 'which the store build leaves out';
       await assert.rejects(
         build(root, options),
@@ -103,7 +103,11 @@ test('store builds (native, ios, android) stop and write nothing if any shipped 
     await build(root, { target: 'web' });
   }
   for (const target of ['ios', 'android', 'native']) {
-    const expectedReason = target === 'ios' ? /Decision 36, Apple 2\.5\.19/ : /Invariant I8/;
+    const expectedReason = target === 'ios'
+      ? /Decision 36, Apple 2\.5\.19/
+      : target === 'android'
+        ? /Decision 36, owner 2026-12-11/
+        : /Invariant I8/;
     assert.throws(
       () => assertStoreLeavesOutTradingPost(target, [{ path: 'trading-post-ui.mjs', bytes: Buffer.from('export {};') }]),
       expectedReason,
