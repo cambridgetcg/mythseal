@@ -1,8 +1,11 @@
 # 萬象集市 · the T0 Trading Post screen
 
 **Status:** `current`, on `main` since PR #109 (merged 2026-12-10, `5e82b62`) and
-not deployed. Production still runs `250d17d`, where the Trading Post is off and
-its SQL is held back. Once deployed, production's GET account still reports `accountFeatures.tradingPost: false`, so 市集 shows no entry and no player
+not deployed. Production serves `8c42064`, deployed by the owner
+([GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) Decision 35), where the Trading Post is
+off and its SQL is held back. Updated 2026-12-11: the owner decided that the iOS
+0.7.0 build leaves the screen out (Decision 36); that build change is pending (see
+[Which builds ship it](#which-builds-ship-it)). Once deployed, production's GET account still reports `accountFeatures.tradingPost: false`, so 市集 shows no entry and no player
 reaches the screen (see "When the entry shows"). This document owns the screen; the server routes
 belong to `server/ledger-api.mjs` and [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md),
 and the rules to [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) §12.
@@ -34,7 +37,9 @@ OW6). That document's §3 row records it as built (PR #109).
 **The entry is hidden until the Trading Post is open on the server** (the owner's
 choice of 2026-12-10). Why: App Review guideline 2.1 (App Completeness) expects a
 submitted build to have no feature that does not work, and an entry that only ever
-says 萬象集市尚未開放 reads as one. The same rule holds on the web.
+says 萬象集市尚未開放 reads as one. The same rule holds on the web. For the iOS build of 0.7.0 the owner
+went further on 2026-12-11 and leaves the screen out altogether (see
+[Which builds ship it](#which-builds-ship-it)).
 
 - **Open** means `GET /api/v1/account` (or `/api/native/v1/account`) reports
   `accountFeatures.tradingPost: true`. The Worker computes it from configuration
@@ -84,10 +89,27 @@ a module either: 商旅's card list has about 10 px to spare at 1280x720, and a
 item it is paged with the stock, so it takes no height from any module. A
 dedicated tab is on the later list, with a tab-row redesign.
 
+### Which builds ship it
+
 The offline `native` build (and the Steam depot made from it) ships none of the
 screen: `tools/build.mjs` leaves out its three files and turns the loader into
 `null`, so the entry is hidden, nothing can load and 市集 asks nothing. `web`, `ios`
 and `android` ship it, and show the entry only when the rule above says so.
+
+**Decided by the owner, 2026-12-11** ([GAME-DESIGN-V070.md](GAME-DESIGN-V070.md)
+Decision 36): "Ship accounts first (Recommended)". The iOS build of 0.7.0 leaves the
+screen out, as the offline native build does. The question put to the owner cited
+Apple's guideline 2.5.19, "Don't include any hidden, dormant, or undocumented
+features in your app", against an iOS build carrying the screen hidden until the
+Trading Post opens. The Trading Post comes to iPhone in 0.7.1, with its own review
+once it is open. The web keeps the hide-until-open entry above.
+
+- **Pending, not done:** `tools/build.mjs` still ships the screen in `--target ios`.
+  Leaving it out there, as `NATIVE_EXCLUDED` and `NATIVE_EDITS` do for `native`, is
+  a separate task; until it lands, main's ios build carries the screen with its
+  hidden entry.
+- The decision covers iOS only. `android` still ships the screen with the hidden
+  entry, and Android is not required for v0.7.0 (OW4).
 
 ## States
 
@@ -291,3 +313,5 @@ On mount the screen probes `GET …/market/events` once with no cursor:
   screen need not learn them from a refused write or from the 50 newest stalls
   (requests to the server pod).
 - Steam, which ships the offline native build today.
+- iPhone: in 0.7.1, with its own App Review once the Trading Post is open
+  (Decision 36, 2026-12-11).
