@@ -24,7 +24,7 @@
 .world-layout{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:25px;align-items:start}
 .world-layout>div{min-width:0}
 .world-scroll{overflow-x:auto;overflow-y:hidden;border:1px solid #d8bd834b;background:#0d1b1a;border-radius:3px;box-shadow:0 15px 55px #0003;scrollbar-width:thin;scrollbar-color:#9c8e5c #12241d;overscroll-behavior-x:contain}
-.world-map{width:100%;min-width:640px;aspect-ratio:3/2;position:relative;isolation:isolate;background:url('assets/derived/display/world-map.webp') center/cover no-repeat}
+.world-map{width:100%;min-width:640px;aspect-ratio:3/2;position:relative;isolation:isolate;background-color:#0d1b1a;background-position:center;background-size:cover;background-repeat:no-repeat}
 .map-vignette{position:absolute;inset:0;pointer-events:none;background:linear-gradient(0deg,#06120b99,transparent 24%,transparent 75%,#06120b22),linear-gradient(90deg,#06120b33,transparent 15%,transparent 85%,#06120b33);box-shadow:inset 0 0 35px #0004}
 .map-routes{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:.72;filter:drop-shadow(0 1px 2px #000)}
 .map-pin{position:absolute;z-index:2;transform:translate(-50%,-50%);display:flex;align-items:center;flex-direction:column;gap:5px;min-width:86px;min-height:64px;padding:6px 5px;border:0;background:none;filter:drop-shadow(0 3px 7px #000b)}
