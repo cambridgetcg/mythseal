@@ -1,15 +1,17 @@
-// C7 Stage comfort and accessibility checks (partial C7 — docs/IMMERSION.md,
+// C7 Stage comfort and accessibility checks (docs/IMMERSION.md, docs/STAGE-ENGINE.md:26,
 // docs/GAME-DESIGN-V070.md §11 C7, Decision 15 (a)): first-run audio off, audio paused while
-// hidden, opt-in/system reduced motion suppressing shake/holo/burst/flash, fast/skip pace for
-// battle/pack/map sequences with preserved final totals & announcements, and viewport zoom meta
-// unlocked while keeping touch-action:none on the play surface.
+// hidden, calm-by-default presentation (zero default shake/hitstop/flash/idle holo/bursts) with
+// explicit opt-in full motion persisted in SANDBOX_KEY only, OS prefers-reduced-motion and
+// body[data-motion="reduce"] enforcement, fast/skip pace preserving final totals & announcements,
+// and viewport zoom meta unlocked while keeping touch-action:none on the play surface.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import {
   SANDBOX_KEY, SANCTUARY_EXPERIENCE_KEY, DEFAULT_STAGE_COMFORT,
   createSandbox, normalizeSandbox, openSandboxStore, readSanctuaryComfort,
-  resolveStageComfort, isStageReducedMotion, setSandboxSound, setSandboxMotion, setSandboxPace,
+  resolveStageComfort, isStageReducedMotion, isStageStrictReducedMotion,
+  setSandboxSound, setSandboxMotion, setSandboxPace,
 } from '../stage/sandbox.mjs';
 import { StageAudio } from '../stage/audio.mjs';
 
@@ -154,15 +156,17 @@ test('viewport removes zoom lock while keeping viewport-fit=cover and touch-acti
   assert.match(css, /#stage-root\s*\{[^}]*touch-action:\s*none;/s, '#stage-root keeps touch-action:none');
   assert.match(css, /#stage-root canvas\s*\{[^}]*touch-action:\s*none;/s, '#stage-root canvas keeps touch-action:none');
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/, 'stage.css honors prefers-reduced-motion');
+  assert.match(css, /body\[data-motion="calm"\]/, 'stage.css disables animations under calm default');
   assert.match(css, /body\[data-motion="reduce"\]/, 'stage.css honors body[data-motion="reduce"]');
 });
 
 test('StageAudio starts muted at first run, creates no AudioContext until enabled, and pauses cleanly when hidden', () => {
   const html = read('stage.html');
+  assert.match(html, /<body[^>]*data-motion="calm"/, 'stage.html boots in calm motion profile by default');
   assert.match(html, /id="stage-sound"[^>]*aria-pressed="false"[^>]*>聲 · 靜</, 'stage.html sound control starts off');
   assert.match(html, /id="stage-comfort-trigger"[^>]*aria-expanded="false"[^>]*aria-controls="stage-comfort-popover"/, 'stage.html includes comfort popover trigger');
   assert.match(html, /id="stage-comfort-popover"[^>]*hidden/, 'stage.html comfort popover starts hidden');
-  assert.match(html, /id="stage-motion"[^>]*aria-pressed="false"/, 'stage.html includes motion control');
+  assert.match(html, /id="stage-motion"[^>]*aria-pressed="false"[^>]*>動 · 靜</, 'stage.html motion control starts in calm default');
   assert.match(html, /id="stage-pace"[^>]*aria-pressed="false"/, 'stage.html includes pace control');
   assert.match(html, /id="stage-skip"[^>]*hidden/, 'stage.html includes hidden skip control');
   assert.doesNotMatch(html, /class="stage-comfort-bar"/, 'stage.html no longer uses a bottom-right bar that covers hand cards and mat caption');
@@ -256,38 +260,44 @@ test('comfort preferences read Sanctuary read-only, default audio off, persist o
   assert.deepEqual(sanctuary, { sound: false, motion: 'reduce', pace: 'fast' });
   assert.deepEqual(writes, [], 'reading Sanctuary comfort writes nothing');
 
-  // Non-canonical Sanctuary values fall back safely (e.g. "reduced" -> "system").
+  // Non-canonical Sanctuary values fall back safely to calm default.
   backing.set(SANCTUARY_EXPERIENCE_KEY, '{"motion":"reduced","pace":"turbo"}');
   assert.deepEqual(readSanctuaryComfort(storage), DEFAULT_STAGE_COMFORT);
+  assert.deepEqual(DEFAULT_STAGE_COMFORT, { sound: false, motion: 'calm', pace: 'normal' });
 
-  // Stage sandbox overrides persist solely under SANDBOX_KEY.
+  // Stage sandbox overrides persist solely under SANDBOX_KEY (including explicit opt-in full motion).
   const store = openSandboxStore(storage);
   let sb = createSandbox();
   assert.deepEqual(resolveStageComfort(sb, sanctuary), { sound: false, motion: 'reduce', pace: 'fast' });
+  assert.deepEqual(resolveStageComfort(sb), { sound: false, motion: 'calm', pace: 'normal' });
 
   sb = setSandboxSound(sb, true);
-  sb = setSandboxMotion(sb, 'system');
+  sb = setSandboxMotion(sb, 'full');
   sb = setSandboxPace(sb, 'normal');
   assert.equal(store.save(sb), true);
   assert.deepEqual(writes, [`set:${SANDBOX_KEY}`]);
-  assert.deepEqual(resolveStageComfort(store.load(), sanctuary), { sound: true, motion: 'system', pace: 'normal' });
+  assert.deepEqual(resolveStageComfort(store.load(), sanctuary), { sound: true, motion: 'full', pace: 'normal' });
 
   // Invalid comfort values in untrusted JSON are dropped.
-  const sanitized = normalizeSandbox({ version: 1, sound: 'yes', motion: 'reduced', pace: 'instant' });
+  const sanitized = normalizeSandbox({ version: 1, sound: 'yes', motion: 'system', pace: 'instant' });
   assert.equal(sanitized.sound, null);
   assert.equal(sanitized.motion, null);
   assert.equal(sanitized.pace, null);
 
-  // Reduced-motion detection covers Stage preference, body[data-motion="reduce"], and prefers-reduced-motion.
+  // Calm default suppresses kinetic effects; only explicit 'full' without system/body reduce enables them.
   const noMatchWin = { matchMedia: () => ({ matches: false }) };
   const yesMatchWin = { matchMedia: () => ({ matches: true }) };
   const normalDoc = { body: { dataset: { motion: 'full' }, getAttribute: () => 'full' } };
+  const calmDoc = { body: { dataset: { motion: 'calm' }, getAttribute: () => 'calm' } };
   const reduceDoc = { body: { dataset: { motion: 'reduce' }, getAttribute: () => 'reduce' } };
 
-  assert.equal(isStageReducedMotion({ motion: 'system', window: noMatchWin, document: normalDoc }), false);
+  assert.equal(isStageReducedMotion({ motion: 'calm', window: noMatchWin, document: calmDoc }), true, 'calm default suppresses kinetic effects');
+  assert.equal(isStageStrictReducedMotion({ motion: 'calm', window: noMatchWin, document: calmDoc }), false, 'calm default keeps normal reveal pace until fast/skip or OS reduce');
+  assert.equal(isStageReducedMotion({ motion: 'full', window: noMatchWin, document: normalDoc }), false, 'explicit full motion enables kinetic effects when OS/body allow');
+  assert.equal(isStageReducedMotion({ motion: 'full', window: noMatchWin, document: reduceDoc }), true, 'body[data-motion="reduce"] overrides full motion');
+  assert.equal(isStageReducedMotion({ motion: 'full', window: yesMatchWin, document: normalDoc }), true, 'prefers-reduced-motion: reduce overrides full motion');
+  assert.equal(isStageStrictReducedMotion({ motion: 'full', window: yesMatchWin, document: normalDoc }), true);
   assert.equal(isStageReducedMotion({ motion: 'reduce', window: noMatchWin, document: normalDoc }), true);
-  assert.equal(isStageReducedMotion({ motion: 'system', window: noMatchWin, document: reduceDoc }), true);
-  assert.equal(isStageReducedMotion({ motion: 'system', window: yesMatchWin, document: normalDoc }), true);
 
   // Caching: repeated per-frame checks against the same window call matchMedia once.
   let mqlCalls = 0;
@@ -299,11 +309,11 @@ test('comfort preferences read Sanctuary read-only, default audio off, persist o
     },
   };
   for (let i = 0; i < 10; i += 1) {
-    assert.equal(isStageReducedMotion({ motion: 'system', window: countedWin, document: normalDoc }), false);
+    assert.equal(isStageReducedMotion({ motion: 'full', window: countedWin, document: normalDoc }), false);
   }
   assert.equal(mqlCalls, 1, 'isStageReducedMotion caches matchMedia per window');
   cachedMql.matches = true;
-  assert.equal(isStageReducedMotion({ motion: 'system', window: countedWin, document: normalDoc }), true);
+  assert.equal(isStageReducedMotion({ motion: 'full', window: countedWin, document: normalDoc }), true);
   assert.equal(mqlCalls, 1, 'cached MediaQueryList reflects live matches changes without re-querying');
 });
 

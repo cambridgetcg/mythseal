@@ -1138,6 +1138,10 @@ body[data-light="true"] .stage-comfort-popover {
   }
 }
 
+body[data-motion="calm"],
+body[data-motion="calm"] *,
+body[data-motion="calm"] *::before,
+body[data-motion="calm"] *::after,
 body[data-motion="reduce"],
 body[data-motion="reduce"] *,
 body[data-motion="reduce"] *::before,

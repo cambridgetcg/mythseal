@@ -28,7 +28,8 @@ import { initLocale, setActiveLocale, registerCatalog, localeOptions, localeLabe
 // The Stage is a sandbox (Decision 2 (a), 2026-12-09): it reads the journey through a
 // view with no write methods and records everything else under one Stage-only key.
 import {
-  browserStorage, readOnlyStorage, readJourney, readSanctuaryComfort, resolveStageComfort, isStageReducedMotion,
+  browserStorage, readOnlyStorage, readJourney, readSanctuaryComfort, resolveStageComfort,
+  isStageReducedMotion, isStageStrictReducedMotion,
   openSandboxStore, recordPractice, recordPull, setSandboxDeck, setSandboxRuleset, setSandboxChronicler,
   setSandboxLocale, setSandboxSound, setSandboxMotion, setSandboxPace,
   ownedStageCosmetics, STAGE_LOCALES, nextStageLocale,
@@ -68,7 +69,8 @@ registerCatalog({
   'stage.sound.on': ['聲 · 開', 'SFX On', '声 · 开'],
   'stage.sound.off': ['聲 · 靜', 'Muted', '声 · 静'],
   'stage.comfort': ['舒適', 'Comfort', '舒适'],
-  'stage.motion.system': ['動 · 隨', 'Motion: Auto', '动 · 随'],
+  'stage.motion.calm': ['動 · 靜', 'Motion: Calm', '动 · 静'],
+  'stage.motion.full': ['動 · 全', 'Motion: Full', '动 · 全'],
   'stage.motion.reduce': ['動 · 減', 'Reduced Motion', '动 · 减'],
   'stage.pace.normal': ['速 · 常', 'Pace: Normal', '速 · 常'],
   'stage.pace.fast': ['速 · 快', 'Pace: Fast', '速 · 快'],
@@ -316,12 +318,16 @@ class MythsealStage {
     return isStageReducedMotion({ motion: this.comfort.motion, window, document });
   }
 
+  isStrictReducedMotion() {
+    return isStageStrictReducedMotion({ motion: this.comfort.motion, window, document });
+  }
+
   isFastPace() {
     return this.comfort.pace === 'fast';
   }
 
   isFastOrReduced() {
-    return this.isFastPace() || this.isReducedMotion();
+    return this.isFastPace() || this.isStrictReducedMotion();
   }
 
   triggerShake(mag, dirX = 0, dirY = 0) {
@@ -339,8 +345,32 @@ class MythsealStage {
   }
 
   _syncComfortUi({ updateBodyMotion = false } = {}) {
+    if (document.body) {
+      const sysReduce = this._systemReducedMotion();
+      let nextBodyMotion = document.body.dataset.motion;
+      if (updateBodyMotion) {
+        nextBodyMotion = (sysReduce || this.comfort.motion === 'reduce')
+          ? 'reduce'
+          : (this.comfort.motion === 'full' ? 'full' : 'calm');
+      } else if (sysReduce) {
+        nextBodyMotion = 'reduce';
+      } else if (!nextBodyMotion) {
+        nextBodyMotion = this.comfort.motion === 'full'
+          ? 'full'
+          : (this.comfort.motion === 'reduce' ? 'reduce' : 'calm');
+      }
+      if (document.body.dataset.motion !== nextBodyMotion) {
+        document.body.dataset.motion = nextBodyMotion;
+      }
+      const nextBodyPace = this.isFastPace() ? 'fast' : 'normal';
+      if (document.body.dataset.pace !== nextBodyPace) {
+        document.body.dataset.pace = nextBodyPace;
+      }
+    }
     const reduced = this.isReducedMotion();
+    const strictReduced = this.isStrictReducedMotion();
     const fast = this.isFastPace();
+    const fullActive = !reduced;
     this.vfx.setReducedMotion(reduced);
     if (reduced) {
       this.hitstop = 0;
@@ -348,16 +378,6 @@ class MythsealStage {
       if (this.world && (this.world.x !== 0 || this.world.y !== 0)) this.world.position.set(0, 0);
       if (this.playerLifeOrb) this.playerLifeOrb.flash.alpha = 0;
       if (this.opponentLifeOrb) this.opponentLifeOrb.flash.alpha = 0;
-    }
-    if (document.body) {
-      if (updateBodyMotion) {
-        document.body.dataset.motion = (this.comfort.motion === 'reduce' || this._systemReducedMotion()) ? 'reduce' : 'full';
-      } else if (reduced && document.body.dataset.motion !== 'reduce') {
-        document.body.dataset.motion = 'reduce';
-      } else if (!document.body.dataset.motion) {
-        document.body.dataset.motion = 'full';
-      }
-      document.body.dataset.pace = fast ? 'fast' : 'normal';
     }
     const soundBtn = document.getElementById('stage-sound');
     if (soundBtn) {
@@ -367,13 +387,17 @@ class MythsealStage {
     const comfortTrigger = document.getElementById('stage-comfort-trigger');
     if (comfortTrigger) {
       comfortTrigger.textContent = t('stage.comfort', [], this.locale);
-      comfortTrigger.classList.toggle('is-active', reduced || fast);
+      comfortTrigger.classList.toggle('is-active', fullActive || strictReduced || fast);
       comfortTrigger.setAttribute('aria-expanded', String(this.comfortPopoverOpen));
     }
     const motionBtn = document.getElementById('stage-motion');
     if (motionBtn) {
-      motionBtn.setAttribute('aria-pressed', String(reduced));
-      motionBtn.textContent = t(reduced ? 'stage.motion.reduce' : 'stage.motion.system', [], this.locale);
+      motionBtn.setAttribute('aria-pressed', String(fullActive));
+      motionBtn.textContent = t(
+        fullActive ? 'stage.motion.full' : (strictReduced ? 'stage.motion.reduce' : 'stage.motion.calm'),
+        [],
+        this.locale,
+      );
     }
     const paceBtn = document.getElementById('stage-pace');
     if (paceBtn) {
@@ -411,10 +435,10 @@ class MythsealStage {
   }
 
   setMotionPreference(mode) {
-    const next = mode === 'reduce' ? 'reduce' : 'system';
+    const next = mode === 'full' ? 'full' : (mode === 'reduce' ? 'reduce' : 'calm');
     this._commitSandbox(setSandboxMotion(this.sandbox, next));
     this._syncComfortUi({ updateBodyMotion: true });
-    if (this.isReducedMotion()) this.skipSequence();
+    if (this.isStrictReducedMotion()) this.skipSequence();
   }
 
   setPacePreference(pace) {
@@ -552,12 +576,13 @@ class MythsealStage {
     this._bindDomControls();
     this._syncRulesUi();
     this.applyLocale(this.locale, { persist: false });
+    this._syncComfortUi({ updateBodyMotion: true });
     this._updateCoinHud();
 
     this._onMotionMediaChange = () => {
       if (this._destroyed) return;
       this._syncComfortUi({ updateBodyMotion: true });
-      if (this.isReducedMotion()) this.skipSequence();
+      if (this.isStrictReducedMotion()) this.skipSequence();
     };
     if (this._motionMedia?.addEventListener) {
       this._motionMedia.addEventListener('change', this._onMotionMediaChange);
@@ -568,7 +593,7 @@ class MythsealStage {
       this._motionObserver = new MutationObserver(() => {
         if (this._destroyed) return;
         this._syncComfortUi();
-        if (this.isReducedMotion()) this.skipSequence();
+        if (this.isStrictReducedMotion()) this.skipSequence();
       });
       this._motionObserver.observe(document.body, { attributes: true, attributeFilter: ['data-motion'] });
     }
@@ -2118,7 +2143,7 @@ class MythsealStage {
     }, { signal });
 
     document.getElementById('stage-motion')?.addEventListener('click', () => {
-      const next = this.isReducedMotion() ? 'system' : 'reduce';
+      const next = this.isReducedMotion() ? 'full' : 'calm';
       this.setMotionPreference(next);
     }, { signal });
 
@@ -3241,7 +3266,7 @@ class MythsealStage {
     const losePos = playerWon ? oAltar : pAltar;
     const dir = playerWon ? 1 : -1;
 
-    if (!this._skipRequested && !this.isFastOrReduced()) {
+    if (!this._skipRequested && !this.isFastOrReduced() && !this.isReducedMotion()) {
       // Anticipation pullback
       if (winnerCard) {
         winnerCard.root.zIndex = 500;
