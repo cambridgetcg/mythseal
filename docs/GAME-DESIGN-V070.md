@@ -451,7 +451,7 @@ Suggested order: 1 → 2; 3 → 4; 6 → 7 → 5 → 8; 9 → 10; 12 → 11; the
 
 ### Can wait until after v0.7.0
 
-**All decided by the owner on 2026-12-09.** Each took the recommendation except two. Decision 21 (c): any image generator whose provenance record meets the ART template may be used. Decision 26 (b): only store listings count as 上架, so rules that apply "before 上架" do not hold art back from mythseal.com. Decision 33 leaves the six open O1 questions to answer.
+**All decided by the owner on 2026-12-09.** Each took the recommendation except two. Decision 21 (c): any image generator whose provenance record meets the ART template may be used. Decision 26 (b): only store listings count as 上架, so rules that apply "before 上架" do not hold art back from mythseal.com. Decision 33 left the six open O1 questions, which the owner answered on 2026-12-11.
 
 | # | Question | Options | Recommended | Depends on | If unanswered |
 |---|---|---|---|---|---|
@@ -473,7 +473,7 @@ Suggested order: 1 → 2; 3 → 4; 6 → 7 → 5 → 8; 9 → 10; 12 → 11; the
 | 30 | Narrative canon (C26) | (a) the Stage's 執卷人 frame · (b) the Sanctuary's 執令者 and oaths · (c) both, with 執卷人 as a Stage-only persona | **Decided by the owner, 2026-12-09: (b)** (as recommended). Recommended was (b): it is the live canon across 66 nodes and in saves | 1 | (b) |
 | 31 | LZ-01 and HL-01 cosmetics (C12) | (a) hide until the sets ship · (b) visible and locked · (c) give them an unlock rule | **Decided by the owner, 2026-12-09: (a)** (as recommended). Recommended was (a): today they promise an unlock that does not exist | — | (a) |
 | 32 | Agent charters and the relayed 2026-12-02 delegation (C9) | (a) coordination records only; approval needs the owner's dated words · (b) binding within their stated scope | **Decided by the owner, 2026-12-09: (a)** (as recommended). Recommended was (a): matches the design of record and the owner's 2026-12-03 credential rule | — | (a) |
-| 33 | Packets merged without review (C10): the O1 gentle guardian; the open T1 copy points; N2; WebP with no old-Safari fallback | for each: (a) accept as live · (b) revert | **Decided by the owner, 2026-12-09: (a)** (as recommended). Recommended was (a) for all four, then answer the six open O1 questions | — | they stay live |
+| 33 | Packets merged without review (C10): the O1 gentle guardian; the open T1 copy points; N2; WebP with no old-Safari fallback | for each: (a) accept as live · (b) revert | **Decided by the owner, 2026-12-09: (a)** (as recommended). Recommended was (a) for all four, then answer the six open O1 questions. **The six O1 questions were answered by the owner on 2026-12-11:** every answer keeps what is live (cap 2, the first battle only, the name and lines as shipped, the capped D3 tip), and questions 5 and 6 are closed as shipped in v0.7.0 ([GENTLE-GUARDIAN-O1.md §10](GENTLE-GUARDIAN-O1.md#10-open-questions-for-the-owner)) | — | they stay live |
 | 34 | Where does this document live? | (a) the public repo's `docs/` · (b) the private ops repo · (c) an owner-only note | **Decided by the owner, 2026-12-09: (a)** | — | — |
 
 ## 13. Sources

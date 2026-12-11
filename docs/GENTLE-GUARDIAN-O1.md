@@ -1,8 +1,11 @@
 # O1 · The gentle first guardian (緩渡)
 
-**Status: `proposal · 2026-10-21`, revised after review rounds 1 and 2
-(§12, §14); implemented 2026-10-21 on the branch `o1/gentle-guardian` as local
-commits, not pushed, merged or deployed (§13).** Code references are to `main`
+**Status: `current`.** Merged to `main` by PR #21 (`04da282`, 2026-12-01) and
+live since. The owner accepted it as live on 2026-12-09 (Decision 33 (a) in
+[GAME-DESIGN-V070.md](GAME-DESIGN-V070.md)) and answered the six questions in
+§10 on 2026-12-11, keeping everything as it ships. The rest of this document is
+the 2026-10-21 proposal, revised after review rounds 1 and 2 (§12, §14) and
+first implemented on the branch `o1/gentle-guardian` (§13). Code references are to `main`
 `3f3d351` unless a file is named on this branch; `t1:` means the branch
 `t1/first-visit-hints` (draft PR #18) at `cce9c2c`. The candidate packet O1
 is in `docs/BENCHMARKS-HABBY-SUPERCELL.md` §7 on `research/onboarding-i18n`
@@ -632,23 +635,33 @@ engines. All are on this branch.
    what beats him, and erratic bids fare worse than today (§2). The change
    is one constant. The roadmap's wording was a cap on round 1 alone; §1.2
    shows why it is not recommended.
+
+   **Answered by the owner, 2026-12-11: "Keep 2 (Recommended)".** The cap stays at 2 a round.
 2. **How long 緩渡 lasts.** As briefed, only while no battle has been
    finished (`played === 0`, and 霧隱渡口 not cleared, §4), the same first
    battle as D3 and T1. The alternative is every 霧隱渡口 visit until it is
    first cleared. On that second try a player who has learned to spread pills
    would win 99.5 % under 緩渡 against 64.4 % today. This changes the
    condition.
+
+   **Answered by the owner, 2026-12-11: "First battle only (Recommended)".** 緩渡 applies only while no battle has been finished.
 3. **The name and the lines.** Is 緩渡 the right name? Alternatives: 讓丹,
    留燈. Is 「初渡之局，我出手放輕，你放膽試。」 his line? Should the rule
    line show the number 2?
+
+   **Answered by the owner, 2026-12-11: "Keep all as live (Recommended)".** The name 緩渡, his line and the rule line with the number 2 stay.
 4. **D3's reveal tip.** Keep the *capped* tip (§3.5, implemented), or leave
    D3's `battle-teaching.mjs` frozen and accept 「提防對手重注」 beside the
    disclosed rule?
+
+   **Answered by the owner, 2026-12-11: "Keep the capped tip (Recommended)".** Under 緩渡 the tip reads 對手每回合至多出 2 丹.
 5. **Order with the playtest.** Ship O1 before D3's three-player playtest, or
    keep it ready and playtest without it first? With three players, the
    playtest cannot compare the two.
 6. **Release scope.** O1 is not in the proposed v0.6.0 (RELEASE-NEXT: Q1, D1,
    N1, D2, D3). Should it join that release or the one after?
+
+   **Questions 5 and 6, closed by the owner, 2026-12-11: "Close: shipped, in v0.7.0 (Recommended)".** 緩渡 shipped before the playtest, so the playtest runs with it in place, and it is part of v0.7.0.
 
 The first draft's question 7, whether the result should announce
 「下回…我不再讓」, is answered by review round 1: it does not (§6.4).
