@@ -61,7 +61,7 @@ html, body {
 .stage-corner {
   position: fixed;
   top: max(12px, var(--safe-area-inset-top, 0px));
-  z-index: 10;
+  z-index: 15;
   display: flex;
   align-items: center;
   gap: 8px;
