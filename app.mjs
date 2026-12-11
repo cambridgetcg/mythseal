@@ -953,10 +953,10 @@ function closeModal({silent=false}={}) {
 // stage(dialog) runs before anything measures the new dialog, so a staged reveal's
 // first phase is the first style its content ever has: nothing transitions out of
 // the resolved markup (heading, damage line, life ring) into the sealed state.
-function modal(content, className='', dismissible=true, kind=null, stage=null) {
+function modal(content, className='', dismissible=true, kind=null, stage=null, refresh=false) {
   const freshOpen=!overlay.firstElementChild;
   if(modalKind==='import-review'&&kind!=='import-review')invalidateImport();
-  bindModalProfile({refresh:Boolean(overlay.firstElementChild)&&modalKind===kind&&modalContent===content});
+  bindModalProfile({refresh:Boolean(overlay.firstElementChild)&&modalKind===kind&&(refresh||modalContent===content)});
   modalContent=content;
   mapTravel?.finish({silent:true});
   if(!kind?.startsWith('inheritance-'))inheritanceView=null;
@@ -1098,8 +1098,8 @@ function refreshOverlay() {
     detailModal(codexDetailId);
     requestAnimationFrame(()=>{restoreFocus(overlay,focus);const dialog=overlay.querySelector('.codex-detail');if(dialog){dialog.scrollTop=scroll;overlay.firstElementChild.scrollTop=backdropScroll;}});return;
   }
-  if(['activity','activity-supply'].includes(modalKind))return openActivity();
-  if(modalKind==='expansion-rewards')return openExpansionRewards();
+  if(['activity','activity-supply'].includes(modalKind))return openActivity(false,{refresh:true});
+  if(modalKind==='expansion-rewards')return openExpansionRewards({refresh:true});
   if(!['quests','preparation'].includes(modalKind))return;
   const focus=captureFocus(overlay),dialog=overlay.querySelector('.modal'),scroll=dialog.scrollTop,backdropScroll=overlay.firstElementChild.scrollTop;
   if(modalKind==='quests')overlay.querySelector('.quest-content').innerHTML=dailyMarkup(profile,trainingId,questTab);
@@ -1128,15 +1128,15 @@ function storyResultMarkup() {
   const nextNode=NODES.find(item=>item.id===nextNodeInWorld(node.id))||null;
   return storyEpilogueMarkup({node,world,won,complete,oathId:protagonistOath,nextNode});
 }
-function openActivity(preparing=false) {
+function openActivity(preparing=false, {refresh=false}={}) {
   syncProfile(loadProfile());
   const run=profile.expansion.fireMountain.run;
-  if(run?.phase==='supply')return modal(activitySupplyMarkup(profile),'expansion-modal',true,'activity-supply');
-  modal(activityMarkup(profile,{route:activityRoute,cardMarkup,preparation:preparing}),'expansion-modal',true,'activity');
+  if(run?.phase==='supply')return modal(activitySupplyMarkup(profile),'expansion-modal',true,'activity-supply',null,refresh);
+  modal(activityMarkup(profile,{route:activityRoute,cardMarkup,preparation:preparing}),'expansion-modal',true,'activity',null,refresh);
 }
-function openExpansionRewards() {
+function openExpansionRewards({refresh=false}={}) {
   syncProfile(loadProfile());
-  modal(expansionRewardsMarkup(profile,cardMarkup),'expansion-modal',true,'expansion-rewards');
+  modal(expansionRewardsMarkup(profile,cardMarkup),'expansion-modal',true,'expansion-rewards',null,refresh);
 }
 function claimJourneyGrant(id) {
   const proof=quoteProfile(p=>p.expansion.grants.find(grant=>grant.id===id)||null);

@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appController } from './support/app-controller.mjs';
-import { createProfile, beginBattle, abandonBattle, startActivity, finishBattle, sellInstance, buybackInstance } from '../progression.mjs';
+import { createProfile, NODES, beginBattle, abandonBattle, startActivity, finishBattle, sellInstance, buybackInstance } from '../progression.mjs';
 import { mintInstance, getActiveDeck, saveInstanceDeck } from '../collection.mjs';
 import { BATTLE_KEY, RECOVERY_KEY } from '../profile-store.mjs';
 import { createSnapshot } from '../cloud-save.mjs';
@@ -194,4 +194,21 @@ test('R2 activity supply uses the frozen run while an unrelated active deck chan
   assert.equal(ui.saved().expansion.fireMountain.run.stage, run.stage + 1);
   assert.deepEqual(ui.saved().pending.instanceIds, run.instanceIds);
   assert.deepEqual(ui.saved().deckSlots, updated.deckSlots);
+});
+
+test('R2 expansion-rewards refresh keeps modalProfile active so ticket-open and BASE grants open the receipt', async () => {
+  let base = fresh();
+  base.cleared = NODES.filter(node => !node.campaign).map(node => node.id);
+  const won = beginBattle(base, { kind: 'expedition', nodeId: 'echo-1-1', rng: () => 0.23, now });
+  base = finishBattle(won.profile, { encounterId: won.encounter.id, winner: 'player', finalResources: { hp: 12, pills: 12 }, now }).profile;
+  base.expansion.tickets = 2;
+  for (const [action, id, kind] of [['ticket-open', undefined, 'ticket'], ['expansion-claim', 'campaign:echo-1-1:base', 'reward']]) {
+    const ui = appController(structuredClone(base), { now });
+    ui.evaluate("render=()=>{if(typeof bindScreenProfile==='function')bindScreenProfile();refreshOverlay();}");
+    await ui.click('expansion-rewards');
+    assert.match(ui.markup(), /expansion-rewards-panel/);
+    await ui.click(action, id);
+    assert.equal(ui.saved().wx01.receipt?.kind, kind);
+    assert.match(ui.markup(), /class="pack-opening"/, `${action} must open the pack receipt after refreshOverlay()`);
+  }
 });

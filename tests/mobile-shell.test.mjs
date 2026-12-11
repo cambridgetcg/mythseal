@@ -101,6 +101,10 @@ test('wider short-landscape market: the base layout shares the title and tab row
   assert.match(block, /\.scene-market>\[data-viewport-module\]\{grid-column:1\/-1;grid-row:2\}/);
   // 秘券's note sits beside its button rather than below it.
   assert.match(block, /\.scene-market \.expansion-ticket>div>\.primary\{grid-column:1\}\.scene-market \.expansion-ticket>div>\.expansion-small\{grid-column:2;/);
+  // 旅途藏禮 puts its ticket footer in a 128px column across all short landscape widths; its button must wrap instead of overflowing horizontally (e.g. 844×390).
+  const rewardsBlock = mediaBlocks('expansion.css', 'max-height:500px) and (orientation:landscape').find(css => css.includes('.expansion-rewards-panel [data-viewport-module=tickets]'));
+  assert.ok(rewardsBlock, 'a short-landscape block lays out the rewards ticket module');
+  assert.match(rewardsBlock, /\.expansion-rewards-panel \.expansion-ticket-footer>\.secondary\{[^}]*white-space:normal/);
 });
 
 // Narrow-landscape review (2026-10-15): guard both files. Browser geometry belongs to test:landscape.

@@ -99,6 +99,7 @@
  .expansion-rewards-panel [data-viewport-module=tickets]{display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:8px}
  .expansion-rewards-panel .expansion-ticket{grid-template-columns:minmax(0,1fr);padding:6px;gap:0}
  .expansion-rewards-panel .expansion-ticket-seal{display:none}
+ .expansion-rewards-panel .expansion-ticket-footer>.secondary{white-space:normal;line-height:1.3;padding:6px;letter-spacing:0}
  /* Undo the portrait full-row odds placement at wider landscape sizes too. */
  .scene-market .pack-odds{grid-column:2;grid-row:1;display:block}
  .expansion-heading h2{font-size:21px}.expansion-heading .eyebrow{display:none}.expansion-heading>p{font-size:10px;margin-top:2px}.expansion-modal .expansion-surface{gap:5px}.expansion-module{gap:7px}.expansion-list{gap:8px}.expansion-note{padding:10px}.expansion-note h3{font-size:18px;margin-bottom:5px}.expansion-note p{font-size:11px;line-height:1.7}

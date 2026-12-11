@@ -411,6 +411,7 @@ try {
       const reply = (value, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
       fixture.calls.push(`${request.method()} ${url.pathname}`);
       if (url.pathname === '/api/v1/account') return reply({ authenticated: true, user: { id: 'save-smoke-account', email: 'traveller@example.test' }, emailEnabled: true, journeyVersions: [1, 3] });
+      if (url.pathname === '/api/v1/journey' && request.method() === 'GET') return reply({ backup: null, revision: 0 });
       if (url.pathname === '/api/v3/journey' && request.method() === 'GET') return reply({ backup: fixture.backup, revision: fixture.revision });
       if (url.pathname === '/api/v3/journey' && request.method() === 'PUT') {
         const body = request.postDataJSON(); fixture.revision += 1;
@@ -425,7 +426,7 @@ try {
     // The first lobby after eviction: the account is unknown, and the cloud path is still there.
     await notice(page).locator('[data-action="restore-offer-cloud"]').click();
     await page.locator('.account-confirmation').waitFor();
-    assert.deepEqual(fixture.calls.slice(0, 2), ['GET /api/v1/account', 'GET /api/v3/journey'], '旅程閣 looked the account up once');
+    assert.deepEqual(fixture.calls.slice(0, 3), ['GET /api/v1/account', 'GET /api/v3/journey', 'GET /api/v1/journey'], '旅程閣 looked the account up once and checked older namespaces');
     assert.equal(fixture.calls.filter(call => call === 'GET /api/v1/account').length, 1);
     await page.locator('.account-identity').waitFor();
     await action(page, 'account-restore').click();
@@ -524,6 +525,7 @@ try {
     const api = (route, request, url) => {
       const reply = value => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(value) });
       if (url.pathname === '/api/v1/account') return reply({ authenticated: true, user: { id: 'save-smoke-account', email: 'traveller@example.test' }, emailEnabled: true, journeyVersions: [1, 3] });
+      if (url.pathname === '/api/v1/journey' && request.method() === 'GET') return reply({ backup: null, revision: 0 });
       if (url.pathname === '/api/v3/journey' && request.method() === 'GET') return reply({ backup: fixture.backup, revision: fixture.revision });
       if (url.pathname === '/api/v3/journey' && request.method() === 'PUT') {
         fixture.puts += 1; fixture.revision += 1;
@@ -741,6 +743,7 @@ try {
         const reply = value => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(value) });
         calls.push(`${request.method()} ${url.pathname}`);
         if (url.pathname === '/api/v1/account' && request.method() === 'GET') return reply({ authenticated: true, user: { id: 'save-smoke-fixture', email: '' }, emailEnabled: true, journeyVersions: [1, 3] });
+        if (url.pathname === '/api/v1/journey' && request.method() === 'GET') return reply({ backup: null, revision: 0 });
         if (url.pathname === '/api/v3/journey' && request.method() === 'GET') {
           if (calls.filter(call => call === 'GET /api/v3/journey').length > 1) await held; // the restore's own read
           return reply({ backup: { revision: 1, updatedAt: now, snapshot: createSnapshot(backup) }, revision: 1 });
@@ -776,7 +779,7 @@ try {
       }
       assert.equal(await offerState(page), 'closed');
       assert.equal((await page.evaluate(() => window.saveSmokeToasts)).slice(from).length, 1, `${label}: the success toast alone`);
-      assert.deepEqual(calls, ['GET /api/v1/account', 'GET /api/v3/journey', 'GET /api/v3/journey']);
+      assert.deepEqual(calls, ['GET /api/v1/account', 'GET /api/v3/journey', 'GET /api/v1/journey', 'GET /api/v3/journey', 'GET /api/v1/journey']);
       contexts.delete(page.context()); await page.context().close();
     }
     passed('S13 a cloud restore left by ← 返回旅途 or the dock while it reads the cloud redraws the screen it lands on (fixture API): 遊歷 with its preparation closed, or 洞府 without the offer under a quests dialog that stays');
@@ -835,19 +838,19 @@ try {
       const cloud = mintInstance(createProfile({ now }), 'wukong', { source: 'npc-market', now });
       assert.equal(local.instance.uid, cloud.instance.uid);
       const uid = local.instance.uid, backup = { ...cloud.profile, coins: 2345 };
-      let answer; const held = new Promise(resolve => { answer = resolve; });
-      let reads = 0;
+      let answer, holdRestore = false, restorer = null; const held = new Promise(resolve => { answer = resolve; });
       const api = async (route, request, url) => {
         const reply = value => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(value) });
         if (url.pathname === '/api/v1/account' && request.method() === 'GET') return reply({ authenticated: true, user: { id: 'save-smoke-fixture', email: '' }, emailEnabled: true, journeyVersions: [1, 3] });
+        if (url.pathname === '/api/v1/journey' && request.method() === 'GET') return reply({ backup: null, revision: 0 });
         if (url.pathname === '/api/v3/journey' && request.method() === 'GET') {
-          if (++reads > 1) await held;
+          if (holdRestore && request.frame().page() === restorer) await held;
           return reply({ backup: { revision: 1, updatedAt: now, snapshot: createSnapshot(backup) }, revision: 1 });
         }
         errors.push(`Unexpected fixture API ${request.method()} ${url.pathname}`); return route.abort('blockedbyclient');
       };
       const context = await contextFor({ seed: local.profile, api }), page = await pageIn(context);
-      const restorer = mode === 'same-tab' ? page : await pageIn(context);
+      restorer = mode === 'same-tab' ? page : await pageIn(context);
       const openSale = async () => {
         await page.locator('.game-dock [data-action="market"]').click();
         await action(page, 'instance-sell', uid).click();
@@ -859,6 +862,7 @@ try {
       await action(restorer, 'account-confirm-restore').click();
       await restorer.locator('.account-confirmation').waitFor();
       const from = await toastCount(restorer);
+      holdRestore = true;
       await action(restorer, 'account-restore').click();
       await restorer.locator('.account-shell[aria-busy="true"]').waitFor();
       if (mode === 'same-tab') await openSale();
