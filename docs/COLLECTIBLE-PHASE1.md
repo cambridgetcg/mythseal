@@ -1,6 +1,6 @@
 # Phase 1 Collectible Ledger & Contract Prototype (Packets P1 + P2)
 
-Status: `current · 2026-12-01` (local EVM + server-only core; **zero testnet/mainnet deployment, zero store-bundle exposure**).
+Status: `retired · 2026-12-10` (originally `2026-12-01`; collectible issuance and commercialization are retired delivery objectives per [AGENTS.md](../AGENTS.md) and [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) OW6). The local contract/ledger prototype and tests stay in the repository for reference only; all wallet and sealing HTTP routes (`/api/v1/ledger/wallet/challenge`, `/wallet/link`, `/seal`) are off by default and answer `503 WALLET_SEAL_DISABLED` unless `WALLET_SEAL_ENABLED="true"` (PR #102, C17). Enabling them requires a separate owner decision. **Zero testnet/mainnet deployment, zero store-bundle exposure.**
 
 Implements the first concrete engineering slice recommended in [BLOCKCHAIN-IMPLEMENTATION-PLAN.md](BLOCKCHAIN-IMPLEMENTATION-PLAN.md) and [TRADING-ROUTE-2026-10.md](TRADING-ROUTE-2026-10.md) while keeping the `v0.6.1` store lanes (**iOS App Store**, **Google Play**, and **Steam**) strictly isolated and pure offline.
 

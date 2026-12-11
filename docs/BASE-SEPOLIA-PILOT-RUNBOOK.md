@@ -1,5 +1,7 @@
 # Base Sepolia (84532) Collectible Pilot Runbook (`MythsealCardsV1`)
 
+> **Status:** `retired · 2026-12-10` (reference only — collectible issuance is a retired delivery objective per [AGENTS.md](../AGENTS.md) and [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) OW6; wallet and seal routes answer `503 WALLET_SEAL_DISABLED` unless `WALLET_SEAL_ENABLED="true"`, PR #102 / C17).
+>
 > **Scope:** Strictly **Web-only** (`mythseal.com`, adult-verified opt-in) on **Base Sepolia testnet (`chainId 84532`)**.  
 > **Store Isolation:** Zero contract, wallet, or sealing code enters `hosting/public-assets.json` or `dist/` (`web` or `--target native` for iOS, Android, Steam).  
 > **Zero Secrets Policy:** Never place private keys in `.env` or repo files; live testnet broadcast uses hardware signers or Foundry encrypted keystores (`--account <alias>`).

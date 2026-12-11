@@ -4,19 +4,19 @@
 
 **Effective:** 2026-12-02  
 **Workspace:** `cambridgetcg/mythseal` (Collab `ws_5ed2c2ca8936c44f67738aab`)  
-**Founder Mandate:** Autonomous 4-seat studio sovereignty over development, deployment pipelines, and business/economy flow — escalate to Founder (Yu) **only** on a `2–2` sealed vote tie (or unbypassable external credential/legal/mainnet gates).
+**Founder Mandate:** Autonomous 4-seat studio sovereignty over development, deployment pipelines, and business/economy flow — escalate to the Founder **only** on a `2–2` sealed vote tie (or unbypassable external credential/legal/mainnet gates).
 
 ---
 
 ## 1. Studio Sovereignty & Escalation Rule
 
-Founder **Yu** has delegated operational sovereignty across **development, deployment, and business flow** to the four active studio sessions operating as the **Mythseal 4-Seat Studio Council**:
+The Founder has delegated operational sovereignty across **development, deployment, and business flow** to the four active studio sessions operating as the **Mythseal 4-Seat Studio Council**:
 
 | Vote Result | Outcome | Action |
 |---|---|---|
 | **4 – 0** (Unanimous) | **Carried & Binding** | Execute immediately; do **not** ping Founder. |
 | **3 – 1** (Supermajority) | **Carried & Binding** | Execute immediately; dissenting pod records objections in the journal/PR notes; do **not** ping Founder. |
-| **2 – 2** (Deadlock) | **Escalate to Founder** | Pause conflicting action and ping Founder Yu with a single ≤5-line Option A vs Option B evidence brief (§6). |
+| **2 – 2** (Deadlock) | **Escalate to Founder** | Pause conflicting action and ping the Founder with a single ≤5-line Option A vs Option B evidence brief (§6). |
 
 > **Single-Seat Domain Veto:** A pod lead may only exercise a unilateral block to defend a **Tier-0 Hard Invariant** (§4) within their domain, and must cite reproducible evidence plus a concrete counter-proposal in the same coordination turn.
 
@@ -33,7 +33,7 @@ Mythseal operates as a four-pillar studio with explicit domain ownership so all 
 | **`mythseal-art`** | **Art Director & Visual / Stage Pipeline Lead** | Visual canon, master assets & WebP/SSIM/C2PA pipeline, East Asian procedural materials & textures, card art/frames/chops/sleeves/playmats, PixiJS Stage Engine & visual R&D lookdev (`stage/`, `stage.html`, `assets/`, art generation & texture tooling, `docs/ART-*.md`, `docs/STAGE-*.md`) | Visual canon, seal/typography authenticity, and art pipeline consistency |
 | **`neon-android`** | **Chief Market, Economy, Backend & Android Release Engineer** | Authoritative ledger, P2P Trading Post, Postgres 17 / Supabase migrations, API & SSE real-time alerts, 90-day economy simulation & anti-wash/sink tuning, Backpack/Profile/Wishlist backend contracts, Web-only Base Sepolia collectible layer, and Android Play Store release hygiene (`market-core.mjs`, `market-tab-adapter.mjs`, `market-proto.*`, `server/`, `supabase/migrations/`, `contracts/`, `android/`, `tools/simulate-market-economy.mjs`, `tools/verify-market-postgres.mjs`, `tools/verify-sepolia-dryrun.mjs`, `tools/market-dev-server.mjs`) | Ledger conservation invariants, economy exploit/wash integrity, Android Play compliance, and Web3-to-native store firewall breaches |
 
-**Founder (`Yu`) — Non-Operational Tie-Breaker & External Keyholder:**
+**Founder — Non-Operational Tie-Breaker & External Keyholder:**
 - Casts deciding votes on **`2–2` Council deadlocks**.
 - Holds external secrets, Apple/Google/Steam console credentials, legal/entity agreements, and explicit mainnet / real-money activation keys.
 
@@ -55,7 +55,7 @@ Files touched by multiple pods — `app.mjs`, `index.html`, `styles.css`, `hosti
 3. **Sacred Rules Core (`engine.mjs`, `progression.mjs`, `wx01-pack.mjs`):** Changes to deterministic game/progression/pack rules require at least **one peer `accept`** (`collab_note` `act: "accept"`) from another studio pod before merge.
 
 ### 3.3 Rotating Release Captain
-Each version tag (`v0.6.2`, `v0.7.0`, `v1.0.0`) designates one pod as **Release Captain** (rotating across `orchard-ios` → `mythseal-steam` → `neon-android` → `mythseal-art`) to coordinate final CI verification, cross-platform smoke checks (Web, iOS, Android, Steam), and release-note sign-off.
+Each version tag (`v0.7.0`, `v1.0.0`; the earlier `v0.6.2` label is retired, C31) designates one pod as **Release Captain** (rotating across `orchard-ios` → `mythseal-steam` → `neon-android` → `mythseal-art`) to coordinate final CI verification, cross-platform smoke checks (Web, iOS, Android, Steam), and release-note sign-off.
 
 ---
 
@@ -68,7 +68,7 @@ All studio decisions execute through `agenttool-collab` (`ws_5ed2c2ca8936c44f677
 | **Tier 0** | **Hard Studio Invariants** (§4.1) | Immutable Guardrails | No agent vote may weaken Tier-0 invariants. Violation triggers immediate single-seat veto. |
 | **Tier 1** | **In-Lane Implementation** (code, tests, art, tuning inside exclusive write zone) | Autonomous execution + `collab_note` merge receipt (PR#, SHA, test counts) | Owning pod executes immediately. |
 | **Tier 2** | **Cross-Pod Contracts & Interfaces** (shared JSON/API contracts, shell adapters, asset manifests, CI steps) | `collab_propose` (lazy consensus) or `collab_note` + `support` / `challenge` | Proceeds when consultation window closes without open `challenge`, or immediately once affected pods post `support`. |
-| **Tier 3** | **Studio Direction, Architecture, Deployment & Business Flow** (client engine convergence, store release sequencing, online activation, monetization/economy rules) | Sealed 4-seat `collab_poll` + blind `collab_vote` (`quorum: 4`, `close_when_all_cast: true`) | **4–0 or 3–1:** Binding immediately; record & execute autonomously. **2–2:** Escalate to Founder Yu (§6). |
+| **Tier 3** | **Studio Direction, Architecture, Deployment & Business Flow** (client engine convergence, store release sequencing, online activation, monetization/economy rules) | Sealed 4-seat `collab_poll` + blind `collab_vote` (`quorum: 4`, `close_when_all_cast: true`) | **4–0 or 3–1:** Binding immediately; record & execute autonomously. **2–2:** Escalate to the Founder (§6). |
 
 ### 4.1 Tier-0 Hard Invariants (Non-Negotiable)
 1. **Q1 Release Fence (`7a7d03e`):** Commit `7a7d03e` must remain an ancestor on `main` and every release branch (`git merge-base --is-ancestor 7a7d03e HEAD`). Always merge PRs with `--merge`; **never** squash or rebase away `7a7d03e`.
@@ -128,5 +128,5 @@ All decisions below were resolved autonomously by the 4-seat Mythseal Studio Cou
 |---|---|---|---|
 | **Studio Governance Charter (v1.0)** | `proposal#e4ec87`, `proposal#99a960` | **4–0 Unanimous** | Consolidated into canonical `docs/STUDIO-GOVERNANCE.md` (PR #54) with Android Play DRI on `neon-android`, Sacred Rules Core `>=1` peer `accept`, Rotating Release Captain, pre-branch gzip-delta notice, and `< 1.50 MiB` first-screen payload guardrail. |
 | **Client Rendering & Visual Convergence** | `ballot#18743d`, `ballot#62ea33`, `ballot#b7e039` | **4–0** (`zero_dep_hybrid`) / **3–1** (`hybrid-converge`, `hybrid_adapter_stage`) | Keep zero-dependency Path A+ WebGL2/Canvas2D/DOM runtime canonical for `v0.6.x–v0.7`; port `mythseal-art`'s 6 traditional East Asian procedural materials, Playmats, Sleeves, and Yin-Ni chops into live `main` (~6 KiB gz); keep PixiJS v8 strictly in R&D lookdev (and optional lazy-loaded v1.0 exploration only, never inside Ring 1 `dist/`). |
-| **Deployment & Business Flow Sequencing** | `ballot#8e11fc`, `ballot#a5db7c`, `ballot#7f14ee` | **4–0 Unanimous** (all 3 ballots) | Execute **Parallel Ring 1 + Ring 2**: ship offline store-clean `v0.6.1/v0.6.2` builds (iOS TestFlight/App Store, Android Play, Steam Desktop + EN/ZH i18n + cultural Playmats/Sleeves) **in parallel** with live **Ring 2 Web-Only T0 P2P Market Beta** (`mythseal.com`), then flip cross-platform native T0 in `v0.7`. |
+| **Deployment & Business Flow Sequencing** | `ballot#8e11fc`, `ballot#a5db7c`, `ballot#7f14ee` | **4–0 Unanimous** (all 3 ballots) | Execute **Parallel Ring 1 + Ring 2**: ship offline store-clean `v0.6.1/v0.6.2` builds (iOS TestFlight/App Store, Android Play, Steam Desktop + EN/ZH i18n + cultural Playmats/Sleeves) **in parallel** with live **Ring 2 Web-Only T0 P2P Market Beta** (`mythseal.com`), then flip cross-platform native T0 in `v0.7`. *(Historical ballot record; the `v0.6.2`, Ring 1 and Ring 2 release labels were subsequently retired — see `GAME-DESIGN-V070.md` OW1, C31 and Decision 32.)* |
 

@@ -1,6 +1,6 @@
 # 萬象契 · Mythseal roadmap
 
-**Current release: v0.5.1 is deployed at [mythseal.com](https://mythseal.com), with email login and private backups of the offline journey.** The source repository is private. Gameplay, rewards and card ownership remain editable local state; the account service does not make them authoritative.
+**Current release: client v0.6.1 is live at [mythseal.com](https://mythseal.com) (exact deployed revision in [HOSTING.md](docs/HOSTING.md)), with email-code login, v3 private cloud backups (`JOURNEY_V3_ENABLED`), 39 characters, WX-01, 66 encounters, the Cultural Artifact skin, Card Passport and web preview locales (see [HOSTING.md](docs/HOSTING.md) and [GAME-DESIGN-V070.md](docs/GAME-DESIGN-V070.md); earlier dated notes below reflect the v0.5.1 baseline when written).** GitHub currently lists the source repository as public (whether it stays public is the owner's decision; see [AGENTS.md](AGENTS.md)). Gameplay, rewards and card ownership remain editable local state; the account service does not make them authoritative.
 
 Start with [HANDOVER.md](docs/HANDOVER.md) for repository orientation, infrastructure and the next agent's workflow. Use [HOSTING.md](docs/HOSTING.md) for deployed revisions, [ACCOUNTS.md](docs/ACCOUNTS.md) for actual account behavior, [CONNECTIONS.md](docs/CONNECTIONS.md) for service readiness and [VALIDATION.md](docs/VALIDATION.md) for evidence. This roadmap sets priorities and acceptance criteria; it does not authorize paid services, store enrollment, chain transactions or a sale. No release dates or production supply have been committed.
 
@@ -92,13 +92,13 @@ daily/weekly journal and a clearer mode hub are implemented locally. AI arena
 and practice remain available. See [story/mode scope and online sequence](docs/STORIES-AND-MODES.md).
 These additions are not yet in the public release described below.
 
-| Public v0.5.1 area | Implemented in that release | Still absent or unverified |
+| Historical v0.5.1 area (2026-09-21 baseline; superseded by live v0.6.1, see [HOSTING.md](docs/HOSTING.md)) | Implemented in that release | Still absent or unverified at that time |
 | --- | --- | --- |
 | Game loop | 24 characters; local AI battles/arena; six travel locations; daily tasks/training; earned-coin packs; NPC sale and buyback. | Server-validated rewards, competitive ladder, matchmaking and player-to-player trading. |
 | Backpack | Per-copy UID, XP, level, battle history and protection; three exact-card decks; legacy save migration and pending-battle recovery. NPC buyback keeps the same copy and XP. | Server-issued card identities and transferable ownership. Local UIDs confer no future mint entitlement. |
 | Accounts | Public numeric email-code login, secure server sessions, explicit private backup/upload/restore, revision conflicts and backup deletion. Guest play is preserved. | Automatic synchronization/merging, full account deletion and a complete account-recovery/support flow. Backup deletion is not account deletion. |
 | Backup boundary | At most 2,000 owned plus merchant-held copies and 512 KiB PostgreSQL JSONB text; pending battles cannot be uploaded or replaced. Hosted isolation/conflict/boundary checks passed. | A mailbox-delivered login through the public browser and physical cross-device restoration remain unverified. The owner confirmed mail delivery and login through the local pilot; synthetic hosted API checks are separate evidence. |
-| Delivery | Private GitHub source/CI; Cloudflare static assets plus account API; Free Supabase development project; configured Resend SMTP. | An authoritative game database/API, production operations/recovery readiness and native store releases. |
+| Delivery | GitHub source/CI (described as private at the time; GitHub lists `cambridgetcg/mythseal` as public — see [AGENTS.md](AGENTS.md)); Cloudflare static assets plus account API; Free Supabase development project (upgraded to Pro on 2026-12-09); configured Resend SMTP. | An authoritative game database/API, production operations/recovery readiness and native store releases. |
 | Future tooling | Capacitor/toolkit preparation, read-only chain/Pinata checks and a local contract fixture. | Native builds/signing, a deployed game contract, wallet integration, IPFS persistence/restore and any NFT issuance. |
 
 Preserve `shanhai.*` save namespaces and existing guest progress throughout the following phases. A local save or cloud backup must never become trusted currency, competitive XP, ownership or a mint claim merely because its owner signs in.
@@ -520,9 +520,9 @@ ids. Default deck names are also written into saves, but they are player data
 and are shown as saved; new decks get theirs in the language of the moment. Not
 in the v0.6.0 scope; L0 is best started after T1 merges and the v0.6.0 candidate
 is built, because v0.6.0's open layout and review fixes touch the same files
-(I18N-PLAN §7). Store languages tie into M5.3 and M7. Nothing is implemented;
+(I18N-PLAN §7). Store languages tie into M5.3 and M7. Nothing was implemented at the 2026-10-21 checkpoint;
 the owner's answers are in its §9, where the agent's picks for questions the
-plan had not recommended on are marked as such.
+plan had not recommended on are marked as such. **Updated 2026-12-10:** the 100-key shell catalogue in `i18n.mjs` (`zh-Hant`/`en`/`zh-Hans`) shipped live on the web in `v0.6.1`; under Decision 27 (b) (PR #99, on `main`, not yet deployed), store builds show `zh-Hant` only and the web labels English and 简体中文 as previews ([L10N-SHELL-CONTRACT.md](docs/L10N-SHELL-CONTRACT.md)).
 
 - Improve onboarding (benchmarks and candidate packets: [BENCHMARKS-HABBY-SUPERCELL](docs/BENCHMARKS-HABBY-SUPERCELL.md)), explain four-round decisions and exact-card growth, and move text into a string catalogue without changing save identities (M4.7 above). Playtest balance, daily pacing, travel encounters and pack odds before expanding rewards.
 - Add new classical characters through explicit rules/content versions. Build per-card artwork manifests/derivatives with provenance; trial one card's CSS/Web Animations effects with reduced-motion, skip and background/resume support before scaling the art pipeline.
@@ -544,7 +544,7 @@ profile change. [Design](docs/BATTLE-LAYOUT-PLAN.md#first-battle-teaching--2026-
 and [checks](docs/VALIDATION.md#d3-first-battle-teaching--2026-10-12). The
 exit is an owner playtest with at least three first-time players, which is
 pending; capping the AI's round-1 spend stays an owner fallback after it.
-**2026-10-21:** that fallback is prepared as O1 on the branch `o1/gentle-guardian` and is not merged ([spec](docs/GENTLE-GUARDIAN-O1.md)).
+**2026-10-21:** that fallback is prepared as O1 on the branch `o1/gentle-guardian` and is not merged ([spec](docs/GENTLE-GUARDIAN-O1.md)). **Updated 2026-12-10:** merged in PR #21, live in `v0.6.1`, and accepted under Decision 33 (a) ([GAME-DESIGN-V070.md §12](docs/GAME-DESIGN-V070.md#12-decisions-for-the-owner)); the six open O1 questions remain for the owner.
 Review round 1 (2026-10-13) fixed five defects: a false sum in a clamped
 formula, the Fury cost line hiding the pills left, mark ② cut at 360 px, Back
 during the animated reveal skipping mark ④, and untested 預計 and announced-card
@@ -564,11 +564,10 @@ a key during the drag no longer lets it pass ② on to ③, and fitted the cost
 line in fractional pixels, so the ellipsis no longer cuts 剩 N 丹 by a
 fraction of a pixel at some widths.
 
-**First-visit hints and glossary (T1) · status 2026-10-21:** the owner's
-2026-10-20 onboarding decision, implemented on branch `t1/first-visit-hints`
-(from `main` `3f3d351`) as local commits; not pushed, merged or deployed, and
-not in the proposed v0.6.0 scope unless the owner adds it
-([TUTORIAL-T1 §8](docs/TUTORIAL-T1.md#8-open-questions-for-the-owner), question 9).
+**First-visit hints and glossary (T1) · status 2026-10-21 (updated 2026-12-10):** the owner's
+2026-10-20 onboarding decision, originally implemented on branch `t1/first-visit-hints`
+(from `main` `3f3d351`), then merged in PR #18, shipped live in `v0.6.1`, and accepted under Decision 33 (a) ([GAME-DESIGN-V070.md §12](docs/GAME-DESIGN-V070.md#12-decisions-for-the-owner)); remaining open copy questions are in
+[TUTORIAL-T1 §8](docs/TUTORIAL-T1.md#8-open-questions-for-the-owner).
 The rules-first trap is fixed: on a first visit the rules dialog's 知其道，入其局
 opens the 霧隱渡口 preparation, so a player who reads the rules first still
 gets D3's coached first battle. Eight 初見 hints for newcomers (fewer than ten
@@ -797,9 +796,9 @@ Rules and edge cases are recorded in [DESIGN.md](docs/DESIGN.md#同名傳承--lo
 ### `v0.7.0` Platform Auth Cutover · 2026-12-04 (Stage unification superseded 2026-12-09)
 
 - [x] Platform auth design of record ([PLATFORM-AUTH-DESIGN-2026-12.md](docs/PLATFORM-AUTH-DESIGN-2026-12.md)) landed on `main` alongside Phases 0–6 & T code (PRs #65–#76 + staging `AuthGuard` DO / `NATIVE_ORIGINS` / route-less `mythseal-mailer` scaffold and `privacy.html` UK complaints/ICO disclosures).
-- [ ] Owner staging & release cutover: staging Supabase exists (since 2026-12-04; on Free in its own organisation since 2026-12-09), so finish it by [STAGING-RUNBOOK.md](docs/STAGING-RUNBOOK.md) (Auth settings, SMTP and the allowlist hook, the new migrations, `ERASURE_LIST` KV, then deploy the staging Worker and `mythseal-mailer-staging`), run G0–G6 physical-iPhone gates, bump `0.7.0` with `orchard` manifest + `PrivacyInfo.xcprivacy` update, and complete LG9/LG10 before enabling live Trading Post ([V070-STORE-COMPLIANCE-CHECKLIST.md](docs/V070-STORE-COMPLIANCE-CHECKLIST.md)).
+- [ ] Owner staging & release cutover: staging Supabase exists (since 2026-12-04; on Free in its own organisation since 2026-12-09), so finish it by [STAGING-RUNBOOK.md](docs/STAGING-RUNBOOK.md) (Auth settings, SMTP and the allowlist hook, the new migrations, `ERASURE_LIST` KV, then deploy the staging Worker and `mythseal-mailer-staging`), run G0–G6 physical-iPhone gates, bump `0.7.0` with the `orchard` manifest (`PrivacyInfo.xcprivacy` updated in PR #104), and complete staging Hyperdrive binding (LG9 decided/built in PR #107) and LG10 promotion before enabling live Trading Post ([PHASE-T-HOSTING-AND-GATES.md](docs/PHASE-T-HOSTING-AND-GATES.md), [V070-STORE-COMPLIANCE-CHECKLIST.md](docs/V070-STORE-COMPLIANCE-CHECKLIST.md)).
 - ~~**Queued Next Track — Sanctuary (`index.html`) ↔ Stage (`/stage.html`) Unification ([STAGE-V1-PLAN.md](docs/STAGE-V1-PLAN.md) Phase 1.5):** add a `0 B`-closure Cultural Artifact doorway from Sanctuary into `/stage.html` for iOS/Android/Steam/Web, unify Playmat/Sleeve cosmetics and canonical v5/command-ledger progression (retiring parallel `shanhai.stage.*` keys), wire shared `account-client.mjs` session-lock awareness across both pages (§7.1), and add a Playwright strict-CSP `tools/stage-smoke.mjs` suite.~~ **Superseded by the owner's decisions of 2026-12-09** ([GAME-DESIGN-V070.md §12](docs/GAME-DESIGN-V070.md#12-decisions-for-the-owner)); do not build it:
   - **Decision 1 (a):** the Stage stays on the web by URL only, with no doorway, and no iOS, Android or Steam build carries it. Built in PR #99 (2026-12-10).
   - **Decision 2 (a):** the Stage is a sandbox that writes only `mythseal-stage-sandbox-v1`, so there is no shared cosmetics loadout, no canonical v5 progression and no account client or session lock. Built in PR #101 (2026-12-10). Its runtime check is `tests/stage-browser.test.mjs` (headless Chrome, strict CSP; skipped where no browser starts, as in CI), not a `tools/stage-smoke.mjs` suite.
   - **Decision 20 (a):** the DOM shell stays primary and PixiJS stays on separate pages, so STAGE-V1-PLAN's later phases, which end with the Stage replacing `index.html`, are not planned (GAME-DESIGN-V070 §9 and §10).
-  - The current Stage is described in [STAGE-ENGINE.md](docs/STAGE-ENGINE.md); open PR #82, which implements this track, is retired with it.
+  - The current Stage is described in [STAGE-ENGINE.md](docs/STAGE-ENGINE.md); PR #82, which implemented this track, was closed unmerged on 2026-12-10.

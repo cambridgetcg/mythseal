@@ -131,7 +131,7 @@ Promotion 使用已檢查的同一 artifact，不在 production job 重新拉「
 
 設定 OIDC trust 時限制 repository identity、workflow、ref／environment、audience 與允許操作；根據實際 provider 支援的 claims 驗證。GitHub 官方註明 2026-07-15 後新建 repository 的預設 subject 格式加入不可變 owner／repository IDs；不要直接照抄舊的 repo-name subject 範例。
 
-**Private repository 的 gate 要實測：** GitHub 現行文件把 Free／Pro／Team 的 required environment reviewers 限於 public repositories；不能只寫一個 `environment: production` 就假定本私有庫有雙人核准。先確認方案能力；不支援時用供應商側／部署 broker 的實際核准及權限隔離，或適用方案。`workflow_dispatch` 本身不是獨立核准機制。[GitHub deployment protections](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+**Repository 可見性與環境 gate 要實測：** GitHub 目前將本庫列為 public（是否維持公開由 owner 決定，見 [AGENTS.md](../AGENTS.md)）；若日後改回 private，GitHub 現行文件把 Free／Pro／Team 的 required environment reviewers 限於 public repositories，不能只寫一個 `environment: production` 就假定私有庫有雙人核准。先確認方案能力；不支援時用供應商側／部署 broker 的實際核准及權限隔離，或適用方案。`workflow_dispatch` 本身不是獨立核准機制。[GitHub deployment protections](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
 
 ## 7. IPFS 限量版封存與成長紀錄
 

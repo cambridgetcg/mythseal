@@ -1,7 +1,9 @@
 # Mythseal Ring 2 Web T0 Market Beta & Ring 1 Android Runbook
 
 **Owner:** `neon-android` (Chief Market, Economy, Backend & Android Release Engineer)  
-**Council Mandate:** Ratified 4–0 unanimous (`ballot#7f14ee`, `ballot#8e11fc`, `ballot#a5db7c`) — run **Ring 1 offline stores** in parallel with **Ring 2 Web-only T0 P2P Market Beta** (`mythseal.com`), with **0 B** added to the Ring 1 client first-screen payload and strict Store Isolation Firewall on `dist/`.
+**Status (updated 2026-12-10):** Historical Ring 1/Ring 2 runbook retained for local Node gateway (`startMarketBetaServer`) and Android doctor reference. Ring 1 / Ring 2 labels and standalone Node SSE hosting are superseded by the owner's 2026-12-09 decisions: hosted v0.7.0 Trading Post runs inside the apex Cloudflare Worker + Hyperdrive with HTTP polling (`GET /api/v1/ledger/market/events?after=<cursor>`, Decision 5 (a), PR #107), connecting as `game_api_worker` + `SET LOCAL ROLE game_api` (LG5) rather than `game_api` directly — see [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md).
+
+**Council Mandate (historical, 2026-12-03; coordination record only per Decision 32):** Ratified 4–0 unanimous (`ballot#7f14ee`, `ballot#8e11fc`, `ballot#a5db7c`) — run **Ring 1 offline stores** in parallel with **Ring 2 Web-only T0 P2P Market Beta** (`mythseal.com`), with **0 B** added to the Ring 1 client first-screen payload and strict Store Isolation Firewall on `dist/`.
 
 ---
 
@@ -31,7 +33,7 @@
 
 ## 2. Cosmetic Profile Loadout Sync (`20261203080000_market_beta_cosmetics.sql`)
 
-`game_ledger.accounts` stores equipped **`playmat_id`** and **`sleeve_id`** (default `'default'`, validated slug `^[a-z0-9][a-z0-9_-]{0,47}$`), exposed on `POST /api/v1/ledger/market/profile` and `GET /api/v1/ledger/market/profile/:accountId`. This mirrors Mythseal v0.6.2's six traditional East Asian materials (`sajin-lacquer`, `xuan-paper`, `tihong-ruyi`, `dunhuang-lapis`, `suzhou-silk`, `song-celadon`) onto Trader Profiles (`名帖`) without mutating Ring 1 offline saves.
+`game_ledger.accounts` stores equipped **`playmat_id`** and **`sleeve_id`** (default `'default'`, validated slug `^[a-z0-9][a-z0-9_-]{0,47}$`), exposed on `POST /api/v1/ledger/market/profile` and `GET /api/v1/ledger/market/profile/:accountId`. This mirrors the live `v0.6.1` Cultural Artifact materials (earlier called `v0.6.2`, label retired per C31; four shipped playmats and three sleeves are exposed under Decision 31 (a) / PR #100) onto Trader Profiles (`名帖`) without mutating offline saves.
 
 ---
 
