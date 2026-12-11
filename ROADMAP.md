@@ -1,6 +1,6 @@
 # 萬象契 · Mythseal roadmap
 
-**Current release: v0.6.1 (`main` `250d17d`, deployed 2026-12-09) is live at [mythseal.com](https://mythseal.com), with email-code login, v3 private cloud backups (`JOURNEY_V3_ENABLED`), 39 characters, WX-01, 66 encounters, the Cultural Artifact skin, Card Passport and web preview locales (see [HOSTING.md](docs/HOSTING.md) and [GAME-DESIGN-V070.md](docs/GAME-DESIGN-V070.md); earlier dated notes below reflect the v0.5.1 baseline when written).** GitHub currently lists the source repository as public (whether it stays public is the owner's decision; see [AGENTS.md](AGENTS.md)). Gameplay, rewards and card ownership remain editable local state; the account service does not make them authoritative.
+**Current release: client v0.6.1 is live at [mythseal.com](https://mythseal.com) (exact deployed revision in [HOSTING.md](docs/HOSTING.md)), with email-code login, v3 private cloud backups (`JOURNEY_V3_ENABLED`), 39 characters, WX-01, 66 encounters, the Cultural Artifact skin, Card Passport and web preview locales (see [HOSTING.md](docs/HOSTING.md) and [GAME-DESIGN-V070.md](docs/GAME-DESIGN-V070.md); earlier dated notes below reflect the v0.5.1 baseline when written).** GitHub currently lists the source repository as public (whether it stays public is the owner's decision; see [AGENTS.md](AGENTS.md)). Gameplay, rewards and card ownership remain editable local state; the account service does not make them authoritative.
 
 Start with [HANDOVER.md](docs/HANDOVER.md) for repository orientation, infrastructure and the next agent's workflow. Use [HOSTING.md](docs/HOSTING.md) for deployed revisions, [ACCOUNTS.md](docs/ACCOUNTS.md) for actual account behavior, [CONNECTIONS.md](docs/CONNECTIONS.md) for service readiness and [VALIDATION.md](docs/VALIDATION.md) for evidence. This roadmap sets priorities and acceptance criteria; it does not authorize paid services, store enrollment, chain transactions or a sale. No release dates or production supply have been committed.
 
@@ -92,7 +92,7 @@ daily/weekly journal and a clearer mode hub are implemented locally. AI arena
 and practice remain available. See [story/mode scope and online sequence](docs/STORIES-AND-MODES.md).
 These additions are not yet in the public release described below.
 
-| Historical v0.5.1 area (2026-09-21 baseline; superseded by live v0.6.1 `250d17d`) | Implemented in that release | Still absent or unverified at that time |
+| Historical v0.5.1 area (2026-09-21 baseline; superseded by live v0.6.1, see [HOSTING.md](docs/HOSTING.md)) | Implemented in that release | Still absent or unverified at that time |
 | --- | --- | --- |
 | Game loop | 24 characters; local AI battles/arena; six travel locations; daily tasks/training; earned-coin packs; NPC sale and buyback. | Server-validated rewards, competitive ladder, matchmaking and player-to-player trading. |
 | Backpack | Per-copy UID, XP, level, battle history and protection; three exact-card decks; legacy save migration and pending-battle recovery. NPC buyback keeps the same copy and XP. | Server-issued card identities and transferable ownership. Local UIDs confer no future mint entitlement. |
@@ -544,7 +544,7 @@ profile change. [Design](docs/BATTLE-LAYOUT-PLAN.md#first-battle-teaching--2026-
 and [checks](docs/VALIDATION.md#d3-first-battle-teaching--2026-10-12). The
 exit is an owner playtest with at least three first-time players, which is
 pending; capping the AI's round-1 spend stays an owner fallback after it.
-**2026-10-21:** that fallback is prepared as O1 on the branch `o1/gentle-guardian` and is not merged ([spec](docs/GENTLE-GUARDIAN-O1.md)). **Updated 2026-12-10:** merged in PR #18, live in `v0.6.1`, and accepted under Decision 33 (a) ([GAME-DESIGN-V070.md §12](docs/GAME-DESIGN-V070.md#12-decisions-for-the-owner)); the six open O1 questions remain for the owner.
+**2026-10-21:** that fallback is prepared as O1 on the branch `o1/gentle-guardian` and is not merged ([spec](docs/GENTLE-GUARDIAN-O1.md)). **Updated 2026-12-10:** merged in PR #21, live in `v0.6.1`, and accepted under Decision 33 (a) ([GAME-DESIGN-V070.md §12](docs/GAME-DESIGN-V070.md#12-decisions-for-the-owner)); the six open O1 questions remain for the owner.
 Review round 1 (2026-10-13) fixed five defects: a false sum in a clamped
 formula, the Fury cost line hiding the pills left, mark ② cut at 360 px, Back
 during the animated reveal skipping mark ④, and untested 預計 and announced-card
@@ -566,7 +566,7 @@ fraction of a pixel at some widths.
 
 **First-visit hints and glossary (T1) · status 2026-10-21 (updated 2026-12-10):** the owner's
 2026-10-20 onboarding decision, originally implemented on branch `t1/first-visit-hints`
-(from `main` `3f3d351`), then merged in PR #21, shipped live in `v0.6.1`, and accepted under Decision 33 (a) ([GAME-DESIGN-V070.md §12](docs/GAME-DESIGN-V070.md#12-decisions-for-the-owner)); remaining open copy questions are in
+(from `main` `3f3d351`), then merged in PR #18, shipped live in `v0.6.1`, and accepted under Decision 33 (a) ([GAME-DESIGN-V070.md §12](docs/GAME-DESIGN-V070.md#12-decisions-for-the-owner)); remaining open copy questions are in
 [TUTORIAL-T1 §8](docs/TUTORIAL-T1.md#8-open-questions-for-the-owner).
 The rules-first trap is fixed: on a first visit the rules dialog's 知其道，入其局
 opens the 霧隱渡口 preparation, so a player who reads the rules first still

@@ -1,6 +1,6 @@
 # Mythseal technical plan
 
-Decision record: **2026-09-21 · 萬象契 / Mythseal** *(updated 2026-12-10: production has since moved past `v0.5.1` to `v0.6.1` at `250d17d`, GitHub currently lists [cambridgetcg/mythseal](https://github.com/cambridgetcg/mythseal) as public per [AGENTS.md](../AGENTS.md), and [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) consolidates current v0.7.0 scope)*. The original stack research preceded v0.5; the 2026-09-21 baseline below described **v0.5.1**. Start with [HANDOVER.md](HANDOVER.md) for current operations and [ROADMAP.md](../ROADMAP.md) for bounded implementation tasks; this document retains the architectural direction and future proposals.
+Decision record: **2026-09-21 · 萬象契 / Mythseal** *(updated 2026-12-10: production has since moved past `v0.5.1` to `v0.6.1` — exact live revision in [HOSTING.md](HOSTING.md) — GitHub currently lists [cambridgetcg/mythseal](https://github.com/cambridgetcg/mythseal) as public per [AGENTS.md](../AGENTS.md), and [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) consolidates current v0.7.0 scope)*. The original stack research preceded v0.5; the 2026-09-21 baseline below described **v0.5.1**. Start with [HANDOVER.md](HANDOVER.md) for current operations and [ROADMAP.md](../ROADMAP.md) for bounded implementation tasks; this document retains the architectural direction and future proposals.
 
 ## What is shipping now
 

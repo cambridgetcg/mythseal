@@ -14,9 +14,9 @@ model, D2 save-durability and D3 first-battle teaching checkpoints
 (**2026-10-21**, branch only). Q0 and Q4 merged into `main` in PRs #5 and #9, Q1 by PR #10,
 D1 by PR #11, N1 by PR #12, D2 by PR #14 and D3 by PR #15 (`main` `0281798`).
 At that 2026-10-21 checkpoint none of them was deployed and the last recorded
-public release was v0.5.1; production has since moved to **v0.6.1** (`main`
-`250d17d`, deployed 2026-12-09 — see [Current state · 2026-12-09](#current-state--2026-12-09)
-immediately below and [HOSTING.md](HOSTING.md)). Read
+public release was v0.5.1; production has since moved to **v0.6.1** (exact
+deployed revision in [HOSTING.md](HOSTING.md); see
+[Current state · 2026-12-09](#current-state--2026-12-09) immediately below). Read
 [AGENTS.md](../AGENTS.md), then this file and [ROADMAP.md](../ROADMAP.md). Provider
 state and permissions can change; dated evidence below is not a permanent health check.
 

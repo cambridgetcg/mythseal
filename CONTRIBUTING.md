@@ -6,9 +6,9 @@ for architecture, infrastructure and setup. The
 describes current behavior, a dated proposal or a dated record. Choose a bounded
 task from the [roadmap](ROADMAP.md).
 
-The last recorded public release at [mythseal.com](https://mythseal.com) is
-**v0.6.1** (`main` `250d17d`, deployed 2026-12-09 with `JOURNEY_V3_ENABLED` on;
-see [HOSTING.md](docs/HOSTING.md) and
+The public release at [mythseal.com](https://mythseal.com) runs client
+**v0.6.1** (with `JOURNEY_V3_ENABLED` on; see [HOSTING.md](docs/HOSTING.md) for
+the exact deployed revision and
 [HANDOVER.md](docs/HANDOVER.md#current-state--2026-12-09)): the browser card
 game (39 characters, WX-01, 66 encounters, the Cultural Artifact skin, Card
 Passport, and preview shell locales) with email-code accounts and private v3

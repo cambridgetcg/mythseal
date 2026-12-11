@@ -8,7 +8,7 @@ this setup did not deploy or change hosted application data/settings.
 Note added 2026-10-11 (updated 2026-12-10): this is a dated record from one machine. "This Mac" and
 "the current checkout" below mean that Mac and its checkout at the time, not
 yours. GitHub currently lists `cambridgetcg/mythseal` as public ([AGENTS.md](../AGENTS.md)), and
-production moved past `v0.5.1` to `v0.6.1` (`250d17d`, 2026-12-09; see [HOSTING.md](HOSTING.md)).
+production moved past `v0.5.1` to `v0.6.1` (exact live revision in [HOSTING.md](HOSTING.md)).
 Resolve your own checkout (`git rev-parse --show-toplevel`) and follow
 [Start a fresh checkout](HANDOVER.md#start-a-fresh-checkout) for current setup.
 
