@@ -2,34 +2,19 @@
  * Exercises cross-platform persona switching (iOS <-> Steam <-> Web), provenance modal, Buy Now,
  * Friend Trade Code 0%-fee swap, Want Board fulfill, policy banner isolation, and zero overflow/errors. */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { requireLoopbackGameUrl } from './smoke-url.mjs';
 
-const ROOT = fileURLToPath(new URL('../', import.meta.url));
-const PORT = Number(process.env.MARKET_SMOKE_PORT || 18792);
-const PAGE_URL = `http://127.0.0.1:${PORT}/market-proto.html`;
-
-async function waitReady() {
-  for (let i = 0; i < 40; i++) {
-    try {
-      const res = await fetch(PAGE_URL);
-      if (res.ok) return;
-    } catch {}
-    await new Promise(r => setTimeout(r, 150));
-  }
-  throw new Error('Preview server did not start in time');
-}
+const base = requireLoopbackGameUrl('Market proto smoke');
+const PAGE_URL = new URL('/market-proto.html', base).href;
+const DEV_PORT = process.env.MARKET_DEV_PORT
+  ? Number(process.env.MARKET_DEV_PORT)
+  : ((Number(base.port) || 18792) + 1);
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 async function run() {
-  const srv = spawn('python3', ['tools/serve.py', '--port', String(PORT)], {
-    cwd: ROOT,
-    stdio: 'ignore',
-  });
   let browser;
   try {
-    await waitReady();
     const chrome = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
     browser = await chromium.launch({ headless: true, ...(existsSync(chrome) ? { executablePath: chrome } : {}) });
 
@@ -181,7 +166,7 @@ async function run() {
 
     // 3. Live Market Dev Server (/api/v1/dev/health + SSE /api/v1/ledger/market/stream + ?api=1 live badge).
     const { startMarketDevServer } = await import('./market-dev-server.mjs');
-    const devSrv = await startMarketDevServer({ port: PORT + 1 });
+    const devSrv = await startMarketDevServer({ port: DEV_PORT });
     try {
       const healthRes = await fetch(`${devSrv.origin}/api/v1/dev/health`);
       assert.equal(healthRes.status, 200);
@@ -265,7 +250,6 @@ async function run() {
     console.log('READY: /market-proto.html + 5-Tab Dock + Alerts/SSE + Web-Only Sepolia Seal verified on Desktop 1280x800 + Mobile 390x844 (0 errors, 0 overflow)');
   } finally {
     if (browser) await browser.close();
-    srv.kill('SIGTERM');
   }
 }
 

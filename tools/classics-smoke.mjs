@@ -5,9 +5,10 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { CARDS, CLASSIC_CARD_IDS, ORIGINAL_CARD_IDS, defaultDeckIds, getCard, validateDeck } from '../engine.mjs';
 import { createProfile, WELCOME_CARD_IDS, PACK_PRICE, RARITIES, CARD_RARITIES } from '../progression.mjs';
+import { requireLoopbackGameUrl } from './smoke-url.mjs';
 
+const base = requireLoopbackGameUrl('Classics smoke').href;
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const base = process.env.GAME_URL || 'http://127.0.0.1:4177';
 const output = fileURLToPath(new URL('../test-results/', import.meta.url));
 assert(existsSync(new URL('../assets/derived/native/classics.webp', import.meta.url)), 'Build assets/derived/native/classics.webp before running this visual smoke.');
 await mkdir(output, { recursive: true });
