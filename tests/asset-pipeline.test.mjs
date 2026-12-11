@@ -105,9 +105,10 @@ test('Live Scenario B WebP first-screen payload passes the 1.5 MiB budget at gzi
   assert.deepEqual(report.liveImages, [
     'assets/derived/display/scenes/mist-gate.webp',
     'assets/derived/display/scenes/sanctuary.webp',
-    'assets/derived/display/world-map.webp',
     'assets/derived/native/portraits.webp',
   ]);
+  const publicAssets = JSON.parse(readFileSync(new URL('hosting/public-assets.json', ROOT), 'utf8'));
+  assert.ok(publicAssets.includes('assets/derived/display/world-map.webp'), 'world-map.webp stays shipped in public-assets.json for on-demand World Map rendering');
   assert.equal(report.scenarios.rawPngBaseline.withinBudgetGzip, false, 'raw PNG baseline remains over budget');
   assert.deepEqual(report.scenarios.liveFirstVisit.missingImages, []);
   assert.equal(report.scenarios.liveFirstVisit.withinBudgetGzip, true);
@@ -119,7 +120,8 @@ test('Live Scenario B WebP first-screen payload passes the 1.5 MiB budget at gzi
   // The owner's Decision 14 (b), 2026-12-09: the returning-player first screen alerts, never fails.
   for (const alert of report.alerts) t.diagnostic(alert.message);
   const headroom = report.scenarios.liveFirstVisit.headroomGzipBytes;
-  assert.equal(report.alerts.some(a => a.kind === 'low-headroom'), headroom < FIRST_SCREEN_ALERT_HEADROOM_BYTES);
+  assert.ok(headroom >= FIRST_SCREEN_ALERT_HEADROOM_BYTES, `expected first-visit gzip headroom >= 120 KiB, got ${headroom} B`);
+  assert.equal(report.alerts.some(a => a.kind === 'low-headroom'), false);
   assert.deepEqual(report.scenarios.scenarioAFirstVisit.missingImages, []);
   assert.equal(report.scenarios.scenarioAFirstVisit.withinBudgetGzip, true);
 
