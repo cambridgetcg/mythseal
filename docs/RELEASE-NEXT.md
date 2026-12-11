@@ -1774,6 +1774,11 @@ disables cloud upload for new clients, so the owner decides.
       with 59/34 px, an iPhone 15 home-screen web app (where D2 asks for
       persistent storage at every launch,
       [LOCAL-COMMANDS §19](LOCAL-COMMANDS.md#19-file-import-and-save-safety-d2-2026-10-12)).
+      *Updated 2026-12-11 (C24 portrait fit):* `scene-content.css` now gates
+      narrow portrait compact rows on `@container bag-list (max-height:460px) and (max-width:600px)`
+      while keeping `@media(max-height:740px)` for wider screens and fallback
+      engines, clearing the 741–797 px and inset portrait bands (Chromium
+      verified in `tools/shell-smoke.mjs`; WebKit still needs a WebKit host).
     - Both engines give the same figures. The list's box has 7 px of top
       padding, and the controller pages by the box's height less its padding
       (`viewport.mjs:101-102`): 353, 343, 343, 326 and 328 px at 412×790,
