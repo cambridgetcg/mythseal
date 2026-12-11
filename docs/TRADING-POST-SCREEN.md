@@ -3,16 +3,22 @@
 **Status:** `current`, on `main` since PR #109 (merged 2026-12-10, `5e82b62`) and
 not deployed. Production serves `8c42064`, deployed by the owner
 ([GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) Decision 35), where the Trading Post is
-off and its SQL is held back. Updated 2026-12-11: the owner decided that the iOS
-0.7.0 build leaves the screen out (Decision 36); that build change is pending (see
-[Which builds ship it](#which-builds-ship-it)). Once deployed, production's GET account still reports `accountFeatures.tradingPost: false`, so 市集 shows no entry and no player
-reaches the screen (see "When the entry shows"). This document owns the screen; the server routes
-belong to `server/ledger-api.mjs` and [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md),
-and the rules to [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) §12.
+off and its SQL is held back. Updated 2026-12-11 (PR #136): only the `web` build
+ships the screen on `main` (hide-until-open); `--target ios` leaves it out by the
+owner's Decision 36 (Apple 2.5.19), `--target android` leaves it out by the owner's
+2026-12-11 follow-up (`"Yes, Android too (Recommended)"`), returning to each store
+app with its own review once open, and offline `--target native` stays under
+Invariant I8 (see [Which builds ship it](#which-builds-ship-it)). Once deployed on
+the web, production's GET account still reports `accountFeatures.tradingPost:
+false`, so 市集 shows no entry and no player reaches the screen (see "When the entry
+shows"). This document owns the screen; the server routes belong to
+`server/ledger-api.mjs` and
+[PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md), and the rules to
+[GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) §12.
 
-It is §3 item 5 of GAME-DESIGN-V070: a Trading Post screen inside 市集 in the web
-and store builds, with no wallet or seal UI anywhere (Decision 1 context, C17,
-OW6). That document's §3 row records it as built (PR #109).
+It is §3 item 5 of GAME-DESIGN-V070: a Trading Post screen inside 市集 with no
+wallet or seal UI anywhere (Decision 1 context, C17, OW6). That document's §3 row
+records it as built (PR #109, PR #128, PR #136).
 
 ## What T0 does
 
@@ -91,25 +97,27 @@ dedicated tab is on the later list, with a tab-row redesign.
 
 ### Which builds ship it
 
-The offline `native` build (and the Steam depot made from it) ships none of the
-screen: `tools/build.mjs` leaves out its three files and turns the loader into
-`null`, so the entry is hidden, nothing can load and 市集 asks nothing. `web`, `ios`
-and `android` ship it, and show the entry only when the rule above says so.
+Only the `web` build ships the screen on `main`, and shows the entry only when the
+rule above says so (hide-until-open). Every store build (`native`, which Steam also
+packs, `ios`, and `android`) leaves out its three files (`TRADING_POST_FILES`) and
+turns `loadTradingPost` into `null` (`tools/build.mjs`, PR #136), so the entry is
+hidden, nothing can load, and 市集 asks nothing:
 
-**Decided by the owner, 2026-12-11** ([GAME-DESIGN-V070.md](GAME-DESIGN-V070.md)
-Decision 36): "Ship accounts first (Recommended)". The iOS build of 0.7.0 leaves the
-screen out, as the offline native build does. The question put to the owner cited
-Apple's guideline 2.5.19, "Don't include any hidden, dormant, or undocumented
-features in your app", against an iOS build carrying the screen hidden until the
-Trading Post opens. The Trading Post comes to iPhone in 0.7.1, with its own review
-once it is open. The web keeps the hide-until-open entry above.
-
-- **Pending, not done:** `tools/build.mjs` still ships the screen in `--target ios`.
-  Leaving it out there, as `NATIVE_EXCLUDED` and `NATIVE_EDITS` do for `native`, is
-  a separate task; until it lands, main's ios build carries the screen with its
-  hidden entry.
-- The decision covers iOS only. `android` still ships the screen with the hidden
-  entry, and Android is not required for v0.7.0 (OW4).
+- **`ios` (Decision 36, the owner, 2026-12-11):** "Ship accounts first
+  (Recommended)" ([GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) Decision 36). The
+  question put to the owner cited Apple's guideline 2.5.19, "Don't include any
+  hidden, dormant, or undocumented features in your app", against an iOS build
+  carrying the screen hidden until the Trading Post opens. The iOS build of 0.7.0
+  leaves 萬象集市 out; the Trading Post comes to iPhone in 0.7.1, with its own
+  review once it is open. The web keeps the hide-until-open entry above.
+- **`android` (the owner, 2026-12-11):** asked whether to keep the Android
+  exclusion in PR #136, the owner answered "Yes, Android too (Recommended)"
+  ([GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) Decision 36). Android is not required
+  for v0.7.0 (OW4), and `--target android` leaves 萬象集市 out until the Trading
+  Post returns to each store app with its own review once it is open.
+- **`native` (offline guest / Steam, Invariant I8):** the offline `--target native`
+  build (and the Steam depot made from it) never shipped the screen and stays under
+  Invariant I8 ("nothing dormant in a store binary").
 
 ## States
 
@@ -189,7 +197,8 @@ screen through `getTransport()`, so the screen builds no transport of its own:
 
 - **web:** same-origin requests with the cookie session, `credentials:
   'same-origin'`, the browser session lock, and the exact Origin on writes.
-- **ios, android:** the controller was built with
+- **ios, android (when the screen returns to each store app with its own review
+  once open, starting with iPhone in 0.7.1):** the controller was built with
   `__MYTHSEAL_NATIVE_ACCOUNT__.transportOptions()`, so the screen uses that one
   envelope queue. `account-native-transport.mjs` rewrites `/api/v1/ledger/*` to
   `{apiOrigin}/api/native/v1/ledger/*`, forces `credentials: 'omit'`, adds
@@ -258,11 +267,17 @@ On mount the screen probes `GET …/market/events` once with no cursor:
   (about 24 KiB gzip) for information; the gate is unchanged and passes.
 - `hosting/public-assets.json` lists `trading-post-core.mjs`, `trading-post-ui.mjs`
   and `trading-post.css`.
-- `tools/build.mjs`: `NATIVE_EXCLUDED` adds the three files, `NATIVE_EDITS` turns
-  the loader into `null`, `release.json` lists `trading-post-ui` in
-  `enabledFeatures` and `trading-post` in `runtimeGatedFeatures` for web, ios and
-  android, and every store build refuses a shipped file that names a wallet-link
-  or seal route or the snapshot's linked addresses (`STORE_WALLET_ROUTE_RE`).
+- `tools/build.mjs`: `TRADING_POST_FILES` (`trading-post-core.mjs`,
+  `trading-post-ui.mjs`, `trading-post.css`) is omitted from `--target ios` by the
+  owner's Decision 36 (Apple 2.5.19), from `--target android` by the owner's
+  2026-12-11 follow-up ("Yes, Android too (Recommended)"), and from offline
+  `--target native` under Invariant I8 for v0.7.0 (`STORE_EDITS` rewrites
+  `loadTradingPost` to `null` and `assertStoreLeavesOutTradingPost` refuses any
+  remaining reference), so only the `web` build ships the files and lists
+  `trading-post-ui` in `enabledFeatures` and `trading-post` in
+  `runtimeGatedFeatures`. Every store build also continues to refuse any shipped
+  file that names a wallet-link or seal route or the snapshot's linked addresses
+  (`STORE_WALLET_ROUTE_RE`).
 - The screen imports only `i18n.mjs`, `engine.mjs`, `card-presentation.mjs` and its
   own core; never `market-core.mjs`, `market-tab-adapter.mjs` (which stays
   preview-only under C19) or any save module.
@@ -312,6 +327,7 @@ On mount the screen probes `GET …/market/events` once with no cursor:
 - Server read fields for `tradableAt`, the region hold and "my listings", so the
   screen need not learn them from a refused write or from the 50 newest stalls
   (requests to the server pod).
-- Steam, which ships the offline native build today.
-- iPhone: in 0.7.1, with its own App Review once the Trading Post is open
-  (Decision 36, 2026-12-11).
+- Steam, which ships the offline native build today (Invariant I8).
+- iPhone and Android: the Trading Post returns to each store app with its own
+  review once it is open (iPhone in 0.7.1, Decision 36; Android per the owner's
+  2026-12-11 "Yes, Android too (Recommended)").

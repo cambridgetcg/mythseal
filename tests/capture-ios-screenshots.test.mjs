@@ -137,10 +137,24 @@ test('requireLoopbackTargetUrl and resolveSafeOutputDir enforce loopback URLs an
   }
 });
 
-test('validateStoreReleaseManifest accepts clean ios/native builds and rejects web, Stage, or preview assets', () => {
-  const cleanIos = { target: 'ios', assets: [{ path: 'index.html' }, { path: 'app.mjs' }] };
-  assert.equal(validateStoreReleaseManifest(cleanIos).target, 'ios');
-  assert.equal(validateStoreReleaseManifest(cleanIos, { includeTradingPost: true }).target, 'ios');
+test('validateStoreReleaseManifest accepts clean ios/native builds and rejects web, Stage, preview, or absent Trading Post', () => {
+  const cleanIosV070 = {
+    target: 'ios',
+    enabledFeatures: ['offline-game', 'local-backpack', 'npc-market', 'journey-archive-ui'],
+    assets: [{ path: 'index.html' }, { path: 'app.mjs' }],
+  };
+  assert.equal(validateStoreReleaseManifest(cleanIosV070).target, 'ios');
+  assert.throws(
+    () => validateStoreReleaseManifest(cleanIosV070, { includeTradingPost: true }),
+    /trading-post-ui\.mjs/,
+  );
+
+  const futureIosWithTp = {
+    target: 'ios',
+    enabledFeatures: ['offline-game', 'local-backpack', 'npc-market', 'journey-archive-ui', 'trading-post-ui'],
+    assets: [{ path: 'index.html' }, { path: 'app.mjs' }, { path: 'trading-post-ui.mjs' }],
+  };
+  assert.equal(validateStoreReleaseManifest(futureIosWithTp, { includeTradingPost: true }).target, 'ios');
 
   const cleanNative = { target: 'native', assets: [{ path: 'index.html' }] };
   assert.equal(validateStoreReleaseManifest(cleanNative).target, 'native');
