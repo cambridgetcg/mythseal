@@ -6,7 +6,7 @@ An original browser card game inspired by the four-round bluffing and resource a
 
 - New agents: start with `docs/HANDOVER.md` for current architecture, infrastructure, fresh-checkout setup and verification boundaries; choose a bounded task from `ROADMAP.md`. Dated design proposals are not evidence of deployed services.
 - `docs/README.md` indexes every document by subject, with a status separating current behavior from dated proposals, records and retired research. Add new documents there, keep one owner per subject, link to existing detail and keep file paths stable.
-- Coordinate one writer per artifact and preserve uncommitted work. Hand off the source commit, changed behavior, checks actually completed and any service/migration changes; keep credentials and player data out of handoffs.
+- Coordinate one writer per artifact and preserve uncommitted work; see `docs/DEV-GROUP.md` for the owner-approved (2026-12-11) development group coordination rules, shared-file handling, review tiers, port blocks and owner-only boundaries. Hand off the source commit, changed behavior, checks actually completed and any service/migration changes; keep credentials and player data out of handoffs.
 - Keep the browser runtime dependency-free: HTML, CSS and JavaScript ES modules. Use Node's built-in test runner; Python serves the local game. Build/deployment tooling is separate from runtime dependencies.
 - `engine.mjs` owns pure battle rules and card data; `app.mjs` owns UI and match presentation. Keep randomness injectable and do not give AI access to the player's hidden move.
 - Document historical ambiguities and prototype choices in `docs/DESIGN.md`. Do not claim perfect original-game fidelity without evidence.
