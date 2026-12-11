@@ -5,7 +5,7 @@ Created with the built-in image generation tool. These are original illustration
 ## westward
 
 - Runtime asset: `assets/maps/westward.png`
-- Local generation output: `/Users/yuai/.codex/generated_images/01a0c5e8-8b0b-7b53-b2f8-3b358e4875f7/exec-99e01991-6b4c-415a-a945-91d775d34dae.png`
+- Original generation output: batch `01a0c5e8-8b0b-7b53-b2f8-3b358e4875f7`, file `exec-99e01991-6b4c-415a-a945-91d775d34dae.png` (local archive outside Git)
 
 Exact prompt:
 
@@ -16,7 +16,7 @@ Use case: stylized-concept. Asset type: panoramic illustrated campaign map backd
 ## investiture
 
 - Runtime asset: `assets/maps/investiture.png`
-- Local generation output: `/Users/yuai/.codex/generated_images/01a0c5e8-8b0b-7b53-b2f8-3b358e4875f7/exec-97d25462-a0be-40b2-afa2-f37088fbfc19.png`
+- Original generation output: batch `01a0c5e8-8b0b-7b53-b2f8-3b358e4875f7`, file `exec-97d25462-a0be-40b2-afa2-f37088fbfc19.png` (local archive outside Git)
 
 Exact prompt:
 
@@ -27,7 +27,7 @@ Use case: stylized-concept. Asset type: panoramic illustrated campaign map backd
 ## white-snake
 
 - Runtime asset: `assets/maps/white-snake.png`
-- Local generation output: `/Users/yuai/.codex/generated_images/01a0c5e8-8b0b-7b53-b2f8-3b358e4875f7/exec-24f22451-41d5-461e-a405-8693fc6d8fc3.png`
+- Original generation output: batch `01a0c5e8-8b0b-7b53-b2f8-3b358e4875f7`, file `exec-24f22451-41d5-461e-a405-8693fc6d8fc3.png` (local archive outside Git)
 
 Exact prompt:
 

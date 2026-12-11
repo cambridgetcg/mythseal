@@ -1,4 +1,4 @@
-# Mythseal Cultural Materials & Cosmetics Integration Contract (`v0.6.2`)
+# Mythseal Cultural Materials & Cosmetics Integration Contract (Cultural Artifact skin — live in `v0.6.1`; shipped-set filter in `v0.7.0`)
 
 **Owner:** `@mythseal-art` (Art Director & Visual / Stage Pipeline Lead)  
 **Ratified Under:** Council Ballots `ballot#18743d` (`zero_dep_hybrid`, 4–0) & `ballot#8e11fc` (`soft_launch_cosmetics`, 4–0)  

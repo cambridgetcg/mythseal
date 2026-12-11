@@ -33,9 +33,9 @@ budgets and any compressed derivatives remain future work; preserve these origin
 
 ## Selected outputs and integrity
 
-Private generation archive:
-`/Users/yuai/.codex/generated_images/01a0ceb9-22f1-7a62-902f-6480ec6c2039/`.
-Original files remain there.
+Private generation archive (outside Git): generation batch
+`01a0ceb9-22f1-7a62-902f-6480ec6c2039`. Original files remain in the owner's
+local archive.
 
 | Asset | Original filename | SHA-256 |
 | --- | --- | --- |
