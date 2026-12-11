@@ -1061,3 +1061,199 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('Stage mobile viewports (360x800, 390x844, 844x390), safe-area insets, real-click popovers, and mobile WebGL teardown', { timeout: 120_000 }, async (t) => {
+  const { browser, reason } = await launchBrowser();
+  if (!browser) {
+    t.skip(reason);
+    return;
+  }
+  const { server, misses, origin } = await startServer();
+  const external = [];
+  const pageErrors = [];
+  const badResponses = [];
+  try {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    await context.route('**/*', (route) => {
+      const url = route.request().url();
+      if (url.startsWith(`${origin}/`)) return route.continue();
+      external.push(url);
+      return route.abort();
+    });
+    await context.addInitScript(recordWrites);
+    const page = await context.newPage();
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    page.on('response', (response) => { if (response.status() >= 400) badResponses.push(`${response.status()} ${response.url()}`); });
+
+    await page.goto(`${origin}${SEED_PATH}`);
+    const hasWebGl = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      return Boolean(canvas.getContext('webgl2') || canvas.getContext('webgl'));
+    });
+    if (!hasWebGl) {
+      t.skip('the browser has no WebGL, which the Stage needs');
+      return;
+    }
+
+    const seed = seededRealKeys();
+    await page.evaluate((entries) => {
+      localStorage.clear();
+      for (const [name, value] of Object.entries(entries)) localStorage.setItem(name, value);
+    }, seed);
+
+    const stage = (fn, arg) => page.evaluate(fn, arg);
+    const nextFrames = () => stage(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const overlaps = (a, b) => a && b && a.visible && b.visible
+      && a.left < b.right - 0.5 && a.right > b.left + 0.5
+      && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
+
+    await page.goto(`${origin}/stage.html`);
+    await page.waitForFunction(() => window.__mythsealStage?.phase === 'planning' && window.__mythsealStage.state?.status === 'playing', null, { timeout: 20_000 });
+
+    const cases = [
+      { name: 'portrait-360x800', vw: 360, vh: 800, safe: { top: 24, right: 0, bottom: 16, left: 0 } },
+      { name: 'portrait-390x844-ios', vw: 390, vh: 844, safe: { top: 59, right: 0, bottom: 34, left: 0 } },
+      { name: 'landscape-844x390-ios', vw: 844, vh: 390, safe: { top: 0, right: 59, bottom: 21, left: 59 } },
+    ];
+
+    for (const vp of cases) {
+      await page.setViewportSize({ width: vp.vw, height: vp.vh });
+      await stage((safe) => {
+        const s = document.documentElement.style;
+        s.setProperty('--safe-area-inset-top', `${safe.top}px`);
+        s.setProperty('--safe-area-inset-right', `${safe.right}px`);
+        s.setProperty('--safe-area-inset-bottom', `${safe.bottom}px`);
+        s.setProperty('--safe-area-inset-left', `${safe.left}px`);
+        window.dispatchEvent(new Event('resize'));
+      }, vp.safe);
+
+      for (const loc of ['zh-Hant', 'en']) {
+        while ((await stage(() => window.__mythsealStage.locale)) !== loc) {
+          await page.locator('#stage-locale').click({ timeout: 5_000 });
+        }
+        await nextFrames();
+
+        for (const mode of ['battle', 'map', 'pack']) {
+          await page.locator(`.stage-mode-switch button[data-mode="${mode}"]`).click({ timeout: 5_000 });
+          await page.waitForFunction((m) => document.body.dataset.mode === m, mode, { timeout: 5_000 });
+          await nextFrames();
+
+          const tag = `${vp.name} [${loc}] [${mode}]`;
+          assert.equal(await page.locator('#stage-sandbox-badge').isVisible(), true, `sandbox badge visible at ${tag}`);
+
+          // Open comfort popover with a real click and verify #stage-motion receives real clicks cleanly.
+          await page.locator('#stage-comfort-trigger').click({ timeout: 5_000 });
+          await page.locator('#stage-comfort-popover').waitFor({ state: 'visible', timeout: 5_000 });
+          const motionBefore = await stage(() => document.body.dataset.motion);
+          await page.locator('#stage-motion').click({ timeout: 5_000 });
+          await page.waitForFunction((prev) => document.body.dataset.motion !== prev, motionBefore, { timeout: 5_000 });
+          await page.locator('#stage-motion').click({ timeout: 5_000 });
+          await page.waitForFunction((prev) => document.body.dataset.motion === prev, motionBefore, { timeout: 5_000 });
+
+          const geom = await stage(() => {
+            const box = (sel) => {
+              const el = document.querySelector(sel);
+              if (!el) return null;
+              const r = el.getBoundingClientRect();
+              const cs = getComputedStyle(el);
+              return {
+                left: r.left,
+                right: r.right,
+                top: r.top,
+                bottom: r.bottom,
+                visible: !el.hidden && cs.display !== 'none' && r.width > 0 && r.height > 0,
+              };
+            };
+            const skipEl = document.getElementById('stage-skip');
+            const wasHidden = skipEl.hidden;
+            skipEl.hidden = false;
+            const skip = box('#stage-skip');
+            skipEl.hidden = wasHidden;
+            return {
+              vw: window.innerWidth,
+              vh: window.innerHeight,
+              tl: box('.stage-corner-tl'),
+              tr: box('.stage-corner-tr'),
+              badge: box('#stage-sandbox-badge'),
+              bbar: box('.stage-battle-bar'),
+              rbar: box('.stage-realm-bar'),
+              pop: box('#stage-comfort-popover'),
+              whisper: box('#stage-whisper'),
+              skip,
+              scrollW: document.documentElement.scrollWidth,
+              scrollH: document.documentElement.scrollHeight,
+            };
+          });
+
+          await page.locator('#stage-comfort-trigger').click({ timeout: 5_000 });
+          await page.locator('#stage-comfort-popover').waitFor({ state: 'hidden', timeout: 5_000 });
+
+          // Open binder drawer and confirm it respects all four safe-area insets.
+          await page.locator('#stage-mat-trigger').click({ timeout: 5_000 });
+          await page.waitForFunction(() => document.getElementById('mat-binder')?.classList.contains('is-open'), null, { timeout: 5_000 });
+          const binder = await stage(() => {
+            const r = document.getElementById('mat-binder').getBoundingClientRect();
+            return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+          });
+          await page.keyboard.press('Escape');
+          await page.waitForFunction(() => !document.getElementById('mat-binder')?.classList.contains('is-open'), null, { timeout: 5_000 });
+
+          assert.ok(geom.tr.left >= geom.tl.right - 0.5, `top corners do not overlap at ${tag} (tl.right=${geom.tl.right.toFixed(1)}, tr.left=${geom.tr.left.toFixed(1)})`);
+          assert.ok(geom.tl.left >= vp.safe.left - 0.5, `left corner respects safe-left at ${tag}`);
+          assert.ok(geom.tr.right <= geom.vw - vp.safe.right + 0.5, `right corner respects safe-right at ${tag}`);
+          assert.ok(geom.tl.top >= vp.safe.top - 0.5 && geom.tr.top >= vp.safe.top - 0.5, `top corners respect safe-top at ${tag}`);
+          assert.ok(geom.badge.left >= vp.safe.left - 0.5 && geom.badge.right <= geom.vw - vp.safe.right + 0.5, `sandbox badge respects horizontal safe areas at ${tag}`);
+          assert.ok(geom.badge.top >= vp.safe.top - 0.5 && geom.badge.bottom <= geom.vh - vp.safe.bottom + 0.5, `sandbox badge respects vertical safe areas at ${tag}`);
+          assert.equal(overlaps(geom.badge, geom.bbar), false, `sandbox badge does not overlap battle bar at ${tag}`);
+          assert.equal(overlaps(geom.badge, geom.rbar), false, `sandbox badge does not overlap realm bar at ${tag}`);
+          assert.equal(overlaps(geom.badge, geom.skip), false, `sandbox badge does not overlap skip button at ${tag}`);
+          assert.equal(overlaps(geom.tl, geom.bbar), false, `left corner does not overlap battle bar at ${tag}`);
+          assert.equal(overlaps(geom.tr, geom.bbar), false, `right corner does not overlap battle bar at ${tag}`);
+          assert.equal(overlaps(geom.tl, geom.rbar), false, `left corner does not overlap realm bar at ${tag}`);
+          assert.equal(overlaps(geom.tr, geom.rbar), false, `right corner does not overlap realm bar at ${tag}`);
+          assert.equal(overlaps(geom.tr, geom.skip), false, `right corner does not overlap skip button at ${tag}`);
+          assert.ok(geom.pop.left >= 0 && geom.pop.right <= geom.vw + 0.5 && geom.pop.top >= 0 && geom.pop.bottom <= geom.vh + 0.5, `comfort popover fits inside viewport at ${tag}`);
+          if (geom.bbar?.visible) {
+            assert.ok(geom.bbar.left >= vp.safe.left - 0.5 && geom.bbar.right <= geom.vw - vp.safe.right + 0.5, `battle bar respects horizontal safe areas at ${tag}`);
+          }
+          if (geom.rbar?.visible) {
+            assert.ok(geom.rbar.left >= vp.safe.left - 0.5 && geom.rbar.right <= geom.vw - vp.safe.right + 0.5, `realm bar respects horizontal safe areas at ${tag}`);
+          }
+          assert.equal(geom.whisper.visible, false, `desktop whisper stays hidden on mobile portrait/landscape at ${tag}`);
+          assert.ok(binder.left >= vp.safe.left - 0.5 && binder.right <= geom.vw - vp.safe.right + 0.5, `binder respects horizontal safe areas at ${tag}`);
+          assert.ok(binder.top >= vp.safe.top - 0.5 && binder.bottom <= geom.vh - vp.safe.bottom + 0.5, `binder respects vertical safe areas at ${tag}`);
+          assert.ok(geom.scrollW <= geom.vw + 1 && geom.scrollH <= geom.vh + 1, `no document overflow at ${tag} (${geom.scrollW}x${geom.scrollH})`);
+        }
+      }
+    }
+
+    // Clean WebGL teardown on mobile landscape viewport.
+    const destroyed = await stage(() => {
+      window.__mythsealStage.destroy();
+      window.__mythsealStage.destroy();
+      return window.__mythsealStage._destroyed;
+    });
+    assert.equal(destroyed, true, 'Stage destroy() tears down cleanly on mobile viewport');
+    await page.locator('#stage-locale').click();
+    await page.locator('#stage-comfort-trigger').click();
+    await page.waitForTimeout(300);
+
+    const writes = await stage(() => window.__stageTestWrites.slice());
+    const cspViolations = await stage(() => window.__stageTestCspViolations.slice());
+    const stageWrites = writes.filter((entry) => entry.page === '/stage.html');
+    const stray = stageWrites.filter((entry) => !(entry.store === 'localStorage' && entry.method !== 'clear' && entry.key === SANDBOX_KEY));
+    assert.deepEqual(stray, [], 'mobile Stage pass writes only SANDBOX_KEY');
+    const after = await stage(() => Object.fromEntries(Object.keys(localStorage).map((key) => [key, localStorage.getItem(key)])));
+    for (const [key, value] of Object.entries(seed)) assert.equal(after[key], value, `${key} is unchanged`);
+    assert.equal(await stage(() => sessionStorage.length), 0);
+
+    assert.deepEqual(cspViolations, [], 'zero strict-CSP violations across mobile viewports');
+    assert.deepEqual(pageErrors, [], 'no uncaught errors across mobile viewports');
+    assert.deepEqual(badResponses, [], 'every request succeeded');
+    assert.deepEqual(misses, [], 'every file loaded is in hosting/public-assets.json');
+    assert.deepEqual(external, [], 'no external origin requests');
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
