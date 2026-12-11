@@ -71,22 +71,48 @@ export function mergeShellDockSignals(baseSignals, market, actorId) {
 }
 
 /**
- * Enforces store-safe UI surface policy: Web may inspect opt-in Base Sepolia sealing preview;
- * iOS, Android, and Steam are strictly T0 earned-coin closed-loop with zero blockchain/wallet UI.
+ * Enforces store-safe UI surface policy (C17, C19, OW6):
+ * - T0 Trading Post stays off by default until explicitly enabled via
+ *   `accountFeatures.tradingPost === true` (or `tradingPostEnabled: true`) on a supported platform
+ *   after Phase T gates pass.
+ * - Web wallet linking and on-chain sealing stay off by default everywhere (collectibles are
+ *   retired per OW6 / PR #102) and require BOTH `platform === 'web'` AND `walletSealEnabled: true`.
+ * - iOS, Android, and Steam never expose blockchain or wallet UI regardless of flags.
  */
-export function resolvePlatformSurfacePolicy(platform) {
-  const info = PLATFORM_LABELS[platform] ?? PLATFORM_LABELS.ios;
+export function resolvePlatformSurfacePolicy(
+  platform,
+  { accountFeatures = null, tradingPostEnabled = undefined, walletSealEnabled = false } = {},
+) {
+  const knownPlatform = Object.prototype.hasOwnProperty.call(PLATFORM_LABELS, platform);
+  const info = knownPlatform ? PLATFORM_LABELS[platform] : PLATFORM_LABELS.ios;
   const isWeb = platform === 'web';
+  // Note: explicit boolean `tradingPostEnabled` overrides `accountFeatures.tradingPost` in both
+  // directions (intended for standalone preview overrides in market-proto.mjs). A production shell
+  // wiring GET /api/v1/account should pass `accountFeatures` and omit `tradingPostEnabled`.
+  const tradingFlag =
+    typeof tradingPostEnabled === 'boolean'
+      ? tradingPostEnabled
+      : accountFeatures?.tradingPost === true;
+  const t0TradingEnabled = knownPlatform && tradingFlag === true;
+  const sealAllowed = isWeb && walletSealEnabled === true;
+
+  let storeComplianceTag;
+  if (!t0TradingEnabled) {
+    storeComplianceTag = '萬象集市預設關閉（須通過 Phase T 閘門並開啟 accountFeatures.tradingPost）';
+  } else if (sealAllowed) {
+    storeComplianceTag = 'T0 跨平台交易 + 網頁限定 Base Sepolia 封印預覽（須明示 WALLET_SEAL_ENABLED · 不進入商店版）';
+  } else {
+    storeComplianceTag = 'T0 閉環賺取靈幣交易（零加密貨幣 · 符合 Apple / Google / Steam 政策）';
+  }
+
   return Object.freeze({
     platform,
     label: info.name,
     short: info.short,
-    t0TradingEnabled: true,
-    canLinkWebWallet: isWeb,
-    canSealOnChain: isWeb,
-    storeComplianceTag: isWeb
-      ? 'T0 跨平台交易 + 網頁限定 Base Sepolia 封印預覽（不進入商店版）'
-      : 'T0 閉環賺取靈幣交易（零加密貨幣 · 符合 Apple / Google / Steam 政策）',
+    t0TradingEnabled,
+    canLinkWebWallet: sealAllowed,
+    canSealOnChain: sealAllowed,
+    storeComplianceTag,
   });
 }
 
@@ -126,16 +152,27 @@ export function renderMarketShellDock({
   `;
 }
 
-export function createMarketShellAdapter({ market, getActorId }) {
+export function createMarketShellAdapter({
+  market,
+  getActorId,
+  accountFeatures = null,
+  tradingPostEnabled = undefined,
+  walletSealEnabled = false,
+}) {
   if (!market) throw new TypeError('createMarketShellAdapter requires a CrossPlatformMarket instance.');
   if (typeof getActorId !== 'function') throw new TypeError('createMarketShellAdapter requires getActorId().');
   return {
     getBadge() {
       return computeMarketDockSignal(market, getActorId());
     },
-    getPolicy() {
+    getPolicy(overrides = null) {
       const acct = market.accounts.get(getActorId());
-      return resolvePlatformSurfacePolicy(acct?.platform ?? 'ios');
+      return resolvePlatformSurfacePolicy(acct?.platform ?? 'ios', {
+        accountFeatures,
+        tradingPostEnabled,
+        walletSealEnabled,
+        ...(overrides || {}),
+      });
     },
     renderDock(activeDestination = 'market') {
       return renderMarketShellDock({

@@ -78,15 +78,48 @@ test('Web-only Base Sepolia Seal firewall blocks iOS/Android/Steam and isolates 
   m.registerAccount({ accountId: 'android-u', handle: 'Android', platform: 'android', startingCoins: 300, completedMatches: 3, createdAt: '2026-11-01T00:00:00.000Z' });
   m.registerAccount({ accountId: 'web-u', handle: 'Web', platform: 'web', startingCoins: 300, completedMatches: 3, createdAt: '2026-11-01T00:00:00.000Z' });
 
-  for (const plat of ['ios', 'android', 'steam']) {
-    const pol = resolvePlatformSurfacePolicy(plat);
-    assert.equal(pol.t0TradingEnabled, true);
-    assert.equal(pol.canLinkWebWallet, false);
-    assert.equal(pol.canSealOnChain, false);
+  // C19 & C17 (OW6): default surface policy keeps T0 trading and wallet/sealing off everywhere.
+  for (const plat of ['web', 'ios', 'android', 'steam', 'unknown']) {
+    const defPol = resolvePlatformSurfacePolicy(plat);
+    assert.equal(defPol.t0TradingEnabled, false, `${plat} default t0TradingEnabled must be false`);
+    assert.equal(defPol.canLinkWebWallet, false, `${plat} default canLinkWebWallet must be false`);
+    assert.equal(defPol.canSealOnChain, false, `${plat} default canSealOnChain must be false`);
   }
-  const webPol = resolvePlatformSurfacePolicy('web');
-  assert.equal(webPol.canLinkWebWallet, true);
-  assert.equal(webPol.canSealOnChain, true);
+
+  // Turning on accountFeatures.tradingPost unlocks T0 on supported platforms only, never wallet/seal.
+  for (const plat of ['web', 'ios', 'android', 'steam']) {
+    const t0Pol = resolvePlatformSurfacePolicy(plat, { accountFeatures: { tradingPost: true } });
+    assert.equal(t0Pol.t0TradingEnabled, true);
+    assert.equal(t0Pol.canLinkWebWallet, false);
+    assert.equal(t0Pol.canSealOnChain, false);
+  }
+  assert.equal(
+    resolvePlatformSurfacePolicy('offline', { accountFeatures: { tradingPost: true } }).t0TradingEnabled,
+    false,
+    'unknown/offline platform never enables T0 trading',
+  );
+
+  // Store-isolation firewall: walletSealEnabled unlocks web only, never iOS/Android/Steam.
+  for (const plat of ['ios', 'android', 'steam']) {
+    const blocked = resolvePlatformSurfacePolicy(plat, { tradingPostEnabled: true, walletSealEnabled: true });
+    assert.equal(blocked.t0TradingEnabled, true);
+    assert.equal(blocked.canLinkWebWallet, false);
+    assert.equal(blocked.canSealOnChain, false);
+  }
+  const webSealedPol = resolvePlatformSurfacePolicy('web', { tradingPostEnabled: true, walletSealEnabled: true });
+  assert.equal(webSealedPol.t0TradingEnabled, true);
+  assert.equal(webSealedPol.canLinkWebWallet, true);
+  assert.equal(webSealedPol.canSealOnChain, true);
+
+  // createMarketShellAdapter forwards accountFeatures / flags cleanly.
+  const webAdapter = createMarketShellAdapter({
+    market: m,
+    getActorId: () => 'web-u',
+    accountFeatures: { tradingPost: true },
+  });
+  assert.equal(webAdapter.getPolicy().t0TradingEnabled, true);
+  assert.equal(webAdapter.getPolicy().canSealOnChain, false);
+  assert.equal(webAdapter.getPolicy({ walletSealEnabled: true }).canSealOnChain, true);
 
   for (const uid of ['ios-u', 'steam-u', 'android-u']) {
     assert.throws(
