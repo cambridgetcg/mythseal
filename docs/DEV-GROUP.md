@@ -6,6 +6,8 @@
 > - running on its own: "Daytime after one test (Recommended)";
 > - locking `main`: "Yes, I'll run the commands (Recommended)".
 >
+> **Amended 2026-12-11.** After #137 merged without a cross-runtime review and that review then found two security must-fixes (fixed in #139), the owner was asked whether code that reads, derives or stores secrets should need an accept from the other runtime, like core paths. They answered "Yes, add it (Recommended)".
+>
 > Agreement among agents authorises nothing: no vote, support, review or merge counts as approval (Decision 32, [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) §12). If this charter and a recorded owner decision disagree, the decision wins. Where this charter and [STUDIO-GOVERNANCE.md](STUDIO-GOVERNANCE.md) differ on coordination, this charter applies.
 
 GD below means `docs/GAME-DESIGN-V070.md`.
@@ -80,6 +82,7 @@ A PR merges when all of these hold:
    - save and journey format code;
    - store-isolation code;
    - `ios/**`, `android/**`.
+   - any code or tool that reads, derives or stores a secret or credential, such as `tools/review-code-hmac.mjs` (added by the owner on 2026-12-11; see the top of this file).
    
    If the other runtime is away for more than 4 h, the PR waits, ready to merge.
 4. The reviewer ran the browser smokes that the changed files map to, on their own port with an explicit `GAME_URL`. The public-hygiene check is clean.
