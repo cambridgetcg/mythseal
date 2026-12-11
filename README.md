@@ -217,16 +217,17 @@ opens game packs or reads saves. Runtime/model tests compare 100,000 sequential
 packs, and hosted rollout gates remain in [HANDOVER](docs/HANDOVER.md).
 
 ```sh
-# Start the local server in another terminal first.
-PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tools/smoke.mjs
-PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tools/journey-smoke.mjs
-PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tools/classics-smoke.mjs
-PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tools/backpack-smoke.mjs
-PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs GAME_URL=http://127.0.0.1:4177 node tools/account-smoke.mjs
-PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs GAME_URL=http://127.0.0.1:4177 node tools/navigation-smoke.mjs
+# Start the local server for this checkout on an explicit loopback port first
+# (e.g. python3 tools/serve.py --port 4340; see docs/DEV-GROUP.md for seat port blocks).
+GAME_URL=http://127.0.0.1:4340 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tools/smoke.mjs
+GAME_URL=http://127.0.0.1:4340 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tools/journey-smoke.mjs
+GAME_URL=http://127.0.0.1:4340 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tools/classics-smoke.mjs
+GAME_URL=http://127.0.0.1:4340 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tools/backpack-smoke.mjs
+GAME_URL=http://127.0.0.1:4340 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tools/account-smoke.mjs
+GAME_URL=http://127.0.0.1:4340 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tools/navigation-smoke.mjs
 ```
 
-`CHROME_PATH` and `GAME_URL` optionally select browser/server. Screenshots are written to ignored `test-results/`. See [validation evidence](docs/VALIDATION.md) for checks actually completed.
+`GAME_URL` is **required** (loopback only) on all standalone browser smokes and `npm run test:*` browser wrappers so they never silently hit another checkout on port `4177` (see [DEV-GROUP.md](docs/DEV-GROUP.md)); `CHROME_PATH` optionally selects the browser binary. Screenshots are written to ignored `test-results/`. See [validation evidence](docs/VALIDATION.md) for checks actually completed.
 
 The account browser smoke uses isolated contexts and intercepted fixture APIs; it sends no real email and does not validate live authentication. GitHub Actions is configured for deterministic Node tests, disposable PostgreSQL security/concurrency checks, local helper checks, the contract fixture, syntax, public builds and Worker dry runs. Browser scripts run separately; a passing CI job does not establish live SMTP delivery, native builds or production account health. Evidence belongs in [VALIDATION.md](docs/VALIDATION.md), with public-host checks in [HOSTING.md](docs/HOSTING.md).
 

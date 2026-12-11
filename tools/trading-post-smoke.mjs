@@ -13,7 +13,9 @@ import { fileURLToPath } from 'node:url';
 import { revealViewportItem, viewportFrames } from './viewport-browser-helpers.mjs';
 import { createProfile, PROFILE_KEY } from '../progression.mjs';
 import { createFakeLedger, FIXED_NOW } from '../tests/support/trading-post-ledger.mjs';
+import { optionalLoopbackGameUrl } from './smoke-url.mjs';
 
+const configuredBase = optionalLoopbackGameUrl('Trading Post smoke');
 const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const OUTPUT = fileURLToPath(new URL('../test-results/', import.meta.url));
@@ -26,10 +28,8 @@ const checks = [], errors = [], screenshots = [], contexts = [], blocked = new S
 const passed = message => { checks.push(message); console.log(`PASS ${message}`); };
 
 async function startServer() {
-  if (process.env.GAME_URL) {
-    const url = new URL(process.env.GAME_URL);
-    if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw new Error('The Trading Post smoke needs a loopback game server.');
-    return { base: url.origin, stop() {} };
+  if (configuredBase) {
+    return { base: configuredBase.origin, stop() {} };
   }
   const child = spawn('python3', ['tools/serve.py', '--port', String(18900 + Math.floor(Math.random() * 80))], { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] });
   const base = await new Promise((resolve, reject) => {

@@ -6,14 +6,14 @@ import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createMatch, resolveRound, RULES } from '../engine.mjs';
 import { createProfile, beginBattle, finishBattle, PROFILE_KEY } from '../progression.mjs';
+import { requireLoopbackGameUrl } from './smoke-url.mjs';
 
 const browserName = process.env.BROWSER || 'chromium';
 if (!['chromium', 'webkit'].includes(browserName)) throw Error('BROWSER must be chromium or webkit.');
+const base = requireLoopbackGameUrl('Battle presentation smoke').href;
 const runtime = fileURLToPath(new URL('../test-results/webkit-runtime', import.meta.url));
 if (browserName === 'webkit' && !process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync(runtime)) process.env.PLAYWRIGHT_BROWSERS_PATH = runtime;
 const engines = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const base = process.env.GAME_URL || 'http://127.0.0.1:4177';
-if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(base).hostname)) throw Error('Battle presentation smoke requires a loopback server.');
 const chrome = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const output = fileURLToPath(new URL('../test-results/', import.meta.url));
 const fixedNow = '2026-09-22T12:00:00Z', battleKey = 'shanhai.battle.v5', preferenceKey = 'shanhai.experience.v1';

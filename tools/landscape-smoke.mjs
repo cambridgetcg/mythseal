@@ -20,12 +20,11 @@ import { mintInstance } from '../collection.mjs';
 import { WX01_PRINTINGS } from '../printing-catalogue.mjs';
 import { WORLDS } from '../stories.mjs';
 import { viewportFrames } from './viewport-browser-helpers.mjs';
+import { requireLoopbackGameUrl } from './smoke-url.mjs';
 
 const browserName = process.env.BROWSER || 'chromium';
 assert(['chromium', 'webkit'].includes(browserName), 'BROWSER must be chromium or webkit');
-assert(process.env.GAME_URL, 'Set GAME_URL to this checkout on loopback, e.g. http://127.0.0.1:4211/');
-const base = new URL(process.env.GAME_URL);
-assert(['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname), 'Landscape smoke requires loopback');
+const base = requireLoopbackGameUrl('Landscape smoke');
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = fileURLToPath(new URL('../test-results/', import.meta.url));
 const runtime = fileURLToPath(new URL('../test-results/webkit-runtime', import.meta.url));

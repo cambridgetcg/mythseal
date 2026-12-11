@@ -7,10 +7,10 @@ import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createProfile, PROFILE_KEY, NODES } from '../progression.mjs';
 import { mintInstance, setInstanceXP } from '../collection.mjs';
+import { requireLoopbackGameUrl } from './smoke-url.mjs';
 
+const base = requireLoopbackGameUrl('Navigation smoke').href;
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const base = process.env.GAME_URL || 'http://127.0.0.1:4177';
-if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(base).hostname)) throw Error('Navigation smoke requires a loopback game server.');
 const chrome = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const output = fileURLToPath(new URL('../test-results/', import.meta.url));
 const fixedNow = '2026-09-21T12:00:00Z', battleKey = 'shanhai.battle.v5';

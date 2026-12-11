@@ -9,13 +9,13 @@ import { BATTLE_KEY } from '../profile-store.mjs';
 import { setInstanceXP } from '../collection.mjs';
 import { CAMPAIGN_NODES, CAMPAIGN_WORLDS } from '../campaign-content.mjs';
 import { clickViewportItem, revealViewportItem, viewportFrames, visibleViewportIds } from './viewport-browser-helpers.mjs';
+import { requireLoopbackGameUrl } from './smoke-url.mjs';
 
 const browserName=process.env.BROWSER||'chromium', runtime=fileURLToPath(new URL('../test-results/webkit-runtime',import.meta.url));
 if(!['chromium','webkit'].includes(browserName))throw Error('Unsupported browser');
+const base=requireLoopbackGameUrl('Expansion smoke');
 if(browserName==='webkit'&&!process.env.PLAYWRIGHT_BROWSERS_PATH&&existsSync(runtime))process.env.PLAYWRIGHT_BROWSERS_PATH=runtime;
 const engines=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
-const base=new URL(process.env.GAME_URL||'http://127.0.0.1:4177');
-if(!['127.0.0.1','localhost','[::1]'].includes(base.hostname))throw Error('Loopback only');
 const chrome=process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const output=fileURLToPath(new URL('../test-results/',import.meta.url)), now='2026-09-22T12:00:00.000Z';
 const sizes=[[1440,900],[1280,720],[390,844],[360,740],[360,640],[844,390]];
