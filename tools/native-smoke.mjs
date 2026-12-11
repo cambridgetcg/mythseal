@@ -29,15 +29,15 @@ import { createProfile, claimLogin, beginBattle, PROFILE_KEY } from '../progress
 import { mintInstance, setInstanceXP } from '../collection.mjs';
 import { RECOVERY_KEY } from '../profile-store.mjs';
 import { clickViewportItem } from './viewport-browser-helpers.mjs';
+import { optionalLoopbackGameUrl, requireLoopbackGameUrl } from './smoke-url.mjs';
 
 const browserName = process.env.BROWSER || 'chromium';
 if (!['chromium', 'webkit'].includes(browserName)) throw Error('BROWSER must be chromium or webkit.');
+const nativeBase = requireLoopbackGameUrl('Native smoke');
+const webBase = optionalLoopbackGameUrl('Native smoke', { varName: 'WEB_URL' });
 const runtime = fileURLToPath(new URL('../test-results/webkit-runtime', import.meta.url));
 if (!process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync(runtime)) process.env.PLAYWRIGHT_BROWSERS_PATH = runtime;
 const engines = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-if (!process.env.GAME_URL) throw Error('Set GAME_URL to a loopback server for the native dist/, e.g. GAME_URL=http://127.0.0.1:4179.');
-const loopback = value => { const url = new URL(value); if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw Error('Native smoke requires loopback.'); return url; };
-const nativeBase = loopback(process.env.GAME_URL), webBase = process.env.WEB_URL ? loopback(process.env.WEB_URL) : null;
 const ACCOUNT_FILES = ['account-client.mjs', 'account-ui.mjs', 'account.css'];
 const LOCALE_KEY = 'shanhai.locale.v1';
 const STAGE_PATH = /\/stage(?:\.html|\/|$)/;

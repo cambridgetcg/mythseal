@@ -63,15 +63,14 @@ import { NAV_STATE_KEY } from '../nav-stack.mjs';
 import { COACH_KEY } from '../battle-teaching.mjs';
 import { GENTLE_GUARDIAN } from '../guardian-style.mjs';
 import { GENTLE_ARRIVAL_QUOTE } from '../mist-gate-ui.mjs';
+import { requireLoopbackGameUrl } from './smoke-url.mjs';
 
 const browserName = process.env.BROWSER || 'chromium';
 if (!['chromium', 'webkit'].includes(browserName)) throw Error('BROWSER must be chromium or webkit.');
+const base = requireLoopbackGameUrl('Coach smoke');
 const runtime = fileURLToPath(new URL('../test-results/webkit-runtime', import.meta.url));
 if (browserName === 'webkit' && !process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync(runtime)) process.env.PLAYWRIGHT_BROWSERS_PATH = runtime;
 const engines = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-if (!process.env.GAME_URL) throw Error('Set GAME_URL to the loopback server serving this checkout, e.g. GAME_URL=http://127.0.0.1:4177.');
-const base = new URL(process.env.GAME_URL);
-if (!['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname)) throw Error('Coach smoke requires a loopback GAME_URL.');
 const chrome = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const deviceName = browserName === 'webkit' ? 'iPhone 15' : 'Pixel 7';
 const device = engines.devices[deviceName];

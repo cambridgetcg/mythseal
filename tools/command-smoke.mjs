@@ -1,4 +1,5 @@
 import { installViewportNavigation } from './viewport-browser-helpers.mjs';
+import { requireLoopbackGameUrl } from './smoke-url.mjs';
 /** Q1 local-command acceptance (docs/LOCAL-COMMANDS.md): the card page's 修練升級 with
  * synthetic saves, real native Web Locks and loopback assets only. */
 import assert from 'node:assert/strict';
@@ -13,12 +14,10 @@ import { createSnapshot } from '../cloud-save.mjs';
 
 const browserName = process.env.BROWSER || 'chromium';
 if (!['chromium', 'webkit'].includes(browserName)) throw Error('BROWSER must be chromium or webkit.');
+const base = requireLoopbackGameUrl('Command smoke');
 const runtime = fileURLToPath(new URL('../test-results/webkit-runtime', import.meta.url));
 if (browserName === 'webkit' && !process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync(runtime)) process.env.PLAYWRIGHT_BROWSERS_PATH = runtime;
 const engines = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-if (!process.env.GAME_URL) throw Error('Set GAME_URL to the loopback server serving this checkout, e.g. GAME_URL=http://127.0.0.1:4177.');
-const base = new URL(process.env.GAME_URL);
-if (!['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname)) throw Error('Command smoke requires loopback.');
 const chrome = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const now = '2026-09-22T12:00:00.000Z';
 const contexts = new Set(), checks = [], errors = [];

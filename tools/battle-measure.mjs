@@ -25,14 +25,14 @@ import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createMatch, resolveRound } from '../engine.mjs';
 import { createProfile, beginBattle, PROFILE_KEY } from '../progression.mjs';
+import { requireLoopbackGameUrl } from './smoke-url.mjs';
 
 const browserName = process.env.BROWSER || 'chromium';
 if (!['chromium', 'webkit'].includes(browserName)) throw Error('BROWSER must be chromium or webkit.');
+const base = requireLoopbackGameUrl('Battle measurement');
 const runtime = fileURLToPath(new URL('../test-results/webkit-runtime', import.meta.url));
 if (browserName === 'webkit' && !process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync(runtime)) process.env.PLAYWRIGHT_BROWSERS_PATH = runtime;
 const engines = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const base = new URL(process.env.GAME_URL || 'http://127.0.0.1:4177');
-if (!['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname)) throw Error('Battle measurement requires a loopback GAME_URL.');
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = fileURLToPath(new URL('../test-results/', import.meta.url));
 const label = process.env.BATTLE_MEASURE_LABEL ? `-${process.env.BATTLE_MEASURE_LABEL.replace(/[^\w.-]/g, '')}` : '';

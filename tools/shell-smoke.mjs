@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { requireLoopbackGameUrl } from './smoke-url.mjs';
 import { createProfile, hydrateProfile, PROFILE_KEY } from '../progression.mjs';
 import { mintInstance } from '../collection.mjs';
 import { WX01_PRINTINGS } from '../printing-catalogue.mjs';
@@ -13,12 +14,10 @@ import { clickViewportItem, viewportFrames } from './viewport-browser-helpers.mj
 
 const browserName = process.env.BROWSER || 'chromium';
 if (!['chromium', 'webkit'].includes(browserName)) throw Error('BROWSER must be chromium or webkit.');
+const base = requireLoopbackGameUrl('Shell smoke');
 const runtime = fileURLToPath(new URL('../test-results/webkit-runtime', import.meta.url));
 if (browserName === 'webkit' && !process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync(runtime)) process.env.PLAYWRIGHT_BROWSERS_PATH = runtime;
 const engines = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-if (!process.env.GAME_URL) throw Error('Set GAME_URL to the loopback server serving this checkout, e.g. GAME_URL=http://127.0.0.1:4177.');
-const base = new URL(process.env.GAME_URL);
-if (!['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname)) throw Error('Shell smoke requires loopback.');
 const chrome = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const output = fileURLToPath(new URL('../test-results/', import.meta.url));
 const now = '2026-09-22T12:00:00.000Z';

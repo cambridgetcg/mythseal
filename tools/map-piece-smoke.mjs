@@ -7,13 +7,14 @@ import { createProfile,hydrateProfile,NODES,beginBattle,finishBattle,PROFILE_KEY
 import { CAMPAIGN_NODES } from '../campaign-content.mjs';
 import { BATTLE_KEY } from '../profile-store.mjs';
 import { clickViewportItem,revealViewportItem,viewportFrames } from './viewport-browser-helpers.mjs';
+import { requireLoopbackGameUrl } from './smoke-url.mjs';
 
 const browserName=process.env.BROWSER||'chromium';
+const base=requireLoopbackGameUrl('Map piece smoke');
 const output=fileURLToPath(new URL('../test-results/',import.meta.url));
 // Like the other smokes: use the ignored local runtime only when it exists, else Playwright's default browser cache.
 if(browserName==='webkit'&&!process.env.PLAYWRIGHT_BROWSERS_PATH&&existsSync(output+'webkit-runtime'))process.env.PLAYWRIGHT_BROWSERS_PATH=output+'webkit-runtime';
-const engines=await import('playwright'),base=new URL(process.env.GAME_URL||'http://127.0.0.1:4177');
-assert(['localhost','127.0.0.1','[::1]'].includes(base.hostname));
+const engines=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',now='2026-09-23T12:00:00.000Z';
 const sizes=[[1440,900],[1280,720],[390,844],[360,740],[360,640],[844,390]];
 const checks=[],errors=[],screenshots=[],contexts=new Set();let failure;

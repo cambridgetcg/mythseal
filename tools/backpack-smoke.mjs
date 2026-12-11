@@ -6,9 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { createProfile, PROFILE_KEY } from '../progression.mjs';
 import { mintInstance, setInstanceXP } from '../collection.mjs';
 import { createMatch, chooseAIMove, LEGACY_CARD_IDS } from '../engine.mjs';
+import { requireLoopbackGameUrl } from './smoke-url.mjs';
 
+const base = requireLoopbackGameUrl('Backpack smoke').href;
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const base = process.env.GAME_URL || 'http://127.0.0.1:4177';
 const chrome = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const output = fileURLToPath(new URL('../test-results/', import.meta.url));
 const fixedNow = '2026-09-21T12:00:00Z';
