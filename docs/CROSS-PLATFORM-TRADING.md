@@ -1,6 +1,6 @@
 # Cross-Platform P2P Trading & Market Design (`萬象集市`)
 
-Status: `current · 2026-12-02, rules updated 2026-12-09` (the owner's decisions of 2026-12-09 on account age, supply and the EU are in §4 and [PHASE-T-HOSTING-AND-GATES.md §2a](PHASE-T-HOSTING-AND-GATES.md); design specification + runnable core [`market-core.mjs`](../market-core.mjs) + Postgres schema [`20261202103000_p2p_market_v2.sql`](../supabase/ledger-migrations/20261202103000_p2p_market_v2.sql) (quarantined in `supabase/ledger-migrations/`) + standalone Web preview [`/market-proto.html`](../market-proto.html)).
+Status: `current · 2026-12-02, rules updated 2026-12-09 & 2026-12-11` (the owner's decisions of 2026-12-09/10 on account age, daily claim, EU hold, hosting and hidden entry are in §4, [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md), and [TRADING-POST-SCREEN.md](TRADING-POST-SCREEN.md); design specification + runnable core [`market-core.mjs`](../market-core.mjs) + Postgres schema [`20261202103000_p2p_market_v2.sql`](../supabase/ledger-migrations/20261202103000_p2p_market_v2.sql) quarantined in `supabase/ledger-migrations/` + standalone Web preview [`/market-proto.html`](../market-proto.html)). Nothing in this document is deployed or enabled in production until Phase T gates (`LG1–LG11`, `G-T`) pass and the owner enables `accountFeatures.tradingPost`.
 
 This document specifies how players on **Web, iOS, Android, and Steam** trade individual trained Mythseal cards with each other while honoring every store policy, UK legal boundary, and Mythseal's anti-FOMO collector ethos.
 
@@ -55,7 +55,8 @@ sequenceDiagram
 ### Offline vs. Online Inventory Boundary
 - **Local offline saves (`shanhai.profile.v5`)** stay 100% playable without sign-in on every platform and **never** convert into tradable server cards or coins (`assertNotUntrustedClientSave` + Postgres regex constraint `asset_id ~ '^ms-asset-[0-9]{6,}$'`).
 - **Online Sanctuary inventory (`game_ledger.*`)** starts with a server-issued starter roster (in the active deck, so not tradable) and, in v0.7.0, grows from the daily claim and P2P trades. The claim gives 100 coins and 3 cards of different characters per UTC day; the owner decided these values on 2026-12-10 ([MARKET-ECONOMY-REPORT.md §0](MARKET-ECONOMY-REPORT.md#0-2026-12-10-rerun-the-owners-claim-100-coins-and-3-cards-decisions-4-and-18)). Server-settled battles stay off until an online client exists (C14, C32).
-- Every native store binary (`dist/` `--target native`) ships strictly offline in `v0.6.x`. Enabling T0 online sync in `v0.7+` is a deliberate per-platform rollout step after updating privacy disclosures and in-app account deletion.
+- Every offline store binary (`dist/` `--target native`, which Steam also packs) ships strictly offline without the Trading Post screen. On `web`, `ios`, and `android`, the `v0.7.0` screen (`萬象集市`, PR #109) stays hidden until `GET /api/v1/account` reports `accountFeatures.tradingPost: true` after Phase T gates (`LG1–LG11`, `G-T`, [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md)) pass and the owner activates it ([TRADING-POST-SCREEN.md](TRADING-POST-SCREEN.md)).
+- Hosted T0 runs on the apex Cloudflare Worker + Hyperdrive with commit-ordered polling (`GET /api/v1/ledger/market/events?after=<cursor>`, Decision 5 (a), PR #107); collectible wallet/seal routes remain retired and off unless `WALLET_SEAL_ENABLED="true"` (OW6, C17, PR #102).
 
 ---
 
@@ -87,8 +88,8 @@ Every card copy in Mythseal has unique **XP, level, printing treatment (`本畫`
 
 ---
 
-## 5. Integration Seam for Sibling UI Lanes
+## 5. Integration Seam & Shipped v0.7.0 Screen
 
-- **`orchard-ios` (`ux/pregame-navigation-motion`):** The 5-tab dock keeps `[home, world, arena, bag, market]` with its gliding jade-gold rail. When `market` connects online on Web (and later opt-in native), it renders the exact sub-views prototyped in [`/market-proto.html`](../market-proto.html) (`集市攤位`, `以契易契`, `求購懸賞`, `我的行囊`) using the same dark-jade palette (`--bg: #091410`, `--gold: #d8bd83`), Songti serif headers, and `card-frames.css` rarity bezels.
-- **`mythseal-steam` (`proto/arena-table-feel`):** Cards traded via T0 retain their `printingId` (`BASE`/`AA`/`LAA`/`INK`/`TR`), `level`, `xp`, and `provenance` so Path A+'s Battle Table renders the exact foil/treatment and earned combat rank on Steam Deck with zero extra mapping.
-- **`mythseal-art`:** Special printings (`AA`, `LAA`, `INK`, `TR`) are first-class filter facets in the Trading Post and Want Board, giving every illustrated printing a natural home in the collector economy without tying combat power to rarity or price.
+- **Shipped `v0.7.0` screen ([TRADING-POST-SCREEN.md](TRADING-POST-SCREEN.md), PR #109):** Inside `市集 → 商旅`, `進入萬象集市 ↗` lazy-loads `trading-post-core.mjs` / `trading-post-ui.mjs` / `trading-post.css` in `web`, `ios`, and `android` builds only when `accountFeatures.tradingPost === true` (hidden in production while `false`). Covers starter roster, daily claim (`100` coins / `3` cards), browsing, listing, cancelling, and buying stalls with zero wallet/seal UI.
+- **Preview-only prototype (`hosting/preview-assets.json`):** `market-proto.html`, `market-core.mjs`, and `market-tab-adapter.mjs` stay strictly outside `dist/` and prototype the remaining future primitives (barter, friend codes, want board, social/wishlist views) with default-off policy flags (`resolvePlatformSurfacePolicy`, C19).
+- **Special printings & Battle Table parity:** Cards traded via T0 retain their `printingId` (`BASE`/`AA`/`LAA`/`INK`/`TR`), `level`, `xp`, and `provenance` so the Battle Table renders the exact treatment and earned rank with zero pay-to-win power advantage.
