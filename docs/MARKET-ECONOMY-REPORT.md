@@ -91,11 +91,18 @@ Every run in §0.1–§0.3 passed the coin and card conservation audit, with no 
 
 ### 0.5 Concerns for the owner
 
-1. **Base-card demand runs out by about day 60.** After that, claimed cards are duplicates nobody buys. Something would have to use up duplicates or add demand before then: for example inheritance (同名傳承) for Trading Post cards, new characters in the pool, or server packs and upgrades. None of these is built for the Trading Post, and each needs a decision.
-2. **Coins pile up with nothing to buy.** Honest players hold about 5,900 coins each by day 90, and the fee burns 1.4%. Any coin price set later (packs, upgrades, cosmetics) will meet players holding thousands of coins.
-3. **Sybil farming is 5× larger in coins and 3× in cards per account.** The options are unchanged: a per-person limit at sign-up, a claim that requires a sign-in streak, account-creation rate limits, or a smaller claim. None is built.
+1. **Base-card demand runs out by about day 60.** After that, claimed cards are duplicates nobody buys. Something would have to use up duplicates or add demand before then: for example inheritance (同名傳承) for Trading Post cards, new characters in the pool, or server packs and upgrades. None of these is built for the Trading Post, and each needs a decision. *Answered on 2026-12-11: a server-side 同名傳承 (§0.6).*
+2. **Coins pile up with nothing to buy.** Honest players hold about 5,900 coins each by day 90, and the fee burns 1.4%. Any coin price set later (packs, upgrades, cosmetics) will meet players holding thousands of coins. *Answered on 2026-12-11: the server 同名傳承 takes a coin fee (§0.6).*
+3. **Sybil farming is 5× larger in coins and 3× in cards per account.** The options are unchanged: a per-person limit at sign-up, a claim that requires a sign-in streak, account-creation rate limits, or a smaller claim. None is built. *Answered on 2026-12-11: open as built, and watch (§0.6).*
 4. **The fee does little either way.** This rerun gives no reason to change the fee or limits: 8% adds about one point of burn and changes nothing else. It also does not show the 5% fee working as a sink.
 5. **The price figures are assumptions.** Absolute prices follow the opening price, so the real price of a base card at launch is unknown.
+
+### 0.6 Decided by the owner, 2026-12-11
+
+In a Claude Code session on 2026-12-11 the owner answered concerns 1–3 by choosing one option each ([GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#decided-by-the-owner-2026-12-11), Decisions 37 and 40). The claim's values (Decision 4) and the fee and limits (Decision 18 (a)) are unchanged.
+
+- **Sybil farming (concern 3).** **Decided by the owner, 2026-12-11:** "Open as built, and watch (Recommended)". The daily claim opens with the rules as built: the 24 h account age, the sign-up rate limit (the Worker's limit on email-code requests, `AUTH_RATE_LIMIT`; an account is created at its first verified code) and the EU/EEA hold. No per-person limit, sign-in streak, dedicated account-creation limit or smaller claim is added. An agent adds a read-only daily check of coin concentration and of new accounts per day, with a stated trigger for tightening. **Pending, not done:** the check and its trigger are a separate task; nothing in this report sets the trigger.
+- **Sinks (concerns 1 and 2).** **Decided by the owner, 2026-12-11:** "Server 同名傳承 (Recommended)". A server-side 同名傳承 for Trading Post duplicates, with a coin fee, comes in 0.7.x, before about day 45 after the Trading Post opens; that is ahead of the roughly day-60 point at which this rerun finds demand for base cards running out. It needs its own design first, and Decision 16 (a) applies to it (one XP and coin schedule for the same card everywhere). **Not designed or built:** nothing in this report models it, so the numbers in §0.1–§0.4 do not include it.
 
 ---
 
