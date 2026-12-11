@@ -30,8 +30,7 @@ export const DEFAULT_ANDROID_API_ORIGIN = 'https://mythseal.com';
 export const PRODUCTION_API_ORIGIN = 'https://mythseal.com';
 const STORE_FORBIDDEN_RE = /MythsealCardsV1|collectible-protocol|authoritative-ledger|\bviem\b/;
 /** C17 and OW6: no store bundle names a wallet-link or seal route, or the account snapshot's linked
- * addresses. The Trading Post screen ships in ios and android with none of them; this refuses a file
- * that would. */
+ * addresses. Even when Trading Post ships in a future store build, this refuses any file that would. */
 export const STORE_WALLET_ROUTE_RE = /\/ledger\/(?:wallet|seal)\b|wallet\/(?:challenge|link)|linkedWallets/;
 
 /** Validate an online store build's baked-in API origin (PLATFORM-AUTH-DESIGN-2026-12.md §7.2–§7.3).
@@ -174,21 +173,33 @@ function assertStoreFirewall(target, files) {
   }
 }
 
-/** What the store build leaves out (docs/IOS-FIRST-FLIGHT.md): the account client (the only
- * code that calls /api), 旅程閣's markup and its styles, as files. A store build is an offline
- * guest build, and App Review 2.5.19 does not accept hidden or dormant features, so the part
- * that could reach an account is not shipped at all. What stays is 旅程閣's wiring inside
- * shared modules (app.mjs's account screen, actions and sign-in form handler; save-ui.mjs's and
- * scene-adapters.mjs's cloud copy), switched off by NATIVE_SHELL and the inert controller, with
- * no client left to call: the record says what, and why it cannot run. cloud-save.mjs stays:
- * despite its name it is the local journey's validator, which profile-store.mjs,
- * local-commands.mjs and D2's file import use, and it makes no request. */
-export const NATIVE_EXCLUDED = Object.freeze([
-  'account-client.mjs', 'account-ui.mjs', 'account.css',
-  // 萬象集市 needs an account, so the offline build leaves its screen out too (docs/TRADING-POST-SCREEN.md).
+/** 萬象集市 (T0 Trading Post screen): left out of every store build (native, ios, android) for
+ * v0.7.0 because Apple 2.5.19 and Invariant I8 forbid dormant/unreachable features while the
+ * Trading Post is closed (owner decision 2026-12-11: "Ship accounts first"; returns to mobile in
+ * 0.7.1 with its own review once open). The web target keeps hide-until-open. */
+export const TRADING_POST_FILES = Object.freeze([
   'trading-post-core.mjs', 'trading-post-ui.mjs', 'trading-post.css',
 ]);
-/** The only edits the store build makes, so nothing it ships points at an excluded file. Each
+export function isTradingPostExcluded(path) {
+  return TRADING_POST_FILES.includes(String(path ?? '').toLowerCase());
+}
+
+/** What the offline native build leaves out (docs/IOS-FIRST-FLIGHT.md): the account client (the
+ * only code that calls /api), 旅程閣's markup and its styles, plus 萬象集市 (also excluded from ios
+ * and android for v0.7.0 above). A native store build is an offline guest build, and App Review
+ * 2.5.19 does not accept hidden or dormant features, so the part that could reach an account is
+ * not shipped at all. What stays is 旅程閣's wiring inside shared modules (app.mjs's account
+ * screen, actions and sign-in form handler; save-ui.mjs's and scene-adapters.mjs's cloud copy),
+ * switched off by NATIVE_SHELL and the inert controller, with no client left to call: the record
+ * says what, and why it cannot run. cloud-save.mjs stays: despite its name it is the local
+ * journey's validator, which profile-store.mjs, local-commands.mjs and D2's file import use, and
+ * it makes no request. */
+export const NATIVE_EXCLUDED = Object.freeze([
+  'account-client.mjs', 'account-ui.mjs', 'account.css',
+  ...TRADING_POST_FILES,
+]);
+/** The only edits the offline native build makes, so nothing it ships points at an excluded
+ * account file (loadTradingPost is nulled for every store target in STORE_EDITS below). Each
  * must match exactly once, or the build stops: a silent miss would ship a broken import.
  * account-offline.mjs exports the same names as the two modules it replaces, inert, and the
  * build checks that it still does (NATIVE_OFFLINE): a name it lacks would pass every Node test
@@ -197,7 +208,6 @@ export const NATIVE_EDITS = Object.freeze({
   'app.mjs': Object.freeze([
     ["from './account-client.mjs';", "from './account-offline.mjs';"],
     ["from './account-ui.mjs';", "from './account-offline.mjs';"],
-    ["()=>import('./trading-post-ui.mjs')", 'null'],
   ]),
   'index.html': Object.freeze([['  <link rel="stylesheet" href="account.css">\n', '']]),
 });
@@ -220,11 +230,14 @@ export function isStoreExcluded(path) {
 export const STAGE_REFERENCE_RE = /(?<![\w.-])stage\.html\b|(?<=(?:^|[\s"'`(=,])(?:\.{0,2}\/)?)stage\/|(?<=(?:^|[\s"'`(=,])\.{0,2}\/)stage(?![\w./-])|(?<=\/\/[\w.-]+(?::\d+)?\/)stage(?![\w.-])/m;
 const STORE_TEXT_RE = /\.(?:mjs|js|html|css|json|webmanifest|txt|xml|svg)$/;
 
-/** The one edit every store build makes to i18n.mjs, so the apps and Steam show 繁體中文 only:
- * the owner's Decision 27 (b) of 2026-12-09 (C21). It must match exactly once, or the build stops
- * rather than ship a language picker by a silent miss. */
+/** Edits every store build (native, ios, android) makes:
+ * - i18n.mjs: switch to single-language zh-Hant store scope (Decision 27 (b), C21).
+ * - app.mjs: null out loadTradingPost so 萬象集市 is omitted for v0.7.0 (Apple 2.5.19 / I8;
+ *   owner decision 2026-12-11: "Ship accounts first").
+ * Each edit must match exactly once, or the build stops rather than shipping a silent miss. */
 export const STORE_EDITS = Object.freeze({
   'i18n.mjs': Object.freeze([["export const LOCALE_SCOPE = 'web';", "export const LOCALE_SCOPE = 'store';"]]),
+  'app.mjs': Object.freeze([["()=>import('./trading-post-ui.mjs')", 'null']]),
 });
 
 /** The language scope a shipped i18n.mjs carries ('web' or 'store'), or null if it carries none. */
@@ -263,6 +276,22 @@ export function assertStoreLeavesOutStage(target, files) {
   const i18n = files.find(file => file.path === 'i18n.mjs');
   if (i18n && localeScopeOf(i18n.bytes.toString('utf8')) !== 'store') {
     throw new Error(`${target} build: i18n.mjs must carry LOCALE_SCOPE 'store' (zh-Hant only, Decision 27)`);
+  }
+}
+
+/** Verify no store build (native, ios, android) ships 萬象集市 or keeps any local reference to it
+ * (Apple 2.5.19 / Invariant I8; owner decision 2026-12-11: "Ship accounts first"). */
+export function assertStoreLeavesOutTradingPost(target, files) {
+  for (const { path, bytes } of files) {
+    if (isTradingPostExcluded(path)) {
+      throw new Error(`${target} build: ${path} is part of 萬象集市, which store builds leave out for v0.7.0 (Apple 2.5.19)`);
+    }
+    if (!STORE_TEXT_RE.test(path)) continue;
+    const text = bytes.toString('utf8');
+    const reference = localReferences(path, text).find(isTradingPostExcluded);
+    if (reference) {
+      throw new Error(`${target} build: ${path} still refers to ${reference}, which store builds leave out for v0.7.0 (Apple 2.5.19)`);
+    }
   }
 }
 
@@ -352,12 +381,13 @@ export async function build(
     : isOnlineNative
       ? [...PUBLIC_FILES, ...ONLINE_NATIVE_EXTRA_FILES.filter(path => !PUBLIC_FILES.includes(path))]
       : [...PUBLIC_FILES, ...webSeoFiles.filter(path => !PUBLIC_FILES.includes(path))])
-    // Store builds leave the Stage out (Decision 1 (a)); the web keeps it.
-    .filter(path => !isStore || !isStoreExcluded(path));
+    // Store builds leave out the Stage (Decision 1 (a)) and 萬象集市 (2026-12-11, Apple 2.5.19 / I8); web keeps both.
+    .filter(path => !isStore || (!isStoreExcluded(path) && !isTradingPostExcluded(path)));
   const files = await Promise.all(shipped.map(async path => {
     let bytes = await readRegular(root, path);
+    if (target === 'native') bytes = applyNativeEdits(path, bytes);
     if (isStore) bytes = applyStoreEdits(target, path, bytes);
-    if (target === 'native') return { path, bytes: applyNativeEdits(path, bytes) };
+    if (target === 'native') return { path, bytes };
     if (isOnlineNative && path.endsWith('.html')) return { path, bytes: injectNativeHtml(path, bytes, nativeCsp, { target }) };
     if (isOnlineNative && path === 'app.mjs') return { path, bytes: applyOnlineNativeAppEdit(path, bytes) };
     return { path, bytes };
@@ -388,6 +418,7 @@ export async function build(
   if (isStore) {
     assertStoreFirewall(target, files);
     assertStoreLeavesOutStage(target, files);
+    assertStoreLeavesOutTradingPost(target, files);
   }
   // Only the web build ships _headers and robots.txt; native/ios/android shells serve dist/ locally.
   const headers = target === 'web' ? headersSource : null;
@@ -407,10 +438,19 @@ export async function build(
     hostingHeadersSHA256: headers ? sha256(headers) : null,
     contractRefs: [],
     // Offline native builds strip 旅程閣 (journey-archive-ui); web, ios, and android ship it.
-    enabledFeatures: ['offline-game', 'local-backpack', 'npc-market', ...(target === 'native' ? [] : ['journey-archive-ui', 'trading-post-ui'])],
-    // Offline native builds start no account client (account-offline.mjs); web, ios, and android gate these at runtime.
-    // The Trading Post screen ships in web, ios and android; whether it is open is the server's answer.
-    runtimeGatedFeatures: target === 'native' ? [] : ['email-login', 'private-journey-backup', 'trading-post'],
+    // 萬象集市 (trading-post-ui) ships on web only in v0.7.0 (Apple 2.5.19 / I8; owner decision 2026-12-11).
+    enabledFeatures: [
+      'offline-game',
+      'local-backpack',
+      'npc-market',
+      ...(target === 'native' ? [] : ['journey-archive-ui']),
+      ...(target === 'web' ? ['trading-post-ui'] : []),
+    ],
+    // Offline native builds start no account client (account-offline.mjs); web, ios, and android gate account features at runtime.
+    // Trading Post runtime gating applies on web only while store builds leave 萬象集市 out for v0.7.0.
+    runtimeGatedFeatures: target === 'native'
+      ? []
+      : ['email-login', 'private-journey-backup', ...(target === 'web' ? ['trading-post'] : [])],
   };
   await rm(output, { recursive: true, force: true });
   for (const { path, bytes } of files) {

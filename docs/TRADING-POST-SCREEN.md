@@ -7,9 +7,14 @@ reaches the screen (see "When the entry shows"). This document owns the screen; 
 belong to `server/ledger-api.mjs` and [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md),
 and the rules to [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) §12.
 
-It is §3 item 5 of GAME-DESIGN-V070: a Trading Post screen inside 市集 in the web
-and store builds, with no wallet or seal UI anywhere (Decision 1 context, C17,
-OW6). That document's §3 row records it as built (PR #109).
+It is §3 item 5 of GAME-DESIGN-V070: a Trading Post screen inside 市集 with no
+wallet or seal UI anywhere (Decision 1 context, C17, OW6). That document's §3 row
+records it as built (PR #109). **Updated 2026-12-11 (owner decision: "Ship
+accounts first"):** for v0.7.0, the web build keeps hide-until-open while every
+store target (`--target ios`, `--target android`, and `--target native`) leaves
+萬象集市 out completely so no dormant feature ships in a store binary (Apple
+2.5.19 / Invariant I8); mobile Trading Post follows in 0.7.1 with its own review
+once the Trading Post opens.
 
 ## What T0 does
 
@@ -236,11 +241,15 @@ On mount the screen probes `GET …/market/events` once with no cursor:
   (about 24 KiB gzip) for information; the gate is unchanged and passes.
 - `hosting/public-assets.json` lists `trading-post-core.mjs`, `trading-post-ui.mjs`
   and `trading-post.css`.
-- `tools/build.mjs`: `NATIVE_EXCLUDED` adds the three files, `NATIVE_EDITS` turns
-  the loader into `null`, `release.json` lists `trading-post-ui` in
-  `enabledFeatures` and `trading-post` in `runtimeGatedFeatures` for web, ios and
-  android, and every store build refuses a shipped file that names a wallet-link
-  or seal route or the snapshot's linked addresses (`STORE_WALLET_ROUTE_RE`).
+- `tools/build.mjs`: `TRADING_POST_FILES` (`trading-post-core.mjs`,
+  `trading-post-ui.mjs`, `trading-post.css`) is omitted from all three store
+  targets (`native`, `ios`, `android`) for v0.7.0 (`STORE_EDITS` rewrites
+  `loadTradingPost` to `null` and `assertStoreLeavesOutTradingPost` refuses any
+  remaining reference), so only the `web` build ships the files and lists
+  `trading-post-ui` in `enabledFeatures` and `trading-post` in
+  `runtimeGatedFeatures`. Every store build also continues to refuse any shipped
+  file that names a wallet-link or seal route or the snapshot's linked addresses
+  (`STORE_WALLET_ROUTE_RE`).
 - The screen imports only `i18n.mjs`, `engine.mjs`, `card-presentation.mjs` and its
   own core; never `market-core.mjs`, `market-tab-adapter.mjs` (which stays
   preview-only under C19) or any save module.

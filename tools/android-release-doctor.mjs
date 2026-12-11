@@ -19,7 +19,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isStoreExcluded, localeScopeOf } from './build.mjs';
+import { isStoreExcluded, isTradingPostExcluded, localeScopeOf } from './build.mjs';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const Q1_RELEASE_FENCE = '7a7d03e';
@@ -76,6 +76,10 @@ export function checkStoreDist(distDir) {
   const stageLeaks = distFiles.filter(isStoreExcluded);
   if (stageLeaks.length) {
     storeProblems.push(`Stage files in store dist/ (web only, Decision 1): ${stageLeaks.slice(0, 5).join(', ')}${stageLeaks.length > 5 ? ` and ${stageLeaks.length - 5} more` : ''}`);
+  }
+  const tpLeaks = distFiles.filter(isTradingPostExcluded);
+  if (tpLeaks.length) {
+    storeProblems.push(`Trading Post files in store dist/ (web only in v0.7.0, Apple 2.5.19 / I8): ${tpLeaks.join(', ')}`);
   }
   const i18nPath = path.join(distDir, 'i18n.mjs');
   const scope = existsSync(i18nPath) ? localeScopeOf(readFileSync(i18nPath, 'utf8')) : null;

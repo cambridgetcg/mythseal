@@ -214,7 +214,7 @@ Leading names (`洞府`, `對弈`, `遊歷`, `藏卡`, `市集`) are the actual 
 | **4** | **遊歷 — World Map & Campaign** *(descriptive)* | Painted volume map with the jade travel piece, unlocked encounter nodes across the 66-encounter, five-volume campaign (or `火焰山三連戰` activity entry). | `踏遍山海，歷練群英` / *66 Encounters Across Five Mythic Volumes* | Always |
 | **5** | **藏卡 — Collection & Card Passport** *(descriptive)* | Card detail / `同行記` Card Passport showing individual copy Lv, `靈韻` temperament, `圓滿` mastery, `同行戰印` ribbons, or the 8-card ≤25★ deck builder. | `每張戰卡，皆有同行印記` / *Build 8-Card 25★ Decks with Individual Card History* | Always |
 | **6** | **市集 — WX-01 Earned Packs** *(descriptive)* | `市集` WX-01 pack screen or wax-ribbon unsealing reveal showing earned-coin cost (`300 金幣`) or earned `秘匣券` ticket, 12-pack protection progress, and in-game odds access — zero real-money pricing. | `遊歷得幣，啟匣尋緣` / *Earn Coins Through Play — Open Packs with Published Odds* | Always |
-| **7** | **市集 — T0 Trading Post** *(descriptive, conditional)* | Integrated `市集` Trading Post stall/barter view using structured preset tags (`LG11`), earned-only server cards/coins, Report/Block actions, zero wallet/NFT UI. | `以契易契，公平流轉` / *Trade Earned Cards & Coins — No Cash-Out* | **ONLY if Trading Post UI ships in the submitted v0.7.0 binary** (omit completely otherwise; never use `market-proto.html`) |
+| **7** | **市集 — T0 Trading Post** *(descriptive, conditional — omitted in v0.7.0)* | Integrated `市集` Trading Post stall/barter view using structured preset tags (`LG11`), earned-only server cards/coins, Report/Block actions, zero wallet/NFT UI. | `以契易契，公平流轉` / *Trade Earned Cards & Coins — No Cash-Out* | **Omitted for v0.7.0** (owner 2026-12-11 decision "Ship accounts first" / Apple 2.5.19: `--target ios` leaves `trading-post-ui.mjs` out until 0.7.1; never use `market-proto.html`) |
 
 *(If Shot 7 is omitted because the submitted build does not ship the Trading Post screen, keep the focused 6-shot set above — or optionally add a clean **旅程閣** cloud backup/restore shot showing the unauthenticated welcome screen with zero personal email visible.)*
 
@@ -235,8 +235,8 @@ GAME_URL=http://127.0.0.1:4342 node tools/capture-ios-screenshots.mjs \
   --size 6.9-1320 \
   --out test-results/ios-screenshots/6.9-1320
 
-# Optional: include conditional Shot 7 (integrated 市集 Trading Post via scripted ledger, never market-proto.html)
-# ONLY when the submitted binary actually ships Trading Post:
+# Optional (0.7.1+ only): include conditional Shot 7 ONLY when the served --target ios
+# build actually ships trading-post-ui.mjs in release.json (refused on v0.7.0 builds):
 GAME_URL=http://127.0.0.1:4342 node tools/capture-ios-screenshots.mjs \
   --size 6.3-1179 \
   --out test-results/ios-screenshots/6.3-1179-tp \

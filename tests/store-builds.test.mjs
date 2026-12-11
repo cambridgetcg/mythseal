@@ -210,6 +210,12 @@ test('the Android doctor holds a store dist/ to no Stage and zh-Hant only, and o
   assert.equal(checkStoreDist(dist).storeProblems.length, 1, 'an unreadable release.json is held to the store rules');
 
   await build(root, { target: 'native' });
+  await writeFile(join(dist, 'trading-post-ui.mjs'), 'export {};');
+  const tpLeaked = checkStoreDist(dist);
+  assert.equal(tpLeaked.storeProblems.length, 1);
+  assert.match(tpLeaked.storeProblems[0], /Trading Post files in store dist\/.*trading-post-ui\.mjs/);
+
+  await build(root, { target: 'native' });
   const i18n = await readFile(join(dist, 'i18n.mjs'), 'utf8');
   await writeFile(join(dist, 'i18n.mjs'), i18n.replace("LOCALE_SCOPE = 'store'", "LOCALE_SCOPE = 'web'"));
   assert.match(checkStoreDist(dist).storeProblems[0], /i18n\.mjs must carry LOCALE_SCOPE 'store'.*found web/);
@@ -243,6 +249,12 @@ test('the Steam doctor holds a native dist/ and a local pack to no Stage and 繁
   assert.equal(leaked.status, 'BLOCKED', 'a native dist/ that carries the Stage is not READY');
   assert.match(leaked.detail, /^dist\/ contains the Stage, which store builds leave out \(web only, Decision 1\): /);
   assert.match(leaked.detail, /\bStage\b.*stage\.html|stage\.html.*\bStage\b/, 'any letter case');
+
+  await build(root, { target: 'native' });
+  await writeFile(join(dist, 'trading-post-ui.mjs'), 'export {};');
+  const tpLeaked = checkStoreDist(dist);
+  assert.equal(tpLeaked.storeProblems.length, 1);
+  assert.match(tpLeaked.storeProblems[0], /Trading Post files in store dist\/.*trading-post-ui\.mjs/);
 
   await build(root, { target: 'native' });
   const i18n = await readFile(join(dist, 'i18n.mjs'), 'utf8');
@@ -302,6 +314,11 @@ test('the AAB guard refuses a bundle that carries the Stage or a web-scope i18n.
     const stageProblems = checkBundleEntries({ entries: withStage, releaseJson, expectSigned: false, mode, i18nText }).problems;
     assert.equal(stageProblems.length, 1);
     assert.match(stageProblems[0], /Stage files present in store AAB \(web only, Decision 1\): base\/assets\/public\/stage\.html, base\/assets\/public\/stage\/arena-stage\.mjs/);
+
+    const withTp = [...entries, { size: 1, name: 'base/assets/public/trading-post-ui.mjs' }];
+    const tpProblems = checkBundleEntries({ entries: withTp, releaseJson, expectSigned: false, mode, i18nText }).problems;
+    assert.equal(tpProblems.length, 1);
+    assert.match(tpProblems[0], /Trading Post files present in store AAB.*base\/assets\/public\/trading-post-ui\.mjs/);
 
     const webScope = i18nText.replace("LOCALE_SCOPE = 'store'", "LOCALE_SCOPE = 'web'");
     assert.match(checkBundleEntries({ entries, releaseJson, expectSigned: false, mode, i18nText: webScope }).problems[0], /i18n\.mjs must carry LOCALE_SCOPE 'store'.*found web/);
