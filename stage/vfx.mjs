@@ -62,8 +62,35 @@ export class StageVfx {
     this.beams = [];
     this.sweeps = [];
     this.sunbursts = [];
+    this.reducedMotion = false;
 
     this._initAmbient();
+  }
+
+  setReducedMotion(reduced) {
+    const next = Boolean(reduced);
+    this.reducedMotion = next;
+    this.ambientLayer.visible = !next;
+    if (next) this.clearTransientFx();
+  }
+
+  /** Clears bursts, shockwaves, sunbursts, sweeps, beams, and settles in-flight orb callbacks. */
+  clearTransientFx() {
+    for (const p of this.particles) p.sp.destroy();
+    this.particles.length = 0;
+    for (const r of this.rings) r.g.destroy();
+    this.rings.length = 0;
+    for (const sb of this.sunbursts) sb.g.destroy({ children: true });
+    this.sunbursts.length = 0;
+    for (const sw of this.sweeps) sw.g.destroy();
+    this.sweeps.length = 0;
+    for (const b of this.beams) b.g.destroy();
+    this.beams.length = 0;
+    const pendingOrbs = this.orbs.splice(0, this.orbs.length);
+    for (const o of pendingOrbs) {
+      o.sp.destroy();
+      if (o.onArrive) o.onArrive();
+    }
   }
 
   _initAmbient() {
@@ -128,6 +155,7 @@ export class StageVfx {
   }
 
   unrollSweep(color = 0xf2d17c, lightMode = false) {
+    if (this.reducedMotion) return;
     const g = new PIXI.Graphics();
     if (!lightMode) g.blendMode = 'add';
     this.fxLayer.addChild(g);
@@ -151,6 +179,7 @@ export class StageVfx {
     gravity = 180,
     add = true,
   } = {}) {
+    if (this.reducedMotion) return;
     const tex = getDotTexture();
     for (let i = 0; i < count; i++) {
       const sp = new PIXI.Sprite(tex);
@@ -179,6 +208,7 @@ export class StageVfx {
   }
 
   inkSplatter(x, y, count = 18) {
+    if (this.reducedMotion) return;
     // Rich dark calligraphic ink droplets mixed with crimson sparks
     for (let i = 0; i < count; i++) {
       const g = new PIXI.Graphics();
@@ -203,6 +233,7 @@ export class StageVfx {
   }
 
   shockwave(x, y, { color = 0xf6de9b, maxRadius = 190, lineWidth = 4, duration = 0.46 } = {}) {
+    if (this.reducedMotion) return;
     const g = new PIXI.Graphics();
     g.position.set(x, y);
     g.blendMode = 'add';
@@ -217,6 +248,7 @@ export class StageVfx {
     duration = 0.72,
     spin = 0.9,
   } = {}) {
+    if (this.reducedMotion) return;
     // Rotating Supercell-style volumetric light-beam flare for Mythic pulls & Form shifts!
     const container = new PIXI.Container();
     container.position.set(x, y);
@@ -252,6 +284,10 @@ export class StageVfx {
   }
 
   flyOrb(x0, y0, x1, y1, { color = 0x79f2be, size = 16, duration = 0.34, arc = -58, onArrive = null } = {}) {
+    if (this.reducedMotion) {
+      if (onArrive) onArrive();
+      return;
+    }
     const sp = new PIXI.Sprite(getDotTexture());
     sp.anchor.set(0.5);
     sp.tint = color;
@@ -264,6 +300,7 @@ export class StageVfx {
   }
 
   clashArc(x0, y0, x1, y1, { color = 0xf5da90, duration = 0.48 } = {}) {
+    if (this.reducedMotion) return;
     const g = new PIXI.Graphics();
     g.blendMode = 'add';
     this.fxLayer.addChild(g);
@@ -316,23 +353,25 @@ export class StageVfx {
   }
 
   update(dt, time) {
-    // 1. Ambient drifting motes / falling petals
-    for (const m of this.ambient) {
-      m.y += m.vy * dt;
-      m.x += (m.vx || 0) * dt;
-      if (m.vy < 0 && m.y < -0.05) {
-        m.y = 1.05;
-        m.x = Math.random();
-      } else if (m.vy > 0 && m.y > 1.06) {
-        m.y = -0.05;
-        m.x = Math.random();
+    // 1. Ambient drifting motes / falling petals (disabled under reduced motion)
+    if (!this.reducedMotion) {
+      for (const m of this.ambient) {
+        m.y += m.vy * dt;
+        m.x += (m.vx || 0) * dt;
+        if (m.vy < 0 && m.y < -0.05) {
+          m.y = 1.05;
+          m.x = Math.random();
+        } else if (m.vy > 0 && m.y > 1.06) {
+          m.y = -0.05;
+          m.x = Math.random();
+        }
+        if (m.x > 1.06) m.x = -0.05;
+        const px = (m.x + Math.sin(time * 0.7 + m.phase) * m.drift) * this.width;
+        const py = m.y * this.height;
+        m.sp.position.set(px, py);
+        if (m.vy > 0) m.sp.rotation += (m.spin || 0.8) * dt;
+        m.sp.alpha = m.baseAlpha * (0.58 + 0.42 * Math.sin(time * 1.9 + m.phase));
       }
-      if (m.x > 1.06) m.x = -0.05;
-      const px = (m.x + Math.sin(time * 0.7 + m.phase) * m.drift) * this.width;
-      const py = m.y * this.height;
-      m.sp.position.set(px, py);
-      if (m.vy > 0) m.sp.rotation += (m.spin || 0.8) * dt;
-      m.sp.alpha = m.baseAlpha * (0.58 + 0.42 * Math.sin(time * 1.9 + m.phase));
     }
 
     // 1b. Playmat scroll-unroll shimmer sweep
@@ -479,7 +518,7 @@ export class StageVfx {
       }
     }
 
-    // 6. Spring-stamped calligraphy damage/effect numbers
+    // 6. Spring-stamped calligraphy damage/effect numbers (calm & static under reduced motion)
     for (let i = this.stamps.length - 1; i >= 0; i--) {
       const st = this.stamps[i];
       st.age += dt;
@@ -489,6 +528,12 @@ export class StageVfx {
         continue;
       }
       const t = st.age / st.duration;
+      if (this.reducedMotion) {
+        st.group.scale.set(1);
+        st.group.y = st.y0;
+        st.group.alpha = t > 0.78 ? 1 - (t - 0.78) / 0.22 : 1;
+        continue;
+      }
       // Snappy overshoot pop in first 16%
       let s = 1;
       if (t < 0.14) {

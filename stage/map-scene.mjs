@@ -1541,9 +1541,11 @@ export class WorldMapScene {
     this._applyChroniclerFormVisibility();
     this._paintFormSwitcher();
 
-    // Supercell / Habby joyful transformation burst!
-    this.pawnLandSpring = 1.0;
-    this.pawnEmote = { age: 0, duration: 0.44 };
+    // Transformation flourish (calm under reduced motion)
+    if (!this.stage.isReducedMotion?.()) {
+      this.pawnLandSpring = 1.0;
+      this.pawnEmote = { age: 0, duration: 0.44 };
+    }
     this.stage.audio.formShift();
     const gp = this.pawn.getGlobalPosition();
     this.stage.vfx.sunburst(gp.x, gp.y - 12, {
@@ -1582,9 +1584,11 @@ export class WorldMapScene {
   pokeChronicler() {
     if (!this.active || this.diving) return;
     this.pokeCount += 1;
-    this.pawnEmote = { age: 0, duration: 0.54 };
-    this.pawnLandSpring = 0.85;
-    this.lanternVel += this.pawnFacing * 8.5;
+    if (!this.stage.isReducedMotion?.()) {
+      this.pawnEmote = { age: 0, duration: 0.54 };
+      this.pawnLandSpring = 0.85;
+      this.lanternVel += this.pawnFacing * 8.5;
+    }
     this.stage.audio.pawnEmote();
     const meta = CHRONICLER_FORMS.find((c) => c.key === this.chroniclerForm) || CHRONICLER_FORMS[0];
     const gp = this.pawn.getGlobalPosition();
@@ -2354,7 +2358,7 @@ export class WorldMapScene {
     const clamped = Math.max(0, Math.min(list.length - 1, index));
     this.selectedIndex = clamped;
     const nd = this.nodeDisplays[clamped];
-    if (nd && animatePawn) {
+    if (nd && animatePawn && !this.stage.isReducedMotion?.()) {
       this.stage.audio.pawnHop();
       nd.popSpring = 0.65;
       this.pawnHop = {
@@ -2367,6 +2371,7 @@ export class WorldMapScene {
         destIdx: clamped,
       };
     } else if (nd) {
+      this.pawnHop = null;
       this.pawnX = nd.px;
       this.pawnY = nd.py;
       this.pawn.position.set(this.pawnX, this.pawnY);
@@ -2381,11 +2386,17 @@ export class WorldMapScene {
     if (!this.active || this.diving) return;
     const enc = this.currentEncounters[this.selectedIndex];
     if (!enc) return;
+    this.stage.audio.unveil();
+    this.stage.audio.cardSnap();
+    if (this.stage.isFastOrReduced?.()) {
+      this.diving = false;
+      this.stage.startMapEncounter(enc);
+      return;
+    }
     this.diving = true;
     this.diveAge = 0;
     this.diveTarget = this.nodeDisplays[this.selectedIndex];
-    this.stage.audio.unveil();
-    this.stage.audio.cardSnap();
+    this.stage._syncSkipButton?.();
     if (this.diveTarget) {
       this.stage.vfx.shockwave(this.diveTarget.px, this.diveTarget.py, {
         color: 0xffe494,
@@ -2397,7 +2408,15 @@ export class WorldMapScene {
   }
 
   handleKey(e) {
-    if (!this.active || this.diving) return false;
+    if (!this.active) return false;
+    if (this.diving) {
+      if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+        e.preventDefault();
+        this.stage.skipSequence?.();
+        return true;
+      }
+      return false;
+    }
     const len = this.currentEncounters.length;
     if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
       this.stage.audio.unlock();
@@ -2428,6 +2447,7 @@ export class WorldMapScene {
       }
     }
     if (e.key === 'Enter' || e.key === ' ') {
+      if (e.repeat) return true;
       e.preventDefault();
       this.stage.audio.unlock();
       this.launchSelectedEncounter();
@@ -2438,6 +2458,95 @@ export class WorldMapScene {
 
   update(dt, time) {
     if (!this.active) return;
+    const reduced = Boolean(this.stage.isReducedMotion?.());
+
+    if (reduced) {
+      if (this.pawnHop) {
+        const h = this.pawnHop;
+        this.pawnHop = null;
+        this.pawnX = h.x1;
+        this.pawnY = h.y1;
+        this.pawn.position.set(this.pawnX, this.pawnY);
+      }
+      this.pawnEmote = null;
+      this.pawnLandSpring = 0;
+      this.pawnTilt = 0;
+      this.lanternAngle = 0;
+      this.lanternVel = 0;
+      this.pawnBody.position.y = 0;
+      this.pawnBody.rotation = 0;
+      this.pawnBody.scale.set(this.pawnFacing, 1);
+      this.pawnPedestal.position.y = 0;
+      this.pawnShadow.scale.set(1);
+
+      if (this.spriteLanternGlow && this.spriteLanternGlow.visible) {
+        this.spriteLanternGlow.scale.set(0.94);
+        this.spriteLanternGlow.alpha = 0.62;
+      }
+      if (this.piyingSeals && this.piyingOrbitLayer?.visible) {
+        this.piyingSeals.forEach((seal, i) => {
+          const ang = i * Math.PI;
+          seal.position.set(Math.cos(ang) * 32, -38 + Math.sin(ang) * 11);
+          seal.scale.set(0.84);
+        });
+      }
+      if (this.pawnAura) this.pawnAura.alpha = 0.15;
+
+      const lanternWorldX = this.pawnX + this.pawnFacing * (this.chroniclerForm === 'lantern' ? 24 : 0);
+      const lanternWorldY = this.pawnY - 34;
+      if (this.lanternLight) {
+        this.lanternLight.position.set(lanternWorldX, lanternWorldY);
+        this.lanternLight.scale.set(1);
+        this.lanternLight.alpha = this.stage.palette.lightMode ? 0.24 : 0.46;
+      }
+      if (this.lanternReliefFilter && this.mapSprite.filters?.length && this.mapSprite.width > 1 && this.mapSprite.height > 1) {
+        const u = this.lanternReliefFilter.resources.lanternUniforms.uniforms;
+        u.uLightUv[0] = (lanternWorldX - this.mapSprite.x) / this.mapSprite.width + 0.5;
+        u.uLightUv[1] = (lanternWorldY - this.mapSprite.y) / this.mapSprite.height + 0.5;
+        const meta = CHRONICLER_FORMS.find((c) => c.key === this.chroniclerForm) || CHRONICLER_FORMS[0];
+        const hex = meta.lightColor || 0xffd26e;
+        u.uLightColor[0] = ((hex >> 16) & 255) / 255;
+        u.uLightColor[1] = ((hex >> 8) & 255) / 255;
+        u.uLightColor[2] = (hex & 255) / 255;
+        u.uLightParams[0] = 0.46;
+        u.uLightParams[1] = this.stage.palette.lightMode ? 0.52 : 1.02;
+        u.uLightParams[2] = 0.16;
+        u.uLightParams[3] = this.mapSprite.width / Math.max(1, this.mapSprite.height);
+      }
+      for (const ff of this.fireflies) ff.sp.alpha = 0;
+      for (const b of this.trailBeads) b.g.destroy();
+      this.trailBeads.length = 0;
+
+      let firstUncleared = null;
+      this.nodeDisplays.forEach((nd, idx) => {
+        const sel = idx === this.selectedIndex;
+        if (!firstUncleared && !this.stage.clearedNodes.has(nd.enc.id)) firstUncleared = nd;
+        nd.halo.scale.set(sel ? 1.04 : 0.92);
+        nd.popSpring = 0;
+        nd.group.scale.set(nd.hovered ? 1.08 : 1.0);
+      });
+      if (this.nextBeacon) {
+        if (firstUncleared && firstUncleared !== this.nodeDisplays[this.selectedIndex]) {
+          this.nextBeacon.visible = true;
+          this.nextBeacon.position.set(firstUncleared.px, firstUncleared.py - 36);
+        } else {
+          this.nextBeacon.visible = false;
+        }
+      }
+      if (this.diving) {
+        const enc = this.currentEncounters[this.selectedIndex];
+        this.diving = false;
+        this.camContainer.scale.set(1);
+        this.camContainer.alpha = 1;
+        this.stage._syncSkipButton?.();
+        if (enc) this.stage.startMapEncounter(enc);
+      } else if (this.stage.layout.w) {
+        this.camContainer.scale.set(1);
+        this.camContainer.alpha = 1;
+        this.camContainer.position.set(this.stage.layout.cx, this.mapRect.y + this.mapRect.h / 2);
+      }
+      return;
+    }
 
     // 1. Supercell 3-Phase Squash-and-Stretch Hop + Anticipation + Elastic Landing + Poke Emote!
     let targetTilt = 0;
@@ -2524,9 +2633,7 @@ export class WorldMapScene {
         this.pawnShadow.scale.set(1);
         this.lanternVel += -this.pawnFacing * 6.8;
         if (destNode) destNode.popSpring = 1.0;
-        this.stage.shakeMag = Math.max(this.stage.shakeMag, 3.4);
-        this.stage.shakeDirX = 0;
-        this.stage.shakeDirY = 1;
+        this.stage.triggerShake?.(3.4, 0, 1);
         this.stage.audio.pawnLand();
         const gp = this.pawn.getGlobalPosition();
         this.stage.vfx.shockwave(gp.x, gp.y, { color: 0xf7df94, maxRadius: 64, lineWidth: 2.4, duration: 0.36 });
@@ -2693,6 +2800,7 @@ export class WorldMapScene {
       if (t >= 1) {
         const enc = this.currentEncounters[this.selectedIndex];
         this.diving = false;
+        this.stage._syncSkipButton?.();
         this.stage.startMapEncounter(enc);
       }
     } else if (this.stage.layout.w) {

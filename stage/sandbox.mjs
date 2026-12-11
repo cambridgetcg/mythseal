@@ -26,6 +26,14 @@ export const SANDBOX_VERSION = 1;
 /** Journey keys the Stage may read (newest first). It never writes any of them. */
 export const JOURNEY_READ_KEYS = Object.freeze([PROFILE_KEY, 'shanhai.profile.v4', 'shanhai.profile.v3', 'shanhai.profile.v2']);
 
+/** Sanctuary comfort key read through the read-only storage view (never written by Stage). */
+export const SANCTUARY_EXPERIENCE_KEY = 'shanhai.experience.v1';
+
+/** Valid Stage comfort preference values (matching docs/IMMERSION.md and experience.mjs). */
+export const STAGE_MOTION_MODES = Object.freeze(['system', 'reduce']);
+export const STAGE_PACE_MODES = Object.freeze(['normal', 'fast']);
+export const DEFAULT_STAGE_COMFORT = Object.freeze({ sound: false, motion: 'system', pace: 'normal' });
+
 /** Practice rewards, paid in Stage coins that exist only in the sandbox. */
 export const STAGE_PRACTICE_COINS = Object.freeze({ win: 60, loss: 20 });
 
@@ -148,6 +156,64 @@ export function readJourney(storage, { now = new Date() } = {}) {
   return { profile: createProfile({ now }), source: null, readable: true };
 }
 
+/**
+ * Reads Sanctuary comfort preferences (motion and pace) through the read-only storage view.
+ * First-run Stage audio is always off until explicitly enabled on the Stage (docs/IMMERSION.md, C7).
+ */
+export function readSanctuaryComfort(storage) {
+  const view = readOnlyStorage(storage);
+  const text = view.getItem(SANCTUARY_EXPERIENCE_KEY);
+  if (text === null) return { ...DEFAULT_STAGE_COMFORT };
+  try {
+    const raw = JSON.parse(text);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULT_STAGE_COMFORT };
+    return {
+      sound: false,
+      motion: raw.motion === 'reduce' ? 'reduce' : 'system',
+      pace: raw.pace === 'fast' ? 'fast' : 'normal',
+    };
+  } catch {
+    return { ...DEFAULT_STAGE_COMFORT };
+  }
+}
+
+/** Resolves effective Stage comfort preferences from Stage sandbox overrides and Sanctuary defaults. */
+export function resolveStageComfort(sandbox, sanctuary = DEFAULT_STAGE_COMFORT) {
+  const base = sanctuary && typeof sanctuary === 'object' ? sanctuary : DEFAULT_STAGE_COMFORT;
+  return {
+    sound: sandbox?.sound === true,
+    motion: STAGE_MOTION_MODES.includes(sandbox?.motion)
+      ? sandbox.motion
+      : (base.motion === 'reduce' ? 'reduce' : 'system'),
+    pace: STAGE_PACE_MODES.includes(sandbox?.pace)
+      ? sandbox.pace
+      : (base.pace === 'fast' ? 'fast' : 'normal'),
+  };
+}
+
+const REDUCED_MOTION_MQL_CACHE = new WeakMap();
+
+/**
+ * Returns true whenever reduced motion is active via Stage preference, body[data-motion="reduce"],
+ * or system prefers-reduced-motion: reduce. Caches the MediaQueryList per window to avoid calling
+ * matchMedia every animation frame.
+ */
+export function isStageReducedMotion({ motion = 'system', window: win = globalThis.window, document: doc = globalThis.document } = {}) {
+  if (motion === 'reduce') return true;
+  if (doc?.body?.dataset?.motion === 'reduce' || doc?.body?.getAttribute?.('data-motion') === 'reduce') return true;
+  try {
+    if (win && typeof win.matchMedia === 'function') {
+      let entry = REDUCED_MOTION_MQL_CACHE.get(win);
+      if (!entry || entry.fn !== win.matchMedia) {
+        entry = { fn: win.matchMedia, mql: win.matchMedia('(prefers-reduced-motion: reduce)') };
+        REDUCED_MOTION_MQL_CACHE.set(win, entry);
+      }
+      if (entry.mql?.matches === true) return true;
+    }
+  } catch {}
+  return false;
+}
+
 const count = (value, fallback = 0) => (Number.isInteger(value) && value >= 0 ? Math.min(LIMIT, value) : fallback);
 const shortId = value => typeof value === 'string' && value.length > 0 && value.length <= MAX_ID_LENGTH;
 const uniqueValid = (list, valid, max) => {
@@ -184,6 +250,9 @@ export function createSandbox() {
     ruleset: DEFAULT_RULESET,
     chronicler: 'lantern',
     locale: null,
+    sound: null,
+    motion: null,
+    pace: null,
   };
 }
 
@@ -213,6 +282,9 @@ export function normalizeSandbox(raw) {
     ruleset: Object.hasOwn(STAGE_RULESETS, raw.ruleset) ? raw.ruleset : DEFAULT_RULESET,
     chronicler: CHRONICLER_FORMS.includes(raw.chronicler) ? raw.chronicler : base.chronicler,
     locale: STAGE_LOCALES.includes(raw.locale) ? raw.locale : null,
+    sound: typeof raw.sound === 'boolean' ? raw.sound : null,
+    motion: STAGE_MOTION_MODES.includes(raw.motion) ? raw.motion : null,
+    pace: STAGE_PACE_MODES.includes(raw.pace) ? raw.pace : null,
   };
 }
 
@@ -382,6 +454,21 @@ export function setSandboxChronicler(state, form) {
 export function setSandboxLocale(state, locale) {
   const next = normalizeSandbox(state);
   return STAGE_LOCALES.includes(locale) ? { ...next, locale } : next;
+}
+
+export function setSandboxSound(state, enabled) {
+  const next = normalizeSandbox(state);
+  return { ...next, sound: Boolean(enabled) };
+}
+
+export function setSandboxMotion(state, motion) {
+  const next = normalizeSandbox(state);
+  return STAGE_MOTION_MODES.includes(motion) ? { ...next, motion } : next;
+}
+
+export function setSandboxPace(state, pace) {
+  const next = normalizeSandbox(state);
+  return STAGE_PACE_MODES.includes(pace) ? { ...next, pace } : next;
 }
 
 /** The page's localStorage, or null where storage is blocked. Only this module holds it. */

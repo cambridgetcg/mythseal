@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0c0a09">
   <title>萬象契 · Mythseal 弈境</title>
   <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
@@ -40,9 +40,18 @@
       <span id="stage-mat-label">典藏 · 玄漆金墨</span>
     </button>
     <button type="button" id="stage-locale" class="stage-pill-btn stage-locale-btn" title="切換語言 (L)：繁體中文 / English (preview) / 简体中文（预览）">繁</button>
-    <button type="button" id="stage-sound" class="stage-pill-btn" aria-pressed="true" title="切換音效與環境聲">聲 · 開</button>
+    <button type="button" id="stage-sound" class="stage-pill-btn" aria-pressed="false" title="切換音效與環境聲（首次預設靜音）">聲 · 靜</button>
+    <div class="stage-comfort-wrap">
+      <button type="button" id="stage-comfort-trigger" class="stage-pill-btn stage-comfort-trigger" aria-haspopup="true" aria-expanded="false" aria-controls="stage-comfort-popover" title="動態與節奏設定（減少動態 / 快速節奏）">舒適</button>
+      <div id="stage-comfort-popover" class="stage-comfort-popover" role="group" aria-label="舒適與節奏控制" hidden>
+        <button type="button" id="stage-motion" class="stage-pill-btn" aria-pressed="false" title="切換動態偏好：跟隨系統或減少動態">動 · 隨</button>
+        <button type="button" id="stage-pace" class="stage-pill-btn" aria-pressed="false" title="切換對局與開包節奏：從容揭曉或快速跳過">速 · 常</button>
+      </div>
+    </div>
     <button type="button" id="stage-rematch" class="stage-pill-btn" title="重新發牌 / 換新包 (R)">新局</button>
   </div>
+
+  <button type="button" id="stage-skip" class="stage-pill-btn stage-skip-btn" hidden title="跳過目前揭曉動畫 (Space / Esc)">跳過</button>
 
   <!-- 5-Realm Classical Literature PvE Atlas Switcher (visible in World Map mode) -->
   <nav id="stage-realm-bar" class="stage-realm-bar" aria-label="五卷古典星圖切換"></nav>
