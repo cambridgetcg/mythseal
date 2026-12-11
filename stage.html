@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="stage/stage.css">
   <style>:root{--safe-area-inset-top:env(safe-area-inset-top,0px);--safe-area-inset-right:env(safe-area-inset-right,0px);--safe-area-inset-bottom:env(safe-area-inset-bottom,0px);--safe-area-inset-left:env(safe-area-inset-left,0px)}</style>
 </head>
-<body data-palette="obsidian" data-mode="battle">
+<body data-palette="obsidian" data-mode="battle" data-motion="calm">
   <main id="stage-root" aria-label="萬象契對決弈壇"></main>
 
   <nav class="stage-corner stage-corner-tl" aria-label="模式與牌局切換">
@@ -44,7 +44,7 @@
     <div class="stage-comfort-wrap">
       <button type="button" id="stage-comfort-trigger" class="stage-pill-btn stage-comfort-trigger" aria-haspopup="true" aria-expanded="false" aria-controls="stage-comfort-popover" title="動態與節奏設定（減少動態 / 快速節奏）">舒適</button>
       <div id="stage-comfort-popover" class="stage-comfort-popover" role="group" aria-label="舒適與節奏控制" hidden>
-        <button type="button" id="stage-motion" class="stage-pill-btn" aria-pressed="false" title="切換動態偏好：跟隨系統或減少動態">動 · 隨</button>
+        <button type="button" id="stage-motion" class="stage-pill-btn" aria-pressed="false" title="切換視覺動態：預設柔和靜態（無震動/閃光/待機關效），可開啟完整動效">動 · 靜</button>
         <button type="button" id="stage-pace" class="stage-pill-btn" aria-pressed="false" title="切換對局與開包節奏：從容揭曉或快速跳過">速 · 常</button>
       </div>
     </div>

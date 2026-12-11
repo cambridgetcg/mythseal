@@ -445,13 +445,24 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
     await page.goto(`${origin}/stage.html`);
     await waitPlanning();
 
-    // 1. Viewport zoom unlocked, touch-action:none kept on the play surface, audio off at first run.
+    // 1. Viewport zoom unlocked, touch-action:none kept on the play surface, audio off at first run,
+    //    and Stage boots in the Calm comfort profile by default (zero default shake/hitstop/flash/idle holo/bursts).
+    const blurFocus = () => stage(() => { document.activeElement?.blur?.(); });
+    const nextFrames = () => stage(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await nextFrames();
     const initial = await stage(() => {
       const s = window.__mythsealStage;
       const meta = document.querySelector('meta[name="viewport"]')?.getAttribute('content') || '';
       const rootStyle = getComputedStyle(document.getElementById('stage-root'));
       const canvasStyle = getComputedStyle(document.querySelector('#stage-root canvas'));
       const soundBtn = document.getElementById('stage-sound');
+      const motionBtn = document.getElementById('stage-motion');
+      s.triggerShake(24, 1, 0);
+      s.triggerHitstop(0.08);
+      s.vfx.burst(400, 400, { count: 20 });
+      s.vfx.shockwave(400, 400);
+      s.vfx.sunburst(400, 400);
+      const holoCards = [...s.playerCards, ...s.opponentCards].filter((c) => c.holoFilter);
       return {
         meta,
         rootTouch: rootStyle.touchAction,
@@ -460,6 +471,22 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
         audioHasCtx: Boolean(s.audio.ctx),
         soundPressed: soundBtn.getAttribute('aria-pressed'),
         soundText: soundBtn.textContent,
+        bodyMotion: document.body.dataset.motion,
+        isReduced: s.isReducedMotion(),
+        isStrictReduced: s.isStrictReducedMotion(),
+        motionPressed: motionBtn.getAttribute('aria-pressed'),
+        motionText: motionBtn.textContent,
+        ambientVisible: s.vfx.ambientLayer.visible,
+        shakeMag: s.shakeMag,
+        hitstop: s.hitstop,
+        particles: s.vfx.particles.length,
+        rings: s.vfx.rings.length,
+        sunbursts: s.vfx.sunbursts.length,
+        holoCount: holoCards.length,
+        allHoloDisabled: holoCards.every((c) => c.holoFilter.enabled === false
+          && c.holoFilter.resources.holoUniforms.uniforms.uTiltAndParams[3] === 0
+          && c.holoFilter.resources.holoUniforms.uniforms.uTimeAndFoil[0] === 0
+          && c.sheen.alpha === 0),
       };
     });
     assert.match(initial.meta, /viewport-fit=cover/);
@@ -470,6 +497,19 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
     assert.equal(initial.audioHasCtx, false, 'no AudioContext allocated before sound is enabled');
     assert.equal(initial.soundPressed, 'false');
     assert.equal(initial.soundText, '聲 · 靜');
+    assert.equal(initial.bodyMotion, 'calm', 'fresh Stage load boots in calm profile by default');
+    assert.equal(initial.isReduced, true, 'calm default suppresses kinetic effects');
+    assert.equal(initial.isStrictReduced, false, 'calm default keeps normal reveal pace until fast/skip or OS reduce');
+    assert.equal(initial.motionPressed, 'false', 'full motion toggle starts off');
+    assert.equal(initial.motionText, '動 · 靜');
+    assert.equal(initial.ambientVisible, false, 'no ambient motes by default');
+    assert.equal(initial.shakeMag, 0, 'no default screen shake');
+    assert.equal(initial.hitstop, 0, 'no default hitstop');
+    assert.equal(initial.particles, 0, 'no default burst particles');
+    assert.equal(initial.rings, 0, 'no default shockwave rings');
+    assert.equal(initial.sunbursts, 0, 'no default sunbursts');
+    assert.ok(initial.holoCount > 0, 'westward preset includes special cards with holoFilter');
+    assert.equal(initial.allHoloDisabled, true, 'no default idle holo or sheen on fresh load');
 
     // Enabling audio persists only in SANDBOX_KEY, and hiding the page suspends audio cleanly.
     await page.locator('#stage-sound').click();
@@ -490,14 +530,12 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
     await page.locator('#stage-sound').click();
     assert.equal(await stage(() => window.__mythsealStage.audio.enabled), false);
 
-    // 2. Skip in normal motion:
+    // 2. Skip in calm default + normal pace:
     //    - focused toolbar button + Space does NOT hijack to skip;
     //    - held Enter (e.repeat) does NOT skip;
     //    - clicking #stage-skip cuts short the ~2.4s round (<700ms);
     //    - final attack totals stay visible & static for at least one rendered frame;
     //    - screen-reader round outcome is preserved in #stage-announcer.
-    const blurFocus = () => stage(() => { document.activeElement?.blur?.(); });
-    const nextFrames = () => stage(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await blurFocus();
     const roundBeforeSkip = await stage(() => window.__mythsealStage.state.round);
     await page.keyboard.press('1');
@@ -609,7 +647,44 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
     assert.equal(repeatFinishCheck.phase, 'finished');
     assert.equal(repeatFinishCheck.sameSeq, true, 'repeated Enter on finished overlay does not deal a new match');
 
-    // 3. Reduced motion via body[data-motion="reduce"] (same contract as Sanctuary app.mjs).
+    // 3. Explicit opt-in to Full Motion restores kinetic effects and persists inside SANDBOX_KEY only,
+    //    while body[data-motion="reduce"] and prefers-reduced-motion: reduce still override it cleanly.
+    await page.locator('#stage-comfort-trigger').click();
+    await page.locator('#stage-motion').click();
+    await nextFrames();
+    const fullOptIn = await stage(() => {
+      const s = window.__mythsealStage;
+      const motionBtn = document.getElementById('stage-motion');
+      s.triggerShake(18, 1, 0);
+      s.triggerHitstop(0.04);
+      const shakeAfter = s.shakeMag;
+      const hitstopAfter = s.hitstop;
+      s.shakeMag = 0;
+      s.hitstop = 0;
+      const holoCards = [...s.playerCards, ...s.opponentCards].filter((c) => c.holoFilter);
+      return {
+        bodyMotion: document.body.dataset.motion,
+        isReduced: s.isReducedMotion(),
+        motionPressed: motionBtn.getAttribute('aria-pressed'),
+        motionText: motionBtn.textContent,
+        ambientVisible: s.vfx.ambientLayer.visible,
+        shakeAfter,
+        hitstopAfter,
+        holoEnabledCount: holoCards.filter((c) => c.holoFilter.enabled === true).length,
+      };
+    });
+    assert.equal(fullOptIn.bodyMotion, 'full');
+    assert.equal(fullOptIn.isReduced, false, 'explicit opt-in enables full motion');
+    assert.equal(fullOptIn.motionPressed, 'true');
+    assert.equal(fullOptIn.motionText, '動 · 全');
+    assert.equal(fullOptIn.ambientVisible, true, 'ambient motes restore under opt-in full motion');
+    assert.equal(fullOptIn.shakeAfter, 18, 'screen shake works under opt-in full motion');
+    assert.equal(fullOptIn.hitstopAfter, 0.04, 'hitstop works under opt-in full motion');
+    assert.ok(fullOptIn.holoEnabledCount > 0, 'holo shaders re-enable under opt-in full motion');
+    assert.equal((await sandbox()).motion, 'full', 'opt-in full motion persists in SANDBOX_KEY');
+    await page.keyboard.press('Escape');
+
+    // Reduced motion via body[data-motion="reduce"] overrides even opted-in full motion (Sanctuary contract).
     await stage(() => { document.body.dataset.motion = 'reduce'; });
     await waitFor(() => window.__mythsealStage.isReducedMotion() === true && window.__mythsealStage.vfx.reducedMotion === true);
     await page.waitForTimeout(80);
@@ -648,10 +723,10 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
     assert.ok(bodyReducedCheck.holoCount > 0, 'westward preset includes special cards with holoFilter');
     assert.equal(bodyReducedCheck.allHoloDisabled, true, 'idle holo and sheen are disabled under body[data-motion="reduce"]');
 
-    // Clear manual body override and verify prefers-reduced-motion: reduce via emulateMedia.
+    // Clear manual body override and verify prefers-reduced-motion: reduce overrides opt-in full motion.
     await stage(() => { document.body.dataset.motion = 'full'; });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await waitFor(() => window.__mythsealStage.isReducedMotion() === true);
+    await waitFor(() => window.__mythsealStage.isReducedMotion() === true && window.__mythsealStage.isStrictReducedMotion() === true);
 
     // Play a round (with Fury if affordable) under prefers-reduced-motion: fast & calm, zero shake/flash/burst,
     // final attack totals stay drawn across frames, and screen-reader round outcome is preserved.
@@ -907,9 +982,46 @@ test('C7 Stage comfort in a browser: first-run audio off, visibility pause, redu
       }
     }
 
+    // 7. Reload persistence of opt-in full motion and clean reset back to calm default.
+    const writes = [];
+    const cspViolations = [];
+    const collect = async () => {
+      writes.push(...await page.evaluate(() => window.__stageTestWrites.slice()));
+      cspViolations.push(...await page.evaluate(() => window.__stageTestCspViolations.slice()));
+    };
+    await collect();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${origin}/stage.html`);
+    await waitPlanning();
+    await nextFrames();
+    const afterReload = await stage(() => ({
+      bodyMotion: document.body.dataset.motion,
+      isReduced: window.__mythsealStage.isReducedMotion(),
+      motionPressed: document.getElementById('stage-motion').getAttribute('aria-pressed'),
+      pacePressed: document.getElementById('stage-pace').getAttribute('aria-pressed'),
+    }));
+    assert.equal(afterReload.bodyMotion, 'full', 'persisted opt-in full motion survives reload');
+    assert.equal(afterReload.isReduced, false);
+    assert.equal(afterReload.motionPressed, 'true');
+    assert.equal(afterReload.pacePressed, 'true');
+
+    await stage(() => { window.__mythsealStage.resetSandbox(); });
+    await nextFrames();
+    const afterReset = await stage(() => ({
+      bodyMotion: document.body.dataset.motion,
+      isReduced: window.__mythsealStage.isReducedMotion(),
+      motionPressed: document.getElementById('stage-motion').getAttribute('aria-pressed'),
+      motionText: document.getElementById('stage-motion').textContent,
+      pacePressed: document.getElementById('stage-pace').getAttribute('aria-pressed'),
+    }));
+    assert.equal(afterReset.bodyMotion, 'calm', 'sandbox reset restores calm default');
+    assert.equal(afterReset.isReduced, true);
+    assert.equal(afterReset.motionPressed, 'false');
+    assert.equal(afterReset.motionText, '動 · 靜');
+    assert.equal(afterReset.pacePressed, 'false');
+    await collect();
+
     // Verify sandbox write isolation & zero errors/CSP violations across the whole comfort pass.
-    const writes = await page.evaluate(() => window.__stageTestWrites.slice());
-    const cspViolations = await page.evaluate(() => window.__stageTestCspViolations.slice());
     const stageWrites = writes.filter((entry) => entry.page === '/stage.html');
     const stray = stageWrites.filter((entry) => !(entry.store === 'localStorage' && entry.method !== 'clear' && entry.key === SANDBOX_KEY));
     assert.deepEqual(stray, [], 'comfort toggles write only SANDBOX_KEY');
