@@ -12,6 +12,7 @@ import { CARDS, FACTIONS, getCard } from './engine.mjs';
 import { getInstanceLevel, MAX_CARD_XP } from './collection.mjs';
 import { CARD_RARITIES } from './progression.mjs';
 import { defaultPrintId, getPrintForCard } from './printing-catalogue.mjs';
+import { MATERIAL_KEYS } from './cultural-materials.mjs';
 
 export const MARKET_FEE_BPS = 500; // 5% burned coin sink on coin trades; 0% on pure card-for-card swaps
 export const MIN_LISTING_PRICE = 20;
@@ -60,15 +61,20 @@ export const MAX_FEATURED_WISHLIST = 3;
 export const MAX_SHOWCASE_CARDS = 3;
 export const PLATFORMS = Object.freeze(['web', 'ios', 'android', 'steam']);
 export const COSMETIC_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
-export const CULTURAL_MATERIAL_IDS = Object.freeze([
-  'default',
-  'sajin-lacquer',
-  'xuan-paper',
-  'tihong-ruyi',
-  'dunhuang-lapis',
-  'suzhou-silk',
-  'song-celadon',
-]);
+// C12: derive server material IDs directly from cultural-materials.mjs MATERIAL_KEYS so
+// client and server catalogues never drift; map historical drifted slugs via aliases.
+export const CULTURAL_MATERIAL_IDS = Object.freeze(['default', ...MATERIAL_KEYS]);
+export const LEGACY_CULTURAL_MATERIAL_ALIASES = Object.freeze({
+  'tihong-ruyi': 'tihong-bronze',
+  'suzhou-silk': 'suzhou-damask',
+  'song-celadon': 'ge-celadon',
+});
+export function canonicalizeCulturalMaterialId(id) {
+  const trimmed = String(id ?? '').trim();
+  return Object.prototype.hasOwnProperty.call(LEGACY_CULTURAL_MATERIAL_ALIASES, trimmed)
+    ? LEGACY_CULTURAL_MATERIAL_ALIASES[trimmed]
+    : trimmed;
+}
 
 // Apple 1.2 UGC Preset Catalogues (LG11): store builds show zero arbitrary other-player free text.
 export const PRESET_TRADE_NOTES = Object.freeze({
@@ -2113,14 +2119,14 @@ export class CrossPlatformMarket {
       acct.bio = String(bio ?? '').trim().slice(0, 120);
     }
     if (playmatId !== undefined) {
-      const nextMat = String(playmatId ?? '').trim();
+      const nextMat = canonicalizeCulturalMaterialId(playmatId);
       if (!COSMETIC_ID_RE.test(nextMat)) {
         throw new MarketError('INVALID_COSMETIC', `Invalid playmatId: ${playmatId}`);
       }
       acct.playmatId = nextMat;
     }
     if (sleeveId !== undefined) {
-      const nextSleeve = String(sleeveId ?? '').trim();
+      const nextSleeve = canonicalizeCulturalMaterialId(sleeveId);
       if (!COSMETIC_ID_RE.test(nextSleeve)) {
         throw new MarketError('INVALID_COSMETIC', `Invalid sleeveId: ${sleeveId}`);
       }

@@ -725,14 +725,14 @@ async function run() {
       leaderAssetId: expAsset2.assetId,
       showcaseAssetIds: [expAsset2.assetId],
       playmatId: 'sajin-lacquer',
-      sleeveId: 'song-celadon',
+      sleeveId: 'ge-celadon',
       bio: 'Steam Deck 收集玩家',
     });
 
     const prof = await market.getPublicProfile(uSteam, { viewerId: uWeb });
     assert.equal(prof.handle, '霧隱行者');
     assert.equal(prof.playmatId, 'sajin-lacquer');
-    assert.equal(prof.sleeveId, 'song-celadon');
+    assert.equal(prof.sleeveId, 'ge-celadon');
     assert.equal(prof.showcaseCards.length, 1);
     assert.equal(prof.mutualMatch.isMutual, true, 'PostgreSQL getPublicProfile must detect live Mutual Match');
 

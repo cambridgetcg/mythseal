@@ -200,7 +200,7 @@ test('Cosmetic Playmat & Sleeve profile loadout syncs over Market Beta API and r
   const { gateway, market, wukong } = makeFixture();
   market.setBetaAccess({ accountId: 'web-beta-1', enabled: true });
   assert.ok(CULTURAL_MATERIAL_IDS.includes('sajin-lacquer'));
-  assert.ok(CULTURAL_MATERIAL_IDS.includes('song-celadon'));
+  assert.ok(CULTURAL_MATERIAL_IDS.includes('ge-celadon'));
 
   const updateRes = await gateway.handleRequest(
     new Request(`${ORIGIN}/api/v1/ledger/market/profile`, {
@@ -214,7 +214,7 @@ test('Cosmetic Playmat & Sleeve profile loadout syncs over Market Beta API and r
         leaderAssetId: wukong.assetId,
         showcaseAssetIds: [wukong.assetId],
         playmatId: 'sajin-lacquer',
-        sleeveId: 'song-celadon',
+        sleeveId: 'ge-celadon',
         bio: 'craft-collector',
       }),
     }),
@@ -223,7 +223,7 @@ test('Cosmetic Playmat & Sleeve profile loadout syncs over Market Beta API and r
   assert.equal(updateRes.status, 200);
   const updated = await updateRes.json();
   assert.equal(updated.playmatId, 'sajin-lacquer');
-  assert.equal(updated.sleeveId, 'song-celadon');
+  assert.equal(updated.sleeveId, 'ge-celadon');
 
   const profRes = await gateway.handleRequest(
     new Request(`${ORIGIN}/api/v1/ledger/market/profile/${market.getPublicId('web-beta-1')}`, { headers: { cookie: cookieHeader() } }),
@@ -232,7 +232,7 @@ test('Cosmetic Playmat & Sleeve profile loadout syncs over Market Beta API and r
   assert.equal(profRes.status, 200);
   const prof = await profRes.json();
   assert.equal(prof.playmatId, 'sajin-lacquer');
-  assert.equal(prof.sleeveId, 'song-celadon');
+  assert.equal(prof.sleeveId, 'ge-celadon');
 
   const badRes = await gateway.handleRequest(
     new Request(`${ORIGIN}/api/v1/ledger/market/profile`, {
