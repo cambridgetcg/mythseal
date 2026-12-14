@@ -1,8 +1,8 @@
 # 5-Tab Shell Integration Contract (`市集` Tab + Real-Time Market Inbox)
 
-> **Owner:** Chief Market Engineer (`neon-android`)  
-> **UI Coordination Seam:** `orchard-ios` (`navigation-ui.mjs`, `navigation.css`, `app.mjs`)  
-> **Current Rollout Boundary:** Preview-only (`hosting/preview-assets.json` → `market-tab-adapter.mjs`, `/market-proto.html`). Zero bytes ship into `v0.6.x` `dist/` (`web` or `--target native`).
+> **Status:** `proposal · 2026-12-02` (updated `2026-12-11` for C17, C19, Decision 36, PR #102, PR #107, PR #109).
+>
+> **Current Rollout Boundary:** Preview-only (`hosting/preview-assets.json` → `market-tab-adapter.mjs`, `/market-proto.html`). Zero bytes of `market-tab-adapter.mjs` or `market-core.mjs` ship into any `dist/` target (`web`, `native`, `ios`, `android`). The shipped `v0.7.0` Trading Post screen (`trading-post-core.mjs`, `trading-post-ui.mjs`, `trading-post.css`) is specified in [TRADING-POST-SCREEN.md](TRADING-POST-SCREEN.md) (PR #109): on `web`, it stays hidden until `GET /api/v1/account` reports `accountFeatures.tradingPost: true` after Phase T gates pass ([PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md)); under Decision 36 (2026-12-11, *"Ship accounts first"*) and the owner's 2026-12-11 Android follow-up (*"Yes, Android too"*), `--target ios` and `--target android` leave `萬象集市` out of `v0.7.0` (returning to each store app with its own review once Trading Post is open); and offline `--target native` / Steam ships no Trading Post screen (I8).
 
 ---
 
@@ -26,22 +26,26 @@ import {
   3. Unread settled trade / friend-code / want-fulfill receipts (`reason: 'market-inbox'`).
 - Never shows fake marketing badges or FOMO timers.
 
-### B. Store-Safe Surface Firewall (`resolvePlatformSurfacePolicy(platform)`)
-| Platform | `t0TradingEnabled` | `canLinkWebWallet` | `canSealOnChain` |
-| --- | :---: | :---: | :---: |
-| `web` (`mythseal.com`) | Yes | Yes *(opt-in adult verified)* | Yes *(Base Sepolia / Base only)* |
-| `ios` (App Store) | Yes *(v0.7+ w/ email OTP + in-app delete)* | **No (stripped)** | **No (stripped)** |
-| `android` (Google Play) | Yes *(same)* | **No (stripped)** | **No (stripped)** |
-| `steam` (Win / Mac / Deck) | Yes *(100% blockchain-free)* | **No (stripped)** | **No (stripped)** |
+### B. Store-Safe Surface Firewall (`resolvePlatformSurfacePolicy(platform, options)`)
+Both T0 trading and retired collectible/wallet hooks default **off** (`false`) on every platform (C17, C19, OW6):
+- `t0TradingEnabled` turns `true` only on a supported platform (`web`, `ios`, `android`, `steam`) when `accountFeatures.tradingPost === true` (or explicit preview override `tradingPostEnabled: true`). On the server, `accountFeatures.tradingPost` is computed from configuration (`tradingPostGaps` in `server/capabilities.mjs`: `MARKET_BETA_ENABLED`, `LEDGER_ENABLED`, a usable Hyperdrive binding, and `NATIVE_ENABLED` for native callers), which production keeps `false` until Phase T gates (`LG1–LG11`, `G-T`) pass. Note: passing an explicit boolean `tradingPostEnabled` overrides `accountFeatures.tradingPost` in both directions (for preview-page use; a production shell wiring `GET /api/v1/account` should pass `accountFeatures` and omit `tradingPostEnabled`).
+- `canLinkWebWallet` and `canSealOnChain` stay `false` on every platform by default (collectible issuance is retired per OW6 / PR #102) and require **both** `platform === 'web'` **and** explicit `walletSealEnabled: true` (`WALLET_SEAL_ENABLED="true"`). Native store builds (`ios`, `android`, `steam`) always return `false`.
+- The standalone preview workbench (`/market-proto.html`, `market-proto.mjs`) passes `tradingPostEnabled: true` for T0 preview and keeps `walletSealEnabled` off by default unless explicitly launched with `?seal=1` (matching `WALLET_SEAL_ENABLED="true"`).
 
-### C. Real-Time Push Architecture (Zero Polling)
-- **Database:** `game_ledger.market_events` has an `AFTER INSERT` trigger (`game_ledger.notify_market_event()`) calling `pg_notify('mythseal_market_events', jsonb_build_object(...))` strictly inside the ACID transaction (rolled-back concurrency races never emit phantom notifications).
+| Platform | `t0TradingEnabled` (default → gated) | `canLinkWebWallet` | `canSealOnChain` |
+| --- | :---: | :---: | :---: |
+| `web` (`mythseal.com`) | `false` → `true` with `accountFeatures.tradingPost` | `false` *(requires `walletSealEnabled: true`, retired OW6)* | `false` *(requires `walletSealEnabled: true`, retired OW6)* |
+| `ios` (App Store) | `false` *(excluded from `v0.7.0` `--target ios` per Decision 36 / Apple 2.5.19; returns in `v0.7.1` with its own review once Trading Post is open, gated on `accountFeatures.tradingPost`)* | **Always `false` (stripped)** | **Always `false` (stripped)** |
+| `android` (Google Play) | `false` *(excluded from `v0.7.0` `--target android` per the owner's 2026-12-11 decision; returns with its own review once Trading Post is open, gated on `accountFeatures.tradingPost`)* | **Always `false` (stripped)** | **Always `false` (stripped)** |
+| `steam` (Win / Mac / Deck) | `false` *(no Trading Post screen in `v0.7.0` `--target native` / Steam build under I8; future T0 rollout gated on `accountFeatures.tradingPost`, 100% blockchain-free)* | **Always `false` (stripped)** | **Always `false` (stripped)** |
+
+### C. Event Delivery: Workers Polling (v0.7.0) vs Local Dev SSE
+- **Hosted v0.7.0 path (Decision 5 (a), PR #107):** Production/staging T0 runs on the apex Cloudflare Worker + Hyperdrive (`server/trading-worker.mjs`), which passes `sseEnabled: false` to `createMarketBetaGateway`. On Workers, `GET /api/v1/ledger/market/stream` answers `501 SSE_NOT_SUPPORTED` and clients use commit-ordered polling (`GET /api/v1/ledger/market/events?after=<cursor>`, see [PHASE-T-HOSTING-AND-GATES.md](PHASE-T-HOSTING-AND-GATES.md)).
+- **Local dev / Node-host SSE (`tools/market-dev-server.mjs`):** `createMarketBetaGateway` defaults `sseEnabled` to `true` on the Node host (there is no environment flag); `game_ledger.market_events` retains an `AFTER INSERT` trigger (`game_ledger.notify_market_event()`) calling `pg_notify('mythseal_market_events', jsonb_build_object(...))` inside the ACID transaction, streamed via `GET /api/v1/ledger/market/stream`.
 - **HTTP Endpoints (`server/ledger-api.mjs`):**
   - `GET /api/v1/ledger/market/alerts` / `POST /api/v1/ledger/market/alerts` / `DELETE /api/v1/ledger/market/alerts/:id`
   - `GET /api/v1/ledger/market/notifications?since=<eventId>&unreadOnly=true`
   - `POST /api/v1/ledger/market/notifications/read`
-- **Live SSE Stream (`tools/market-dev-server.mjs` / Worker edge):**
-  - `GET /api/v1/ledger/market/stream` streams `event: market_event` filtered strictly to the authenticated `recipientId`.
 
 ---
 

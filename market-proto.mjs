@@ -307,9 +307,15 @@ const state = {
   ssePushCount: 0,
 };
 
+const previewParams =
+  typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
+const previewSealEnabled = previewParams.get('seal') === '1';
+
 const shellAdapter = createMarketShellAdapter({
   market: ctx.market,
   getActorId: () => state.activeActor,
+  tradingPostEnabled: true,
+  walletSealEnabled: previewSealEnabled,
 });
 
 let audioCtx = null;
@@ -1950,10 +1956,12 @@ document.addEventListener('click', event => {
     playStampFoley('tab');
     render();
   } else if (action === 'open-seal') {
+    if (!shellAdapter.getPolicy().canSealOnChain) return;
     state.modal = { type: 'seal-confirm', assetId: target.dataset.assetId };
     playStampFoley('tab');
     renderModal();
   } else if (action === 'confirm-seal') {
+    if (!shellAdapter.getPolicy().canSealOnChain) return;
     handleAction(() => {
       const rec = ctx.market.sealAssetToCollectible({
         actorId: state.activeActor,
@@ -2188,6 +2196,7 @@ document.addEventListener('submit', event => {
       showToast(`已建立到價提醒（${getCard(a.templateId).name} ≤ ${a.maxPriceCoins} 靈幣）！`);
     });
   } else if (form.id === 'web-wallet-link-form') {
+    if (!shellAdapter.getPolicy().canLinkWebWallet) return;
     handleAction(() => {
       const res = ctx.market.linkWebWallet({
         actorId: state.activeActor,
