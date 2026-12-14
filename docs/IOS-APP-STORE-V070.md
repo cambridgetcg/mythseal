@@ -304,12 +304,14 @@ kill "$SRV_PID"
 > **First release note:** Because `0.7.0` resubmits the initial new App Store release, App Store Connect does not require a "What's New in This Version" field.
 > **Owner review required** before Claude pastes these fields into App Store Connect.
 
-### 5.1 Character-Limit Summary (Apple App Store Connect)
+### 5.1 Field-Limit Summary (Apple App Store Connect)
 
-| Locale | Promotional Text (`≤ 170`) | Description (`≤ 4,000`) | Keywords (`≤ 100`) |
+> **Byte vs character note:** Apple's App Store Connect `Keywords` limit is **100 UTF-8 bytes** (each CJK character takes 3 bytes), whereas `Promotional Text` (`170`) and `Description` (`4,000`) are character limits.
+
+| Locale | Promotional Text (`≤ 170` chars) | Description (`≤ 4,000` chars) | Keywords (`≤ 100` UTF-8 bytes) |
 | --- | :---: | :---: | :---: |
-| **Traditional Chinese (`zh-Hant`)** | `59 / 170` | `635 / 4,000` | `54 / 100` |
-| **English (U.K.) (`en-GB`)** | `164 / 170` | `1,905 / 4,000` | `98 / 100` |
+| **Traditional Chinese (`zh-Hant`)** | `59 / 170` chars | `635 / 4,000` chars | `99 / 100` bytes *(41 chars)* |
+| **English (U.K.) (`en-GB`)** | `164 / 170` chars | `1,905 / 4,000` chars | `98 / 100` bytes *(98 chars)* |
 
 ### 5.2 Traditional Chinese (`zh-Hant`)
 
@@ -342,10 +344,10 @@ kill "$SRV_PID"
 • 如需跨裝置保存進度，可在「旅程閣」以電郵一次性驗證碼登入，隨時手動備份、恢復、管理已登入裝置、匯出帳戶資料，或於遊戲內永久刪除帳戶。
 ```
 
-**Keywords (`54 / 100` chars):**
+**Keywords (`99 / 100` UTF-8 bytes; `41` chars):**
 
 ```text
-卡牌,策略,單人,對弈,牌組構築,東方神話,山海經,西遊記,封神演義,白蛇傳,離線,回合制,國風,水墨,收藏
+卡牌,策略,單人,對弈,牌組,神話,山海經,西遊記,封神,白蛇,離線,回合制,水墨
 ```
 
 ### 5.3 English (U.K.) (`en-GB`)
@@ -382,7 +384,7 @@ LANGUAGE NOTE
 • The in-app interface for v0.7.0 is in Traditional Chinese (繁體中文).
 ```
 
-**Keywords (`98 / 100` chars):**
+**Keywords (`98 / 100` UTF-8 bytes; `98` ASCII chars):**
 
 ```text
 card game,tactical,strategy,deckbuilder,solo,offline,mythology,duel,turn based,collectible,eastern
