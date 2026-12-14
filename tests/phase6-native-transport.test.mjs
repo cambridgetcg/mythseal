@@ -625,6 +625,7 @@ test('Phase 6 guards: newerFormat blocks upload+restore; 426 blocks upload only;
   const skewSwift = await createMockSwiftSessionPlugin({ nowSeconds: skewServer.nowSeconds });
   const skewTransport = createNativeAccountTransport({
     apiOrigin: API_ORIGIN,
+    clientVersion: '0.7.0',
     plugin: skewSwift.plugin,
     fetchImpl: skewServer.directFetch,
   });
@@ -690,6 +691,7 @@ test('Phase 6 guards: newerFormat blocks upload+restore; 426 blocks upload only;
   const fullSwift = await createMockSwiftSessionPlugin({ nowSeconds: fullServer.nowSeconds });
   const fullTransport = createNativeAccountTransport({
     apiOrigin: API_ORIGIN,
+    clientVersion: '0.7.0',
     plugin: fullSwift.plugin,
     fetchImpl: fullServer.directFetch,
   });
@@ -826,4 +828,5 @@ test('createOfflineAccount exposes every Phase 3–4 controller method inertly',
   assert.equal(await offline.restoreFromShelf(1), false);
   assert.equal(await offline.deleteShelfItem(1), false);
   assert.equal(await offline.exportAccount(), null);
+  assert.equal(offline.dismissUpdateNotice(), false);
 });

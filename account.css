@@ -50,15 +50,23 @@
 .account-auth .primary{min-height:45px;margin:4px 0 6px;font-size:12px;letter-spacing:2px;justify-content:center}
 .account-auth .account-fine-print{font-size:10px;margin:10px 0 0}
 .account-actions{display:flex;flex-wrap:wrap;align-items:center;gap:9px}
-.account-action{min-height:40px;padding:10px 13px;border:1px solid #adad8b44;background:#ffffff03;border-radius:3px;color:var(--paper);font:11px var(--sans);letter-spacing:.5px}
+.account-action{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:10px 13px;border:1px solid #adad8b44;background:#ffffff03;border-radius:3px;color:var(--paper);font:11px var(--sans);letter-spacing:.5px;text-decoration:none}
 .account-action.gold{border-color:#d8bd8380;color:var(--gold);background:#d8bd8309}
 .account-action:hover:not(:disabled){border-color:var(--gold);background:#d8bd8314}
-.account-text-button{border:0;background:none;padding:9px 3px;min-height:38px;font:10px var(--sans);letter-spacing:.5px;color:var(--muted);white-space:nowrap}
+.account-text-button{display:inline-flex;align-items:center;border:0;background:none;padding:9px 3px;min-height:38px;font:10px var(--sans);letter-spacing:.5px;color:var(--muted);white-space:nowrap;text-decoration:none}
 .account-text-button:hover:not(:disabled){color:var(--gold)}
 .account-action.danger,.account-text-button.danger{color:#e5b29d}
 .account-action.danger{border-color:#b972594f}
 .account-shell button:disabled,.account-shell input:disabled{opacity:.42;cursor:not-allowed}
-.account-shell button:focus-visible,.account-trigger:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+.account-shell button:focus-visible,.account-shell a:focus-visible,.account-trigger:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+.account-update-card{margin:0 0 20px;padding:16px 18px;border:1px solid #d8bd8352;border-radius:5px;background:linear-gradient(145deg,#1d3126e0,#102119eb);color:var(--paper)}
+.account-update-card.is-required{border-color:#e2c67c80;background:radial-gradient(ellipse at 12% 10%,#e5c9851f,transparent 62%),linear-gradient(145deg,#253526e6,#122119f2)}
+.account-update-card.is-recommended{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding:12px 16px;border-color:#c6b58038;background:#12241cb3}
+.account-update-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.account-update-head h3{margin:0;font:17px var(--serif);font-weight:400;letter-spacing:1.5px;color:var(--gold)}
+.account-update-card p{margin:0 0 12px;font-size:11px;line-height:1.9;color:var(--muted)}
+.account-update-card.is-recommended p{margin:0;flex:1 1 260px}
+.account-update-hint{font-size:10px;color:#d6ccb1}
 .account-fine-print,.account-save-time{font-size:10px;color:var(--muted);line-height:1.9;margin:14px 0 5px}
 .account-save-time{margin:-10px 0 22px}
 /* .account-message and .account-message.is-error live in backpack.css: 出發前整備 uses them too, in the store build, which has no account.css. */

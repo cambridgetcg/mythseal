@@ -38,8 +38,8 @@ async function shot(page, name) {
   screenshots.push(name);
 }
 
-async function fixturePage(profile, { mobile = false, authenticated = false, emailEnabled = true, journeyVersions = [1, 3] } = {}) {
-  const fixture = { authenticated, emailEnabled, journeyVersions, legacyBackup: null, legacyRevision: 0, email: 'traveller@example.test', revision: 0, backup: null, calls: [] };
+async function fixturePage(profile, { mobile = false, authenticated = false, emailEnabled = true, journeyVersions = [1, 3], minClient = null, recommendedClient = null } = {}) {
+  const fixture = { authenticated, emailEnabled, journeyVersions, minClient, recommendedClient, legacyBackup: null, legacyRevision: 0, email: 'traveller@example.test', revision: 0, backup: null, calls: [] };
   const context = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 }, reducedMotion: 'reduce', ...(mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 1 } : {}) });
   contexts.push(context);
   await context.addInitScript(({ profile, profileKey, now }) => {
@@ -67,7 +67,14 @@ async function fixturePage(profile, { mobile = false, authenticated = false, ema
     fixture.calls.push({ method, path, body: structuredClone(body) });
     const reply = (value, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: JSON.stringify(value) });
     const user = { id: 'smoke-account-fixture', email: fixture.email };
-    if (path === '/api/v1/account' && method === 'GET') return reply({ authenticated: fixture.authenticated, user: fixture.authenticated ? user : null, emailEnabled: fixture.emailEnabled, journeyVersions: fixture.journeyVersions });
+    if (path === '/api/v1/account' && method === 'GET') return reply({
+      authenticated: fixture.authenticated,
+      user: fixture.authenticated ? user : null,
+      emailEnabled: fixture.emailEnabled,
+      journeyVersions: fixture.journeyVersions,
+      ...(fixture.minClient ? { minClient: fixture.minClient } : {}),
+      ...(fixture.recommendedClient ? { recommendedClient: fixture.recommendedClient } : {}),
+    });
     if (path === '/api/v1/auth/otp' && method === 'POST') {
       if (!fixture.emailEnabled) return reply({ error: { code: 'email_unavailable' } }, 503);
       fixture.email = body.email;
@@ -306,6 +313,46 @@ try {
   await strictPage.waitForFunction(({ key, coins }) => JSON.parse(localStorage.getItem(key)).coins === coins, { key: PROFILE_KEY, coins: earlier.coins });
   assert.deepEqual((await readRecovery(strictPage)).snapshot, createSnapshot(seed));
   complete('Restore refuses on an unsettled profile fence with nothing changed, again when pressed again; after a reload heals it, the local recovery restore completes');
+
+  // Required update card (minClient > current web version): zero launch calls, pauses cloud upload,
+  // keeps offline play and cloud restore working, and renders reload hint with no overflow on 390px mobile.
+  const reqProfile = structuredClone(seed); reqProfile.coins = 1111;
+  const reqCloud = structuredClone(seed); reqCloud.coins = 7654;
+  const reqFixture = await fixturePage(reqProfile, { mobile: true, authenticated: true, minClient: { web: '9.0.0', ios: '9.0.0' } });
+  reqFixture.revision = 4;
+  reqFixture.backup = { revision: 4, updatedAt: fixedNow, snapshot: createSnapshot(reqCloud) };
+  assert.equal(reqFixture.calls.length, 0, 'Required update policy must not add launch-time network calls');
+  await action(reqFixture.page, 'account-open').click(); await idle(reqFixture.page);
+  const reqCard = reqFixture.page.locator('.account-update-card[data-update-level="required"]');
+  await reqCard.waitFor();
+  assert.match(await reqCard.innerText(), /雲端備份目前已暫停/);
+  assert.match(await reqCard.innerText(), /v9\.0\.0/);
+  assert.equal(await reqCard.locator('[data-action="account-reload"]').count(), 1);
+  assert.equal(await reqCard.locator('a[href*="apps.apple.com"]').count(), 0);
+  assert(await action(reqFixture.page, 'account-upload').isDisabled(), 'Required update disables cloud upload');
+  assert.equal(await action(reqFixture.page, 'account-confirm-restore').isDisabled(), false, 'Required update keeps cloud restore enabled');
+  await shot(reqFixture.page, 'account-mobile-update-required.png');
+  await action(reqFixture.page, 'account-confirm-restore').click();
+  await action(reqFixture.page, 'account-restore').click(); await idle(reqFixture.page);
+  assert.deepEqual(await readProfile(reqFixture.page), reqCloud);
+  assert.equal(mutations(reqFixture).length, 0);
+  complete('Required update card in 旅程閣 pauses cloud upload while preserving zero launch calls and working cloud restore');
+
+  // Recommended update note (recommendedClient > current version, minClient <= current):
+  // quiet dismissible notice; cloud upload stays available.
+  const recFixture = await fixturePage(seed, { authenticated: true, minClient: { web: '0.5.1' }, recommendedClient: { web: '9.0.0' } });
+  assert.equal(recFixture.calls.length, 0, 'Recommended update policy must not add launch-time network calls');
+  await action(recFixture.page, 'account-open').click(); await idle(recFixture.page);
+  const recCard = recFixture.page.locator('.account-update-card[data-update-level="recommended"]');
+  await recCard.waitFor();
+  assert.match(await recCard.innerText(), /v9\.0\.0/);
+  assert.equal(await action(recFixture.page, 'account-upload').isDisabled(), false, 'Recommended update keeps cloud upload enabled');
+  await shot(recFixture.page, 'account-desktop-update-recommended.png');
+  await action(recFixture.page, 'account-dismiss-update').click();
+  assert.equal(await recFixture.page.locator('.account-update-card').count(), 0, 'Dismiss hides the recommended update note');
+  await action(recFixture.page, 'account-upload').click(); await idle(recFixture.page);
+  assert.equal(recFixture.revision, 1);
+  complete('Recommended update note in 旅程閣 is dismissible and leaves cloud upload unblocked');
 
   assert.deepEqual(errors, [], 'Unexpected browser errors or failed static resources');
   console.log(JSON.stringify({ ok: true, evidence: 'Isolated browser UI with intercepted mock APIs; no live authentication or email delivery tested.', checks, screenshots, browserErrors: errors, externalOriginsBlocked: blockedExternal.size }, null, 2));

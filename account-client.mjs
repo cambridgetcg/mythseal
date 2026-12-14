@@ -59,8 +59,64 @@ function failure(code, status = 0) {
 const supportedVersions = value => [1, 2, 3].filter(version => version === 1 || Array.isArray(value.journeyVersions) && value.journeyVersions.includes(version));
 const capability = value => { const journeyVersions = supportedVersions(value); return { journeyVersions, journeyVersion: journeyVersions.at(-1) }; };
 
-// Announced as Mythseal-Client web/<version>; tests pin it to package.json.
+// Announced as Mythseal-Client web/<version>; tests pin it (and native transport's default) to package.json.
 export const WEB_CLIENT_VERSION = '0.6.1';
+export const APP_STORE_URL = 'https://apps.apple.com/app/id6824981414';
+
+const CLIENT_SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)$/;
+
+export function parseClientSemver(value) {
+  if (typeof value !== 'string') return null;
+  const match = CLIENT_SEMVER_RE.exec(value.trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+export function compareClientSemver(a, b) {
+  const va = Array.isArray(a) ? a : parseClientSemver(a);
+  const vb = Array.isArray(b) ? b : parseClientSemver(b);
+  if (!va || !vb) return null;
+  for (let i = 0; i < 3; i += 1) {
+    if (va[i] !== vb[i]) return va[i] < vb[i] ? -1 : 1;
+  }
+  return 0;
+}
+
+function platformSemver(map, platform) {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return null;
+  const raw = map[platform];
+  return typeof raw === 'string' && parseClientSemver(raw) ? raw.trim() : null;
+}
+
+/**
+ * Pure update classification for 旅程閣's soft update card.
+ * - 'required' when the app's version is below minClient[platform], or after a 426 refusal.
+ * - 'recommended' when at/above minClient but below optional recommendedClient[platform].
+ * - 'none' otherwise. Never blocks offline play, reading, or restoring.
+ */
+export function resolveClientUpdate({
+  platform = 'web',
+  clientVersion = null,
+  minClient = null,
+  recommendedClient = null,
+  upgradeRequired = false,
+} = {}) {
+  const minVersion = platformSemver(minClient, platform);
+  const recVersion = platformSemver(recommendedClient, platform);
+  if (upgradeRequired) {
+    return { level: 'required', targetVersion: minVersion };
+  }
+  const currentParts = parseClientSemver(clientVersion);
+  if (currentParts) {
+    if (minVersion && compareClientSemver(currentParts, minVersion) < 0) {
+      return { level: 'required', targetVersion: minVersion };
+    }
+    if (recVersion && compareClientSemver(currentParts, recVersion) < 0) {
+      return { level: 'recommended', targetVersion: recVersion };
+    }
+  }
+  return { level: 'none', targetVersion: null };
+}
 
 // The four account controls, and tradingPost: whether the Trading Post (萬象集市) answers, which
 // app.mjs needs before it shows the entry (docs/TRADING-POST-SCREEN.md). Absent reads as false.
@@ -160,11 +216,13 @@ export function createAccountController({
   let pendingDeletion = readPendingDeletion(storage, now());
   let state = {
     account: null, initialized: false, backendAvailable: null, emailEnabled: false,
+    platform, clientVersion: announcedVersion,
     busy: null, error: '', status: '', emailDraft: '', tokenDraft: '', codeSent: false,
     backup: null, revision: 0, cloudLoaded: false, conflict: false,
     confirmation: null, localChanged: false,
     journeyVersion: 1, journeyVersions: [1], backupVersion: 1, writeRevision: 0,
     formatsWithData: [], newerFormat: false, upgradeRequired: false, minClient: null,
+    recommendedClient: null, clientUpdate: { level: 'none', targetVersion: null }, updateDismissedVersion: null,
     sessions: null, shelf: null, shelfUsed: 0, shelfMax: 8388608,
     stepUpRequired: false, stepUpCodeSent: false, stepUpDraft: '',
     pendingDeletionId: pendingDeletion?.d ?? null, deletedReceipt: null, eraseLocalOnDelete: false,
@@ -316,6 +374,19 @@ export function createAccountController({
     return { reason };
   }
 
+  function policyUpdatePatch(value = null, { forceUpgradeRequired = false } = {}) {
+    const hasMin = Boolean(value?.minClient && typeof value.minClient === 'object' && !Array.isArray(value.minClient));
+    const hasRecProp = Boolean(value && Object.prototype.hasOwnProperty.call(value, 'recommendedClient'));
+    const validRec = hasRecProp && value.recommendedClient && typeof value.recommendedClient === 'object' && !Array.isArray(value.recommendedClient)
+      ? value.recommendedClient : null;
+    const minClient = hasMin ? value.minClient : state.minClient;
+    const recommendedClient = hasRecProp ? validRec : (hasMin ? null : state.recommendedClient);
+    const byPolicy = resolveClientUpdate({ platform, clientVersion: announcedVersion, minClient, recommendedClient, upgradeRequired: false });
+    const upgradeRequired = Boolean(forceUpgradeRequired || byPolicy.level === 'required');
+    const clientUpdate = resolveClientUpdate({ platform, clientVersion: announcedVersion, minClient, recommendedClient, upgradeRequired });
+    return { minClient, recommendedClient, upgradeRequired, clientUpdate };
+  }
+
   function clearSession(message = '', extra = {}) {
     generation += 1;
     activeController?.abort();
@@ -324,7 +395,8 @@ export function createAccountController({
       account: null, initialized: false, busy: null, backup: null, revision: 0, writeRevision: 0,
       journeyVersion: 1, journeyVersions: [1], backupVersion: 1, cloudLoaded: false, conflict: false,
       confirmation: null, codeSent: false, emailDraft: '', tokenDraft: '', error: message, status: '',
-      localChanged: false, formatsWithData: [], newerFormat: false, upgradeRequired: false,
+      localChanged: false, formatsWithData: [], newerFormat: false,
+      ...policyUpdatePatch(null),
       sessions: null, shelf: null, shelfUsed: 0, stepUpRequired: false, stepUpCodeSent: false,
       stepUpDraft: '', eraseLocalOnDelete: false, olderBackups: [], chooser: null,
       ...extra,
@@ -345,7 +417,11 @@ export function createAccountController({
       if (scope.generation !== generation || scope.accountId !== (state.account?.id ?? null)) return false;
       if (error?.status === 401) { clearSession(error.code === 'account_changed' ? messages.account_changed : messages.unauthenticated); return false; }
       if (error?.status === 426 && error?.code === 'client_upgrade_required') {
-        publish({ upgradeRequired: true, error: messages.client_upgrade_required, confirmation: null });
+        publish({
+          ...policyUpdatePatch(null, { forceUpgradeRequired: true }),
+          error: messages.client_upgrade_required,
+          confirmation: null,
+        });
         return false;
       }
       if (error?.code === 'shelf_full') {
@@ -396,7 +472,7 @@ export function createAccountController({
         publish({
           account, initialized: true, backendAvailable: true, emailEnabled: value.emailEnabled,
           accountFeatures: readAccountFeatures(value),
-          ...(value.minClient && typeof value.minClient === 'object' ? { minClient: value.minClient } : {}),
+          ...policyUpdatePatch(value),
           ...capability(value),
         });
         if (account) await readCloud(scope);
@@ -428,7 +504,7 @@ export function createAccountController({
           account: { id: value.user.id, email: value.user.email },
           codeSent: false, emailDraft: '', initialized: true, backendAvailable: true,
           deletedReceipt: null, accountFeatures: readAccountFeatures(value),
-          ...(value.minClient && typeof value.minClient === 'object' ? { minClient: value.minClient } : {}),
+          ...policyUpdatePatch(value),
           ...capability(value),
         });
         await readCloud(scope);
@@ -542,7 +618,7 @@ export function createAccountController({
           } catch (error) {
             // A lost reply stops (the key is kept), as does a full shelf behind the chooser.
             if (!SHELF_REFUSED.has(error?.status) && !(error?.code === 'shelf_full' && plan.reason !== 'first_sign_in')) throw error;
-            if (error.status === 426) publish({ upgradeRequired: true });
+            if (error.status === 426) publish(policyUpdatePatch(null, { forceUpgradeRequired: true }));
           }
           if (!current(scope)) return false;
         }
@@ -825,6 +901,11 @@ export function createAccountController({
     },
     markLocalChanged() {
       publish({ localChanged: localDiffers(state.backup), confirmation: null });
+    },
+    dismissUpdateNotice() {
+      if (state.clientUpdate?.level !== 'recommended') return false;
+      publish({ updateDismissedVersion: state.clientUpdate.targetVersion || '__recommended__' });
+      return true;
     },
     invalidateSession() { clearSession(messages.unauthenticated); },
     // The Trading Post's carrier: this controller's own fetch and lock (docs/TRADING-POST-SCREEN.md).

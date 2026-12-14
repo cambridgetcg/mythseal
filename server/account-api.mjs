@@ -36,6 +36,7 @@ import {
   emailSignInGaps,
   isWriteUpgradeRequired,
   resolveMinClientPolicy,
+  resolveRecommendedClientPolicy,
   sanitizeDeviceCode,
   sessionRegistryActive,
 } from './capabilities.mjs';
@@ -820,6 +821,8 @@ export function createAccountHandler({
               .catch(() => {}),
           );
         }
+        const includeClientPolicy = isNative || Boolean(clientVersionHeader);
+        const recommendedClient = includeClientPolicy ? resolveRecommendedClientPolicy(env) : null;
         const payload = {
           authenticated: Boolean(account),
           user: account?.user ?? null,
@@ -828,7 +831,8 @@ export function createAccountHandler({
           // Which account controls this Worker's configuration lets work (review L2); the
           // client shows a control only when its flag is true.
           accountFeatures: features,
-          ...(isNative || Boolean(clientVersionHeader) ? { minClient: resolveMinClientPolicy(env) } : {}),
+          ...(includeClientPolicy ? { minClient: resolveMinClientPolicy(env) } : {}),
+          ...(recommendedClient ? { recommendedClient } : {}),
         };
         return await finalizeAndReply(payload, 200);
       }
@@ -936,12 +940,14 @@ export function createAccountHandler({
               bk: verifiedBk,
             }, { nowSeconds });
             nativeSessionHeader = envelope;
+            const recommendedClient = resolveRecommendedClientPolicy(env);
             return await finalizeAndReply({
               authenticated: true,
               user,
               emailEnabled,
               journeyVersions,
               minClient: resolveMinClientPolicy(env),
+              ...(recommendedClient ? { recommendedClient } : {}),
               ...(stepUpObj ? { stepUp: stepUpObj } : {}),
             }, 200);
           }

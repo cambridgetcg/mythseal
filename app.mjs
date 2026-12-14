@@ -1769,6 +1769,8 @@ document.addEventListener('click', event=>{
       if (exported) await saveFile({ name: exported.filename, text: exported.text });
     },
     'account-change-email': () => account.changeEmail(),
+    'account-dismiss-update': () => account.dismissUpdateNotice(),
+    'account-reload': () => globalThis.location?.reload?.(),
     'account-logout': async () => { await account.logout(); accountChannel?.postMessage({type:'session-changed'}); },
     'account-logout-others': () => account.logout({ scope: 'others' }),
   };

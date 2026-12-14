@@ -8,6 +8,8 @@
  * - Signs `X-Mythseal-Binding` (`bk`) for refresh & known-device buckets and `X-Mythseal-Presence` (`dk`) for deletion
  * - Holds step-up proofs (`su1.`) strictly in memory, never in Keychain, localStorage, or logs. */
 
+import { WEB_CLIENT_VERSION } from './account-client.mjs';
+
 const REWRITE_RULES = [
   { match: /^\/api\/v1\/journey(?=$|\?)/, replace: '/api/native/v1/journey', format: '1' },
   { match: /^\/api\/v3\/journey(?=$|\?)/, replace: '/api/native/v1/journey', format: '3' },
@@ -82,7 +84,7 @@ function resolveSessionPlugin(explicitPlugin) {
 
 export function createNativeAccountTransport({
   apiOrigin,
-  clientVersion = '0.7.0',
+  clientVersion = WEB_CLIENT_VERSION,
   platform = 'ios',
   deviceCode = 'iphone',
   plugin = null,
@@ -257,6 +259,7 @@ export function createNativeAccountTransport({
   return {
     mode: 'native',
     platform,
+    clientVersion,
     apiOrigin,
     deviceCode,
     fetch: nativeFetch,

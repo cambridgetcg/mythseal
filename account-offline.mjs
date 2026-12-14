@@ -5,11 +5,13 @@
 
 export const OFFLINE_ACCOUNT_STATE = Object.freeze({
   account: null, initialized: true, backendAvailable: false, emailEnabled: false,
+  platform: 'native', clientVersion: null,
   busy: null, error: '', status: '', emailDraft: '', tokenDraft: '', codeSent: false,
   backup: null, revision: 0, cloudLoaded: false, conflict: false,
   confirmation: null, localChanged: false,
   journeyVersion: 1, journeyVersions: [1], backupVersion: 1, writeRevision: 0,
   formatsWithData: [], newerFormat: false, upgradeRequired: false, minClient: null,
+  recommendedClient: null, clientUpdate: Object.freeze({ level: 'none', targetVersion: null }), updateDismissedVersion: null,
   sessions: null, shelf: null, shelfUsed: 0, shelfMax: 8388608,
   stepUpRequired: false, stepUpCodeSent: false, stepUpDraft: '',
   pendingDeletionId: null, deletedReceipt: null, eraseLocalOnDelete: false,
@@ -20,7 +22,7 @@ export const OFFLINE_ACCOUNT_STATE = Object.freeze({
 export function createOfflineAccount() {
   const nothing = async () => false;
   return {
-    getState: () => ({ ...OFFLINE_ACCOUNT_STATE, journeyVersions: [...OFFLINE_ACCOUNT_STATE.journeyVersions], formatsWithData: [], olderBackups: [] }),
+    getState: () => ({ ...OFFLINE_ACCOUNT_STATE, journeyVersions: [...OFFLINE_ACCOUNT_STATE.journeyVersions], formatsWithData: [], olderBackups: [], clientUpdate: { ...OFFLINE_ACCOUNT_STATE.clientUpdate } }),
     init: nothing,
     requestCode: nothing,
     verifyCode: nothing,
@@ -46,6 +48,7 @@ export function createOfflineAccount() {
     changeEmail() {},
     setDraft() {},
     markLocalChanged() {},
+    dismissUpdateNotice() { return false; },
     invalidateSession() {},
     getTransport: () => null,
   };
