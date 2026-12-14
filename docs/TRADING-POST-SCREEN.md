@@ -3,7 +3,7 @@
 **Status:** `current`, on `main` since PR #109 (merged 2026-12-10, `5e82b62`) and
 not deployed. Production serves `8c42064`, deployed by the owner
 ([GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) Decision 35), where the Trading Post is
-off and its SQL is held back. Updated 2026-12-11 (PR #136): only the `web` build
+off and its SQL is held back. Updated 2026-12-11 (PR #136, `a46ce16`, merged 2026-12-14): only the `web` build
 ships the screen on `main` (hide-until-open); `--target ios` leaves it out by the
 owner's Decision 36 (Apple 2.5.19), `--target android` leaves it out by the owner's
 2026-12-11 follow-up (`"Yes, Android too (Recommended)"`), returning to each store
@@ -272,8 +272,10 @@ On mount the screen probes `GET …/market/events` once with no cursor:
   owner's Decision 36 (Apple 2.5.19), from `--target android` by the owner's
   2026-12-11 follow-up ("Yes, Android too (Recommended)"), and from offline
   `--target native` under Invariant I8 for v0.7.0 (`STORE_EDITS` rewrites
-  `loadTradingPost` to `null` and `assertStoreLeavesOutTradingPost` refuses any
-  remaining reference), so only the `web` build ships the files and lists
+  `loadTradingPost` to `null` and `assertStoreLeavesOutTradingPost` checks
+  `localReferences()` — catching quoted HTML `src`/`href`, CSS `@import`/`url()`,
+  and static or quoted dynamic `.mjs` imports, though not template-literal imports
+  or `new URL()`), so only the `web` build ships the files and lists
   `trading-post-ui` in `enabledFeatures` and `trading-post` in
   `runtimeGatedFeatures`. Every store build also continues to refuse any shipped
   file that names a wallet-link or seal route or the snapshot's linked addresses

@@ -248,11 +248,13 @@ GAME_URL=http://127.0.0.1:4305 node tools/capture-ios-screenshots.mjs \
   --size 6.9-1320 \
   --out test-results/ios-screenshots/6.9-1320
 
-# Add --include-trading-post ONLY if Trading Post ships in the submitted v0.7.0 binary.
+# Do NOT pass --include-trading-post for v0.7.0: Decision 36 (PR #136) leaves 萬象集市 out of --target ios,
+# and tools/capture-ios-screenshots.mjs refuses --include-trading-post on v0.7.0 builds (0.7.1+ only;
+# see docs/IOS-APP-STORE-V070.md §4.3).
 kill "$SRV_PID"
 ```
 
-Review the generated PNGs visually (and confirm exact dimensions against live App Store Connect requirements) before uploading.
+Review the generated PNGs visually (and confirm exact dimensions against live App Store Connect requirements) before uploading. Conditional Shot 7 (`--include-trading-post`) applies only to a `0.7.1+` iOS build that actually ships `trading-post-ui.mjs`; see [IOS-APP-STORE-V070.md §4.3](IOS-APP-STORE-V070.md#43-reproducible-capture-script-c20).
 
 ### 4.3 Physical-iPhone G6 Verification & App Store Connect Submission
 
@@ -262,5 +264,5 @@ Review the generated PNGs visually (and confirm exact dimensions against live Ap
   - Verify sign-in, upload, web ↔ iOS restore both ways, `409` conflict + shelf restore, survival across two 15-min staging JWT rotations, reinstall cleanup, and Face ID / Touch ID + code fallback deletion.
   - Confirm zero `ms1.` envelopes appear in Xcode debug logs and confirm `plutil -lint ios/App/App/PrivacyInfo.xcprivacy` passes.
   - *(Optional C23 baseline)* If evaluating Stage performance on physical iOS hardware before any future store inclusion, record real device telemetry alongside [tools/stage-frame-measure.mjs](../tools/stage-frame-measure.mjs).
-- [ ] **OD9(b) App Review credentials:** Provision `REVIEW_EMAIL`, `REVIEW_CODE_HMAC`, and `REVIEW_PASSWORD` (plus `REVIEW_TRADER_COUNTERPARTY_ID` only if Trading Post ships) as production Worker secrets (set `REVIEW_CODE_HMAC` with `node tools/review-code-hmac.mjs --put`, never by piping the bare tool into wrangler); paste the review email and fixed code **only** into App Store Connect Sign-In Information using the template in [IOS-APP-STORE-V070.md §3.2](IOS-APP-STORE-V070.md#32-draft-app-review-notes-copy-into-app-store-connect-substituting-placeholders-only-in-app-store-connect).
+- [ ] **OD9(b) App Review credentials:** Provision `REVIEW_EMAIL`, `REVIEW_CODE_HMAC`, and `REVIEW_PASSWORD` as production Worker secrets (set `REVIEW_CODE_HMAC` with `node tools/review-code-hmac.mjs --put`, never by piping the bare tool into wrangler; omit `REVIEW_TRADER_COUNTERPARTY_ID` for iOS `0.7.0` because Decision 36 / PR #136 leaves `萬象集市` out of `--target ios` — provision it only from `0.7.1` when Trading Post ships on iPhone, per [IOS-APP-STORE-V070.md §3.1](IOS-APP-STORE-V070.md#31-how-the-od9b-fixed-review-code-works-operator-reference)); paste the review email and fixed code **only** into App Store Connect Sign-In Information using the template in [IOS-APP-STORE-V070.md §3.2](IOS-APP-STORE-V070.md#32-draft-app-review-notes-copy-into-app-store-connect-substituting-placeholders-only-in-app-store-connect).
 - [ ] **Submit:** Attach the G6-verified `0.7.0` Xcode Cloud build in App Store Connect, verify `NATIVE_ENABLED: "true"` is live on `https://mythseal.com`, and press **Add for Review**.

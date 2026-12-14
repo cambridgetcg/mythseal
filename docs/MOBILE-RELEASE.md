@@ -8,8 +8,8 @@ policies when selecting launch regions, designing purchases and submitting each 
 ## What a store build carries (owner's decisions, 2026-12-09)
 
 These hold for every store build, iOS and Android alike (and Steam, which packs
-the same `--target native` bundle). The decisions are recorded in
-[GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner).
+the same `--target native` bundle). The decisions (2026-12-09 and 2026-12-11)
+are recorded in [GAME-DESIGN-V070.md §12](GAME-DESIGN-V070.md#12-decisions-for-the-owner).
 
 - **The Stage stays on the web, by URL only** (Decision 1 (a); C1). No store
   build ships `stage.html` or anything under `stage/`, and nothing it ships
@@ -21,6 +21,18 @@ the same `--target native` bundle). The decisions are recorded in
   `dist/`), `tools/android-aab-guard.mjs` (the AAB) and
   `tools/mobile-release.mjs info` (the job summary, from `release.json`). The
   web build keeps the Stage exactly as before.
+- **No `萬象集市` (Trading Post) in `v0.7.0` store builds** (Decision 36, owner
+  2026-12-11; Invariant I8; PR #136, `a46ce16`, merged 2026-12-14). The owner
+  chose `"Ship accounts first (Recommended)"` for `--target ios` (Apple 2.5.19)
+  and `"Yes, Android too (Recommended)"` for `--target android`, while offline
+  `--target native` (and Steam) never shipped the screen under Invariant I8.
+  `tools/build.mjs` leaves out `TRADING_POST_FILES` (`trading-post-core.mjs`,
+  `trading-post-ui.mjs`, `trading-post.css`), nulls `loadTradingPost` in
+  `app.mjs`, checks shipped HTML/MJS/CSS via `assertStoreLeavesOutTradingPost`,
+  and omits `trading-post-ui` / `trading-post` from `release.json` (verified by
+  `tests/trading-post-build.test.mjs`). The Trading Post returns to each store
+  app with its own review once open (iPhone in `0.7.1`), while the web build
+  keeps the hide-until-open entry.
 - **繁體中文 only** (Decision 27 (b); C21). The build rewrites the one
   `LOCALE_SCOPE` line in `i18n.mjs` to `'store'`: 聲息與節奏 has no language
   field, and a saved preference or `?locale=` is ignored (and left in storage
@@ -30,8 +42,8 @@ the same `--target native` bundle). The decisions are recorded in
   store scope. Store *listing* languages are a separate choice (Decision 28:
   zh-Hant and English (U.K.)).
 - **Screenshots show only what the build exposes** (C20): the zh-Hant
-  interface, no Stage, and no Trading Post or other screen the build does not
-  ship; iPhone only (Decision 29).
+  interface, no Stage, and no Trading Post in `v0.7.0` (Decision 36) or other
+  screen the build does not ship; iPhone only (Decision 29).
 
 ## Current build and proposed route
 
