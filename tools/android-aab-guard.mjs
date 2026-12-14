@@ -9,7 +9,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createHash } from 'node:crypto';
-import { isStoreExcluded, localeScopeOf } from './build.mjs';
+import { isStoreExcluded, isTradingPostExcluded, localeScopeOf } from './build.mjs';
 
 export const MAX_DEX_BYTES = 8 * 1024 * 1024;
 export const EXPECTED_APP_ID = 'com.mythseal.game';
@@ -45,6 +45,13 @@ export function checkBundleEntries({ entries, releaseJson, expectSigned, mode = 
     .map(e => e.name);
   if (stageEntries.length) {
     problems.push(`Stage files present in store AAB (web only, Decision 1): ${stageEntries.slice(0, 5).join(', ')}${stageEntries.length > 5 ? ` and ${stageEntries.length - 5} more` : ''}`);
+  }
+  const tpEntries = entries
+    .filter(e => e.name.startsWith(PUBLIC_PREFIX) && isTradingPostExcluded(e.name.slice(PUBLIC_PREFIX.length)))
+    .map(e => e.name);
+  if (tpEntries.length) {
+    const reason = mode === 'online' ? 'Decision 36, owner 2026-12-11' : 'Invariant I8';
+    problems.push(`Trading Post files present in store AAB (web only in v0.7.0, ${reason}): ${tpEntries.join(', ')}`);
   }
   if (i18nText !== undefined) {
     const scope = i18nText === null ? null : localeScopeOf(i18nText);

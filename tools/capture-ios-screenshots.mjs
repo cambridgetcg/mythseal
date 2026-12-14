@@ -177,10 +177,17 @@ export function validateStoreReleaseManifest(release, { includeTradingPost = fal
       `Build with \`npm run build:ios\` (or \`npm run build:native\`) and serve \`dist/\`.`,
     );
   }
-  if (includeTradingPost && release.target !== 'ios') {
-    throw new Error('--include-trading-post requires a `--target ios` build (offline native build strips Trading Post).');
-  }
   const assets = Array.isArray(release.assets) ? release.assets.map((entry) => entry.path) : [];
+  if (includeTradingPost) {
+    const shipsTradingPost = assets.includes('trading-post-ui.mjs')
+      && (!Array.isArray(release.enabledFeatures) || release.enabledFeatures.includes('trading-post-ui'));
+    if (release.target !== 'ios' || !shipsTradingPost) {
+      throw new Error(
+        '--include-trading-post requires a `--target ios` build that actually ships trading-post-ui.mjs ' +
+        '(v0.7.0 iOS builds omit 萬象集市 per Decision 36 / Apple 2.5.19; capture the default 6 shots instead).',
+      );
+    }
+  }
   if (assets.some((p) => p === 'stage.html' || p.startsWith('stage/'))) {
     throw new Error('Store build manifest unexpectedly contains Stage assets (violates Decision 1 a).');
   }
