@@ -60,7 +60,7 @@ const supportedVersions = value => [1, 2, 3].filter(version => version === 1 || 
 const capability = value => { const journeyVersions = supportedVersions(value); return { journeyVersions, journeyVersion: journeyVersions.at(-1) }; };
 
 // Announced as Mythseal-Client web/<version>; tests pin it to package.json.
-export const WEB_CLIENT_VERSION = '0.6.1';
+export const WEB_CLIENT_VERSION = '0.7.0';
 
 // The four account controls, and tradingPost: whether the Trading Post (萬象集市) answers, which
 // app.mjs needs before it shows the entry (docs/TRADING-POST-SCREEN.md). Absent reads as false.
