@@ -104,6 +104,18 @@ rung it reached.
   **Not yet observed on a device:** the share sheet, `<input type=file>` in the
   app, and whether the Library copy survives what clears the WebView's storage.
 
+**2026-12-14 · iOS `build:ios` release-pipeline switch** (ahead of the `0.7.0`
+version bump): `ios/App/ci_scripts/ci_post_clone.sh` (Xcode Cloud) and the iOS
+job in `.github/workflows/mobile.yml` (GitHub Actions backup) now build with
+`npm run build:ios` (optional email-code accounts without `萬象集市` per
+Decision 36 / PR #136, `--release-guard` enforcing production origin), and
+`tools/mobile-release.mjs info` accepts an explicit `--target <native|ios|android>`
+(defaulting to `native`, with cross-platform target checks). The Android job in
+`.github/workflows/mobile.yml` remains on `npm run build:native` until the
+Android lane switches in its own PR under OW4. The companion `orchard` manifest
+(`apps/mythseal.json`) needs matching updates (`build:ios`, `minIOS` `16.2`,
+and v0.7.0 data collection) before running `orchard conform`.
+
 ## Shared game interface for mobile
 
 Keep **洞府 / 遊歷 / 對弈 / 藏卡 / 市集** consistent across clients. Adapt the

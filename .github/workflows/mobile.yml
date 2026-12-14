@@ -73,13 +73,13 @@ jobs:
         run: npm ci
       - name: Run deterministic suites
         run: npm test
-      - name: Build the offline guest bundle
-        run: npm run build:native
+      - name: Build the iOS store bundle
+        run: npm run build:ios
       - name: Copy it into the iOS project
         run: npx cap sync ios
       - name: Version and summary
         id: release
-        run: node tools/mobile-release.mjs info ios
+        run: node tools/mobile-release.mjs info ios --target ios
       - name: Decode the App Store Connect key
         run: |
           key="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"

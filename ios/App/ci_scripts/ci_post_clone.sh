@@ -21,7 +21,7 @@ node --version
 
 npm ci
 npm test
-npm run build:native
+npm run build:ios
 
 # The marketing version comes from the app's own version source; Xcode Cloud sets the build number.
 ORCHARD_PBXPROJ="ios/App/App.xcodeproj/project.pbxproj" node -e '
