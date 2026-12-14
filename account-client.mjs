@@ -103,17 +103,17 @@ export function resolveClientUpdate({
 } = {}) {
   const minVersion = platformSemver(minClient, platform);
   const recVersion = platformSemver(recommendedClient, platform);
-  if (upgradeRequired) {
+  const currentParts = parseClientSemver(clientVersion);
+  if (currentParts && minVersion && compareClientSemver(currentParts, minVersion) < 0) {
     return { level: 'required', targetVersion: minVersion };
   }
-  const currentParts = parseClientSemver(clientVersion);
-  if (currentParts) {
-    if (minVersion && compareClientSemver(currentParts, minVersion) < 0) {
-      return { level: 'required', targetVersion: minVersion };
-    }
-    if (recVersion && compareClientSemver(currentParts, recVersion) < 0) {
-      return { level: 'recommended', targetVersion: recVersion };
-    }
+  if (upgradeRequired) {
+    // Mid-session 426 when cached minClient is absent or already met by our version:
+    // omit the stale floor so the UI falls back to 「最新版本」.
+    return { level: 'required', targetVersion: null };
+  }
+  if (currentParts && recVersion && compareClientSemver(currentParts, recVersion) < 0) {
+    return { level: 'recommended', targetVersion: recVersion };
   }
   return { level: 'none', targetVersion: null };
 }

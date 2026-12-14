@@ -119,9 +119,10 @@ and v0.7.0 data collection) before running `orchard conform`.
 ### Soft version gate and owner update policy · 2026-12-14
 
 Approved by the owner on 2026-12-14 ahead of the `0.7.0` iOS release candidate:
-`旅程閣` renders a soft update card driven by the server's `minClient`
-(`MIN_CLIENT_JSON`) and optional informational `recommendedClient`
-(`RECOMMENDED_CLIENT_JSON`) returned on `GET /api/v1/account`. It adds zero
+`旅程閣` renders a soft update card driven by the server's effective `minClient`
+floor (`DEFAULT_MIN_CLIENT` overridden by `MIN_CLIENT_JSON`) and optional
+informational `recommendedClient` (`RECOMMENDED_CLIENT_JSON`) returned on
+`GET /api/v1/account` (web) and `GET /api/native/v1/account` (native apps). It adds zero
 launch-time or background network requests—offline guest play stays at zero
 requests—and never blocks offline play, reading cloud backups, or restoring
 saved journeys. When the client version is below `minClient` for its platform

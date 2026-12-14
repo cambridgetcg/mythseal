@@ -59,14 +59,19 @@
 .account-action.danger{border-color:#b972594f}
 .account-shell button:disabled,.account-shell input:disabled{opacity:.42;cursor:not-allowed}
 .account-shell button:focus-visible,.account-shell a:focus-visible,.account-trigger:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
-.account-update-card{margin:0 0 20px;padding:16px 18px;border:1px solid #d8bd8352;border-radius:5px;background:linear-gradient(145deg,#1d3126e0,#102119eb);color:var(--paper)}
+.account-update-card{margin:0 0 16px;padding:14px 16px;border:1px solid #d8bd8352;border-radius:5px;background:linear-gradient(145deg,#1d3126e0,#102119eb);color:var(--paper)}
+.scene-surface .account-panel>.account-update-card{margin:0}
 .account-update-card.is-required{border-color:#e2c67c80;background:radial-gradient(ellipse at 12% 10%,#e5c9851f,transparent 62%),linear-gradient(145deg,#253526e6,#122119f2)}
-.account-update-card.is-recommended{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding:12px 16px;border-color:#c6b58038;background:#12241cb3}
-.account-update-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
-.account-update-head h3{margin:0;font:17px var(--serif);font-weight:400;letter-spacing:1.5px;color:var(--gold)}
-.account-update-card p{margin:0 0 12px;font-size:11px;line-height:1.9;color:var(--muted)}
-.account-update-card.is-recommended p{margin:0;flex:1 1 260px}
-.account-update-hint{font-size:10px;color:#d6ccb1}
+.account-update-card.is-recommended{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;padding:10px 14px;border-color:#c6b58038;background:#12241cb3}
+.account-update-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.account-update-head h3{margin:0;font:16px var(--serif);font-weight:400;letter-spacing:1.2px;color:var(--gold)}
+.account-update-card p{margin:0 0 10px;font-size:11px;line-height:1.75;color:var(--muted)}
+.account-update-card p:last-child{margin-bottom:0}
+.account-update-card.is-recommended p{margin:0;flex:1 1 220px}
+.account-update-card .account-update-hint{font-size:10px;color:#d6ccb1}
+.account-update-row{justify-content:space-between;gap:6px 10px}
+.account-update-card .account-update-row .account-update-hint{margin:0;flex:1 1 140px}
+.account-update-card .account-action{min-height:44px}
 .account-fine-print,.account-save-time{font-size:10px;color:var(--muted);line-height:1.9;margin:14px 0 5px}
 .account-save-time{margin:-10px 0 22px}
 /* .account-message and .account-message.is-error live in backpack.css: 出發前整備 uses them too, in the store build, which has no account.css. */
@@ -85,6 +90,7 @@
 .account-recovery p{margin:0 0 8px}
 .account-recovery button{min-height:38px;margin-right:16px;border:0;background:none;color:var(--gold);font:11px var(--sans);cursor:pointer}
 .account-recovery button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
-@media(max-width:760px){.account-shell{padding:32px 20px 45px}.account-heading{gap:18px;margin-bottom:25px}.account-heading h1{font-size:34px}.account-heading h1>span{font-size:12px;letter-spacing:2px}.account-seal{width:67px;height:67px;flex-basis:67px}.account-seal svg{width:41px;height:41px}.account-columns{grid-template-columns:1fr;gap:18px}.account-panel{padding:23px}.account-card-heading h2,.account-auth h2{font-size:22px}.account-stats{gap:23px 12px}.account-trigger{padding:5px 8px;gap:4px}.account-trigger>span{font-size:10px}}
+@media(max-width:760px){.account-shell{padding:32px 20px 45px}.account-heading{gap:18px;margin-bottom:25px}.account-heading h1{font-size:34px}.account-heading h1>span{font-size:12px;letter-spacing:2px}.account-seal{width:67px;height:67px;flex-basis:67px}.account-seal svg{width:41px;height:41px}.account-columns{grid-template-columns:1fr;gap:18px}.account-panel{padding:23px}.account-card-heading h2,.account-auth h2{font-size:22px}.account-stats{gap:23px 12px}.account-trigger{padding:5px 8px;gap:4px}.account-trigger>span{font-size:10px}.account-update-card{margin:0 0 8px;padding:9px 11px}.account-update-head{gap:6px;margin-bottom:4px}.account-update-head h3{font-size:14px;letter-spacing:.8px}.account-update-card p{margin:0 0 6px;line-height:1.5}.account-update-card .account-update-row .account-update-hint{margin:0}}
+@media(max-height:600px){.scene-surface .account-update-card{padding:6px 10px}.scene-surface .account-update-head{margin-bottom:3px}.scene-surface .account-update-head .account-pill{padding:2px 8px;font-size:9px}.scene-surface .account-update-card p{margin:0 0 4px;line-height:1.4}.scene-surface .account-update-card .account-update-row .account-update-hint{margin:0}}
 @media(max-width:380px){.account-shell{padding-left:15px;padding-right:15px}.account-panel{padding:20px}.account-seal{display:none}.account-stats dd{font-size:22px}.account-actions{gap:7px}.account-action{padding:10px;font-size:10px}}
 @media(max-width:1120px){.account-recovery{margin-left:20px;margin-right:20px}}

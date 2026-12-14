@@ -38,9 +38,9 @@ async function shot(page, name) {
   screenshots.push(name);
 }
 
-async function fixturePage(profile, { mobile = false, authenticated = false, emailEnabled = true, journeyVersions = [1, 3], minClient = null, recommendedClient = null } = {}) {
-  const fixture = { authenticated, emailEnabled, journeyVersions, minClient, recommendedClient, legacyBackup: null, legacyRevision: 0, email: 'traveller@example.test', revision: 0, backup: null, calls: [] };
-  const context = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 }, reducedMotion: 'reduce', ...(mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 1 } : {}) });
+async function fixturePage(profile, { mobile = false, viewport = null, authenticated = false, emailEnabled = true, journeyVersions = [1, 3], minClient = null, recommendedClient = null, rejectWritesWith426 = false } = {}) {
+  const fixture = { authenticated, emailEnabled, journeyVersions, minClient, recommendedClient, rejectWritesWith426, legacyBackup: null, legacyRevision: 0, email: 'traveller@example.test', revision: 0, backup: null, calls: [] };
+  const context = await browser.newContext({ viewport: viewport || (mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 }), reducedMotion: 'reduce', ...(mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 1 } : {}) });
   contexts.push(context);
   await context.addInitScript(({ profile, profileKey, now }) => {
     const NativeDate = Date, fixed = new NativeDate(now).getTime();
@@ -91,6 +91,7 @@ async function fixturePage(profile, { mobile = false, authenticated = false, ema
       if (!fixture.authenticated) return reply({ error: { code: 'sign_in_required' } }, 401);
       if (method === 'GET') return reply({ backup: fixture.backup, revision: fixture.revision });
       if (['PUT', 'DELETE'].includes(method)) {
+        if (fixture.rejectWritesWith426) return reply({ error: { code: 'client_upgrade_required' } }, 426);
         if (body.expectedRevision !== fixture.revision) return reply({ error: { code: 'revision_conflict' } }, 409);
         fixture.revision += 1;
         fixture.backup = method === 'DELETE' ? null : { revision: fixture.revision, updatedAt: fixedNow, snapshot: body.snapshot };
@@ -349,10 +350,79 @@ try {
   assert.equal(await action(recFixture.page, 'account-upload').isDisabled(), false, 'Recommended update keeps cloud upload enabled');
   await shot(recFixture.page, 'account-desktop-update-recommended.png');
   await action(recFixture.page, 'account-dismiss-update').click();
+  await recFixture.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await recFixture.page.locator('.account-update-card').count(), 0, 'Dismiss hides the recommended update note');
+  assert(await recFixture.page.evaluate(() => document.activeElement?.tagName !== 'BODY' && !document.activeElement?.closest('[hidden],[inert]')), 'Dismissing the recommended update note restores visible keyboard focus');
   await action(recFixture.page, 'account-upload').click(); await idle(recFixture.page);
   assert.equal(recFixture.revision, 1);
-  complete('Recommended update note in 旅程閣 is dismissible and leaves cloud upload unblocked');
+  complete('Recommended update note in 旅程閣 is dismissible, restores keyboard focus, and leaves cloud upload unblocked');
+
+  // 375×667 (iPhone SE 2/3) layout geometry: update card inside cloud module keeps heading,
+  // pager, and fixed dock non-overlapping across signed-in, mid-session 426, and signed-out states.
+  const assertCleanSeGeometry = async (page, label) => {
+    await noOverflow(page, label);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const geom = await page.evaluate(() => {
+      const box = el => {
+        if (!el || el.closest('[hidden]')) return null;
+        const r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, height: r.height };
+      };
+      const active = document.querySelector('[data-viewport-surface="account"] [data-viewport-module]:not([hidden])');
+      const list = active?.querySelector('[data-viewport-list]');
+      const visibleItems = list ? [...list.children].filter(el => !el.hidden).map(el => ({ cls: el.className, ...box(el) })) : [];
+      return {
+        dock: box(document.querySelector('.game-dock')),
+        pager: box(active?.querySelector('.viewport-pagination')),
+        heading: box(active?.querySelector('.account-card-heading')),
+        card: box(active?.querySelector('.account-update-card')),
+        visibleItems,
+      };
+    });
+    assert(geom.dock && geom.pager, `${label}: dock and pager must be visible`);
+    assert(geom.pager.bottom <= geom.dock.top + 1, `${label}: pager overlaps dock (${JSON.stringify(geom)})`);
+    for (const item of geom.visibleItems) {
+      assert(item.bottom <= geom.pager.top + 1, `${label}: visible cloud item overlaps pager (${JSON.stringify({ item, pager: geom.pager })})`);
+    }
+    if (geom.heading) {
+      assert(geom.heading.bottom <= geom.pager.top + 1, `${label}: heading overlaps pager (${JSON.stringify(geom)})`);
+    }
+    if (geom.card) {
+      assert(geom.card.bottom <= geom.pager.top + 1, `${label}: update card overlaps pager (${JSON.stringify(geom)})`);
+    }
+  };
+
+  const seSignedIn = await fixturePage(reqProfile, { mobile: true, viewport: { width: 375, height: 667 }, authenticated: true, minClient: { web: '9.0.0' } });
+  seSignedIn.revision = 4;
+  seSignedIn.backup = { revision: 4, updatedAt: fixedNow, snapshot: createSnapshot(reqCloud) };
+  await action(seSignedIn.page, 'account-open').click(); await idle(seSignedIn.page);
+  await seSignedIn.page.locator('.account-update-card[data-update-level="required"]').waitFor();
+  await assertCleanSeGeometry(seSignedIn.page, '375x667 signed-in required card page 1');
+  await seSignedIn.page.locator('[data-viewport-action="next"][data-viewport-list-id="account-cloud"]').click();
+  await assertCleanSeGeometry(seSignedIn.page, '375x667 signed-in required heading page 2');
+
+  const seMid426 = await fixturePage(reqProfile, { mobile: true, viewport: { width: 375, height: 667 }, authenticated: true, minClient: { web: '0.5.1' }, rejectWritesWith426: true });
+  seMid426.revision = 4;
+  seMid426.backup = { revision: 4, updatedAt: fixedNow, snapshot: createSnapshot(reqCloud) };
+  await action(seMid426.page, 'account-open').click(); await idle(seMid426.page);
+  await action(seMid426.page, 'account-upload').click(); await idle(seMid426.page);
+  await seMid426.page.locator('.account-messages .is-error').waitFor();
+  await assertCleanSeGeometry(seMid426.page, '375x667 mid-session 426 with message banner');
+  const se426Card = seMid426.page.locator('.account-update-card[data-update-level="required"]');
+  await se426Card.waitFor();
+  assert.doesNotMatch(await se426Card.innerText(), /v0\.5\.1/, 'mid-session 426 must not quote stale minClient');
+  assert.match(await se426Card.innerText(), /請更新遊戲至最新版本才可備份/);
+  await assertCleanSeGeometry(seMid426.page, '375x667 mid-session 426 card page');
+  await seMid426.page.locator('[data-viewport-surface="account"] [data-viewport-action="module"][data-viewport-target="tools"]').click();
+  await assertCleanSeGeometry(seMid426.page, '375x667 mid-session 426 tools tab reachable');
+
+  const seSignedOut = await fixturePage(reqProfile, { mobile: true, viewport: { width: 375, height: 667 }, authenticated: false, minClient: { web: '9.0.0' } });
+  await action(seSignedOut.page, 'account-open').click(); await idle(seSignedOut.page);
+  await seSignedOut.page.locator('.account-update-card[data-update-level="required"]').waitFor();
+  await assertCleanSeGeometry(seSignedOut.page, '375x667 signed-out required card page 1');
+  await seSignedOut.page.locator('#account-email').waitFor();
+  await assertCleanSeGeometry(seSignedOut.page, '375x667 signed-out auth form page 2');
+  complete('375×667 iPhone SE layout keeps update card, heading, auth form, pager, and dock non-overlapping across signed-in, mid-session 426, and signed-out states');
 
   assert.deepEqual(errors, [], 'Unexpected browser errors or failed static resources');
   console.log(JSON.stringify({ ok: true, evidence: 'Isolated browser UI with intercepted mock APIs; no live authentication or email delivery tested.', checks, screenshots, browserErrors: errors, externalOriginsBlocked: blockedExternal.size }, null, 2));

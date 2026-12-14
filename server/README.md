@@ -36,7 +36,7 @@ not claim instantaneous invalidation of independently copied access tokens.
 
 | Route | Request | Success response |
 | --- | --- | --- |
-| `GET /api/v1/account` | — | `{authenticated,user,emailEnabled,journeyVersions,accountFeatures,minClient?}` |
+| `GET /api/v1/account` | — | `{authenticated,user,emailEnabled,journeyVersions,accountFeatures,minClient?,recommendedClient?}` |
 | `POST /api/v1/auth/otp` | `{email}` | `{sent:true}` |
 | `POST /api/v1/auth/verify` | `{email,token}`; six-digit code | `{authenticated:true,user,emailEnabled}` |
 | `POST /api/v1/auth/logout` | `{}` | `{authenticated:false}` |

@@ -55,20 +55,28 @@ export function parseMythsealClient(headerValue) {
   };
 }
 
+function parseClientPolicyInput(raw) {
+  if (typeof raw === 'string') {
+    if (!raw.trim()) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  return null;
+}
+
 export function resolveMinClientPolicy(env) {
   const base = { ...DEFAULT_MIN_CLIENT };
-  if (typeof env?.MIN_CLIENT_JSON === 'string' && env.MIN_CLIENT_JSON.trim()) {
-    try {
-      const parsed = JSON.parse(env.MIN_CLIENT_JSON);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        for (const platform of ['web', 'ios', 'android', 'desktop']) {
-          if (parseSemver(parsed[platform])) {
-            base[platform] = parsed[platform].trim();
-          }
-        }
+  const parsed = parseClientPolicyInput(env?.MIN_CLIENT_JSON);
+  if (parsed) {
+    for (const platform of ['web', 'ios', 'android', 'desktop']) {
+      if (parseSemver(parsed[platform])) {
+        base[platform] = parsed[platform].trim();
       }
-    } catch {
-      // Ignore malformed override and keep safe defaults.
     }
   }
   return base;
@@ -76,26 +84,22 @@ export function resolveMinClientPolicy(env) {
 
 /**
  * Optional informational recommended client versions per platform, parsed from
- * `RECOMMENDED_CLIENT_JSON` (same shape as `MIN_CLIENT_JSON`). Never triggers
- * HTTP 426; returns null when unset or no valid platform semver is configured.
+ * `RECOMMENDED_CLIENT_JSON` (JSON string or wrangler object var, same shape as
+ * `MIN_CLIENT_JSON`). Never triggers HTTP 426; returns null when unset or no
+ * valid platform semver is configured.
  */
 export function resolveRecommendedClientPolicy(env) {
-  if (typeof env?.RECOMMENDED_CLIENT_JSON !== 'string' || !env.RECOMMENDED_CLIENT_JSON.trim()) return null;
-  try {
-    const parsed = JSON.parse(env.RECOMMENDED_CLIENT_JSON);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    const out = {};
-    let count = 0;
-    for (const platform of ['web', 'ios', 'android', 'desktop']) {
-      if (parseSemver(parsed[platform])) {
-        out[platform] = parsed[platform].trim();
-        count += 1;
-      }
+  const parsed = parseClientPolicyInput(env?.RECOMMENDED_CLIENT_JSON);
+  if (!parsed) return null;
+  const out = {};
+  let count = 0;
+  for (const platform of ['web', 'ios', 'android', 'desktop']) {
+    if (parseSemver(parsed[platform])) {
+      out[platform] = parsed[platform].trim();
+      count += 1;
     }
-    return count > 0 ? out : null;
-  } catch {
-    return null;
   }
+  return count > 0 ? out : null;
 }
 
 export function isWriteUpgradeRequired(headerValue, env, fallbackPlatform = null) {

@@ -1769,7 +1769,20 @@ document.addEventListener('click', event=>{
       if (exported) await saveFile({ name: exported.filename, text: exported.text });
     },
     'account-change-email': () => account.changeEmail(),
-    'account-dismiss-update': () => account.dismissUpdateNotice(),
+    'account-dismiss-update': () => {
+      if (account.dismissUpdateNotice()) {
+        requestAnimationFrame(() => {
+          const cloud = app.querySelector('.account-panel.cloud');
+          const visible = el => el && !el.closest('[hidden],[inert]');
+          const target = [
+            ...[...(cloud?.querySelectorAll('button:not(:disabled), input:not(:disabled), a[href]') || [])],
+            app.querySelector('[data-viewport-surface="account"] [data-viewport-action="module"][aria-selected="true"]'),
+            app.querySelector('[data-action="account-back"]'),
+          ].find(visible);
+          target?.focus?.({ preventScroll: true });
+        });
+      }
+    },
     'account-reload': () => globalThis.location?.reload?.(),
     'account-logout': async () => { await account.logout(); accountChannel?.postMessage({type:'session-changed'}); },
     'account-logout-others': () => account.logout({ scope: 'others' }),
