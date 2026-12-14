@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildNumber, marketingVersion, missingSecrets, preflightProblems, requiredSecrets, summaryMarkdown } from '../tools/mobile-release.mjs';
+import { buildNumber, marketingVersion, missingSecrets, parseInfoTarget, preflightProblems, requiredSecrets, summaryMarkdown, validateTarget } from '../tools/mobile-release.mjs';
 
 test('marketing versions must be plain X.Y.Z for both stores', () => {
   assert.equal(marketingVersion('0.5.1'), '0.5.1');
@@ -30,11 +30,73 @@ test('preflight asks only for what each mode needs, and names blanks', () => {
   assert.deepEqual(missingSecrets({ A: 'x', B: '   ', C: '' }, ['A', 'B', 'C', 'D']), ['B', 'C', 'D']);
 });
 
-test('the summary shows what both platforms must agree on, and nothing secret', () => {
+test('the summary defaults to native, accepts explicit store targets, and refuses mismatches or forbidden assets', () => {
+  const base = { assetsManifestSHA256: 'a'.repeat(64), gitCommit: 'b'.repeat(40), assets: [{ path: 'index.html' }] };
   const text = summaryMarkdown({ platform: 'ios', upload: false, version: '0.5.1', number: 12,
-    release: { assetsManifestSHA256: 'a'.repeat(64), gitCommit: 'b'.repeat(40), target: 'native' } });
-  for (const part of ['iOS', 'dry run', '0.5.1', '12', 'a'.repeat(64), 'b'.repeat(40)]) assert.ok(text.includes(part), part);
+    release: { ...base, target: 'native' } });
+  for (const part of ['iOS', 'dry run', '0.5.1', '12', '`native`', 'a'.repeat(64), 'b'.repeat(40)]) assert.ok(text.includes(part), part);
   assert.throws(() => summaryMarkdown({ platform: 'ios', upload: false, version: '0.5.1', number: 1, release: { target: undefined } }), /native build/);
+
+  const iosText = summaryMarkdown({ platform: 'ios', upload: true, version: '0.7.0', number: 5,
+    target: 'ios', release: { ...base, target: 'ios' } });
+  for (const part of ['iOS', 'upload', '0.7.0', '5', '`ios`']) assert.ok(iosText.includes(part), part);
+
+  const androidText = summaryMarkdown({ platform: 'android', upload: false, version: '0.7.0', number: 5,
+    target: 'android', release: { ...base, target: 'android' } });
+  for (const part of ['Android', 'dry run', '0.7.0', '5', '`android`']) assert.ok(androidText.includes(part), part);
+
+  assert.throws(
+    () => summaryMarkdown({ platform: 'ios', upload: false, version: '0.7.0', number: 5, target: 'ios', release: { ...base, target: 'native' } }),
+    /not a ios build \(got native\); run npm run build:ios/,
+  );
+  assert.throws(
+    () => summaryMarkdown({ platform: 'ios', upload: false, version: '0.7.0', number: 5, target: 'ios', release: { ...base, target: 'web' } }),
+    /not a ios build \(got web\)/,
+  );
+  assert.throws(
+    () => summaryMarkdown({ platform: 'ios', upload: false, version: '0.7.0', number: 5, target: 'android', release: { ...base, target: 'android' } }),
+    /does not match platform ios/,
+  );
+  assert.throws(
+    () => summaryMarkdown({ platform: 'android', upload: false, version: '0.7.0', number: 5, target: 'ios', release: { ...base, target: 'ios' } }),
+    /does not match platform android/,
+  );
+  assert.throws(
+    () => summaryMarkdown({ platform: 'ios', upload: false, version: '0.7.0', number: 5, target: 'web', release: { ...base, target: 'web' } }),
+    /Unknown build target: web/,
+  );
+  for (const target of ['native', 'ios', 'android']) {
+    const platform = target === 'android' ? 'android' : 'ios';
+    assert.throws(
+      () => summaryMarkdown({ platform, upload: false, version: '0.7.0', number: 5, target, release: { ...base, target, assets: [{ path: 'stage.html' }] } }),
+      /lists Stage files/,
+    );
+    assert.throws(
+      () => summaryMarkdown({ platform, upload: false, version: '0.7.0', number: 5, target, release: { ...base, target, assets: [{ path: 'trading-post-ui.mjs' }] } }),
+      /lists Trading Post files/,
+    );
+  }
+});
+
+test('validateTarget and parseInfoTarget enforce explicit store targets and reject malformed CLI flags', () => {
+  assert.equal(validateTarget('native', 'ios'), 'native');
+  assert.equal(validateTarget('native', 'android'), 'native');
+  assert.equal(validateTarget('ios', 'ios'), 'ios');
+  assert.equal(validateTarget('android', 'android'), 'android');
+  assert.throws(() => validateTarget('ios', 'web'), /Unknown platform: web/);
+  assert.throws(() => validateTarget('web', 'ios'), /Unknown build target: web/);
+  assert.throws(() => validateTarget('android', 'ios'), /does not match platform ios/);
+
+  assert.equal(parseInfoTarget([]), 'native');
+  assert.equal(parseInfoTarget(['--target', 'ios']), 'ios');
+  assert.equal(parseInfoTarget(['--target=android']), 'android');
+  assert.throws(() => parseInfoTarget(['--target']), /--target requires a value/);
+  assert.throws(() => parseInfoTarget(['--target=']), /--target requires a value/);
+  assert.throws(() => parseInfoTarget(['--target', '--other']), /--target requires a value/);
+  assert.throws(() => parseInfoTarget(['--target', 'ios', '--target', 'native']), /Duplicate --target/);
+  assert.throws(() => parseInfoTarget(['--target=ios', '--target=native']), /Duplicate --target/);
+  assert.throws(() => parseInfoTarget(['--unknown']), /Unknown option or argument/);
+  assert.throws(() => parseInfoTarget(['ios']), /Unknown option or argument/);
 });
 
 test('preflight catches a bad version or offset in seconds, before any setup or build', () => {
