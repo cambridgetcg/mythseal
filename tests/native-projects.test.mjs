@@ -86,8 +86,10 @@ test('the app privacy manifest is in the bundle and declares v0.7.0 account data
   assert.match(manifest, /<key>NSPrivacyTracking<\/key>\s*<false\/>/);
   assert.match(manifest, /<key>NSPrivacyTrackingDomains<\/key>\s*<array\/>/);
 
-  // v0.7.0 optional email-code accounts (docs/PLATFORM-AUTH-DESIGN-2026-12.md §6.9, §7.2):
-  // EmailAddress, UserID, GameplayContent — linked to the user, not tracking, App Functionality only.
+  // v0.7.0 optional email-code accounts (docs/PLATFORM-AUTH-DESIGN-2026-12.md §6.9, §7.2;
+  // owner Decision 42, 2026-12-11): EmailAddress, UserID, GameplayContent, and DeviceID
+  // (per-install bk key; Coarse Location stays out) — linked to the user, not tracking,
+  // App Functionality only.
   const collectedSection = manifest.match(/<key>NSPrivacyCollectedDataTypes<\/key>\s*<array>([\s\S]*?)<\/array>\s*<key>NSPrivacyAccessedAPITypes<\/key>/);
   assert.ok(collectedSection, 'NSPrivacyCollectedDataTypes array present');
   const collectedDicts = [...collectedSection[1].matchAll(/<dict>([\s\S]*?)<\/dict>/g)].map(m => m[1]);
@@ -98,8 +100,9 @@ test('the app privacy manifest is in the bundle and declares v0.7.0 account data
       'NSPrivacyCollectedDataTypeEmailAddress',
       'NSPrivacyCollectedDataTypeUserID',
       'NSPrivacyCollectedDataTypeGameplayContent',
+      'NSPrivacyCollectedDataTypeDeviceID',
     ],
-    'exact v0.7.0 collected data types without duplicates',
+    'exact v0.7.0 collected data types without duplicates (Coarse Location excluded per Decision 42)',
   );
   for (const [idx, dict] of collectedDicts.entries()) {
     const type = declaredTypes[idx];
