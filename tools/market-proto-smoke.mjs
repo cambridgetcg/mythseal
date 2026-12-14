@@ -32,21 +32,16 @@ async function run() {
     const iosText = await page.locator('.policy-banner').innerText();
     assert.match(iosText, /零加密貨幣/);
 
-    // Switch to Web persona -> bind simulated SIWE wallet -> list Tieshan AA at 240 (triggers iOS alert!)
-    // -> test Web-only Base Sepolia Seal confirmation modal -> switch back to iOS and assert ZERO Web3 UI!
+    // Switch to Web persona -> verify OW6 default-off hides wallet/seal UI unless ?seal=1 ->
+    // list Tieshan AA at 240 (triggers iOS alert!) -> switch back to iOS and assert ZERO Web3 UI!
     await page.click('[data-actor="web-player"]');
     await page.click('[data-tab="bag"]');
-    assert.match(await page.locator('main').innerText(), /MythsealCardsV1/);
-    await page.click('#web-wallet-link-form button[type="submit"]');
-    assert.match(await page.locator('main').innerText(), /0x70997970/);
+    const webDefaultBagText = await page.locator('main').innerText();
+    assert.doesNotMatch(webDefaultBagText, /MythsealCardsV1/);
+    assert.equal(await page.locator('#web-wallet-link-form').count(), 0);
+    assert.equal(await page.locator('[data-action="open-seal"]').count(), 0);
     // List Web player's Tieshan AA (first list-card-form defaults to 240 <= iOS's 280 alert!)
     await page.locator('.list-card-form button[type="submit"]').first().click();
-    // Open Web-only Seal modal on remaining eligible Web card (Nezha) and confirm one-way Seal!
-    await page.locator('[data-action="open-seal"]').first().click();
-    await page.waitForSelector('[data-action="confirm-seal"]');
-    assert.match(await page.locator('.modal').innerText(), /BASE SEPOLIA \(84532\)/);
-    await page.click('[data-action="confirm-seal"]');
-    assert.match(await page.locator('main').innerText(), /已封印上鏈/);
 
     // Switch back to iOS persona -> verify ZERO Web3 UI, AND 5-tab dock badge lit up from the Price Alert!
     await page.click('[data-actor="ios-player"]');
@@ -119,6 +114,33 @@ async function run() {
 
     const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(desktopOverflow <= 1, `Desktop overflow: ${desktopOverflow}px`);
+
+    // 1b. Explicit ?seal=1 preview opt-in (mirrors WALLET_SEAL_ENABLED="true"): Web persona exposes
+    // simulated SIWE link + one-way Base Sepolia Seal modal, while iOS persona stays 100% Web3-free.
+    const sealPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    sealPage.on('pageerror', e => errors.push(`seal pageerror: ${e.message}`));
+    sealPage.on('console', m => { if (m.type() === 'error') errors.push(`seal console.error: ${m.text()}`); });
+    sealPage.on('response', r => { if (r.status() >= 400) errors.push(`seal http ${r.status()} ${r.url()}`); });
+    await sealPage.goto(`${PAGE_URL}?seal=1`, { waitUntil: 'networkidle' });
+    await sealPage.waitForSelector('.stall-card');
+    assert.match(await sealPage.locator('.policy-banner').innerText(), /零加密貨幣/);
+    await sealPage.click('[data-actor="web-player"]');
+    await sealPage.click('[data-tab="bag"]');
+    assert.match(await sealPage.locator('main').innerText(), /MythsealCardsV1/);
+    await sealPage.click('#web-wallet-link-form button[type="submit"]');
+    assert.match(await sealPage.locator('main').innerText(), /0x70997970/);
+    await sealPage.locator('[data-action="open-seal"]').first().click();
+    await sealPage.waitForSelector('[data-action="confirm-seal"]');
+    assert.match(await sealPage.locator('.modal').innerText(), /BASE SEPOLIA \(84532\)/);
+    await sealPage.click('[data-action="confirm-seal"]');
+    assert.match(await sealPage.locator('main').innerText(), /已封印上鏈/);
+    await sealPage.click('[data-actor="ios-player"]');
+    await sealPage.click('[data-tab="bag"]');
+    const sealIosBagText = await sealPage.locator('main').innerText();
+    assert.doesNotMatch(sealIosBagText, /MythsealCardsV1/);
+    assert.doesNotMatch(sealIosBagText, /Base Sepolia/);
+    assert.equal(await sealPage.locator('[data-action="open-seal"]').count(), 0);
+    await sealPage.close();
 
     // 2. Mobile Portrait 390x844 layout & zero-overflow check across ALL 7 tabs (incl. Profile + Mutual Match Banner!)
     const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });

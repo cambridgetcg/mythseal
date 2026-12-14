@@ -305,6 +305,34 @@ export const SMOKES = Object.freeze({
 });
 
 /**
+ * Local tools that read, derive, or store secrets or credentials and therefore require
+ * cross-runtime acceptance (docs/DEV-GROUP.md §Review and merge #3, amended 2026-12-11, PR #140).
+ */
+export const SECRET_CREDENTIAL_TOOLS = Object.freeze([
+  'tools/android-key.swift',
+  'tools/android-play-preflight.mjs',
+  'tools/connect.py',
+  'tools/connections.mjs',
+  'tools/deploy.mjs',
+  'tools/erasure-reapply.mjs',
+  'tools/live-account-check.mjs',
+  'tools/mobile-release.mjs',
+  'tools/owner-readback.sh',
+  'tools/review-code-hmac.mjs',
+  'tools/staging-smoke.mjs',
+  'tools/staging-trading-gates.mjs',
+  'tools/steam-release.mjs',
+  'tools/supabase-guard.mjs',
+  'tools/supabase-safe.mjs',
+]);
+
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const SECRET_CREDENTIAL_TOOL_RE = new RegExp(
+  `^(?:${SECRET_CREDENTIAL_TOOLS.map(escapeRegex).join('|')})$|^tools/[^/]*(?:secret|credential|hmac|keychain|vault|token)[^/]*\\.(?:mjs|js|py|sh|swift)$`,
+  'i',
+);
+
+/**
  * Core paths requiring cross-runtime (Claude <-> Gemini) acceptance before merge
  * (docs/DEV-GROUP.md §Review and merge #3).
  */
@@ -321,6 +349,7 @@ export const CORE_PATH_RULES = Object.freeze([
     match: /^(?:account-offline|account-native-transport|market-tab-adapter|platform)\.mjs$|^tools\/build\.mjs$|^hosting\/public-assets\.json$/,
   },
   { id: 'core-mobile-native', match: /^(?:ios|android)\// },
+  { id: 'core-secrets-credentials', match: SECRET_CREDENTIAL_TOOL_RE },
 ]);
 
 /**

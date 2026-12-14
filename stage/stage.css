@@ -61,7 +61,7 @@ html, body {
 .stage-corner {
   position: fixed;
   top: max(12px, var(--safe-area-inset-top, 0px));
-  z-index: 10;
+  z-index: 15;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -148,7 +148,7 @@ body[data-mode="map"] #stage-rematch {
   border: 1px solid var(--stage-gold-border);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  max-width: calc(100vw - 24px);
+  max-width: calc(100vw - max(24px, var(--safe-area-inset-left, 0px) + var(--safe-area-inset-right, 0px) + 12px));
 }
 
 body[data-mode="map"] .stage-realm-bar {
@@ -369,7 +369,7 @@ body[data-light="true"] .stage-rules-btn.is-lab {
   top: max(58px, calc(var(--safe-area-inset-top, 0px) + 46px));
   right: max(14px, var(--safe-area-inset-right, 0px));
   bottom: max(14px, var(--safe-area-inset-bottom, 0px));
-  width: min(440px, calc(100vw - 28px));
+  width: min(440px, calc(100vw - max(28px, var(--safe-area-inset-left, 0px) + var(--safe-area-inset-right, 0px) + 16px)));
   z-index: 25;
   display: flex;
   flex-direction: column;
@@ -1201,7 +1201,7 @@ body[data-motion="reduce"] *::after {
   .stage-battle-bar {
     top: max(40px, calc(var(--safe-area-inset-top, 0px) + 32px));
     gap: 5px;
-    max-width: calc(100vw - 12px);
+    max-width: calc(100vw - max(12px, var(--safe-area-inset-left, 0px) + var(--safe-area-inset-right, 0px) + 12px));
   }
   .stage-pill-btn,
   .stage-mat-btn { height: 26px; padding: 0 5px; font-size: 8.5px; letter-spacing: 0.15px; }
@@ -1213,7 +1213,7 @@ body[data-motion="reduce"] *::after {
     top: max(40px, calc(var(--safe-area-inset-top, 0px) + 32px));
     gap: 2px;
     padding: 2px;
-    max-width: calc(100vw - 12px);
+    max-width: calc(100vw - max(12px, var(--safe-area-inset-left, 0px) + var(--safe-area-inset-right, 0px) + 12px));
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -1241,4 +1241,32 @@ body[data-motion="reduce"] *::after {
     bottom: max(8px, var(--safe-area-inset-bottom, 0px));
   }
   .stage-whisper { display: none; }
+}
+
+@media (max-width: 440px) {
+  /* Move the sandbox badge off the narrow top bar so left/right corner controls never collide across locales. */
+  .stage-sandbox-badge {
+    position: fixed;
+    top: max(72px, calc(var(--safe-area-inset-top, 0px) + 64px));
+    left: max(6px, var(--safe-area-inset-left, 0px));
+    z-index: 9;
+    height: 20px;
+    padding: 0 6px;
+    font-size: 8.5px;
+    pointer-events: none;
+  }
+  body[data-mode="pack"] .stage-sandbox-badge {
+    top: max(40px, calc(var(--safe-area-inset-top, 0px) + 32px));
+  }
+}
+
+@media (max-height: 480px) {
+  /* Hide desktop keyboard whisper on short landscape phones so it never crosses the hand, and keep the binder compact. */
+  .stage-whisper { display: none; }
+  .mat-binder {
+    top: max(48px, calc(var(--safe-area-inset-top, 0px) + 42px));
+    bottom: max(8px, var(--safe-area-inset-bottom, 0px));
+    padding: 10px 12px;
+    gap: 6px;
+  }
 }

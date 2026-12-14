@@ -176,11 +176,17 @@ are also editing, so it was not done here.
 - **Who owns Mythseal.** The code, art and name sit in the `cambridgetcg`
   organization; nothing here records who owns them. If that is not Mindicraft
   Limited, Mindicraft needs a licence to publish them (App Review's
-  intellectual-property rules, section 5.2).
+  intellectual-property rules, section 5.2). **Decided by the owner,
+  2026-12-11** ([GAME-DESIGN-V070.md](GAME-DESIGN-V070.md#decided-by-the-owner-2026-12-11)
+  Decision 41): "Mindicraft owns it (Recommended)". Mindicraft Limited owns
+  Mythseal, by a short written assignment from whoever holds it now. **Not yet
+  done:** the assignment is an owner action.
 - **Marketing version.** `package.json` says 0.5.1, which Xcode Cloud will
   stamp as `MARKETING_VERSION`; the content is v0.6.0-era (RELEASE-NEXT §3).
   Decide whether the first TestFlight build carries 0.5.1 or waits for the
-  0.6.0 bump.
+  0.6.0 bump. *Overtaken:* `package.json` now says 0.6.1, and the owner decided
+  on 2026-12-11 (Decision 39) that one PR bumps it to 0.7.0 right before the
+  first iOS release-candidate or TestFlight build.
 - **A licence for a public repository.** The repository is public, and
   [AGENTS.md](../AGENTS.md) still says no open-source licence has been chosen.
 - **Public or private?** GitHub lists `cambridgetcg/mythseal` as public,

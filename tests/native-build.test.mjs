@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import {
   build, BUILD_TARGETS, DEFAULT_IOS_API_ORIGIN, DEFAULT_ANDROID_API_ORIGIN, PUBLIC_FILES, NATIVE_EXCLUDED, NATIVE_EDITS, NATIVE_OFFLINE,
   localReferences, importedNames, exportedNames, parseBuildArgs, validateApiOrigin, generateIosCsp, generateNativeCsp,
-  isStoreExcluded, localeScopeOf,
+  isStoreExcluded, isTradingPostExcluded, localeScopeOf,
 } from '../tools/build.mjs';
 
 const HEADERS_FIXTURE = "/*\n  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\n";
@@ -191,8 +191,17 @@ test('iOS and Android build targets ship accounts, account-native-transport.mjs,
   for (const target of ['ios', 'android']) {
     const root = await fixture(t);
     const release = await build(root, { target, apiOrigin: 'https://staging.mythseal.com' });
-    assert.deepEqual(await outputFiles(root), [...PUBLIC_FILES.filter(path => !isStoreExcluded(path)), 'account-native-transport.mjs', 'build-config.mjs', 'release.json'].sort());
+    assert.deepEqual(
+      await outputFiles(root),
+      [
+        ...PUBLIC_FILES.filter(path => !isStoreExcluded(path) && !isTradingPostExcluded(path)),
+        'account-native-transport.mjs',
+        'build-config.mjs',
+        'release.json',
+      ].sort(),
+    );
     assert.deepEqual(release.assets.map(asset => asset.path).filter(isStoreExcluded), [], `${target}: no Stage file`);
+    assert.deepEqual(release.assets.map(asset => asset.path).filter(isTradingPostExcluded), [], `${target}: no Trading Post file in v0.7.0`);
     assert.equal(localeScopeOf(await readFile(join(root, 'dist/i18n.mjs'), 'utf8')), 'store', `${target}: zh-Hant only`);
     assert.equal(release.target, target);
     assert.equal(release.apiOrigin, 'https://staging.mythseal.com');
@@ -200,7 +209,8 @@ test('iOS and Android build targets ship accounts, account-native-transport.mjs,
     assert.equal(release.cspConnectSrc, 'https://staging.mythseal.com');
     assert.equal(release.hostingHeadersSHA256, null);
     assert.ok(release.enabledFeatures.includes('journey-archive-ui'));
-    assert.deepEqual(release.runtimeGatedFeatures, ['email-login', 'private-journey-backup', 'trading-post']);
+    assert.equal(release.enabledFeatures.includes('trading-post-ui'), false, `${target}: omits trading-post-ui in v0.7.0`);
+    assert.deepEqual(release.runtimeGatedFeatures, ['email-login', 'private-journey-backup']);
     const html = await readFile(join(root, 'dist/index.html'), 'utf8');
     const privacyHtml = await readFile(join(root, 'dist/privacy.html'), 'utf8');
     const expectedCsp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://staging.mythseal.com; object-src 'none'; base-uri 'none'; form-action 'none'";
