@@ -290,12 +290,32 @@ test('Decision 31 (a): the Stage binder lists shipped sets only, by the same rul
   for (const code of ['CORE', 'WX-01', 'EVENT', 'LEGACY', 'LZ-01', 'HL-01', undefined]) {
     assert.equal(stage.isCosmeticSetShipped(code), isCosmeticSetShipped(code), `set ${code}`);
   }
-  // A key both catalogues hold sits in the same set in both, so one list decides both pages.
+  // A key both catalogues hold sits in the same set and shares canonical craft metadata.
+  assert.deepEqual([...stage.PALETTE_CATALOG_ORDER], [...PLAYMAT_CATALOG_ORDER], 'playmat catalog order parity');
+  assert.deepEqual([...stage.SLEEVE_CATALOG_ORDER], [...CARD_SLEEVE_CATALOG_ORDER], 'sleeve catalog order parity');
   for (const key of stage.PALETTE_CATALOG_ORDER) {
-    if (PLAYMAT_CATALOG_ORDER.includes(key)) assert.equal(stage.PLAYMATS[key]?.setCode, PLAYMAT_CATALOG[key].setCode, `playmat ${key} set code`);
+    const sMat = stage.PLAYMATS[key];
+    const cMat = PLAYMAT_CATALOG[key];
+    assert.equal(sMat?.setCode, cMat.setCode, `playmat ${key} set code`);
+    assert.equal(sMat?.material, cMat.material, `playmat ${key} material`);
+    assert.equal(sMat?.chopGlyph, cMat.chopGlyph, `playmat ${key} chopGlyph`);
+    assert.equal(sMat?.motif, cMat.motif, `playmat ${key} motif`);
+    assert.equal(sMat?.lightMode, cMat.lightMode, `playmat ${key} lightMode`);
+    assert.equal(sMat?.ownedByDefault, cMat.ownedByDefault, `playmat ${key} ownedByDefault`);
+    assert.equal(sMat?.craftLabel, cMat.craftLabel, `playmat ${key} craftLabel`);
+    assert.doesNotMatch(sMat?.unlockHint || '', /現可試鋪|現可試用/, `playmat ${key} unlockHint stays accurate`);
   }
   for (const key of stage.SLEEVE_CATALOG_ORDER) {
-    if (CARD_SLEEVE_CATALOG_ORDER.includes(key)) assert.equal(stage.CARD_SLEEVES[key]?.setCode, CARD_SLEEVE_CATALOG[key].setCode, `sleeve ${key} set code`);
+    const sSl = stage.CARD_SLEEVES[key];
+    const cSl = CARD_SLEEVE_CATALOG[key];
+    assert.equal(sSl?.setCode, cSl.setCode, `sleeve ${key} set code`);
+    assert.equal(sSl?.material, cSl.material, `sleeve ${key} material`);
+    assert.equal(sSl?.pattern, cSl.pattern, `sleeve ${key} pattern`);
+    assert.equal(sSl?.emblemGlyph, cSl.emblemGlyph, `sleeve ${key} emblemGlyph`);
+    assert.equal(sSl?.ownedByDefault, cSl.ownedByDefault, `sleeve ${key} ownedByDefault`);
+    assert.equal(sSl?.name, cSl.name, `sleeve ${key} name`);
+    assert.equal(sSl?.fullName, cSl.fullName, `sleeve ${key} fullName`);
+    assert.doesNotMatch(sSl?.unlockHint || '', /現可試鋪|現可試用/, `sleeve ${key} unlockHint stays accurate`);
   }
   // What the Stage lists is its catalogue filtered by this module's rule: nothing hidden, nothing extra.
   assert.equal(Object.isFrozen(stage.PALETTE_ORDER), true);
@@ -359,6 +379,40 @@ test('loadout persistence & CSS custom-property sync handle invalid keys and sto
   assert.equal(mat.key, 'scroll');
   assert.equal(fakeRoot.dataset.playmat, 'scroll');
   assert.equal(props.get('--mythseal-mat-gold'), '#3a2717');
+});
+
+test('C12: market-core CULTURAL_MATERIAL_IDS match cultural-materials MATERIAL_KEYS and canonicalize legacy slugs', async () => {
+  const {
+    CrossPlatformMarket,
+    CULTURAL_MATERIAL_IDS,
+    LEGACY_CULTURAL_MATERIAL_ALIASES,
+    canonicalizeCulturalMaterialId,
+  } = await import('../market-core.mjs');
+  assert.equal(Object.isFrozen(CULTURAL_MATERIAL_IDS), true);
+  assert.deepEqual([...CULTURAL_MATERIAL_IDS], ['default', ...MATERIAL_KEYS]);
+  for (const [legacy, canonical] of Object.entries(LEGACY_CULTURAL_MATERIAL_ALIASES)) {
+    assert.ok(MATERIAL_KEYS.includes(canonical), `legacy alias ${legacy} -> ${canonical} must target a real MATERIAL_KEY`);
+    assert.equal(canonicalizeCulturalMaterialId(legacy), canonical);
+    assert.equal(canonicalizeCulturalMaterialId(canonical), canonical);
+  }
+  assert.equal(canonicalizeCulturalMaterialId('default'), 'default');
+
+  const m = new CrossPlatformMarket();
+  m.registerAccount({ accountId: 'p1', handle: 'Tester', platform: 'web' });
+  const updated = m.setProfileShowcase({
+    actorId: 'p1',
+    playmatId: 'tihong-ruyi',
+    sleeveId: 'song-celadon',
+  });
+  assert.equal(updated.playmatId, 'tihong-bronze');
+  assert.equal(updated.sleeveId, 'ge-celadon');
+  const direct = m.setProfileShowcase({
+    actorId: 'p1',
+    playmatId: 'suzhou-damask',
+    sleeveId: 'ge-celadon',
+  });
+  assert.equal(direct.playmatId, 'suzhou-damask');
+  assert.equal(direct.sleeveId, 'ge-celadon');
 });
 
 test('zero-dep cultural-materials.mjs stays strictly within Art Pillar payload budget (< 7.5 KiB gzipped)', () => {
