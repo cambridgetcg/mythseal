@@ -68,3 +68,13 @@ test('iOS builds with one pinned Xcode, selected per command and asserted', () =
   assert.match(ios, /test "\$\(xcodebuild -version \| head -1\)" = "Xcode 26\.6"/, 'and the run fails if the image no longer has it');
   assert.doesNotMatch(workflow, /^\s+(?:run: )?sudo |xcode-select -s/m, 'no machine-wide switch');
 });
+
+test('iOS uses build:ios with explicit --target ios while Android stays on build:native until OW4', () => {
+  const ios = workflow.slice(workflow.indexOf('\n  ios:\n'), workflow.indexOf('\n  android:\n'));
+  const android = workflow.slice(workflow.indexOf('\n  android:\n'));
+  assert.match(ios, /run: npm run build:ios\n/);
+  assert.doesNotMatch(ios, /run: npm run build:native\n/);
+  assert.match(ios, /run: node tools\/mobile-release\.mjs info ios --target ios\n/);
+  assert.match(android, /run: npm run build:native\n/);
+  assert.match(android, /run: node tools\/mobile-release\.mjs info android\n/);
+});
