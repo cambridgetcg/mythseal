@@ -38,8 +38,8 @@ async function shot(page, name) {
   screenshots.push(name);
 }
 
-async function fixturePage(profile, { mobile = false, viewport = null, authenticated = false, emailEnabled = true, journeyVersions = [1, 3], minClient = null, recommendedClient = null, rejectWritesWith426 = false } = {}) {
-  const fixture = { authenticated, emailEnabled, journeyVersions, minClient, recommendedClient, rejectWritesWith426, legacyBackup: null, legacyRevision: 0, email: 'traveller@example.test', revision: 0, backup: null, calls: [] };
+async function fixturePage(profile, { mobile = false, viewport = null, assist = true, authenticated = false, emailEnabled = true, journeyVersions = [1, 3], minClient = null, recommendedClient = null, formatsWithData = null, rejectWritesWith426 = false } = {}) {
+  const fixture = { authenticated, emailEnabled, journeyVersions, minClient, recommendedClient, formatsWithData, rejectWritesWith426, legacyBackup: null, legacyRevision: 0, email: 'traveller@example.test', revision: 0, backup: null, calls: [] };
   const context = await browser.newContext({ viewport: viewport || (mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 }), reducedMotion: 'reduce', ...(mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 1 } : {}) });
   contexts.push(context);
   await context.addInitScript(({ profile, profileKey, now }) => {
@@ -89,7 +89,7 @@ async function fixturePage(profile, { mobile = false, viewport = null, authentic
     if (path === '/api/v1/journey' && method === 'GET') return reply({ backup: fixture.legacyBackup, revision: fixture.legacyRevision });
     if (path === '/api/v3/journey') {
       if (!fixture.authenticated) return reply({ error: { code: 'sign_in_required' } }, 401);
-      if (method === 'GET') return reply({ backup: fixture.backup, revision: fixture.revision });
+      if (method === 'GET') return reply({ backup: fixture.backup, revision: fixture.revision, ...(fixture.formatsWithData ? { formatsWithData: fixture.formatsWithData } : {}) });
       if (['PUT', 'DELETE'].includes(method)) {
         if (fixture.rejectWritesWith426) return reply({ error: { code: 'client_upgrade_required' } }, 426);
         if (body.expectedRevision !== fixture.revision) return reply({ error: { code: 'revision_conflict' } }, 409);
@@ -101,7 +101,7 @@ async function fixturePage(profile, { mobile = false, viewport = null, authentic
     errors.push(`Unexpected mock API route: ${method} ${path}`);
     return reply({ error: { code: 'not_found' } }, 404);
   });
-  const page = await context.newPage(); installViewportNavigation(page);
+  const page = await context.newPage(); if (assist) installViewportNavigation(page);
   page.setDefaultTimeout(10000);
   page.on('pageerror', error => errors.push(error.message));
   page.on('response', response => {
@@ -357,11 +357,239 @@ try {
   assert.equal(recFixture.revision, 1);
   complete('Recommended update note in 旅程閣 is dismissible, restores keyboard focus, and leaves cloud upload unblocked');
 
-  // 375×667 (iPhone SE 2/3) layout geometry: update card inside cloud module keeps heading,
-  // pager, and fixed dock non-overlapping across signed-in, mid-session 426, and signed-out states.
-  const assertCleanSeGeometry = async (page, label) => {
+  // Unassisted layout and hit-test actionability across signed-out (entry, OTP step, welcome,
+  // no-card) and signed-in (required + mid-session 426) without installViewportNavigation.
+  const waitFrames = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const openCloudRaw = async page => {
+    await page.locator('[data-action="account-open"]').click();
+    await idle(page);
+    await waitFrames(page);
+    const cloudTab = page.locator('[data-viewport-surface="account"] [data-viewport-action="module"][data-viewport-target="cloud"]');
+    if (await cloudTab.getAttribute('aria-selected') !== 'true') {
+      await cloudTab.click();
+      await waitFrames(page);
+    }
+  };
+  const assertTappable = async (page, selector, label, { ceilingSelector = '.game-dock', minHits = 15, minHeight = 43.5, trial = true } = {}) => {
+    await waitFrames(page);
+    const probe = await page.evaluate(({ selector, ceilingSelector }) => {
+      const el = document.querySelector(selector);
+      const ceiling = document.querySelector(ceilingSelector);
+      if (!el || el.closest('[hidden],[inert]') || getComputedStyle(el).visibility === 'hidden') {
+        return { visible: false };
+      }
+      const r = el.getBoundingClientRect();
+      const c = ceiling?.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return { visible: false };
+      let hits = 0;
+      let centerOk = false;
+      for (const yf of [0.2, 0.5, 0.8]) {
+        for (const xf of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+          const x = r.left + r.width * xf;
+          const y = r.top + r.height * yf;
+          const hit = (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight) ? document.elementFromPoint(x, y) : null;
+          const ok = Boolean(hit && (hit === el || el.contains(hit)));
+          if (ok) hits += 1;
+          if (xf === 0.5 && yf === 0.5) centerOk = ok;
+        }
+      }
+      return {
+        visible: true,
+        hits,
+        centerOk,
+        disabled: Boolean(el.disabled),
+        rect: { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height },
+        ceilingTop: c ? c.top : null,
+      };
+    }, { selector, ceilingSelector });
+    assert(probe.visible, `${label}: ${selector} must be visible without auto-navigation`);
+    assert(probe.rect.height >= minHeight, `${label}: ${selector} height ${probe.rect.height} < ${minHeight}`);
+    assert(probe.ceilingTop !== null && probe.rect.bottom <= probe.ceilingTop + 1, `${label}: ${selector} overlaps ${ceilingSelector} (${JSON.stringify(probe)})`);
+    assert(probe.centerOk && probe.hits >= minHits, `${label}: ${selector} hit-test ${probe.hits}/15 (centerOk=${probe.centerOk}, ${JSON.stringify(probe)})`);
+    if (trial && !probe.disabled) await page.locator(selector).click({ trial: true });
+    return probe;
+  };
+  const closeFixture = async fixture => {
+    const idx = contexts.indexOf(fixture.context);
+    if (idx >= 0) contexts.splice(idx, 1);
+    await fixture.context.close();
+  };
+
+  const updateViewports = [
+    { name: '320x568', width: 320, height: 568, mobile: true, verifyReload: true },
+    { name: '375x548', width: 375, height: 548, mobile: true, verifyReload: true },
+    { name: '375x667', width: 375, height: 667, mobile: true, verifyReload: true },
+    { name: '390x844', width: 390, height: 844, mobile: true, verifyReload: false },
+    { name: '1280x720', width: 1280, height: 720, mobile: false, verifyReload: false },
+    { name: '1440x1000', width: 1440, height: 1000, mobile: false, verifyReload: true },
+  ];
+  for (const level of ['required', 'recommended']) {
+    for (const vp of updateViewports) {
+      const fx = await fixturePage(reqProfile, {
+        assist: false,
+        mobile: vp.mobile,
+        viewport: { width: vp.width, height: vp.height },
+        authenticated: false,
+        minClient: level === 'required' ? { web: '9.0.0' } : { web: '0.5.1' },
+        ...(level === 'recommended' ? { recommendedClient: { web: '9.0.0' } } : {}),
+      });
+      try {
+        const tag = `${vp.name} signed-out ${level}`;
+        assert.equal(fx.calls.length, 0, `${tag}: zero launch-time API calls`);
+        await openCloudRaw(fx.page);
+        await noOverflow(fx.page, tag);
+        assert.equal(await fx.page.locator('[data-viewport-module="cloud"] .viewport-pagination').count(), 0, `${tag}: signed-out cloud panel must stay unpaginated`);
+        const panelScroll = await fx.page.evaluate(() => {
+          const panel = document.querySelector('.account-panel.cloud');
+          return { sh: panel.scrollHeight, ch: panel.clientHeight, bottom: panel.getBoundingClientRect().bottom, dockTop: document.querySelector('.game-dock').getBoundingClientRect().top };
+        });
+        assert(panelScroll.bottom <= panelScroll.dockTop + 1, `${tag}: cloud panel extends under dock (${JSON.stringify(panelScroll)})`);
+        assert(panelScroll.sh <= panelScroll.ch + 2, `${tag}: cloud panel overflows on arrival (${JSON.stringify(panelScroll)})`);
+        await assertTappable(fx.page, '#account-email', tag);
+        await assertTappable(fx.page, '[data-account-form="email"] button[type="submit"]', tag);
+        assert(await fx.page.locator(`.account-update-card[data-update-level="${level}"]`).isVisible(), `${tag}: update card visible on arrival`);
+        await assertTappable(fx.page, '[data-action="account-reload"]', tag);
+        if (level === 'recommended') {
+          await assertTappable(fx.page, '[data-action="account-dismiss-update"]', tag);
+        }
+        assert.equal(fx.calls.filter(c => c.path.endsWith('/auth/otp')).length, 0, `${tag}: no unintended OTP request`);
+        // Exercise OTP step 2 (six-digit code + email change) on the tightest and reference sizes.
+        if (['320x568', '375x548', '375x667', '1440x1000'].includes(vp.name)) {
+          await fx.page.locator('#account-email').fill('traveller@example.test');
+          await fx.page.locator('[data-account-form="email"] button[type="submit"]').click();
+          await fx.page.locator('#account-token').waitFor();
+          await idle(fx.page);
+          await fx.page.locator('.toast').waitFor({ state: 'detached', timeout: 5000 });
+          await assertTappable(fx.page, '#account-token', `${tag} otp`);
+          await assertTappable(fx.page, '[data-account-form="verify"] button[type="submit"]', `${tag} otp`);
+          await assertTappable(fx.page, '[data-action="account-change-email"]', `${tag} otp`, { minHeight: 38 });
+          const otpScroll = await fx.page.evaluate(() => {
+            const p = document.querySelector('.account-panel.cloud');
+            const r = p.getBoundingClientRect();
+            return { sh: p.scrollHeight, ch: p.clientHeight, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+          });
+          if (otpScroll.sh > otpScroll.ch + 1) {
+            await fx.page.mouse.move(otpScroll.cx, otpScroll.cy);
+            await fx.page.mouse.wheel(0, otpScroll.sh);
+            await fx.page.waitForFunction(() => {
+              const p = document.querySelector('.account-panel.cloud');
+              return p && p.scrollTop >= p.scrollHeight - p.clientHeight - 2;
+            }, null, { timeout: 3000 });
+          }
+          await assertTappable(fx.page, '[data-action="account-reload"]', `${tag} otp`);
+          if (otpScroll.sh > otpScroll.ch + 1) {
+            await fx.page.mouse.move(otpScroll.cx, otpScroll.cy);
+            await fx.page.mouse.wheel(0, -otpScroll.sh);
+            await fx.page.waitForFunction(() => {
+              const p = document.querySelector('.account-panel.cloud');
+              return p && p.scrollTop <= 1;
+            }, null, { timeout: 3000 });
+          }
+          await fx.page.locator('[data-action="account-change-email"]').click();
+          await fx.page.locator('#account-email').waitFor();
+          assert.equal(fx.calls.filter(c => c.path.endsWith('/auth/otp')).length, 1, `${tag} otp: changing email must not resend OTP`);
+        }
+        if (vp.verifyReload && (level === 'required' || vp.name === '375x548')) {
+          await Promise.all([
+            fx.page.waitForEvent('load'),
+            fx.page.locator('[data-action="account-reload"]').click(),
+          ]);
+          if (level === 'recommended') {
+            await fx.page.locator('.game-lobby').waitFor();
+            await openCloudRaw(fx.page);
+          }
+        }
+        if (level === 'recommended' && vp.name !== '1280x720') {
+          await fx.page.locator('[data-action="account-dismiss-update"]').click();
+          await waitFrames(fx.page);
+          assert.equal(await fx.page.locator('.account-update-card').count(), 0, `${tag}: dismiss hides recommended card`);
+          const focusState = await fx.page.evaluate(() => {
+            const active = document.activeElement;
+            return {
+              tag: active?.tagName || null,
+              role: active?.getAttribute?.('role') || null,
+              target: active?.dataset?.viewportTarget || null,
+              selected: active?.getAttribute?.('aria-selected') || null,
+              hidden: Boolean(active?.closest?.('[hidden],[inert]')),
+            };
+          });
+          assert.deepEqual(focusState, { tag: 'BUTTON', role: 'tab', target: 'cloud', selected: 'true', hidden: false }, `${tag}: signed-out dismiss focuses the selected cloud tab instead of #account-email`);
+          assert(await fx.page.locator('#account-email').isVisible(), `${tag}: email input stays visible after dismiss`);
+          assert.equal(fx.calls.filter(c => c.path.endsWith('/auth/otp')).length, ['320x568', '375x548', '375x667', '1440x1000'].includes(vp.name) ? 1 : 0, `${tag}: dismiss sends no OTP`);
+        }
+      } finally {
+        await closeFixture(fx);
+      }
+    }
+  }
+  for (const vp of updateViewports.slice(0, 2)) {
+    const fx = await fixturePage(reqProfile, {
+      assist: false,
+      mobile: true,
+      viewport: { width: vp.width, height: vp.height },
+      authenticated: false,
+      emailEnabled: false,
+      minClient: { web: '9.0.0' },
+    });
+    try {
+      const tag = `${vp.name} signed-out welcome required`;
+      await openCloudRaw(fx.page);
+      assert.equal(await fx.page.locator('[data-viewport-module="cloud"] .viewport-pagination').count(), 0, `${tag}: welcome panel stays unpaginated`);
+      assert(await fx.page.locator('.account-welcome').isVisible(), `${tag}: welcome panel visible on arrival`);
+      await assertTappable(fx.page, '[data-action="account-reload"]', tag);
+    } finally {
+      await closeFixture(fx);
+    }
+  }
+  for (const vp of [updateViewports[3], updateViewports[5]]) {
+    const fx = await fixturePage(reqProfile, { assist: false, mobile: vp.mobile, viewport: { width: vp.width, height: vp.height }, authenticated: false });
+    try {
+      const tag = `${vp.name} signed-out no-card`;
+      await openCloudRaw(fx.page);
+      assert.equal(await fx.page.locator('.account-update-card').count(), 0, `${tag}: no update card`);
+      assert.equal(await fx.page.locator('[data-viewport-module="cloud"] .viewport-pagination').count(), 0, `${tag}: unpaginated`);
+      await assertTappable(fx.page, '#account-email', tag);
+      await assertTappable(fx.page, '[data-account-form="email"] button[type="submit"]', tag);
+    } finally {
+      await closeFixture(fx);
+    }
+  }
+  complete('Signed-out 旅程閣 keeps email, submit, OTP step, welcome state, and both update levels reachable above the dock without pagination across 320x568–1440x1000');
+
+  // Signed-in newerFormat + recommended: suppress duplicate paused backup/restore conflict line
+  // while the card is visible, and restore it immediately once dismissed.
+  {
+    const fx = await fixturePage(reqProfile, {
+      assist: false,
+      mobile: true,
+      viewport: { width: 375, height: 667 },
+      authenticated: true,
+      minClient: { web: '0.5.1' },
+      recommendedClient: { web: '9.0.0' },
+      formatsWithData: [3, 99],
+    });
+    fx.revision = 4;
+    fx.backup = { revision: 4, updatedAt: fixedNow, snapshot: createSnapshot(reqCloud) };
+    try {
+      await openCloudRaw(fx.page);
+      const card = fx.page.locator('.account-update-card[data-update-level="recommended"]');
+      assert(await card.isVisible(), 'newerFormat + recommended: card visible on arrival');
+      assert.match(await card.innerText(), /目前版本已暫停備份與恢復/);
+      assert.equal(await fx.page.locator('.account-panel.cloud .account-message.is-conflict').count(), 0, 'newerFormat + recommended: no duplicate conflict banner while card is shown');
+      await fx.page.locator('[data-action="account-dismiss-update"]').click();
+      await waitFrames(fx.page);
+      assert.equal(await fx.page.locator('.account-update-card').count(), 0, 'newerFormat + recommended: dismiss hides card');
+      assert.equal(await fx.page.locator('.account-panel.cloud .account-message.is-conflict').count(), 1, 'newerFormat + recommended: paused warning returns after dismiss');
+      assert(await fx.page.locator('[data-action="account-upload"]').isDisabled(), 'newerFormat: upload stays disabled after dismiss');
+      assert(await fx.page.locator('[data-action="account-confirm-restore"]').isDisabled(), 'newerFormat: restore stays disabled after dismiss');
+    } finally {
+      await closeFixture(fx);
+    }
+  }
+
+  const assertCleanSignedInGeometry = async (page, label) => {
     await noOverflow(page, label);
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await waitFrames(page);
     const geom = await page.evaluate(() => {
       const box = el => {
         if (!el || el.closest('[hidden]')) return null;
@@ -374,55 +602,109 @@ try {
       return {
         dock: box(document.querySelector('.game-dock')),
         pager: box(active?.querySelector('.viewport-pagination')),
-        heading: box(active?.querySelector('.account-card-heading')),
-        card: box(active?.querySelector('.account-update-card')),
         visibleItems,
       };
     });
     assert(geom.dock && geom.pager, `${label}: dock and pager must be visible`);
     assert(geom.pager.bottom <= geom.dock.top + 1, `${label}: pager overlaps dock (${JSON.stringify(geom)})`);
     for (const item of geom.visibleItems) {
-      assert(item.bottom <= geom.pager.top + 1, `${label}: visible cloud item overlaps pager (${JSON.stringify({ item, pager: geom.pager })})`);
-    }
-    if (geom.heading) {
-      assert(geom.heading.bottom <= geom.pager.top + 1, `${label}: heading overlaps pager (${JSON.stringify(geom)})`);
-    }
-    if (geom.card) {
-      assert(geom.card.bottom <= geom.pager.top + 1, `${label}: update card overlaps pager (${JSON.stringify(geom)})`);
+      assert(item.bottom <= geom.pager.top + 1, `${label}: visible item overlaps pager (${JSON.stringify({ item, pager: geom.pager })})`);
     }
   };
 
-  const seSignedIn = await fixturePage(reqProfile, { mobile: true, viewport: { width: 375, height: 667 }, authenticated: true, minClient: { web: '9.0.0' } });
-  seSignedIn.revision = 4;
-  seSignedIn.backup = { revision: 4, updatedAt: fixedNow, snapshot: createSnapshot(reqCloud) };
-  await action(seSignedIn.page, 'account-open').click(); await idle(seSignedIn.page);
-  await seSignedIn.page.locator('.account-update-card[data-update-level="required"]').waitFor();
-  await assertCleanSeGeometry(seSignedIn.page, '375x667 signed-in required card page 1');
-  await seSignedIn.page.locator('[data-viewport-action="next"][data-viewport-list-id="account-cloud"]').click();
-  await assertCleanSeGeometry(seSignedIn.page, '375x667 signed-in required heading page 2');
+  for (const vp of updateViewports.slice(0, 3)) {
+    const fx = await fixturePage(reqProfile, {
+      assist: false,
+      mobile: true,
+      viewport: { width: vp.width, height: vp.height },
+      authenticated: true,
+      minClient: { web: '9.0.0' },
+    });
+    fx.revision = 4;
+    fx.backup = { revision: 4, updatedAt: fixedNow, snapshot: createSnapshot(reqCloud) };
+    try {
+      const tag = `${vp.name} signed-in required`;
+      await openCloudRaw(fx.page);
+      await assertCleanSignedInGeometry(fx.page, `${tag} page 1`);
+      await assertTappable(fx.page, '[data-action="account-reload"]', `${tag} page 1`, { ceilingSelector: '[data-viewport-module="cloud"] .viewport-pagination' });
+      const nextSel = '[data-viewport-module="cloud"] [data-viewport-action="next"]';
+      const prevSel = '[data-viewport-module="cloud"] [data-viewport-action="previous"]';
+      await assertTappable(fx.page, nextSel, `${tag} page 1`);
+      const callsBeforePage = fx.calls.length;
+      await fx.page.locator(nextSel).click();
+      await assertCleanSignedInGeometry(fx.page, `${tag} page 2`);
+      await assertTappable(fx.page, prevSel, `${tag} page 2`);
+      await fx.page.locator(prevSel).click();
+      await assertCleanSignedInGeometry(fx.page, `${tag} back to page 1`);
+      assert.equal(fx.calls.length, callsBeforePage, `${tag}: paging Previous/Next must trigger zero requests`);
+    } finally {
+      await closeFixture(fx);
+    }
+  }
 
-  const seMid426 = await fixturePage(reqProfile, { mobile: true, viewport: { width: 375, height: 667 }, authenticated: true, minClient: { web: '0.5.1' }, rejectWritesWith426: true });
-  seMid426.revision = 4;
-  seMid426.backup = { revision: 4, updatedAt: fixedNow, snapshot: createSnapshot(reqCloud) };
-  await action(seMid426.page, 'account-open').click(); await idle(seMid426.page);
-  await action(seMid426.page, 'account-upload').click(); await idle(seMid426.page);
-  await seMid426.page.locator('.account-messages .is-error').waitFor();
-  await assertCleanSeGeometry(seMid426.page, '375x667 mid-session 426 with message banner');
-  const se426Card = seMid426.page.locator('.account-update-card[data-update-level="required"]');
-  await se426Card.waitFor();
-  assert.doesNotMatch(await se426Card.innerText(), /v0\.5\.1/, 'mid-session 426 must not quote stale minClient');
-  assert.match(await se426Card.innerText(), /請更新遊戲至最新版本才可備份/);
-  await assertCleanSeGeometry(seMid426.page, '375x667 mid-session 426 card page');
-  await seMid426.page.locator('[data-viewport-surface="account"] [data-viewport-action="module"][data-viewport-target="tools"]').click();
-  await assertCleanSeGeometry(seMid426.page, '375x667 mid-session 426 tools tab reachable');
-
-  const seSignedOut = await fixturePage(reqProfile, { mobile: true, viewport: { width: 375, height: 667 }, authenticated: false, minClient: { web: '9.0.0' } });
-  await action(seSignedOut.page, 'account-open').click(); await idle(seSignedOut.page);
-  await seSignedOut.page.locator('.account-update-card[data-update-level="required"]').waitFor();
-  await assertCleanSeGeometry(seSignedOut.page, '375x667 signed-out required card page 1');
-  await seSignedOut.page.locator('#account-email').waitFor();
-  await assertCleanSeGeometry(seSignedOut.page, '375x667 signed-out auth form page 2');
-  complete('375×667 iPhone SE layout keeps update card, heading, auth form, pager, and dock non-overlapping across signed-in, mid-session 426, and signed-out states');
+  for (const vp of [updateViewports[0], updateViewports[1], updateViewports[2], updateViewports[3], updateViewports[5]]) {
+    const fx = await fixturePage(reqProfile, {
+      assist: false,
+      mobile: vp.mobile,
+      viewport: { width: vp.width, height: vp.height },
+      authenticated: true,
+      minClient: { web: '0.5.1' },
+      rejectWritesWith426: true,
+    });
+    fx.revision = 4;
+    fx.backup = { revision: 4, updatedAt: fixedNow, snapshot: createSnapshot(reqCloud) };
+    try {
+      const tag = `${vp.name} signed-in mid-session 426`;
+      await openCloudRaw(fx.page);
+      const nextBtn = fx.page.locator('[data-viewport-module="cloud"] [data-viewport-action="next"]');
+      const uploadBtn = fx.page.locator('[data-action="account-upload"]');
+      for (let i = 0; i < 10; i += 1) {
+        if (await uploadBtn.isVisible().catch(() => false)) break;
+        assert(await nextBtn.isEnabled(), `${tag}: upload button must be reachable via Next`);
+        await nextBtn.click();
+        await waitFrames(fx.page);
+      }
+      await uploadBtn.click();
+      await idle(fx.page);
+      await waitFrames(fx.page);
+      // Required card must appear immediately without auto-navigation or duplicate error banner.
+      const card = fx.page.locator('#account-update-required[data-update-level="required"]');
+      assert(await card.isVisible(), `${tag}: required card must be revealed immediately after 426`);
+      assert.equal(await fx.page.locator('.account-messages .is-error').count(), 0, `${tag}: no duplicate client_upgrade_required banner while required card shows`);
+      assert.doesNotMatch(await card.innerText(), /v0\.5\.1/, `${tag}: must not quote stale minClient`);
+      assert.match(await card.innerText(), /請更新遊戲至最新版本才可備份/);
+      await assertCleanSignedInGeometry(fx.page, `${tag} card page`);
+      await assertTappable(fx.page, '[data-action="account-reload"]', tag, { ceilingSelector: '[data-viewport-module="cloud"] .viewport-pagination' });
+      const callsBeforePage = fx.calls.length;
+      if (await nextBtn.isEnabled()) {
+        await assertTappable(fx.page, '[data-viewport-module="cloud"] [data-viewport-action="next"]', tag);
+        if (vp.name === '375x548') {
+          await nextBtn.click();
+          await waitFrames(fx.page);
+          await assertTappable(fx.page, '[data-viewport-module="cloud"] [data-viewport-action="previous"]', tag);
+          await fx.page.locator('[data-viewport-module="cloud"] [data-viewport-action="previous"]').click();
+          await waitFrames(fx.page);
+          assert.equal(fx.calls.length, callsBeforePage, `${tag}: Previous/Next triggers zero network calls`);
+        }
+      }
+      if (vp.name === '375x667' || vp.name === '375x548') {
+        await fx.page.locator('[data-viewport-surface="account"] [data-viewport-action="module"][data-viewport-target="tools"]').click();
+        await assertCleanSignedInGeometry(fx.page, `${tag} tools tab`);
+        await fx.page.locator('[data-viewport-surface="account"] [data-viewport-action="module"][data-viewport-target="cloud"]').click();
+        await waitFrames(fx.page);
+      }
+      assert.equal(fx.calls.filter(c => c.path.endsWith('/auth/otp')).length, 0, `${tag}: zero OTP requests`);
+      if (vp.verifyReload) {
+        await Promise.all([
+          fx.page.waitForEvent('load'),
+          fx.page.locator('[data-action="account-reload"]').click(),
+        ]);
+      }
+    } finally {
+      await closeFixture(fx);
+    }
+  }
+  complete('Signed-in required and mid-session 426 reveal the card immediately with reachable Reload, zero duplicate warning, and unobstructed paging across 320x568–1440x1000');
 
   assert.deepEqual(errors, [], 'Unexpected browser errors or failed static resources');
   console.log(JSON.stringify({ ok: true, evidence: 'Isolated browser UI with intercepted mock APIs; no live authentication or email delivery tested.', checks, screenshots, browserErrors: errors, externalOriginsBlocked: blockedExternal.size }, null, 2));

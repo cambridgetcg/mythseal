@@ -70,7 +70,7 @@ function account(main) {
   // own pages so authenticated backups and warnings remain fully reachable.
   for (const [panel, content, id] of [[localPanel, local, 'local'], [cloudPanel, cloud, 'cloud']]) {
     if (!content) continue;
-    if (one(content, '.account-auth,.account-welcome') && !one(content, '.account-update-card')) continue;
+    if (one(content, '.account-auth,.account-welcome')) continue;
     list(content, `account-${id}`);
   }
 }

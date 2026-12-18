@@ -1,5 +1,5 @@
 import { snapshotSummary, SNAPSHOT_VERSION } from './cloud-save.mjs';
-import { APP_STORE_URL } from './account-client.mjs';
+import { ACCOUNT_ERROR_MESSAGES, APP_STORE_URL } from './account-client.mjs';
 
 const safe = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 const number = value => Number.isFinite(value) ? value.toLocaleString('zh-Hant') : '—';
@@ -141,12 +141,17 @@ function updateCardMarkup(state) {
     const body = newer
       ? `雲端有較新版本的旅程備份，${verPrompt}；目前版本已暫停備份與恢復，離線遊玩仍不受影響。`
       : `雲端備份目前已暫停，${verPrompt}。離線遊玩、讀取及恢復雲端旅程仍然正常運作。`;
-    const platformBlock = platform === 'ios'
-      ? `<div class="account-actions"><a class="account-action gold" href="${APP_STORE_URL}" target="_blank" rel="noopener noreferrer">前往 App Store 更新</a></div>`
+    const platformAction = platform === 'ios'
+      ? `<a class="account-action gold" href="${APP_STORE_URL}" target="_blank" rel="noopener noreferrer">前往 App Store 更新</a>`
       : platform === 'web'
-        ? '<div class="account-actions account-update-row"><p class="account-update-hint">請重新整理此頁面以載入最新版本。</p><button type="button" class="account-action gold" data-action="account-reload">重新整理頁面</button></div>'
-        : '<p class="account-update-hint">請透過原下載平台更新至最新版本。</p>';
-    return `<section class="account-update-card is-required" role="region" aria-label="版本更新提醒" data-update-level="required"><div class="account-update-head"><h3>需要更新至新版《萬象契》</h3>${verPill}</div><p>${body}</p>${platformBlock}</section>`;
+        ? '<button type="button" class="account-action gold" data-action="account-reload">重新整理頁面</button>'
+        : '';
+    const platformHint = platform === 'web'
+      ? '<p class="account-update-hint">請重新整理此頁面以載入最新版本。</p>'
+      : platform !== 'ios'
+        ? '<p class="account-update-hint">請透過原下載平台更新至最新版本。</p>'
+        : '';
+    return `<section id="account-update-required" class="account-update-card is-required" role="region" aria-label="版本更新提醒" data-update-level="required" tabindex="-1"><div class="account-update-head"><div class="account-update-title"><h3>需要更新至新版《萬象契》</h3>${verPill}</div>${platformAction}</div><p>${body}</p>${platformHint}</section>`;
   }
   const recBody = newer
     ? `已有新版本《萬象契》${targetVersion ? `（v${safe(targetVersion)}）` : ''}，雲端備份屬較新格式，目前版本已暫停備份與恢復，離線遊玩仍不受影響。`
@@ -166,9 +171,9 @@ function cloudMarkup(state, profile) {
   const writable = state.journeyVersion === SNAPSHOT_VERSION && !state.newerFormat && !state.upgradeRequired;
   const restorable = !state.newerFormat;
   const legacy = state.backup && state.backup.snapshot.version !== SNAPSHOT_VERSION;
-  const requiredShown = activeUpdate(state)?.level === 'required';
+  const updateShown = Boolean(activeUpdate(state));
   const compatibility = state.newerFormat
-    ? (requiredShown ? '' : '<p class="account-message is-conflict">雲端有較新版本的旅程備份，請先更新遊戲。目前版本已暫停備份與恢復。</p>')
+    ? (updateShown ? '' : '<p class="account-message is-conflict">雲端有較新版本的旅程備份，請先更新遊戲。目前版本已暫停備份與恢復。</p>')
     : state.upgradeRequired
       ? ''
       : !writable
@@ -188,5 +193,9 @@ export function accountButtonMarkup(state) {
 
 export function accountMarkup(state, localProfile) {
   const pending = Boolean(localProfile?.pending || localProfile?.expansion?.fireMountain?.run);
-  return `<div class="account-shell" aria-busy="${Boolean(state.busy)}"><header class="account-heading"><div><div class="eyebrow">THE JOURNEY ARCHIVE</div><h1>旅程閣<span>一紙契約，萬象相隨。</span></h1><p>走過的路，遇見的同伴，都值得好好保存。</p></div><div class="account-seal" aria-hidden="true">${seal}</div></header>${state.account ? `<div class="account-identity"><span><span class="account-status-dot" aria-hidden="true"></span>已登入 <strong>${safe(state.account.email)}</strong></span><button type="button" class="account-text-button" data-action="account-logout"${disabled(state.busy === 'logout')}>${state.busy === 'logout' ? '登出中…' : '登出'}</button></div>` : ''}<div class="account-messages" aria-live="polite">${state.error ? `<p class="account-message is-error" role="alert">${safe(state.error)}</p>` : ''}${state.status ? `<p class="account-message" role="status">${safe(state.status)}</p>` : ''}${state.conflict ? '<p class="account-message is-conflict">雲端有另一份更新的旅程。請先按「重新讀取」，確認兩份內容後再作選擇。</p>' : ''}</div><div class="account-columns"><section class="account-panel local"><div class="account-card-heading"><div><span class="account-kicker">此裝置</span><h2>手中的這段旅程</h2></div><span class="account-pill">本機保存</span></div>${statsMarkup(localSummary(localProfile))}<div class="account-local-note"><span aria-hidden="true">◈</span><p>卡牌與進度保存在目前的瀏覽器。<br>換裝置前，記得手動備份這段旅程。</p></div>${pending ? '<p class="account-message is-conflict">對局或活動旅程尚未結束。完成或放棄後，便可備份或恢復旅程。</p>' : ''}</section><section class="account-panel cloud">${updateCardMarkup(state)}${cloudMarkup(state, localProfile)}</section></div><p class="account-footer-note"><span aria-hidden="true">◇</span> 每次備份與恢復，都由你親自選擇。登入不會自動切換旅程。</p></div>`;
+  const requiredShown = activeUpdate(state)?.level === 'required';
+  const showError = Boolean(state.error) && !(requiredShown && state.error === ACCOUNT_ERROR_MESSAGES.client_upgrade_required);
+  const card = updateCardMarkup(state);
+  const cloud = cloudMarkup(state, localProfile);
+  return `<div class="account-shell" aria-busy="${Boolean(state.busy)}"><header class="account-heading"><div><div class="eyebrow">THE JOURNEY ARCHIVE</div><h1>旅程閣<span>一紙契約，萬象相隨。</span></h1><p>走過的路，遇見的同伴，都值得好好保存。</p></div><div class="account-seal" aria-hidden="true">${seal}</div></header>${state.account ? `<div class="account-identity"><span><span class="account-status-dot" aria-hidden="true"></span>已登入 <strong>${safe(state.account.email)}</strong></span><button type="button" class="account-text-button" data-action="account-logout"${disabled(state.busy === 'logout')}>${state.busy === 'logout' ? '登出中…' : '登出'}</button></div>` : ''}<div class="account-messages" aria-live="polite">${showError ? `<p class="account-message is-error" role="alert">${safe(state.error)}</p>` : ''}${state.status ? `<p class="account-message" role="status">${safe(state.status)}</p>` : ''}${state.conflict ? '<p class="account-message is-conflict">雲端有另一份更新的旅程。請先按「重新讀取」，確認兩份內容後再作選擇。</p>' : ''}</div><div class="account-columns"><section class="account-panel local"><div class="account-card-heading"><div><span class="account-kicker">此裝置</span><h2>手中的這段旅程</h2></div><span class="account-pill">本機保存</span></div>${statsMarkup(localSummary(localProfile))}<div class="account-local-note"><span aria-hidden="true">◈</span><p>卡牌與進度保存在目前的瀏覽器。<br>換裝置前，記得手動備份這段旅程。</p></div>${pending ? '<p class="account-message is-conflict">對局或活動旅程尚未結束。完成或放棄後，便可備份或恢復旅程。</p>' : ''}</section><section class="account-panel cloud">${state.account ? `${card}${cloud}` : `${cloud}${card}`}</section></div><p class="account-footer-note"><span aria-hidden="true">◇</span> 每次備份與恢復，都由你親自選擇。登入不會自動切換旅程。</p></div>`;
 }

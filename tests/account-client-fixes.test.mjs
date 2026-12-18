@@ -407,7 +407,10 @@ test('C4 a client below minClient still restores over a played device: no shelf 
   assert(!game.requests.some(r => r.method === 'PUT'));
   const before = game.requests.length;
   const chooser = accountMarkup(game.controller.getState(), game.profile);
-  assert.match(chooser, /你仍可讀取及恢復雲端旅程/);
+  assert.equal(game.controller.getState().error, ACCOUNT_ERROR_MESSAGES.client_upgrade_required);
+  assert.match(chooser, /data-update-level="required"/);
+  assert.match(chooser, /讀取及恢復雲端旅程仍然正常運作/);
+  assert.doesNotMatch(chooser, /account-message is-error/, 'required card replaces duplicate client_upgrade_required banner');
   assert.match(chooser, /此裝置的旅程會留作本機回復副本。/);
   assert.doesNotMatch(chooser, /並在可行時先收入暫存架/, 'no shelf promise for a client the shelf refuses');
   const device = structuredClone(game.profile);

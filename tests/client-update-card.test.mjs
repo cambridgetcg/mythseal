@@ -359,6 +359,12 @@ test('mid-session 426 with a stale cached minClient omits the outdated version n
   assert.match(html, /data-update-level="required"/);
   assert.match(html, /請更新遊戲至最新版本才可備份/);
   assert.doesNotMatch(html, /v0\.5\.1/, 'must never tell a 0.6.1 player to update to stale v0.5.1');
+  assert.doesNotMatch(html, /account-message is-error/, 'required card replaces duplicate client_upgrade_required error banner');
+
+  // Unrelated errors still display in .account-messages even while the required card is shown.
+  const withOtherError = accountMarkup({ ...ctrl.getState(), error: ACCOUNT_ERROR_MESSAGES.network_error }, local);
+  assert.match(withOtherError, /account-message is-error/);
+  assert.match(withOtherError, new RegExp(ACCOUNT_ERROR_MESSAGES.network_error.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
 test('accountMarkup renders platform-specific required and recommended update cards in 旅程閣', () => {
@@ -502,17 +508,34 @@ test('accountMarkup renders platform-specific required and recommended update ca
     platform: 'ios',
     newerFormat: true,
     upgradeRequired: false,
+    error: ACCOUNT_ERROR_MESSAGES.network_error,
     clientUpdate: { level: 'recommended', targetVersion: '0.7.1' },
   }, localProfile);
   assert.match(newerRec, /data-update-level="recommended"/);
   assert.match(newerRec, /目前版本已暫停備份與恢復，離線遊玩仍不受影響/);
   assert.doesNotMatch(newerRec, /與雲端備份|讀取及恢復雲端旅程仍然正常運作/);
+  assert.doesNotMatch(newerRec, /account-message is-conflict/, 'recommended card replaces duplicate newerFormat paused warning while shown');
+  assert.equal((newerRec.match(/目前版本已暫停備份與恢復/g) || []).length, 1);
+  assert.match(newerRec, new RegExp(ACCOUNT_ERROR_MESSAGES.network_error.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'unrelated errors remain visible under newerFormat + recommended');
+
+  const newerRecDismissed = accountMarkup({
+    ...base,
+    platform: 'ios',
+    newerFormat: true,
+    upgradeRequired: false,
+    clientUpdate: { level: 'recommended', targetVersion: '0.7.1' },
+    updateDismissedVersion: '0.7.1',
+  }, localProfile);
+  assert.doesNotMatch(newerRecDismissed, /account-update-card/);
+  assert.match(newerRecDismissed, /account-message is-conflict/, 'newerFormat paused warning returns once recommended card is dismissed');
+  assert.match(newerRecDismissed, /目前版本已暫停備份與恢復/);
 
   const newerReq = accountMarkup({
     ...base,
     platform: 'ios',
     newerFormat: true,
     upgradeRequired: true,
+    error: ACCOUNT_ERROR_MESSAGES.client_upgrade_required,
     clientUpdate: { level: 'required', targetVersion: '0.8.0' },
   }, localProfile);
   assert.match(newerReq, /data-update-level="required"/);
@@ -520,6 +543,25 @@ test('accountMarkup renders platform-specific required and recommended update ca
   assert.match(newerReq, /目前版本已暫停備份與恢復，離線遊玩仍不受影響/);
   assert.doesNotMatch(newerReq, /讀取及恢復雲端旅程仍然正常運作/);
   assert.doesNotMatch(newerReq, /account-message is-conflict/, 'required card replaces duplicate newerFormat banner');
+  assert.doesNotMatch(newerReq, /account-message is-error/, 'required card suppresses duplicate client_upgrade_required error under newerFormat');
+
+  // Signed-out renders the auth form before the update card (so email + submit stay on entry);
+  // signed-in renders the update card before the cloud heading.
+  const signedOutBase = { ...base, account: null, cloudLoaded: false, backup: null };
+  for (const level of ['required', 'recommended']) {
+    const outHtml = accountMarkup({
+      ...signedOutBase,
+      platform: 'web',
+      upgradeRequired: level === 'required',
+      clientUpdate: { level, targetVersion: '0.8.0' },
+    }, localProfile);
+    const authIdx = outHtml.indexOf('class="account-auth"');
+    const cardIdx = outHtml.indexOf('account-update-card');
+    assert(authIdx >= 0 && cardIdx > authIdx, `signed-out ${level}: auth form must precede update card`);
+  }
+  const inCardIdx = webRequired.indexOf('account-update-card');
+  const inCloudHeadingIdx = webRequired.indexOf('封存在此的相逢');
+  assert(inCardIdx >= 0 && inCloudHeadingIdx > inCardIdx, 'signed-in required: update card must precede cloud heading');
 
   // targetVersion is HTML-escaped in both required and recommended cards.
   const injected = '<img src=x onerror=1>';
