@@ -223,6 +223,7 @@ const screenScroll=new Map();
 // choke point is the controller itself: in a native shell it is account-offline.mjs's inert
 // one, so every path to the account (navigate, the lobby strips' 雲端旅程 and 旅程閣, a session
 // broadcast, an account action) reaches nothing, wherever it is called from.
+let wasUpgradeRequired = false;
 const DESKTOP_SHELL = nativeShellKind() === 'desktop';
 const NATIVE_SHELL = isNativeShell();
 const createAccountController = options => NATIVE_SHELL ? createOfflineAccount() : createAccountClient(options);
@@ -231,13 +232,19 @@ const account = createAccountController({
   restoreLocalProfile: restoreCloudJourney,
   eraseLocalProfile: eraseLocalJourney,
   storage: localStorage,
-  onChange: () => {
+  onChange: nextState => {
+    const state = nextState ?? account.getState();
+    const becameUpgradeRequired = Boolean(state.upgradeRequired) && !wasUpgradeRequired;
+    wasUpgradeRequired = Boolean(state.upgradeRequired);
     if (screen === 'account') render();
     else {
       const button = app.querySelector('[data-action="account"], [data-action="account-open"]');
-      if (button) button.outerHTML = accountButtonMarkup(account.getState());
+      if (button) button.outerHTML = accountButtonMarkup(state);
       // 市集 redraws when the account lookup opens or closes 萬象集市's entry.
       if (screen === 'market' && Boolean(app.querySelector('main [data-action="trading-post-open"]')) !== tradingPostShown()) render();
+    }
+    if (screen === 'account' && becameUpgradeRequired && state.busy !== 'init' && !state.confirmation) {
+      viewport.revealElement(app.querySelector('#account-update-required'), { focus: true });
     }
   },
   notify: message => toast(message),
@@ -1769,6 +1776,23 @@ document.addEventListener('click', event=>{
       if (exported) await saveFile({ name: exported.filename, text: exported.text });
     },
     'account-change-email': () => account.changeEmail(),
+    'account-dismiss-update': () => {
+      if (account.dismissUpdateNotice()) {
+        requestAnimationFrame(() => {
+          const cloud = app.querySelector('.account-panel.cloud');
+          const visible = el => el && !el.closest('[hidden],[inert]');
+          const selectedTab = app.querySelector('[data-viewport-surface="account"] [data-viewport-action="module"][aria-selected="true"]');
+          const signedOut = Boolean(cloud?.querySelector('.account-auth, .account-welcome'));
+          const target = [
+            ...(signedOut ? [] : [...(cloud?.querySelectorAll('button:not(:disabled), a[href]') || [])]),
+            selectedTab,
+            app.querySelector('[data-action="account-back"]'),
+          ].find(visible);
+          target?.focus?.({ preventScroll: true });
+        });
+      }
+    },
+    'account-reload': () => globalThis.location?.reload?.(),
     'account-logout': async () => { await account.logout(); accountChannel?.postMessage({type:'session-changed'}); },
     'account-logout-others': () => account.logout({ scope: 'others' }),
   };

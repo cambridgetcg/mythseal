@@ -163,7 +163,7 @@ Record one continuous (or clearly ordered) screen capture on a physical iPhone r
 
 *(UGC reporting/blocking and paid content are not applicable to `0.7.0`: there is no player trading, chat, or public UGC in this binary under Decision 36, and zero In-App Purchases under OW6.)*
 
-#### Paste-Ready `0.7.0` App Review Notes (`3,864 / 4,000` chars — answers Apple's 2026-12-02 Items 1–6 in order)
+#### Paste-Ready `0.7.0` App Review Notes (`3,973 / 4,000` chars — answers Apple's 2026-12-02 Items 1–6 in order)
 
 ```text
 Thank you for reviewing Mythseal (萬象契) v0.7.0. This resubmission updates 0.6.0 (4) with optional email-code cloud backup accounts (plus in-app deletion) and answers your 2026-12-02 Guideline 2.1 items 1–6 below.
@@ -184,6 +184,7 @@ Thank you for reviewing Mythseal (萬象契) v0.7.0. This resubmission updates 0
   2) In 雲端旅程, enter the Sign-In Information email and tap 取得登入驗證碼.
   3) Enter the 6-digit code from Sign-In Information and tap 登入旅程閣.
   4) Test 備份此裝置, 恢復雲端旅程, 裝置與登入紀錄, 30 日暫存架, and 下載帳戶資料 (JSON Share Sheet).
+- Cloud backup may ask the player to update when a newer version is required; offline play is never blocked.
 - Deletion (5.1.1(v)) — TEST LAST: tap 刪除帳戶 → 確認永久刪除帳戶. Face ID / Touch ID / passcode confirms deletion; if unavailable/cancelled within 10 min of sign-in, our recent-sign-in proof authorises it automatically. After 10 min without biometrics/passcode, tap 登出, sign in again, and delete immediately. Permanently deletes the server account (local guest play stays unless erase-local is ticked).
 
 4. EXTERNAL SERVICES (DATA, AUTH, PAYMENTS, AI)

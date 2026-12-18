@@ -116,6 +116,33 @@ Android lane switches in its own PR under OW4. The companion `orchard` manifest
 (`apps/mythseal.json`) needs matching updates (`build:ios`, `minIOS` `16.2`,
 and v0.7.0 data collection) before running `orchard conform`.
 
+### Soft version gate and owner update policy · 2026-12-14
+
+Approved by the owner on 2026-12-14 ahead of the `0.7.0` iOS release candidate:
+`旅程閣` renders a soft update card driven by the server's effective `minClient`
+floor (`DEFAULT_MIN_CLIENT` overridden by `MIN_CLIENT_JSON`) and optional
+informational `recommendedClient` (`RECOMMENDED_CLIENT_JSON`) returned on
+`GET /api/v1/account` (web) and `GET /api/native/v1/account` (native apps). It adds zero
+launch-time or background network requests—offline guest play stays at zero
+requests—and never blocks offline play, reading cloud backups, or restoring
+saved journeys. When the client version is below `minClient` for its platform
+(or after a `426 client_upgrade_required` write refusal), cloud writes pause and
+`旅程閣` shows a required-update card: iOS displays a link to
+`https://apps.apple.com/app/id6824981414` (`target="_blank" rel="noopener noreferrer"`),
+which Capacitor 8.5.3's `WebViewDelegationHandler` opens externally via
+`UIApplication.shared.open` with no extra plugin because `apps.apple.com` is not
+in `allowNavigation`; web shows a page-reload hint; Android and desktop show
+text only. When the client is at or above `minClient` but below
+`recommendedClient`, `旅程閣` shows a quiet, dismissible note without pausing
+cloud writes.
+
+**Owner policy for raising `MIN_CLIENT_JSON`:** Raise a platform's minimum
+version only for security problems, save or format breaks, or server changes
+that older clients cannot handle. Give roughly a week's notice where possible
+(for example by setting `RECOMMENDED_CLIENT_JSON` first). Raising
+`MIN_CLIENT_JSON` is always an owner-executed Worker deploy, never an automated
+agent change.
+
 ## Shared game interface for mobile
 
 Keep **洞府 / 遊歷 / 對弈 / 藏卡 / 市集** consistent across clients. Adapt the
