@@ -2,6 +2,12 @@
 
 一張卡，一段傳說。
 
+A free card game in your browser. Each duel is four rounds: pick a card, hide your bid, and see who read whom. The heroes come from Chinese myth and the classic novels. No install and no account.
+
+**[Play now · 開始遊戲](https://mythseal.com)** · [About the game, in English](https://mythseal.com/en/)
+
+The rest of this page is for people building the game.
+
 An original Eastern fantasy card game inspired by the four-round card selection, concealed bids and faction synergies of 神魔令. The v0.5.1 release had 24 characters: 12 original 山海 characters and 12 interpretations of classical literary, historical and legendary figures. The live site (client `0.6.1`; exact deployed revision in [HOSTING.md](docs/HOSTING.md)) has **39 rules characters, 29 WX-01 printings and 66 encounters**, plus separate 聊齋 and 紅樓 design previews. Illustrations, map, character writing and card balance are created for this game.
 
 **Play [萬象契 · Mythseal](https://mythseal.com).** Production runs client `0.6.1` on Cloudflare with `JOURNEY_V3_ENABLED` on and Supabase Pro resumed (restored 2026-12-09 with L1 fixed; see [HOSTING.md](docs/HOSTING.md) for the exact deployed revision, [HANDOVER.md](docs/HANDOVER.md#current-state--2026-12-09) and [PRODUCTION-RESTORE-2026-12.md](docs/PRODUCTION-RESTORE-2026-12.md)). Later v0.7.0 work on `main` is not yet deployed. The repository `cambridgetcg/mythseal` is public on GitHub. Exact public deployment revisions and live checks are recorded in [HOSTING.md](docs/HOSTING.md).
