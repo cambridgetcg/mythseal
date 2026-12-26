@@ -1640,7 +1640,7 @@ with title "Mobile cloud pipeline: offline guest build, Capacitor projects, fast
 - that the privacy wording is a draft awaiting the owner;
 - the checks actually run.
 
-End the body with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+End the body with `Written by Yu and Ai`.
 
 - [ ] **Step 4: Wait for CI, then the owner's merge**
 
