@@ -17,10 +17,12 @@ local improvements: [rationale and UX decisions](EXPERIENCE-LESSONS.md),
 save/receipt/content modules before adding services; these documents propose
 work and do not change the deployed architecture below.
 
-Commercial collectible launch and paid acquisition are retired objectives as of
-2026-09-23. The chain and collectible rows below preserve optional technical
-research, not a delivery obligation. Understanding alone is sufficient; there
-are no revenue, output or learning targets.
+Mythseal is for profit by the owner's 2026-12-26 decision; how it will earn is
+not decided ([ROADMAP](../ROADMAP.md#freely-chosen-game-direction)). Collectible
+launch, retired on 2026-09-23, stays retired until he decides, and paid
+acquisition stays off. The chain and collectible rows below preserve optional
+technical research, not a delivery obligation. No revenue, output or learning
+target has been set.
 
 | Layer | Choice | Why it fits this game |
 | --- | --- | --- |
@@ -73,7 +75,7 @@ Native gameplay entitlement needs its own product decision. The current mobile p
 
 The former testnet-to-production collectible launch sequence is retired. Its
 architecture and constraints remain as dated research in the preserved history;
-there is no requirement to issue, sell or monetize cards.
+nothing here requires issuing or selling cards.
 
 Web, API/rules, contract and art releases each have their own version. A release manifest fixes the compatible set. Website rollback cannot undo a database trade or a confirmed mint. The current `release.json` records the public file hashes, client version and source commit with `contractRefs: []`; it does not independently version the backend or reference a deployed contract.
 

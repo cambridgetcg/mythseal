@@ -107,8 +107,12 @@ Accounts and private backup APIs exist. An authoritative economy, player
 trading and native applications remain optional roadmap work; follow their
 dependencies and acceptance criteria before implementing them, and recheck
 current store rules before introducing purchases, wallets or token utility.
-Collectible commercialization was retired as a delivery objective on
-2026-09-23; the dated NFT designs are kept for understanding only.
+
+Mythseal is for profit by the owner's 2026-12-26 decision, but how it will earn
+is not decided (see the [roadmap](ROADMAP.md#freely-chosen-game-direction)). Do
+not add payments, prices, new paid services, advertising or minting without the
+owner's own yes for each. Collectible issuance stays retired until he decides;
+the dated NFT designs are kept for understanding only.
 
 Record art prompts and provenance in the matching `docs/ART*.md` file (start at
 [ART.md](docs/ART.md)). Existing assets were generated for this project.

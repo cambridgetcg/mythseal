@@ -215,8 +215,11 @@ The browser game runs locally, against AI opponents. **旅程閣** adds email-co
 login and deliberate private cloud backup/restore. A cloud backup contains
 editable offline progress; it is **not an authoritative inventory, transferable
 online asset or NFT entitlement**. Player trading, server-settled battles,
-and native applications remain optional roadmap ideas. Collectible commercialization
-and paid acquisition are retired objectives; dated NFT designs are historical research.
+and native applications remain optional roadmap ideas. Mythseal is for profit by
+the owner's 2026-12-26 decision ([ROADMAP](../ROADMAP.md#freely-chosen-game-direction)),
+but how it will earn is not decided and nothing is on sale. Collectible issuance
+stays retired, and paid acquisition stays off, until he decides; dated NFT designs
+are historical research.
 
 | Item | Handover baseline |
 | --- | --- |

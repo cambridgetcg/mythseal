@@ -6,11 +6,29 @@ Start with [HANDOVER.md](docs/HANDOVER.md) for repository orientation, infrastru
 
 ## Freely chosen game direction
 
-This is a free game and a space for understanding and play. It has no revenue,
-acquisition, retention, output or learning quota. Future work is optional.
-Collectible commercialization and paid acquisition are retired objectives.
+**Decided 2026-12-26 by the owner:** "Mythseal for profit." This ends the
+2026-09-23 retirement of commercialization for this game. He had already
+reopened monetization across his projects on 2026-12-08; this repository had not
+recorded that.
+
+He has not decided how the game will earn, any price or date, any revenue
+target, whether advertising is used, or whether collectible or NFT issuance
+returns. Nothing goes on sale because of this decision. Taking payments, minting,
+store enrollment, new paid services, prices and advertising each need his own
+separate yes.
+
+His wish of 2026-10-21 about how money may be made still stands. He said that
+pushing people to pay is not very moral, and that he wanted to go the way of
+trading, NFTs and trading cards, after first finding out how on-chain play,
+sign-in and gas fees would work
+([record](docs/BENCHMARKS-HABBY-SUPERCELL.md#1-先說清楚-mythseal-的位置)).
+
+The game is free to play today, and it is a space for understanding, play and rest. It
+has no acquisition, retention, output or learning quota. Future work is optional.
+Paid acquisition stays off, and collectible issuance stays
+[retired](#retired-collectible-launch-phases), until the owner decides.
 Game coins, XP, daily in-game activities and existing player saves remain game
-mechanics; they create no duty for the creator to produce or monetize.
+mechanics; they create no duty for the creator to produce.
 
 An Eastern mythic strategy card game with refined dark-fantasy artwork, four-round bluffing battles, travel, daily progression and cards with individual histories. Characters draw from Chinese mythology, literature and history, using original artwork and documented provenance. Target clients are browser, **iOS and Android**.
 
@@ -19,9 +37,9 @@ as an **iOS game on the App Store and an Android game on Google Play**. The appr
 five-destination lobby and encounter/deck/rewards loop form the shared interface
 foundation. Adapt that experience for portrait phone play while retaining the
 browser version. Physical-device validation, native packaging, closed beta and
-store launch are planned milestones below; no launch date is set. Under the
-2026-09-23 direction above, this native release remains a freely chosen,
-undated option with no growth or revenue target.
+store launch are planned milestones below; no launch date is set. This native
+release remains a freely chosen, undated option, and no growth or revenue target
+has been set for it.
 
 **Immersion direction requested · 2026-09-22:** enrich the world, tactile card/pill
 feedback, hidden-bid reveals and attachment to individual card copies. The
@@ -32,8 +50,8 @@ proposals to playtest.
 
 The optional technical direction is portable play and understandable card history.
 Server validation can support ordinary battles without making wallets,
-collectible issuance or a marketplace prerequisites. There is no requirement
-to turn this game into a paid product.
+collectible issuance or a marketplace prerequisites. How the game will earn is
+not decided (see above), so this roadmap plans no paid product yet.
 
 The detailed [technical plan](docs/TECHNICAL-PLAN.md), [backend design](docs/BACKEND-STACK.md), [mobile plan](docs/MOBILE-RELEASE.md), [NFT stack](docs/NFT-STACK.md) and [content pipeline](docs/CONTENT-RELEASE-PIPELINE.md) explain the proposed architecture. Their original baseline and policy research are dated; the current-state documents above take precedence for what is implemented. Recheck platform requirements when selecting an actual release flow.
 
@@ -110,7 +128,8 @@ smoothness, bounded convenience and content depth into the existing Mythseal
 game. [Experience lessons](docs/EXPERIENCE-LESSONS.md) explains the evidence and
 player-facing choices; [Experience modules](docs/EXPERIENCE-MODULES.md) owns the
 proposed contracts, file seams and infrastructure. This track complements M1–M5;
-it neither reopens retired commercial work nor marks these features implemented.
+it puts nothing on sale, does not reopen collectible issuance and does not mark
+these features implemented.
 
 Source baseline is `22092fc` on `main`, which includes the game-lobby work.
 12/24-pack WX boxes, saved opening receipts, inheritance previews, per-copy
@@ -699,6 +718,11 @@ pilot, which the plan does not require) and lists the owner decisions; nothing
 is chosen, deployed or minted. The 2026-09-23 retirement
 text above stays as history until the owner decides.
 
+**For profit · 2026-12-26:** the owner's
+[for-profit decision](#freely-chosen-game-direction) ended the retirement of
+commercialization. It did not say whether collectible or NFT issuance returns, so
+the phases in this section stay retired until he decides that.
+
 ### M7 · iOS / Android store release (optional, separately chosen)
 
 **Dependencies:** M5 and review of the selected store flow. This track is a
@@ -758,10 +782,11 @@ The server records append-only XP against a stable card identity. A collectible 
 | --- | --- | --- |
 | Online economy entry | Fresh server-issued inventory; offline journeys remain preserved and editable. | M2 starter grant and progression contract. |
 | Infrastructure/operations | Existing Workers + Supabase; one transactional command authority; expand services only from measured need. | Authoritative alpha rollout and any paid resource. |
-| Audience and native product | iOS App Store and Android Google Play remain the selected native direction (2026-09-22), now an optional undated release; use the shared game shell and a Capacitor trial. Supported regions/ages and devices remain open; no paid scope is planned. | Closed beta/store disclosures. |
+| Audience and native product | iOS App Store and Android Google Play remain the selected native direction (2026-09-22), now an optional undated release; use the shared game shell and a Capacitor trial. Supported regions/ages and devices remain open; no paid scope has been decided. | Closed beta/store disclosures. |
 | Languages | Traditional Chinese source; first wave English and Simplified Chinese, then more by language popularity (owner, 2026-10-21; [I18N-PLAN](docs/I18N-PLAN.md) §9). The first store submission preferably carries all three (the agent's reading of the owner's answer; I18N-PLAN §9 item 3). Claude drafts translations with provenance and the owner reviews English and Simplified Chinese (owner, 2026-10-21; I18N-PLAN §4.4). The mainland China store is excluded until researched separately; a language is not a launch territory. | M4.7 L0; the first store submission with more than one language. |
 | Wallet and chain research | Retained as optional technical research; no active issuance objective. | Any new explicitly selected experiment. |
-| Commercial editions | Retired delivery objective; old supply drafts create no entitlement. | No sale or marketplace is planned by this roadmap. |
+| Earning money | For profit (owner, 2026-12-26; [direction](#freely-chosen-game-direction)). How it will earn is not decided. | Taking payments, prices, new paid services, store enrollment, minting or advertising; each needs the owner's own yes. |
+| Commercial editions | Collectible editions stay retired until the owner decides; old supply drafts create no entitlement. | Any collectible sale or marketplace; this roadmap plans none. |
 | Name, artwork and source licensing | 萬象契 / Mythseal selected; original art with provenance; no open-source license selected. | Public licensing/commercial release; domain ownership does not establish trademark clearance. |
 
 Web, API/rules, native binaries, artwork and contracts have separate releases. Use the [content/release pipeline](docs/CONTENT-RELEASE-PIPELINE.md) for compatibility and rollback design; rolling back a website cannot undo an economy settlement, published NFT or transferred ownership.

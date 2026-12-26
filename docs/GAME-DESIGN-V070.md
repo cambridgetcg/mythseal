@@ -30,6 +30,8 @@ v0.7.0 is Mythseal's first App Store release: today's web game plus optional ema
 > **Nothing is deployed:** production serves `8c42064` (corrected on 2026-12-11 from `250d17d`; Decision 35). §1, §3 and §11 are updated for PRs #112–#132 against main `11ee9d2` (2026-12-11).
 >
 > **The owner's decisions of 2026-12-11 (Decisions 35–42):** in a Claude Code session on 2026-12-11, about 14:30Z, the owner answered eight questions by choosing one option each ([§12, "Decided by the owner, 2026-12-11"](#decided-by-the-owner-2026-12-11)). Production serves `8c42064` (PR #98), which the owner deployed; the Worker version id and time will be recorded in [HOSTING.md](HOSTING.md) after the owner's next deploy sitting (Decision 35). `8c42064` is `250d17d`'s game (v0.6.1) plus docs and the SEO pages of PRs #95 and #98, so wherever this document still says production runs `250d17d`, read `8c42064`. The first iPhone release ships accounts without 萬象集市: the Trading Post comes to iPhone in 0.7.1 with its own review once it is open, and the web keeps the hide-until-open entry (Decision 36; later the same day, ~17:30Z, asked whether to keep the Android exclusion in PR #136 too, the owner answered "Yes, Android too (Recommended)" — built in PR #136, where `tools/build.mjs` leaves 萬象集市 out of `--target ios` and `--target android` by those owner decisions, returning to each store app with its own review once open, while offline `--target native` stays under Invariant I8). The daily claim opens as built, with a read-only daily watch an agent is to add (Decision 37); the saves the old Stage changed stay as they are (Decision 38); the version stays 0.6.1 until one PR bumps it to 0.7.0 right before the first iOS release-candidate build (Decision 39); a server-side 同名傳承 with a coin fee becomes the Trading Post's sink in 0.7.x, after its own design (Decision 40); Mindicraft Limited owns Mythseal, by a written assignment the owner has yet to make (Decision 41); and the App Privacy answers add Device ID only (Decision 42). The same day the owner answered the six O1 questions (PR #117) and approved the development group charter (PR #116). §1, §3, §5, §6, §9, §11 and §12 are updated through PR #142; the remaining pending tasks named here (Decisions 37, 39, 40, 41 and 42) are not built.
+>
+> **The owner's decision of 2026-12-26 (OW10):** Mythseal is for profit. It changes no design here and puts nothing on sale. §2, §5, §10 and §11 (C29) now cite it; [ROADMAP](../ROADMAP.md#freely-chosen-game-direction) holds the record and what is still open.
 
 ## 1. At a glance
 
@@ -89,10 +91,11 @@ Targets: **0.7.0 (new)**; **0.7.0 (unchanged)**, meaning live in 0.6.1 and carri
 | OW3 | 2026-12-03 | Supabase Pro and Workers Paid, under a $50/month cap. |
 | OW4 | 2026-12-03 | Web and iOS are required for v0.7.0. Android and Steam join only if they pass the same gates by the cut, else 0.7.x. |
 | OW5 | 2026-12-03 | App Review signs in with a fixed review code (OD9 b). |
-| OW6 | 2026-09/10 | Commercialization, paid acquisition and collectible (NFT) issuance are retired delivery objectives (`AGENTS.md:16`). |
+| OW6 | 2026-09/10 | Commercialization, paid acquisition and collectible (NFT) issuance are retired delivery objectives (2026-09-23, `83216cc`). **Changed 2026-12-26 by OW10:** the commercialization part ended. Collectible issuance stays retired, and paid acquisition stays off, until the owner decides. |
 | OW7 | 2026-10-10 | ArtCraft was not used. New art goes through [CONTENT-RELEASE-PIPELINE.md](CONTENT-RELEASE-PIPELINE.md), with provenance in `docs/ART-*.md`. |
 | OW8 | 2026-10-13 | D1, N1, D2 and D3 approved for v0.6.0, which must contain the save-lock commit `7a7d03e`. |
 | OW9 | 2026-12-09 | Production restored: `250d17d` (v0.6.1) live with cloud backup v3 on and the other account features off. |
+| OW10 | 2026-12-26 | "Mythseal for profit." How it will earn, prices, dates, revenue targets, advertising and collectible issuance are not decided. Nothing goes on sale without the owner's own separate yes. Record: [ROADMAP](../ROADMAP.md#freely-chosen-game-direction). |
 
 Other owner words approve no specific design:
 - "Yes I approved those" (2026-12-04) covered the `e04e740` deploy and the creation of the staging project (PLATFORM-AUTH-DESIGN:20).
@@ -220,7 +223,7 @@ The offline economy has been live since 2026-12-04 and carries over unchanged. v
 
 | Item | Design | Status | Target | Approval | Doc · notes |
 |---|---|---|---|---|---|
-| Offline currencies | Earned 金幣, 靈砂, 修為, 西行印 and box tickets. No purchasable currency, IAP or cash-out. | shipped-live | 0.7.0 (unchanged) | owner-approved (OW6) | [PROGRESSION.md](PROGRESSION.md) · numbers by agents |
+| Offline currencies | Earned 金幣, 靈砂, 修為, 西行印 and box tickets. No purchasable currency, IAP or cash-out. | shipped-live | 0.7.0 (unchanged) | owner-approved (OW6); not changed by OW10 | [PROGRESSION.md](PROGRESSION.md) · numbers by agents |
 | Faucets, sinks, legacy packs | Tasks and campaign rewards bring currency in. Packs, boxes, training, the NPC shop and buyback take it out. Two frozen legacy packs have published slot odds. | shipped-live | 0.7.0 (unchanged) | unknown | [PROGRESSION.md](PROGRESSION.md) · arithmetic budgets, not observed play |
 | WX-01 西行秘匣 | 300 coins for 3 copies, with one published whole-pack outcome and 12-pack dry protection, all saved before the reveal. | shipped-live | 0.7.0 (unchanged) | owner-recorded 2026-09-22 | [WX01-DROP-RATES.md](WX01-DROP-RATES.md) · rates by agents; on production the Stage bypasses it; on main Stage packs stay in the Stage sandbox (PR #101): C4 |
 | In-game odds | Odds panels for WX-01, the legacy packs and Fire Mountain loot, in zh-Hant. | shipped-live | 0.7.0 (unchanged) | unknown | [WX01-DROP-RATES.md](WX01-DROP-RATES.md) · age-rating answers drafted in [IOS-APP-STORE-V070.md](IOS-APP-STORE-V070.md) §2 (PR #104), not yet reviewed: §3 item 14 |
@@ -370,8 +373,8 @@ Addressed on main by build wave 1: C1, C3, C4, C5, C26 and C27, and C6 and C12 i
 
 Do not build these.
 
-- Commercialization, IAP, paid currency and paid acquisition (OW6). This includes the ops M5 paid ads, the Umami analytics funnel and `/go/` link router, and "future paid cosmetic offerings" (C29).
-- Collectible issuance (OW6). Wallet linking, wallet sign-in, sealing, `contracts/` and the Base Sepolia pilot stay dormant on main. Reopening them needs a new owner decision under LG7 and LG8. The TRADING-ROUTE-2026-10 on-chain route is research only (C17).
+- IAP, paid currency and paid acquisition. OW6 retired them with all commercialization. OW10 (2026-12-26) ended that retirement but approved none of these, so each still waits for the owner's own yes. This includes the ops M5 paid ads, the Umami analytics funnel and `/go/` link router, and "future paid cosmetic offerings" (C29).
+- Collectible issuance (OW6; OW10 did not say whether it returns). Wallet linking, wallet sign-in, sealing, `contracts/` and the Base Sepolia pilot stay dormant on main. Reopening them needs a new owner decision under LG7 and LG8. The TRADING-ROUTE-2026-10 on-chain route is research only (C17).
 - The Ring 2 web-only market beta before v0.7, superseded by OW1 and OW2 (C19).
 - The v0.6.2 "Ring 1" store release and the v0.6.2 and v0.6.3 labels, together with the ops v0.6.2 news, listings, Koubou spec and odds `rulesVersion` (C31; OD4b).
 - Offline-first iOS v0.7.0. The owner's D5 (2026-12-01, recorded in PLATFORM-AUTH-DESIGN F20) was superseded by the owner on 2026-12-03 (OW1, OD4a).
@@ -423,7 +426,7 @@ C-numbers are stable ids, not a ranking. The groups match [§3](#3-v070-release-
 | C14 | One card earns XP and coins on one schedule. | Four schedules exist. Offline: 20/12/0 for played copies. Stage: 35/15 to all 8 deck copies, plus practice coins. Server: 40/25/15, plus uncapped 80/40/20 coins. Passport: base + 6 a round + 8 for a clutch win, ×1.5 if traded. | **Partly addressed (PRs #101, #102).** The match routes are off and the Stage pays only sandbox coins. Left: aligning server settlement (`40/25/15` XP, `80/40/20` coins) to Decision 16 (a) awaits an owner-recorded numeric daily match coin cap before any online client. | 16 |
 | C16 | The checklist ticks server XP with ribbons, PvP normalisation and a Realm Obedience cap. | The server settles XP and coins only, no PvP exists, and the cap reads a chapter count the client supplies. | **Addressed in repo docs (Decision 17 (c); PR #112).** `V070-STORE-COMPLIANCE-CHECKLIST.md`, `PHASE-T-HOSTING-AND-GATES.md` and `CARD-PROGRESSION-AND-TRADING-STATE.md` now untick/defer server ribbons, online PvP and Realm Obedience and match code truth. | 17 |
 | C23 | One animated detail card at a time. | Holo runs on every special card, the backdrop shader runs every frame, and nothing has been measured on a phone. | **Partly addressed (PR #129).** PR #129 added `tools/stage-frame-measure.mjs` for reproducible calm vs full-motion rAF frame-time percentiles in headless Chromium. Left: physical-iPhone telemetry during G6 before Stage enters any app. | none |
-| C29 | Paid acquisition is retired (OW6), and the apps promise no analytics (`privacy.html:53`). | Ops plans still include paid ads, an analytics funnel and a "User Acquisition" seat. | Mark them retired. | none (OW6) |
+| C29 | Paid acquisition stays off until the owner decides (OW6, OW10), and the apps promise no analytics (`privacy.html:53`). | Ops plans still include paid ads, an analytics funnel and a "User Acquisition" seat. | Mark them not approved. | none (OW6, OW10) |
 
 ### Minor
 
