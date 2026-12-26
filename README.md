@@ -14,7 +14,7 @@ An original Eastern fantasy card game inspired by the four-round card selection,
 
 **v0.5.0 adds 旅程閣:** player account screens and private cloud backups of your offline journey. The implementation preserves individual card IDs, XP, decks and progress, with explicit upload, restore and a local recovery copy. **Resend domain verification and Supabase SMTP setup are complete; the owner has confirmed mailbox delivery and local-pilot login. Public email login is enabled in v0.5.1, and hosted OTP/session checks passed.** Guest play works as before. See [accounts and cloud journeys](docs/ACCOUNTS.md).
 
-Gameplay still runs from editable browser-local saves; an account backup is not trusted online ownership. iOS, Android, an authoritative game economy and online player trading remain optional roadmap ideas; collectible commercialization was retired as a delivery objective on 2026-09-23. See the [roadmap](ROADMAP.md), [technical plan](docs/TECHNICAL-PLAN.md), [backend stack](docs/BACKEND-STACK.md), [NFT stack](docs/NFT-STACK.md), [content and release pipeline](docs/CONTENT-RELEASE-PIPELINE.md), [mobile plan](docs/MOBILE-RELEASE.md) and [blockchain design](docs/BLOCKCHAIN-DESIGN.md). [Naming history](docs/NAMING.md) preserves the earlier research; selecting a name and owning its domain do not establish trademark clearance.
+Gameplay still runs from editable browser-local saves; an account backup is not trusted online ownership. iOS, Android, an authoritative game economy and online player trading remain optional roadmap ideas. Mythseal is for profit by the owner's [2026-12-26 decision](ROADMAP.md#freely-chosen-game-direction), but how it will earn is not decided and nothing is on sale. Collectible issuance stays retired until he decides. See the [roadmap](ROADMAP.md), [technical plan](docs/TECHNICAL-PLAN.md), [backend stack](docs/BACKEND-STACK.md), [NFT stack](docs/NFT-STACK.md), [content and release pipeline](docs/CONTENT-RELEASE-PIPELINE.md), [mobile plan](docs/MOBILE-RELEASE.md) and [blockchain design](docs/BLOCKCHAIN-DESIGN.md). [Naming history](docs/NAMING.md) preserves the earlier research; selecting a name and owning its domain do not establish trademark clearance.
 
 **Joining development?** Start with the [agent handover](docs/HANDOVER.md) for the live architecture, infrastructure/access map, fresh-checkout setup, checks and release procedure. The [roadmap](ROADMAP.md) breaks future work into bounded tasks with dependencies and acceptance criteria. Read [AGENTS.md](AGENTS.md) before editing and [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
@@ -173,12 +173,15 @@ This is an inspired new game, not an exact restoration. Historical sources suppo
 Online multiplayer, real player trading, timed furnaces and extensive economy/balance tuning remain outside this version.
 
 The optional roadmap explores mobile distribution and server-validated play.
-Commercial collectible launch, paid acquisition and revenue targets are retired.
+Mythseal is for profit (the owner, 2026-12-26; the
+[roadmap](ROADMAP.md#freely-chosen-game-direction) says what that leaves open).
+No revenue target has been set. Collectible launch stays retired, and paid
+acquisition stays off, until the owner decides.
 Cloudflare Workers + Supabase Postgres/Auth implement the account/private-backup
 slice; the authoritative game economy and Hyperdrive adapter remain future work.
 Dated blockchain designs and the local contract fixture remain available for
-understanding, with no active mint or sale objective. Play, understanding and rest
-are sufficient; there is no output or learning quota.
+understanding, with no mint or collectible sale planned. Play and rest matter too;
+there is no output or learning quota.
 
 ## Checks
 

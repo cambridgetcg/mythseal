@@ -1,6 +1,6 @@
 # Base Sepolia (84532) Collectible Pilot Runbook (`MythsealCardsV1`)
 
-> **Status:** `retired · 2026-12-10` (reference only — collectible issuance is a retired delivery objective per [AGENTS.md](../AGENTS.md) and [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) OW6; wallet and seal routes answer `503 WALLET_SEAL_DISABLED` unless `WALLET_SEAL_ENABLED="true"`, PR #102 / C17).
+> **Status:** `retired · 2026-12-10` (reference only — collectible issuance is a retired delivery objective per [AGENTS.md](../AGENTS.md) and [GAME-DESIGN-V070.md](GAME-DESIGN-V070.md) OW6; wallet and seal routes answer `503 WALLET_SEAL_DISABLED` unless `WALLET_SEAL_ENABLED="true"`, PR #102 / C17). The owner's 2026-12-26 for-profit decision ([ROADMAP](../ROADMAP.md#freely-chosen-game-direction)) did not say whether collectible issuance returns, so this status stays until he decides.
 >
 > **Scope:** Strictly **Web-only** (`mythseal.com`, adult-verified opt-in) on **Base Sepolia testnet (`chainId 84532`)**.  
 > **Store Isolation:** Zero contract, wallet, or sealing code enters `hosting/public-assets.json` or `dist/` (`web` or `--target native` for iOS, Android, Steam).  

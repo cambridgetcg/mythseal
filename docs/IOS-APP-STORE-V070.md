@@ -5,7 +5,7 @@
 **Binding inputs & build baseline:**
 - **Publisher:** Mindicraft Limited (company 13782045; Apple Team ID `ZXUWDK4J3C`; [IOS-FIRST-FLIGHT.md](IOS-FIRST-FLIGHT.md)).
 - **Ownership (App Review guideline 5.2):** **Decided by the owner, 2026-12-11** (Decision 41): "Mindicraft owns it (Recommended)". Mindicraft Limited owns Mythseal's code, art and name, by a short written assignment from whoever holds them now. **Not yet done:** the assignment is an owner action.
-- **Scope & release rules:** Optional email-code accounts and T0 Trading Post once its gates pass (OW1, OW2, OW4); no commercialization, IAP, paid currency, or NFT/wallet UI (OW6); fixed review code for App Review (OW5 / OD9 b); the iOS 0.7.0 build ships accounts without 萬象集市, and the Trading Post comes to iPhone in 0.7.1 with its own review once it is open (Decision 36, 2026-12-11: "Ship accounts first (Recommended)"; built in PR #136, where `tools/build.mjs` leaves `trading-post-ui` out of `--target ios`); Stage stays on the web by URL only (Decision 1 a); store builds show 繁體中文 only (Decision 27 b); store listing languages are Traditional Chinese (`zh-Hant`) and English (U.K.) (Decision 28 a); iPhone-only build (Decision 29 a; portrait-only build setting per [IOS-FIRST-FLIGHT.md](IOS-FIRST-FLIGHT.md), minimum **iOS 16.2** in `project.pbxproj` for native CSS `color-mix()` support); no in-app age question (Decision 9 a / OD15); LZ-01 and HL-01 cosmetics hidden (Decision 31 a); owner signs off art before store submission (Decision 22 b).
+- **Scope & release rules:** Optional email-code accounts and T0 Trading Post once its gates pass (OW1, OW2, OW4); no IAP, paid currency, or NFT/wallet UI (OW6; the owner's 2026-12-26 for-profit decision, OW10, adds none of them to this build); fixed review code for App Review (OW5 / OD9 b); the iOS 0.7.0 build ships accounts without 萬象集市, and the Trading Post comes to iPhone in 0.7.1 with its own review once it is open (Decision 36, 2026-12-11: "Ship accounts first (Recommended)"; built in PR #136, where `tools/build.mjs` leaves `trading-post-ui` out of `--target ios`); Stage stays on the web by URL only (Decision 1 a); store builds show 繁體中文 only (Decision 27 b); store listing languages are Traditional Chinese (`zh-Hant`) and English (U.K.) (Decision 28 a); iPhone-only build (Decision 29 a; portrait-only build setting per [IOS-FIRST-FLIGHT.md](IOS-FIRST-FLIGHT.md), minimum **iOS 16.2** in `project.pbxproj` for native CSS `color-mix()` support); no in-app age question (Decision 9 a / OD15); LZ-01 and HL-01 cosmetics hidden (Decision 31 a); owner signs off art before store submission (Decision 22 b).
 - **Store-build rules & companion records:** [V070-STORE-COMPLIANCE-CHECKLIST.md §0](V070-STORE-COMPLIANCE-CHECKLIST.md#0-store-build-rules-the-owners-decisions-2026-12-09), [PLATFORM-AUTH-DESIGN-2026-12.md](PLATFORM-AUTH-DESIGN-2026-12.md), [IOS-FIRST-FLIGHT.md](IOS-FIRST-FLIGHT.md), [MOBILE-RELEASE.md](MOBILE-RELEASE.md), [WX01-DROP-RATES.md](WX01-DROP-RATES.md), and [privacy.html](../privacy.html).
 
 **Not done here (release-time / owner steps):**
@@ -43,7 +43,7 @@ Every declared data type is **optional** (collected only when the player signs i
 ### 1.3 Categories explicitly **Not Collected** ("No" in App Store Connect)
 
 - **Contact Info (other):** Name, Phone Number, Physical Address, Other User Contact Info — **No**.
-- **Health & Fitness / Financial Info / Location / Sensitive Info / Contacts / Browsing History / Search History / Purchases:** **No** (zero IAP or payment flows under OW6; see §1.4 item 4 for the transient Trading Post region check).
+- **Health & Fitness / Financial Info / Location / Sensitive Info / Contacts / Browsing History / Search History / Purchases:** **No** (zero IAP or payment flows in `0.7.0`; see §1.4 item 4 for the transient Trading Post region check).
 - **User Content (other):** Photos or Videos, Audio Data, Emails or Text Messages, Customer Support, Other User Content — **No** (no chat, no free-text UGC in store builds under LG11).
 - **Usage Data / Diagnostics / Advertising Data:** **No** (O6 prohibits telemetry; no analytics, ad, or crash-reporting SDK is bundled).
 
@@ -73,7 +73,7 @@ Audit note (2026-12-10): `@capacitor/share` 8.0.3 wraps `UIActivityViewControlle
 
 > **Binding owner decisions:**
 > - **Decision 9 (a) / OD15 (2026-12-09):** No age question or age gate in the app. Accounts rely on high-privacy defaults (guest play works offline with zero data collection; optional email-only backup account; no ads, analytics, tracking, or free-text chat), a plain-language younger-player section in `privacy.html`, a short UK AADC DPIA before Phase 3, and counsel review under OD6f.
-> - **OW6:** No in-app purchases, no paid virtual currency, no real-money checkout, and no NFT/wallet functionality in the iOS build.
+> - **OW6, OW10:** No in-app purchases, no paid virtual currency, no real-money checkout, and no NFT/wallet functionality in the iOS build. The owner's 2026-12-26 decision that Mythseal is for profit (OW10, [ROADMAP](../ROADMAP.md#freely-chosen-game-direction)) adds none of these; each needs the owner's own yes, and these answers would then need redoing.
 
 ### 2.1 Honest handling of "Random Items" / Loot Boxes
 
@@ -161,7 +161,7 @@ Record one continuous (or clearly ordered) screen capture on a physical iPhone r
 | **1d** | **In-app permanent account deletion (5.1.1 v)** | Tap **刪除帳戶** → show the `永久刪除萬象契帳戶？` dialog and the unchecked `同時清除此裝置上的本機旅程（預設不勾選）` box → tap **確認永久刪除帳戶** → show the Face ID / Touch ID / passcode prompt (or 10-minute recent-sign-in / email code step-up) → show the `帳戶已永久刪除（收據編號：…）` confirmation and return to guest play. |
 | **1e** | **Reinstall / Keychain hygiene *(if included)*** | Delete and reinstall the app (or show a fresh install cold launch), opening `旅程閣` to confirm the reinstalled app starts cleanly signed out with zero stale Keychain session (`MythsealSessionPlugin.swift` clears leftover Keychain items on first launch via its `UserDefaults` install marker). |
 
-*(UGC reporting/blocking and paid content are not applicable to `0.7.0`: there is no player trading, chat, or public UGC in this binary under Decision 36, and zero In-App Purchases under OW6.)*
+*(UGC reporting/blocking and paid content are not applicable to `0.7.0`: there is no player trading, chat, or public UGC in this binary under Decision 36, and zero In-App Purchases.)*
 
 #### Paste-Ready `0.7.0` App Review Notes (`3,973 / 4,000` chars — answers Apple's 2026-12-02 Items 1–6 in order)
 
